@@ -31,6 +31,8 @@ def main(argv: list[str] | None = None) -> int:
             return _scan(catalogue, args)
         if args.command == "duplicates":
             return _duplicates(catalogue)
+        if args.command == "savings":
+            return _savings(catalogue, args.data)
         return _process(catalogue, args)
     except DatabaseUnavailable as e:
         print(e, file=sys.stderr)
@@ -60,6 +62,8 @@ def _parser() -> argparse.ArgumentParser:
                       help="what kind of place it is; a new one is a folder unless you say, a known one keeps its kind")
     commands.add_parser("duplicates",
                         help="list the files stored more than once in the scanned places, and the copy to keep")
+    commands.add_parser("savings",
+                        help="show what the scanned places take before and after, and what saves the space")
     app = commands.add_parser("app", help="open the app in your browser: add files, follow them, read the results")
     app.add_argument("--out", type=Path, help="folder for the packages (default: <data>/out)")
     app.add_argument("--port", type=int, default=8000)
@@ -136,6 +140,18 @@ def _duplicates(catalogue: Catalogue) -> int:
         print(f"{group.keep.path.name}: {len(group.copies)} copies, {_size(group.extra_bytes)} extra")
         for copy in group.copies:
             print(f"  {'keep' if copy == group.keep else 'copy'} {copy.place_name}: {copy.path}")
+    return 0
+
+
+def _savings(catalogue: Catalogue, data_dir: Path) -> int:
+    from slimstore.savings import savings_report
+
+    report = savings_report(catalogue, data_dir)
+    print(f"Before: {_size(report.before_bytes)}. After: {_size(report.after_bytes)}. "
+          f"Saved: {report.saved_share:.1%}.")
+    for cause, saved in report.by_cause.items():
+        print(f"  {cause}: {_size(saved)}")
+    print(f"Slimstore's own data: {_size(report.own_data_bytes)}, counted in \"after\".")
     return 0
 
 

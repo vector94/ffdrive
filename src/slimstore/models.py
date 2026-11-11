@@ -121,3 +121,33 @@ class DuplicateGroup:
     copies: list[FileRow]
     keep: FileRow
     extra_bytes: int
+
+
+@dataclass(frozen=True)
+class FileSaving:
+    """What one file in a scanned place takes before and after."""
+
+    path: Path
+    place_name: str
+    before_bytes: int
+    after_bytes: int
+    cause: str  # "duplicate" (a copy not kept: 0 after), "smaller version" (its package after) or "kept"
+
+
+@dataclass(frozen=True)
+class SavingsReport:
+    """How much space the scanned places take before and after (9.1, 9.2, 9.4).
+
+    `before_bytes` counts every file present: active, empty and unreadable. `after_bytes` includes Slimstore's own
+    data, `own_data_bytes`. `saved_share` is (before - after) / before, or 0 when before is 0 (N5.2); it is negative
+    when Slimstore's own data is more than it saves. `by_cause` gives the space saved by "duplicates", then by
+    "smaller versions". `files` holds one FileSaving per file counted in "before".
+    """
+
+    before_bytes: int
+    after_bytes: int
+    saved_bytes: int
+    saved_share: float
+    by_cause: dict[str, int]
+    own_data_bytes: int
+    files: list[FileSaving]

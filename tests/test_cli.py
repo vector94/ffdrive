@@ -113,6 +113,24 @@ def test_duplicates_says_when_there_are_none(db, capsys):
     assert capsys.readouterr().out == "no duplicate files\n"
 
 
+def test_savings_prints_the_size_before_and_after_and_what_saves_it(db, cat, samples, tmp_path, capsys):
+    team = place_with(tmp_path / "team", samples.pdf)
+    home = place_with(tmp_path / "home", samples.pdf_copy)
+    assert main(["scan", str(team), "--name", "Team site", "--kind", "shared_site"]) == 0
+    assert main(["scan", str(home), "--name", "Personal drive", "--kind", "personal_drive"]) == 0
+    (tmp_path / "data" / "slides").mkdir(parents=True)
+    (tmp_path / "data" / "slides" / "1.png").write_bytes(bytes(1_500_000))  # counted only from the --data folder
+    capsys.readouterr()
+    assert main(["--data", str(tmp_path / "data"), "savings"]) == 0
+    size, own = samples.pdf.stat().st_size, 1_500_000 + cat.own_table_bytes()  # the PDF is a few KB
+    before, after = 2 * size, size + own
+    assert capsys.readouterr().out.splitlines() == [
+        f"Before: {before / 1000:.1f} KB. After: {after / 1e6:.1f} MB. Saved: {(before - after) / before:.1%}.",
+        f"  duplicates: {size / 1000:.1f} KB",
+        "  smaller versions: 0.0 B",
+        f"Slimstore's own data: {own / 1e6:.1f} MB, counted in \"after\"."]
+
+
 def test_the_command_line_module_never_loads_opencv():
     # The speech step's fresh process re-runs the `slimstore` script, which imports this module.
     code = "import sys, slimstore.cli; sys.exit('cv2' in sys.modules)"
