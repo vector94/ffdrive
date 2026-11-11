@@ -28,8 +28,14 @@ Transcriber = Callable[[Path, str], list[Sentence]]
 
 def process_recording(recording: Path, *, catalogue: Catalogue, data_dir: Path, out_dir: Path,
                       model_name: str = DEFAULT_MODEL, force: bool = False,
-                      transcriber: Transcriber = transcribe_isolated) -> PackageReport:
-    """Make the level A smaller version of a recording. Raises UnreadableMediaError for a file we cannot read."""
+                      transcriber: Transcriber = transcribe_isolated,
+                      progress: Callable[[str], None] | None = None) -> PackageReport:
+    """Make the level A smaller version of a recording. Raises UnreadableMediaError for a file we cannot read.
+
+    `progress` is told the name of each step as it starts: check, speech, slides, link, package.
+    """
+    report = progress or (lambda step: None)
+    report("check")
     # Absolute paths everywhere: the same file reached another way is the same recording, the stored paths
     # work from any folder, and ffmpeg never reads a name such as "-intro.mp4" or "Sync: Q1.mp4" as an option.
     recording, data_dir, out_dir = Path(recording).resolve(), Path(data_dir).resolve(), Path(out_dir).resolve()
@@ -48,12 +54,14 @@ def process_recording(recording: Path, *, catalogue: Catalogue, data_dir: Path, 
     sentences_json = work / "sentences.json"
 
     if not catalogue.step_done(recording_id, "speech"):
+        report("speech")
         sentences = _speech(recording, info, work, model_name, transcriber)
         sentences_json.write_text(json.dumps([asdict(s) for s in sentences], ensure_ascii=False, indent=2),
                                   encoding="utf-8")
         catalogue.mark_step_done(recording_id, "speech")
 
     if not catalogue.step_done(recording_id, "slides"):
+        report("slides")
         if info.has_video:
             _slides(recording, recording_id, catalogue, data_dir, work)
         catalogue.mark_step_done(recording_id, "slides")
@@ -63,11 +71,13 @@ def process_recording(recording: Path, *, catalogue: Catalogue, data_dir: Path, 
         if package_sha256(package_dir) == info.sha256:
             return read_report(package_dir, info.size_bytes)
         return build_level_a(catalogue, recording_id, info, out_dir)  # e.g. another --out: build it there
+    report("link")
     sentences = [Sentence(**s) for s in json.loads(sentences_json.read_text(encoding="utf-8"))]
     catalogue.save_sentences(recording_id, link(sentences, catalogue.spans_for(recording_id)))
-    report = build_level_a(catalogue, recording_id, info, out_dir)
+    report("package")
+    package = build_level_a(catalogue, recording_id, info, out_dir)
     catalogue.mark_step_done(recording_id, "package")
-    return report
+    return package
 
 
 def _speech(recording: Path, info: MediaInfo, work: Path, model_name: str,

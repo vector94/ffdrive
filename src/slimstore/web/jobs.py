@@ -1,0 +1,100 @@
+"""The processing queue: one file at a time, in a background thread, PDFs before recordings."""
+
+from __future__ import annotations
+
+import queue
+import threading
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+from slimstore.catalogue import Catalogue
+from slimstore.pdfs import UnreadablePdfError, add_pdf
+from slimstore.pipeline import Transcriber, process_recording
+from slimstore.probe import UnreadableMediaError
+
+PDF_TYPES = {".pdf"}
+RECORDING_TYPES = {".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi", ".wmv", ".m4a", ".mp3", ".wav", ".aac", ".ogg",
+                   ".flac"}
+
+
+def kind_of(path: Path) -> str | None:
+    suffix = path.suffix.lower()
+    return "pdf" if suffix in PDF_TYPES else "recording" if suffix in RECORDING_TYPES else None
+
+
+def find_files(folder: Path) -> tuple[list[Path], list[Path]]:
+    """Every file in the folder and its subfolders: those we can process, and the rest. Hidden files are left out."""
+    files = sorted(p for p in folder.rglob("*") if p.is_file() and not any(part.startswith(".") for part in
+                                                                           p.relative_to(folder).parts))
+    return [p for p in files if kind_of(p)], [p for p in files if not kind_of(p)]
+
+
+@dataclass
+class Job:
+    id: int
+    name: str
+    path: str
+    kind: str
+    status: str = "waiting"  # waiting, working, done, failed
+    step: str | None = None
+    message: str = ""
+    size_before: int | None = None
+    size_after: int | None = None
+
+
+class JobQueue:
+    def __init__(self, *, data_dir: Path, out_dir: Path, model_name: str, transcriber: Transcriber):
+        self.data_dir, self.out_dir = data_dir, out_dir
+        self.model_name, self.transcriber = model_name, transcriber
+        self._jobs: list[Job] = []
+        self._lock = threading.Lock()
+        self._queue: queue.Queue[Job] = queue.Queue()
+        self._worker: threading.Thread | None = None
+
+    def add(self, paths: list[Path]) -> list[Job]:
+        """Queue files, PDFs first so recordings can match their pages."""
+        ordered = sorted(paths, key=lambda p: kind_of(p) != "pdf")
+        with self._lock:
+            added = [Job(len(self._jobs) + n + 1, p.name, str(p), kind_of(p)) for n, p in enumerate(ordered)]
+            self._jobs.extend(added)
+            for job in added:
+                self._queue.put(job)
+            if self._worker is None:
+                self._worker = threading.Thread(target=self._work, name="slimstore-worker", daemon=True)
+                self._worker.start()
+        return added
+
+    def snapshot(self) -> list[dict]:
+        with self._lock:
+            return [asdict(job) for job in self._jobs]
+
+    def busy(self) -> bool:
+        with self._lock:
+            return any(job.status in ("waiting", "working") for job in self._jobs)
+
+    def _set(self, job: Job, **changes) -> None:
+        with self._lock:
+            for key, value in changes.items():
+                setattr(job, key, value)
+
+    def _work(self) -> None:
+        catalogue = Catalogue.open(self.data_dir / "catalogue.db")  # this thread's own connection
+        while True:
+            job = self._queue.get()
+            self._set(job, status="working")
+            try:
+                if job.kind == "pdf":
+                    self._set(job, step="pages")
+                    ids = add_pdf(catalogue, Path(job.path))
+                    self._set(job, status="done", message=f"{len(ids)} pages",
+                              size_before=Path(job.path).stat().st_size)
+                else:
+                    report = process_recording(Path(job.path), catalogue=catalogue, data_dir=self.data_dir,
+                                               out_dir=self.out_dir, model_name=self.model_name,
+                                               transcriber=self.transcriber,
+                                               progress=lambda step: self._set(job, step=step))
+                    self._set(job, status="done", size_before=report.before_bytes, size_after=report.after_bytes)
+            except (UnreadableMediaError, UnreadablePdfError) as e:
+                self._set(job, status="failed", message=f"cannot open: {e.reason}")
+            except Exception as e:  # shown on the page; the queue carries on with the next file
+                self._set(job, status="failed", message=f"{type(e).__name__}: {e}")

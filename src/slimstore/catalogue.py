@@ -10,7 +10,7 @@ from typing import Literal
 
 import numpy as np
 
-from slimstore.models import LinkedSentence, ScreenKind, Sentence, SlideRecord, SlideSpan
+from slimstore.models import LinkedSentence, ScreenKind, Sentence, SlideRecord, SlideSpan, SourceRecord
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sources (id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('pdf','recording')),
@@ -29,6 +29,15 @@ CREATE TABLE IF NOT EXISTS steps (recording_id INTEGER NOT NULL REFERENCES sourc
 """
 
 
+class SourceInUseError(Exception):
+    """A PDF whose pages processed recordings point to cannot be removed before those recordings."""
+
+    def __init__(self, source_id: int, users: list[str]):
+        super().__init__(f"used by {', '.join(users)}")
+        self.source_id = source_id
+        self.users = users
+
+
 class Catalogue:
     def __init__(self, db: sqlite3.Connection):
         self._db = db
@@ -38,10 +47,14 @@ class Catalogue:
     def open(cls, db_path: Path) -> Catalogue:
         db_path = Path(db_path)
         db_path.parent.mkdir(parents=True, exist_ok=True)
-        db = sqlite3.connect(db_path, isolation_level=None)
+        db = sqlite3.connect(db_path, isolation_level=None, timeout=30)
         db.execute("PRAGMA foreign_keys = ON")
+        db.execute("PRAGMA journal_mode = WAL")  # the app's pages read while processing writes
         db.executescript(SCHEMA)
         return cls(db)
+
+    def close(self) -> None:
+        self._db.close()
 
     @contextmanager
     def transaction(self) -> Iterator[None]:
@@ -68,6 +81,51 @@ class Catalogue:
     def find_source_by_sha256(self, sha256: str) -> int | None:
         row = self._db.execute("SELECT id FROM sources WHERE sha256 = ? ORDER BY id LIMIT 1", (sha256,)).fetchone()
         return row[0] if row else None
+
+    def sources(self) -> list[SourceRecord]:
+        """Every file in the catalogue, oldest first."""
+        rows = self._db.execute("SELECT id, kind, path, size_bytes, sha256 FROM sources ORDER BY id").fetchall()
+        return [SourceRecord(r[0], r[1], Path(r[2]), r[3], r[4]) for r in rows]
+
+    def source(self, source_id: int) -> SourceRecord:
+        for src in self.sources():
+            if src.id == source_id:
+                return src
+        raise KeyError(source_id)
+
+    def users_of(self, source_id: int) -> list[int]:
+        """The other recordings that show slides this file showed first."""
+        return [r[0] for r in self._db.execute(
+            "SELECT DISTINCT spans.recording_id FROM spans JOIN slides ON slides.id = spans.slide_id "
+            "WHERE slides.origin_source_id = ? AND spans.recording_id != ? ORDER BY spans.recording_id",
+            (source_id, source_id)).fetchall()]
+
+    def delete_source(self, source_id: int) -> list[Path]:
+        """Remove a file and everything processing it added to the catalogue.
+
+        A slide another recording still shows stays, and passes to that recording. A PDF whose pages a
+        recording shows is refused with SourceInUseError. Returns the pictures of the slides removed.
+        """
+        kind = self.source(source_id).kind
+        users = self.users_of(source_id)
+        if kind == "pdf" and users:
+            raise SourceInUseError(source_id, [self.source_path(u).name for u in users])
+        with self.transaction():
+            self._give_back_uses(source_id)
+            for table in ("spans", "sentences", "steps"):
+                self._db.execute(f"DELETE FROM {table} WHERE recording_id = ?", (source_id,))
+            for (slide_id,) in self._db.execute("SELECT id FROM slides WHERE origin_source_id = ?",
+                                                (source_id,)).fetchall():
+                heir = self._db.execute("SELECT recording_id FROM spans WHERE slide_id = ? ORDER BY recording_id "
+                                        "LIMIT 1", (slide_id,)).fetchone()
+                if heir:  # the heir was counted as a user; now it is the origin
+                    self._db.execute("UPDATE slides SET origin_source_id = ?, use_count = use_count - 1 WHERE id = ?",
+                                     (heir[0], slide_id))
+            gone = self._db.execute("SELECT image_path FROM slides WHERE origin_source_id = ?", (source_id,)).fetchall()
+            self._db.execute("DELETE FROM slides WHERE origin_source_id = ?", (source_id,))
+            self._db.execute("DELETE FROM sources WHERE id = ?", (source_id,))
+        self._fingerprints = None
+        return [Path(p) for (p,) in gone if p]
 
     def source_path(self, source_id: int) -> Path:
         return Path(self._db.execute("SELECT path FROM sources WHERE id = ?", (source_id,)).fetchone()[0])

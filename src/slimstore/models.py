@@ -48,3 +48,12 @@ class SlideRecord:
     phash: int
     text: str
     use_count: int
+
+
+@dataclass(frozen=True)
+class SourceRecord:
+    id: int
+    kind: str  # "pdf" or "recording"
+    path: Path
+    size_bytes: int
+    sha256: str

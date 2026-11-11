@@ -1,0 +1,253 @@
+"use strict";
+
+const $ = (selector) => document.querySelector(selector);
+const RECORDING_STEPS = ["check", "speech", "slides", "link", "package"];
+const STEP_NAMES = {
+  check: "Check", speech: "Speech to text", slides: "Slides", link: "Link", package: "Package", pages: "Pages",
+};
+
+// Builds an element. Text always goes in as text, never as HTML, so file names and transcripts are safe.
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs)) {
+    if (value === null || value === undefined || value === false) continue;
+    if (key === "class") node.className = value;
+    else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+    else node.setAttribute(key, value);
+  }
+  for (const child of children.flat()) {
+    if (child === null || child === undefined || child === false) continue;
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+
+function size(bytes) {
+  if (bytes === null || bytes === undefined) return "–";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let n = bytes, i = 0;
+  while (n >= 1000 && i < units.length - 1) { n /= 1000; i += 1; }
+  return `${n.toFixed(1)} ${units[i]}`;
+}
+
+function clock(seconds) {
+  const s = Math.floor(seconds), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+  const mm = String(m).padStart(2, "0"), ss = String(r).padStart(2, "0");
+  return h ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+function saved(before, after) {
+  if (!before || after === null || after === undefined) return "–";
+  return `${((1 - after / before) * 100).toFixed(1)}%`;
+}
+
+async function api(method, url, body) {
+  const options = { method };
+  if (body instanceof FormData) options.body = body;
+  else if (body !== undefined) {
+    options.headers = { "Content-Type": "application/json" };
+    options.body = JSON.stringify(body);
+  }
+  const reply = await fetch(url, options);
+  const data = await reply.json().catch(() => ({}));
+  if (!reply.ok) throw new Error(data.detail || `${reply.status} ${reply.statusText}`);
+  return data;
+}
+
+// ---- Adding files ---------------------------------------------------------------------------
+
+function note(text, error = false) {
+  const n = $("#add-note");
+  n.textContent = text;
+  n.classList.toggle("error", error);
+}
+
+function queuedText(reply) {
+  const parts = [`${reply.queued.length} file(s) queued.`];
+  if (reply.skipped && reply.skipped.length) {
+    parts.push(`Not processed yet (other file types): ${reply.skipped.join(", ")}.`);
+  }
+  return parts.join(" ");
+}
+
+$("#path-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    note(queuedText(await api("POST", "/api/add", { path: $("#path").value.trim() })));
+    $("#path").value = "";
+    poll();
+  } catch (e) { note(e.message, true); }
+});
+
+$("#upload-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const files = $("#files").files;
+  if (!files.length) { note("Choose one or more files first.", true); return; }
+  const form = new FormData();
+  for (const file of files) form.append("files", file);
+  note(`Uploading ${files.length} file(s)…`);
+  try {
+    note(queuedText(await api("POST", "/api/upload", form)));
+    $("#files").value = "";
+    poll();
+  } catch (e) { note(e.message, true); }
+});
+
+// ---- Progress -------------------------------------------------------------------------------
+
+let pollTimer = null;
+let finishedCount = -1;
+
+async function poll() {
+  clearTimeout(pollTimer);
+  let jobs = [];
+  try { jobs = await api("GET", "/api/jobs"); } catch { /* the app was stopped */ }
+  renderJobs(jobs);
+  const finished = jobs.filter((j) => j.status === "done" || j.status === "failed").length;
+  if (finished !== finishedCount) { finishedCount = finished; loadLibrary(); }
+  if (jobs.some((j) => j.status === "waiting" || j.status === "working")) pollTimer = setTimeout(poll, 1000);
+}
+
+function stepClass(job, step, index, steps) {
+  const current = steps.indexOf(job.step);
+  if (job.status === "done") return "step past";
+  if (index < current) return "step past";
+  if (index === current) return job.status === "failed" ? "step failed" : "step now";
+  return "step";
+}
+
+function stateText(job) {
+  if (job.status === "waiting") return "waiting";
+  if (job.status === "working") return `${STEP_NAMES[job.step] || "Starting"}…`;
+  if (job.status === "failed") return job.message;
+  if (job.kind === "pdf") return `done · ${job.message}`;
+  return `done · ${size(job.size_before)} → ${size(job.size_after)} (${saved(job.size_before, job.size_after)} saved)`;
+}
+
+function renderJobs(jobs) {
+  $("#progress-card").hidden = jobs.length === 0;
+  const list = $("#jobs");
+  list.replaceChildren();
+  for (const job of jobs) {
+    const steps = job.kind === "pdf" ? ["pages"] : RECORDING_STEPS;
+    list.append(el("li", { class: `job ${job.status}` },
+      el("span", { class: "name", title: job.path }, job.name),
+      el("span", { class: "steps" }, steps.map((s, i) => el("span", { class: stepClass(job, s, i, steps) },
+        STEP_NAMES[s]))),
+      el("span", { class: "state" }, stateText(job))));
+  }
+}
+
+// ---- Library --------------------------------------------------------------------------------
+
+async function loadLibrary() {
+  let items;
+  try { items = await api("GET", "/api/items"); } catch { return; }
+  $("#empty").hidden = items.length > 0;
+  $("#library").hidden = items.length === 0;
+  const body = $("#library tbody");
+  body.replaceChildren();
+  for (const item of items) {
+    const pdf = item.kind === "pdf";
+    const length = pdf ? `${item.pages} pages` : item.duration_s != null ? clock(item.duration_s) : "–";
+    body.append(el("tr", {},
+      el("td", {}, el("a", { href: `#item/${item.id}` }, item.name), el("div", { class: "path" }, item.path)),
+      el("td", {}, pdf ? "PDF" : "Recording"),
+      el("td", {}, length),
+      el("td", { class: "num" }, size(item.size_before)),
+      el("td", { class: "num" }, pdf ? "kept" : size(item.size_after)),
+      el("td", { class: "num" }, pdf ? "–" : saved(item.size_before, item.size_after)),
+      el("td", { class: "actions" },
+        el("a", { href: `#item/${item.id}`, class: "button" }, "Open"),
+        el("button", { class: "danger", onclick: () => removeItem(item) }, "Delete"))));
+  }
+}
+
+async function removeItem(item) {
+  if (!confirm(`Delete Slimstore's results for ${item.name}?\n\nThe file itself stays where it is.`)) return;
+  try {
+    await api("DELETE", `/api/items/${item.id}`);
+    loadLibrary();
+  } catch (e) { alert(`Could not delete ${item.name}: ${e.message}`); }
+}
+
+// ---- Document -------------------------------------------------------------------------------
+
+function slideLabel(section) {
+  if (section.kind === "speaker_only") return "Speaker only";
+  if (section.kind === "none") return "No slide on screen";
+  const source = section.slide.source;
+  return source.pdf ? `Slide · ${source.pdf}, page ${source.page}` : "Slide · new picture";
+}
+
+function sentenceList(sentences) {
+  if (!sentences.length) return el("p", { class: "note" }, "Nothing said.");
+  return el("ol", { class: "sentences" }, sentences.map((x) => el("li",
+    { class: x.unsure ? "unsure" : null, title: x.unsure ? "Speech to text was unsure about this sentence" : null },
+    el("span", { class: "t" }, clock(x.start)), x.speaker ? el("b", {}, `${x.speaker}: `) : null, x.text)));
+}
+
+function renderRecording(doc, body) {
+  const showings = doc.sections.filter((s) => s.kind === "slide").length;
+  const said = doc.sections.reduce((n, s) => n + s.sentences.length, 0);
+  $("#doc-info").textContent = `Recording · ${showings} slide showings · ${said} sentences, in the order they happened`;
+  if (!doc.sections.length) body.append(el("p", { class: "note" }, "Nothing was found in this recording."));
+  for (const s of doc.sections) {
+    let picture = null;
+    if (s.kind === "slide") picture = el("img", { src: s.slide.image, alt: "slide", loading: "lazy" });
+    else if (s.thumbnail) picture = el("img", { src: s.thumbnail, alt: "speaker", loading: "lazy" });
+    body.append(el("article", { class: `section ${s.kind}` },
+      el("div", { class: "when" }, `${clock(s.start)}–${clock(s.end)}`, el("div", { class: "label" }, slideLabel(s))),
+      el("div", { class: "content" },
+        picture,
+        s.kind === "slide" && s.slide.text.trim()
+          ? el("details", {}, el("summary", {}, "Text read from the slide"), el("pre", { class: "text" }, s.slide.text.trim()))
+          : null,
+        sentenceList(s.sentences))));
+  }
+}
+
+function renderPdf(doc, body) {
+  $("#doc-info").textContent = `PDF · ${doc.pages.length} pages`;
+  for (const p of doc.pages) {
+    body.append(el("article", { class: "section" },
+      el("div", { class: "when" }, `Page ${p.page}`),
+      el("div", { class: "content" },
+        el("img", { src: p.image, alt: `page ${p.page}`, loading: "lazy" }),
+        el("pre", { class: "text" }, p.text.trim()))));
+  }
+}
+
+async function showDocument(id) {
+  $("#home-view").hidden = true;
+  $("#document-view").hidden = false;
+  const body = $("#doc-body");
+  $("#doc-title").textContent = "";
+  $("#doc-info").textContent = "";
+  body.replaceChildren(el("p", { class: "note" }, "Loading…"));
+  let doc;
+  try { doc = await api("GET", `/api/items/${id}`); } catch (e) {
+    body.replaceChildren(el("p", { class: "note error" }, e.message));
+    return;
+  }
+  $("#doc-title").textContent = doc.name;
+  document.title = `${doc.name} · Slimstore`;
+  body.replaceChildren();
+  if (doc.kind === "pdf") renderPdf(doc, body); else renderRecording(doc, body);
+  window.scrollTo(0, 0);
+}
+
+// ---- Pages ----------------------------------------------------------------------------------
+
+function route() {
+  const match = location.hash.match(/^#item\/(\d+)$/);
+  if (match) { showDocument(Number(match[1])); return; }
+  $("#document-view").hidden = true;
+  $("#home-view").hidden = false;
+  document.title = "Slimstore";
+  loadLibrary();
+}
+
+window.addEventListener("hashchange", route);
+route();
+poll();

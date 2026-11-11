@@ -35,6 +35,14 @@ def test_the_command_line_module_never_loads_opencv():
     assert subprocess.run([sys.executable, "-c", code]).returncode == 0
 
 
+def test_the_app_listens_on_this_laptop_only(tmp_path, monkeypatch):
+    import uvicorn
+    seen = {}
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: seen.update(kw))
+    assert main(["--data", str(tmp_path / "data"), "app", "--no-browser"]) == 0
+    assert seen["host"] == "127.0.0.1"
+
+
 @pytest.mark.slow
 def test_process_end_to_end(samples, tmp_path, capsys):
     data = str(tmp_path / "data")

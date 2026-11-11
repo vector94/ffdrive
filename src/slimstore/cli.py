@@ -21,6 +21,8 @@ def main(argv: list[str] | None = None) -> int:
     catalogue = Catalogue.open(args.data / "catalogue.db")
     if args.command == "pdf":
         return _pdf_add(catalogue, args.paths)
+    if args.command == "app":
+        return _app(args)
     return _process(catalogue, args)
 
 
@@ -38,6 +40,11 @@ def _parser() -> argparse.ArgumentParser:
     process.add_argument("--out", type=Path, help="folder for the packages (default: <data>/out)")
     process.add_argument("--model", default=DEFAULT_MODEL, help=f"speech-to-text model (default: {DEFAULT_MODEL})")
     process.add_argument("--force", action="store_true", help="process again from the start")
+    app = commands.add_parser("app", help="open the app in your browser: add files, follow them, read the results")
+    app.add_argument("--out", type=Path, help="folder for the packages (default: <data>/out)")
+    app.add_argument("--port", type=int, default=8000)
+    app.add_argument("--model", default=DEFAULT_MODEL, help=f"speech-to-text model (default: {DEFAULT_MODEL})")
+    app.add_argument("--no-browser", action="store_true", help="do not open the browser")
     return parser
 
 
@@ -70,6 +77,23 @@ def _process(catalogue: Catalogue, args: argparse.Namespace) -> int:
     print(f"{args.path.name}: {_size(report.before_bytes)} before, {_size(report.after_bytes)} after, "
           f"{report.saved_share:.1%} saved")
     print(f"Package: {report.package_dir}")
+    return 0
+
+
+def _app(args: argparse.Namespace) -> int:
+    import threading
+    import webbrowser
+
+    import uvicorn
+
+    from slimstore.web.app import create_app
+
+    url = f"http://127.0.0.1:{args.port}"
+    web = create_app(data_dir=args.data, out_dir=args.out or args.data / "out", model_name=args.model)
+    if not args.no_browser:
+        threading.Timer(1.5, webbrowser.open, (url,)).start()
+    print(f"Slimstore is running at {url} (press Ctrl+C to stop)")
+    uvicorn.run(web, host="127.0.0.1", port=args.port, log_level="warning")  # this laptop only
     return 0
 
 

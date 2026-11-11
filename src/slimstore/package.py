@@ -54,6 +54,14 @@ def package_dir_for(info: MediaInfo, out_dir: Path) -> Path:
     return out_dir / f"{info.path.stem} {info.sha256[:8]}.slim"
 
 
+def find_package(out_dir: Path, recording: Path, sha256: str) -> Path | None:
+    """The package folder already built for this recording, if there is one."""
+    for folder in (out_dir / f"{recording.stem}.slim", out_dir / f"{recording.stem} {sha256[:8]}.slim"):
+        if package_sha256(folder) == sha256:
+            return folder
+    return None
+
+
 def package_sha256(package_dir: Path) -> str | None:
     """The sha256 of the recording a package folder was built from, or None if it holds no readable package."""
     try:

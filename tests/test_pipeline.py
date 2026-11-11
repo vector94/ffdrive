@@ -159,3 +159,9 @@ def test_slides_are_matched_while_the_pictures_are_still_being_taken(samples, tm
     monkeypatch.setattr(pipeline, "find_or_add_slide", lambda *a, **kw: first_match.append(len(taken)) or real_find(*a, **kw))
     run(samples, tmp_path, samples.video)
     assert len(taken) == 7 and first_match[0] < 7
+
+
+def test_progress_names_each_step_as_it_starts(samples, tmp_path):
+    steps = []
+    run(samples, tmp_path, samples.video, progress=steps.append)
+    assert steps == ["check", "speech", "slides", "link", "package"]

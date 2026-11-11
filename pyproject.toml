@@ -11,6 +11,9 @@ dependencies = [
     "pytesseract>=0.3.13",
     "faster-whisper>=1.2.1",
     "opencv-python>=4.10,<5",
+    "fastapi>=0.162.4",
+    "uvicorn>=0.54.0",
+    "python-multipart>=0.0.33",
 ]
 
 [project.scripts]
@@ -21,7 +24,10 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [dependency-groups]
-dev = ["pytest>=8.3"]
+dev = [
+    "httpx>=0.28.1",
+    "pytest>=8.3",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

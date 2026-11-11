@@ -1,6 +1,8 @@
 from pathlib import Path
 
-from slimstore.catalogue import Catalogue
+import pytest
+
+from slimstore.catalogue import Catalogue, SourceInUseError
 from slimstore.models import LinkedSentence, ScreenKind, Sentence, SlideSpan
 
 
@@ -41,3 +43,23 @@ def test_saving_spans_again_replaces_them(tmp_path):
     spans = [SlideSpan(s1, ScreenKind.SLIDE, 0.0, 10.0), SlideSpan(s1, ScreenKind.SLIDE, 20.0, 30.0)]
     cat.save_spans(rec, spans); cat.save_spans(rec, spans)
     assert cat.spans_for(rec) == spans and cat.get_slide(s1).use_count == 2
+
+
+def test_deleting_a_recording_hands_a_shared_slide_to_the_recording_that_still_uses_it(tmp_path):
+    cat = Catalogue.open(tmp_path / "c.db")
+    first = cat.add_source("recording", Path("jan.mp4"), 1, "a"); second = cat.add_source("recording", Path("feb.mp4"), 1, "b")
+    shared = cat.add_slide(first, 1, "Questions", image_path=tmp_path / "7.webp")
+    cat.save_spans(first, [SlideSpan(shared, ScreenKind.SLIDE, 0.0, 5.0)])
+    cat.save_spans(second, [SlideSpan(shared, ScreenKind.SLIDE, 0.0, 5.0)])
+    assert cat.delete_source(first) == []  # no picture to remove: the slide stays
+    kept = cat.get_slide(shared)
+    assert (kept.origin_source_id, kept.use_count) == (second, 1) and [s.id for s in cat.sources()] == [second]
+
+
+def test_a_pdf_in_use_is_not_deleted(tmp_path):
+    cat = Catalogue.open(tmp_path / "c.db")
+    pdf = cat.add_source("pdf", Path("a.pdf"), 1, "p"); page = cat.add_slide(pdf, 1, "x", page_number=1)
+    rec = cat.add_source("recording", Path("r.mp4"), 1, "r"); cat.save_spans(rec, [SlideSpan(page, ScreenKind.SLIDE, 0.0, 5.0)])
+    with pytest.raises(SourceInUseError):
+        cat.delete_source(pdf)
+    assert cat.get_slide(page).use_count == 2
