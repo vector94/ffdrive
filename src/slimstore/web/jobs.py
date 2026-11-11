@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from slimstore.catalogue import Catalogue
+from slimstore.db import DatabaseUnavailable
 from slimstore.pdfs import UnreadablePdfError, add_pdf
 from slimstore.pipeline import Transcriber, process_recording
 from slimstore.probe import UnreadableMediaError
@@ -85,7 +86,6 @@ class JobQueue:
                 setattr(job, key, value)
 
     def _work(self) -> None:
-        catalogue = Catalogue.open(self.database_url)  # this thread's own connection
         while True:
             job = self._queue.get()
             self._set(job, status="working", started=time.time())
@@ -94,18 +94,27 @@ class JobQueue:
                 self._set(job, step=step, fraction=fraction, detail=detail)
 
             try:
-                if job.kind == "pdf":
-                    self._set(job, step="pages", fraction=0.0)
-                    ids = add_pdf(catalogue, Path(job.path), progress=lambda f, job=job: self._set(job, fraction=f))
-                    self._set(job, status="done", message=f"{len(ids)} pages",
-                              size_before=Path(job.path).stat().st_size)
-                else:
-                    report = process_recording(Path(job.path), catalogue=catalogue, data_dir=self.data_dir,
-                                               out_dir=self.out_dir, model_name=self.model_name,
-                                               transcriber=self.transcriber, progress=progress)
-                    self._set(job, status="done", size_before=report.before_bytes, size_after=report.after_bytes)
-                self._set(job, fraction=1.0, detail="", finished=time.time())
+                catalogue = Catalogue.connect(self.database_url)  # one connection per job: an outage fails only that job
+                try:
+                    self._run(job, catalogue, progress)
+                finally:
+                    catalogue.close()
             except (UnreadableMediaError, UnreadablePdfError) as e:
                 self._set(job, status="failed", message=f"cannot open: {e.reason}", finished=time.time())
+            except DatabaseUnavailable as e:
+                self._set(job, status="failed", message=str(e), finished=time.time())
             except Exception as e:  # shown on the page; the queue carries on with the next file
                 self._set(job, status="failed", message=f"{type(e).__name__}: {e}", finished=time.time())
+
+    def _run(self, job: Job, catalogue: Catalogue, progress) -> None:
+        if job.kind == "pdf":
+            self._set(job, step="pages", fraction=0.0)
+            ids = add_pdf(catalogue, Path(job.path), progress=lambda f, job=job: self._set(job, fraction=f))
+            self._set(job, status="done", message=f"{len(ids)} pages",
+                      size_before=Path(job.path).stat().st_size)
+        else:
+            report = process_recording(Path(job.path), catalogue=catalogue, data_dir=self.data_dir,
+                                       out_dir=self.out_dir, model_name=self.model_name,
+                                       transcriber=self.transcriber, progress=progress)
+            self._set(job, status="done", size_before=report.before_bytes, size_after=report.after_bytes)
+        self._set(job, fraction=1.0, detail="", finished=time.time())

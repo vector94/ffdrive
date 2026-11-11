@@ -27,6 +27,8 @@ def test_sentences_are_linked_to_pdf_slides(cat, samples, tmp_path):
     cat, ids, rep, m = run(cat, samples, tmp_path, samples.video)
     by_id = {s["slide_id"]: s for s in m["slides"]}
     assert set(ids) <= set(by_id)
+    rec = cat.find_source_by_sha256(hashlib.sha256(samples.video.read_bytes()).hexdigest())
+    assert cat.package_of(rec) == (rep.package_dir, rep.after_bytes)
     assert [[round(a), round(b)] for a, b in by_id[ids[1]]["spans"]] == [[14, 24], [44, 52]]
     assert len([s for s in m["slides"] if "image" in s]) == 1
     assert m["sentences"][0]["slide_id"] == ids[1]
@@ -89,7 +91,7 @@ def test_a_deck_with_no_blank_screen_still_matches_every_pdf_page(cat, samples, 
     assert set(ids) <= {s["slide_id"] for s in m["slides"]} and not [s for s in m["slides"] if "image" in s]
 
 
-def test_slides_saved_but_not_marked_done_are_not_saved_twice(cat, samples, tmp_path, monkeypatch):
+def test_slides_saved_but_not_marked_done_are_not_saved_twice(db, cat, samples, tmp_path, monkeypatch):
     real = Catalogue.mark_step_done
     def stop_after_the_slides(self, recording_id, step):
         if step == "slides":
@@ -99,7 +101,15 @@ def test_slides_saved_but_not_marked_done_are_not_saved_twice(cat, samples, tmp_
     with pytest.raises(RuntimeError):
         run(cat, samples, tmp_path, samples.video)
     monkeypatch.undo()
-    cat, ids, _, _ = run(cat, samples, tmp_path, samples.video)
+    fresh = Catalogue.open(db)  # a new process: its own connection and fingerprint cache
+    try:
+        _, ids, _, _ = run(fresh, samples, tmp_path, samples.video)
+        _check_saved_once(fresh, ids, samples)
+    finally:
+        fresh.close()
+
+
+def _check_saved_once(cat, ids, samples):
     rec = cat.find_source_by_sha256(hashlib.sha256(samples.video.read_bytes()).hexdigest())
     assert [[round(sp.start_s), round(sp.end_s)] for sp in cat.spans_for(rec) if sp.slide_id == ids[1]] == [[14, 24], [44, 52]]
     assert cat.get_slide(ids[1]).use_count == 2

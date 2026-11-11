@@ -17,10 +17,8 @@ APP_PLACE = "Added in the app"  # where files added through the app or `slimstor
 
 TABLES = ("places", "contents", "files", "content_versions", "slides", "spans", "sentences", "steps")
 
-# A "source" is a content (one row per SHA-256) that was added for processing; its path is its first file in the app place.
-_SOURCE = ("SELECT c.id, c.kind, (SELECT f.path FROM files f JOIN places p ON p.id = f.place_id "
-           "WHERE f.content_id = c.id AND p.kind = 'app' ORDER BY f.id LIMIT 1), c.size_bytes, c.sha256 "
-           "FROM contents c WHERE c.added_for_processing")
+# A "source" is a content (one row per SHA-256) that was added for processing; its path is the one it was first added under.
+_SOURCE = "SELECT c.id, c.kind, c.added_path, c.size_bytes, c.sha256 FROM contents c WHERE c.added_for_processing"
 
 
 class SourceInUseError(Exception):
@@ -36,17 +34,23 @@ class Catalogue:
     def __init__(self, conn: psycopg.Connection):
         self._conn = conn
         self._fingerprints: tuple[np.ndarray, np.ndarray] | None = None  # (slide ids, fingerprints)
+        self._app_place_id: int | None = None
+
+    @classmethod
+    def connect(cls, url: str | None = None) -> Catalogue:
+        """Connect without checking the tables; for use once `open` has made them."""
+        return cls(db.connect(url))
 
     @classmethod
     def open(cls, url: str | None = None) -> Catalogue:
         """Connect to the database and make sure its tables exist."""
-        conn = db.connect(url)
+        catalogue = cls.connect(url)
         try:
-            db.migrate(conn)
+            db.migrate(catalogue.connection)
         except BaseException:
-            conn.close()
+            catalogue.close()
             raise
-        return cls(conn)
+        return catalogue
 
     @property
     def connection(self) -> psycopg.Connection:
@@ -63,6 +67,7 @@ class Catalogue:
                 yield
         except BaseException:
             self._fingerprints = None
+            self._app_place_id = None  # the place may have been made inside the transaction that was undone
             raise
 
     def own_table_bytes(self) -> int:
@@ -77,17 +82,30 @@ class Catalogue:
         """Add a file for processing and return its content id. The same content at two paths is one id."""
         with self.transaction():
             content_id = self._conn.execute(
-                "INSERT INTO contents (sha256, kind, size_bytes, added_for_processing) VALUES (%s, %s, %s, TRUE) "
-                "ON CONFLICT (sha256) DO UPDATE SET added_for_processing = TRUE RETURNING id",
-                (sha256, kind, size_bytes)).fetchone()[0]
-            place_id = self._conn.execute(
-                "INSERT INTO places (name, kind) VALUES (%s, 'app') "
-                "ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name RETURNING id", (APP_PLACE,)).fetchone()[0]
+                "INSERT INTO contents (sha256, kind, size_bytes, added_for_processing, added_path) "
+                "VALUES (%s, %s, %s, TRUE, %s) ON CONFLICT (sha256) DO UPDATE SET added_for_processing = TRUE, "
+                "kind = EXCLUDED.kind, "  # the name a content was first added under stays
+                "added_path = CASE WHEN contents.added_for_processing THEN contents.added_path "
+                "ELSE EXCLUDED.added_path END RETURNING id",
+                (sha256, kind, size_bytes, str(path))).fetchone()[0]
+            place_id = self._app_place()
             self._conn.execute(
                 "INSERT INTO files (place_id, path, content_id, size_bytes) VALUES (%s, %s, %s, %s) "
                 "ON CONFLICT (place_id, path) DO UPDATE SET content_id = EXCLUDED.content_id, "
                 "size_bytes = EXCLUDED.size_bytes, state = 'active'", (place_id, str(path), content_id, size_bytes))
         return content_id
+
+    def _app_place(self) -> int:
+        """The id of the app place, made on first use."""
+        if self._app_place_id is None:
+            self._conn.execute("INSERT INTO places (name, kind) VALUES (%s, 'app') ON CONFLICT DO NOTHING",
+                               (APP_PLACE,))
+            row = self._conn.execute("SELECT id FROM places WHERE name = %s AND kind = 'app'", (APP_PLACE,)).fetchone()
+            if row is None:
+                raise RuntimeError(f"a place named \"{APP_PLACE}\" already exists and is not the app's place; "
+                                   "rename it")
+            self._app_place_id = row[0]
+        return self._app_place_id
 
     def find_source_by_sha256(self, sha256: str) -> int | None:
         row = self._conn.execute("SELECT id FROM contents WHERE sha256 = %s AND added_for_processing",
@@ -136,8 +154,8 @@ class Catalogue:
             gone = self._conn.execute("SELECT image_path FROM slides WHERE origin_content_id = %s",
                                       (source_id,)).fetchall()
             self._conn.execute("DELETE FROM slides WHERE origin_content_id = %s", (source_id,))
-            self._conn.execute("UPDATE contents SET added_for_processing = FALSE, package_uri = NULL, "
-                               "package_bytes = NULL WHERE id = %s", (source_id,))
+            self._conn.execute("UPDATE contents SET added_for_processing = FALSE, added_path = NULL, "
+                               "package_uri = NULL, package_bytes = NULL WHERE id = %s", (source_id,))
             self._conn.execute("DELETE FROM files WHERE content_id = %s AND place_id IN "
                                "(SELECT id FROM places WHERE kind = 'app')", (source_id,))
             if self._conn.execute("SELECT 1 FROM files WHERE content_id = %s LIMIT 1", (source_id,)).fetchone() is None:

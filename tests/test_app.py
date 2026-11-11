@@ -18,6 +18,28 @@ def client(db, tmp_path):
         yield c
 
 
+def test_every_request_closes_its_catalogue(client, monkeypatch):
+    from slimstore.catalogue import Catalogue
+    closed = []
+    real = Catalogue.close
+    monkeypatch.setattr(Catalogue, "close", lambda self: (closed.append(1), real(self))[1])
+    for _ in range(3):
+        client.get("/api/items")
+    assert len(closed) == 3
+
+
+def test_a_job_fails_politely_when_the_database_cannot_be_reached(tmp_path, samples):
+    from slimstore.web.jobs import JobQueue
+    jobs = JobQueue(data_dir=tmp_path, out_dir=tmp_path / "out", model_name="x", transcriber=talk,
+                    database_url="postgresql://slimstore:x@127.0.0.1:1/slimstore")
+    jobs.add([samples.pdf])
+    end = time.monotonic() + 20
+    while jobs.busy() and time.monotonic() < end:
+        time.sleep(0.1)
+    [job] = jobs.snapshot()
+    assert job["status"] == "failed" and "cannot reach the database" in job["message"] and not jobs.busy()
+
+
 def wait(client, timeout=120):
     end = time.monotonic() + timeout
     while time.monotonic() < end:

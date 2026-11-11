@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import shutil
+from collections.abc import Iterator
 from pathlib import Path
 
 import cv2
 import pymupdf
-from fastapi import FastAPI, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -37,8 +38,12 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
     app = FastAPI(title="Slimstore", docs_url=None, redoc_url=None)
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
-    def catalogue() -> Catalogue:
-        return Catalogue.open(url)  # one connection per request
+    def catalogue() -> Iterator[Catalogue]:
+        cat = Catalogue.connect(url)  # one connection per request, closed when it ends; the tables exist already
+        try:
+            yield cat
+        finally:
+            cat.close()
 
     @app.get("/", include_in_schema=False)
     def page():
@@ -80,12 +85,11 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
         return jobs.snapshot()
 
     @app.get("/api/items")
-    def library():
-        return list_items(catalogue(), out_dir)
+    def library(cat: Catalogue = Depends(catalogue)):
+        return list_items(cat, out_dir)
 
     @app.get("/api/items/{item_id}")
-    def document(item_id: int):
-        cat = catalogue()
+    def document(item_id: int, cat: Catalogue = Depends(catalogue)):
         try:
             kind = cat.source(item_id).kind
         except KeyError:
@@ -93,11 +97,11 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
         return pdf_document(cat, item_id) if kind == "pdf" else recording_document(cat, item_id)
 
     @app.delete("/api/items/{item_id}")
-    def delete(item_id: int):
+    def delete(item_id: int, cat: Catalogue = Depends(catalogue)):
         if jobs.busy():
             raise HTTPException(409, "wait until processing has finished")
         try:
-            delete_results(catalogue(), item_id, data_dir=data_dir, out_dir=out_dir)
+            delete_results(cat, item_id, data_dir=data_dir, out_dir=out_dir)
         except KeyError:
             raise HTTPException(404, "not in the library") from None
         except SourceInUseError as e:
@@ -105,8 +109,7 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
         return {"deleted": item_id}
 
     @app.get("/api/slides/{slide_id}/image")
-    def slide_image(slide_id: int):
-        cat = catalogue()
+    def slide_image(slide_id: int, cat: Catalogue = Depends(catalogue)):
         try:
             slide = cat.get_slide(slide_id)
         except KeyError:

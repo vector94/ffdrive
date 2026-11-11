@@ -72,3 +72,32 @@ def test_the_package_is_remembered_and_forgotten_on_delete(cat, tmp_path):
     assert cat.package_of(rec) == (tmp_path / "r.slim", 40)
     cat.delete_source(rec)
     assert cat.sources() == [] and cat.find_source_by_sha256("cd" * 32) is None
+
+
+def test_a_changed_file_added_again_under_the_same_path_keeps_the_earlier_one(cat):
+    a = cat.add_source("pdf", Path("/t/deck.pdf"), 1, "a" * 64); b = cat.add_source("pdf", Path("/t/deck.pdf"), 2, "b" * 64)
+    assert a != b and [(s.id, s.path) for s in cat.sources()] == [(a, Path("/t/deck.pdf")), (b, Path("/t/deck.pdf"))]
+    assert cat.source_path(a) == Path("/t/deck.pdf")
+    cat.delete_source(a); cat.delete_source(b)
+    assert cat.sources() == []
+
+
+def test_a_content_keeps_the_name_it_was_first_added_under(cat):
+    a = cat.add_source("pdf", Path("/t/x.pdf"), 1, "a" * 64); cat.add_source("pdf", Path("/t/y.pdf"), 1, "a" * 64)
+    assert cat.source_path(a) == Path("/t/x.pdf")
+
+
+def test_adding_for_processing_sets_the_kind_of_a_content_found_earlier(cat):
+    cid = cat.connection.execute("INSERT INTO contents (sha256, kind, size_bytes) VALUES (%s, 'other', 1) RETURNING id",
+                                 ("e" * 64,)).fetchone()[0]
+    assert cat.add_source("pdf", Path("/t/e.pdf"), 1, "e" * 64) == cid and cat.source(cid).kind == "pdf"
+
+
+def test_a_place_with_the_app_name_but_another_kind_is_refused(cat):
+    cat.connection.execute("INSERT INTO places (name, kind, root) VALUES ('Added in the app', 'folder', '/x')")
+    with pytest.raises(RuntimeError):
+        cat.add_source("pdf", Path("/t/x.pdf"), 1, "a" * 64)
+
+
+def test_the_catalogue_reports_the_size_of_its_own_tables(cat):
+    assert cat.own_table_bytes() > 0

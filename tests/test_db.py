@@ -19,3 +19,10 @@ def test_a_missing_database_gives_a_clear_message_without_the_password():
 def test_database_url_follows_the_environment(monkeypatch):
     monkeypatch.setenv("SLIMSTORE_DATABASE_URL", "postgresql://a@b:1/c")
     assert database_url() == "postgresql://a@b:1/c"
+
+
+@pytest.mark.parametrize("address", ["foo", "postgresql://slimstore:s3cr%zzet@127.0.0.1:5433/slimstore"])
+def test_a_malformed_address_is_refused_without_echoing_it(address):
+    with pytest.raises(DatabaseUnavailable) as refused:
+        connect(address)
+    assert "not valid" in str(refused.value) and "s3cr" not in str(refused.value) and "zzet" not in str(refused.value)

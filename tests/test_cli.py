@@ -35,6 +35,19 @@ def test_the_command_line_says_how_to_start_postgres(monkeypatch, capsys, tmp_pa
     assert "docker compose up -d postgres" in capsys.readouterr().err
 
 
+def test_a_malformed_address_gives_a_message_and_no_traceback(capsys, tmp_path):
+    bad = "postgresql://slimstore:s3cr%zzet@127.0.0.1:5433/slimstore"
+    assert main(["--db", bad, "--data", str(tmp_path), "pdf", "add", "a.pdf"]) == 2
+    err = capsys.readouterr().err
+    assert "not valid" in err and "Traceback" not in err and "s3cr" not in err
+
+
+def test_the_app_says_how_to_start_postgres(monkeypatch, capsys, tmp_path):
+    monkeypatch.setenv("SLIMSTORE_DATABASE_URL", "postgresql://slimstore:x@127.0.0.1:1/slimstore")
+    assert main(["--data", str(tmp_path), "app", "--no-browser"]) == 2
+    assert "docker compose up -d postgres" in capsys.readouterr().err
+
+
 def test_the_command_line_module_never_loads_opencv():
     # The speech step's fresh process re-runs the `slimstore` script, which imports this module.
     code = "import sys, slimstore.cli; sys.exit('cv2' in sys.modules)"

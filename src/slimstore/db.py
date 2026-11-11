@@ -23,6 +23,9 @@ def connect(url: str | None = None) -> psycopg.Connection:
     url = url or database_url()
     try:
         return psycopg.connect(url, autocommit=True)
+    except (psycopg.ProgrammingError, ValueError) as error:  # never echo the address: it holds the password
+        raise DatabaseUnavailable(
+            "the database address is not valid; check SLIMSTORE_DATABASE_URL or --db") from None
     except psycopg.OperationalError as error:
         try:
             parts = conninfo_to_dict(url)
