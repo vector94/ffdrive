@@ -57,6 +57,19 @@ def test_scan_lists_the_files_of_a_place(db, samples, tmp_path, capsys):
     assert any(line.startswith("  pdf: 1 file, ") for line in lines)
 
 
+def test_scan_names_each_folder_it_cannot_open(db, tmp_path, capsys):
+    folder = place_with(tmp_path / "team", notes="minutes")
+    (folder / "HR").mkdir()
+    (folder / "HR").chmod(0)
+    try:
+        assert main(["scan", str(folder), "--name", "Team site"]) == 0
+    finally:
+        (folder / "HR").chmod(0o700)
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[:2] == ["Team site: 1 file (1 new, 0 changed, 0 removed), 0 empty, 0 unreadable",
+                         f"  cannot open folder: {(folder / 'HR').resolve()} (Permission denied)"]
+
+
 def test_scan_keeps_the_kind_of_a_place_unless_one_is_given(db, cat, tmp_path):
     folder = place_with(tmp_path / "team", notes="minutes")
 

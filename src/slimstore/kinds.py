@@ -16,3 +16,8 @@ def kind_of(path: Path) -> str | None:
     """"pdf" or "recording" for a file the app can process, else None."""
     suffix = path.suffix.lower()
     return "pdf" if suffix in PDF_TYPES else "recording" if suffix in RECORDING_TYPES else None
+
+
+def content_kind(path: Path) -> str:
+    """The kind of content a file holds, from its extension: pdf, pptx, recording or other."""
+    return kind_of(path) or ("pptx" if path.suffix.lower() == ".pptx" else "other")

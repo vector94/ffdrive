@@ -66,7 +66,7 @@ class SourceRecord:
 
 @dataclass(frozen=True)
 class FileRow:
-    """A file found in a scanned place. Empty files and files that could not be read have no content."""
+    """A file found in a scanned place; `content_id` is None when it is empty or its bytes could not be read."""
 
     id: int
     place_name: str
@@ -90,8 +90,8 @@ class ScanReport:
     """What one scan of a place found.
 
     `files`, `total_bytes` and `by_kind` (kind -> (number of files, bytes)) count every file present: active, empty
-    and unreadable. `new`, `changed` and `removed` compare the files with the last scan. `unreadable` also counts the
-    subfolders that cannot be opened, which are not files.
+    and unreadable. `new`, `changed` and `removed` compare the files with the last scan. `unopened_folders` holds each
+    subfolder that could not be opened, with the reason; folders are not files, so no count includes them.
     """
 
     place_id: int
@@ -104,3 +104,4 @@ class ScanReport:
     unreadable: int
     total_bytes: int
     by_kind: dict[str, tuple[int, int]]
+    unopened_folders: list[tuple[Path, str]]

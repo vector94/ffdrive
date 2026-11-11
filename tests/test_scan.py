@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pymupdf
 import pytest
@@ -10,6 +11,7 @@ import pytest
 from conftest import place_with
 from slimstore import scan
 from slimstore.inventory import Inventory, OverlappingPlaceError
+from slimstore.kinds import content_kind
 from slimstore.pdfs import add_pdf
 from slimstore.probe import sha256_of
 from slimstore.scan import revision_from_name, scan_place
@@ -140,10 +142,17 @@ def test_hidden_files_and_folders_are_left_out(cat, tmp_path):
     assert scan_place(cat, folder, name="Team site", kind="shared_site").files == 1
 
 
+@pytest.mark.parametrize("name, kind", [("a.pdf", "pdf"), ("b.PPTX", "pptx"), ("c.mov", "recording"),
+                                        ("d.docx", "other"), ("e", "other")])
+def test_the_content_kind_comes_from_the_extension(name, kind):
+    assert content_kind(Path(name)) == kind
+
+
 @pytest.mark.parametrize("name, rev", [
     ("Roadmap rev B.pdf", "B"), ("spec_v2.pdf", "2"), ("LZT R1A.pdf", "R1A"), ("Roadmap.pdf", None),
     ("Design Review.pdf", None), ("Revenue plan.pdf", None), ("revB.pdf", "B"), ("Roadmap rev PA1.pdf", "PA1"),
-    ("Revision 12.pdf", "12"), ("Roadmap rev.pdf", None)])
+    ("Revision 12.pdf", "12"), ("Roadmap rev.pdf", None), ("Roadmap_rev_B.pdf", "B"), ("LZT_R1A.pdf", "R1A"),
+    ("LZT1234_R1A.pdf", "R1A"), ("Roadmap rev B_final.pdf", "B"), ("spec_v2_draft.pdf", "2"), ("Prev 2.pdf", None)])
 def test_revision_from_name(name, rev):
     assert revision_from_name(name) == rev
 
@@ -172,7 +181,7 @@ def test_a_damaged_pdf_is_flagged_and_keeps_its_fingerprint(cat, tmp_path):
     assert (row.note, row.sha256) == ("not a PDF, or damaged", sha256_of(folder / "broken.pdf"))
 
 
-def test_a_folder_that_cannot_be_opened_is_reported_but_is_not_a_file(cat, tmp_path):
+def test_a_folder_that_cannot_be_opened_is_listed_but_not_stored(cat, tmp_path):
     folder = place_with(tmp_path / "team", notes="minutes")
     hr = folder / "HR"
     hr.mkdir()
@@ -182,9 +191,9 @@ def test_a_folder_that_cannot_be_opened_is_reported_but_is_not_a_file(cat, tmp_p
         report = scan_place(cat, folder, name="Team site", kind="shared_site")
     finally:
         hr.chmod(0o700)
-    [row] = Inventory(cat).files(("unreadable",))
-    assert (row.path.name, row.note) == ("HR", "this folder cannot be opened: Permission denied")
-    assert (report.files, report.unreadable, report.total_bytes, report.by_kind) == (1, 1, 7, {"other": (1, 7)})
+    assert report.unopened_folders == [(hr.resolve(), "Permission denied")]
+    assert Inventory(cat).files(("unreadable",)) == []
+    assert (report.files, report.unreadable, report.total_bytes, report.by_kind) == (1, 0, 7, {"other": (1, 7)})
 
 
 def test_files_inside_a_folder_that_can_no_longer_be_opened_become_unreadable(cat, tmp_path):
@@ -198,29 +207,57 @@ def test_files_inside_a_folder_that_can_no_longer_be_opened_become_unreadable(ca
         report = scan_place(cat, folder, name="Team site", kind="shared_site")
     finally:
         (folder / "sub").chmod(0o700)
-    a = next(f for f in Inventory(cat).files(("unreadable",)) if f.path.name == "a.txt")
-    assert (a.state, a.note, a.content_id) == ("unreadable", "its folder cannot be opened", before.content_id)
-    assert (report.files, report.removed, report.total_bytes) == (1, 0, 7)
+    [a] = Inventory(cat).files(("unreadable",))
+    assert (a.path.name, a.note, a.content_id) == ("a.txt", "its folder cannot be opened", before.content_id)
+    assert report.unopened_folders == [((folder / "sub").resolve(), "Permission denied")]
+    assert (report.files, report.unreadable, report.removed, report.total_bytes) == (1, 1, 0, 7)
 
 
-def test_a_folder_inside_a_folder_that_can_no_longer_be_opened_stays_a_folder(cat, tmp_path):
-    folder = place_with(tmp_path / "team")
-    inner = folder / "sub" / "inner"
-    inner.mkdir(parents=True)
-    inner.chmod(0)
+def test_a_folder_that_can_be_listed_but_not_searched_does_not_stop_the_scan(cat, tmp_path):
+    folder = place_with(tmp_path / "place")
+    (folder / "ok.txt").write_text("ok")
+    ro = folder / "ro"
+    (ro / "deeper").mkdir(parents=True)
+    (ro / "inside.txt").write_text("inside")
+    (ro / "deeper" / "x.txt").write_text("x")
+    scan_place(cat, folder, name="Team site")
+    ro.chmod(0o600)  # its names can be read, but nothing in it can be looked at
     try:
-        scan_place(cat, folder, name="Team site")
-        (folder / "sub").chmod(0)
-        try:
-            report = scan_place(cat, folder, name="Team site")
-        finally:
-            (folder / "sub").chmod(0o700)
+        report = scan_place(cat, folder, name="Team site")
     finally:
-        inner.chmod(0o700)
-    assert sorted((f.path.name, f.note) for f in Inventory(cat).files(("unreadable",))) == [
-        ("inner", "this folder cannot be opened: Permission denied"),
-        ("sub", "this folder cannot be opened: Permission denied")]
-    assert (report.files, report.unreadable, report.removed) == (0, 1, 0)
+        ro.chmod(0o700)
+    rows = {f.path.relative_to(folder.resolve()).as_posix(): (f.state, f.note)
+            for f in Inventory(cat).files(("active", "unreadable"))}
+    assert rows == {"ok.txt": ("active", None), "ro/inside.txt": ("unreadable", "its folder cannot be opened"),
+                    "ro/deeper/x.txt": ("unreadable", "its folder cannot be opened")}
+    assert report.unopened_folders == [(ro.resolve(), "Permission denied")]
+
+
+def test_the_folders_that_cannot_be_opened_are_listed_by_path(cat, tmp_path):
+    folder = place_with(tmp_path / "team")
+    for name, mode in (("a", 0), ("b", 0o600)):  # "a" cannot be listed, "b" cannot be searched
+        (folder / name).mkdir()
+        (folder / name / "x.txt").write_text("x")
+        (folder / name).chmod(mode)
+    try:
+        report = scan_place(cat, folder, name="Team site")
+    finally:
+        for name in ("a", "b"):
+            (folder / name).chmod(0o700)
+    assert [path.name for path, _ in report.unopened_folders] == ["a", "b"]
+
+
+def test_a_folder_gone_while_scanning_is_skipped(cat, tmp_path, monkeypatch):
+    folder = place_with(tmp_path / "team", notes="minutes")
+    real_walk = os.walk
+
+    def walk_after_a_folder_went(top, onerror=None, followlinks=False):
+        onerror(FileNotFoundError(2, "No such file or directory", str(folder.resolve() / "gone")))
+        yield from real_walk(top, onerror=onerror, followlinks=followlinks)
+
+    monkeypatch.setattr(scan.os, "walk", walk_after_a_folder_went)
+    report = scan_place(cat, folder, name="Team site")
+    assert (report.files, report.unopened_folders) == (1, [])
 
 
 def test_files_come_back_when_their_folder_can_be_opened_again(cat, tmp_path):
@@ -237,18 +274,42 @@ def test_files_come_back_when_their_folder_can_be_opened_again(cat, tmp_path):
     assert [(f.path.name, f.state) for f in Inventory(cat).files(("active", "empty", "unreadable"))] == [
         ("a.txt", "active")]
     assert (report.files, report.new, report.changed, report.removed, report.unreadable) == (1, 0, 1, 0, 0)
+    assert report.unopened_folders == []
 
 
-def test_a_place_whose_folder_cannot_be_opened_is_left_as_it_was(cat, tmp_path):
+@pytest.mark.parametrize("mode", [0, 0o600])  # not listed at all, or listed but not searched
+def test_a_place_whose_folder_cannot_be_opened_is_left_as_it_was(cat, tmp_path, mode):
     folder = place_with(tmp_path / "team", notes="minutes")
     scan_place(cat, folder, name="Team site", kind="shared_site")
-    folder.chmod(0)
+    folder.chmod(mode)
     try:
-        with pytest.raises(PermissionError):
+        with pytest.raises(PermissionError) as refused:
             scan_place(cat, folder, name="Team site", kind="shared_site")
     finally:
         folder.chmod(0o700)
+    assert refused.value.filename == str(folder.resolve())
     assert [(f.path.name, f.state) for f in Inventory(cat).files()] == [("notes.txt", "active")]
+
+
+def test_a_scan_that_fails_partway_leaves_nothing_behind(cat, tmp_path, monkeypatch):
+    folder = tmp_path / "team"
+    folder.mkdir()
+    for name in ("a.txt", "b.txt"):
+        (folder / name).write_text(name)
+    written = []  # the files rows already written when the second file fails
+
+    def fail_on_the_second_file(path):
+        if path.name == "b.txt":
+            written.append(cat.connection.execute("SELECT count(*) FROM files").fetchone()[0])
+            raise RuntimeError("the disk stopped answering")
+        return sha256_of(path)
+
+    monkeypatch.setattr(scan, "sha256_of", fail_on_the_second_file)
+    with pytest.raises(RuntimeError):
+        scan_place(cat, folder, name="Team site", kind="shared_site")
+    counts = [cat.connection.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+              for table in ("places", "files", "contents")]
+    assert (written, counts) == ([1], [0, 0, 0])
 
 
 def test_a_missing_folder_is_refused(cat, tmp_path):

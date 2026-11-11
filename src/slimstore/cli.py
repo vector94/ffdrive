@@ -110,6 +110,8 @@ def _scan(catalogue: Catalogue, args: argparse.Namespace) -> int:
         return 2
     print(f"{report.place_name}: {_files(report.files)} ({report.new} new, {report.changed} changed, "
           f"{report.removed} removed), {report.empty} empty, {report.unreadable} unreadable")
+    for folder, reason in report.unopened_folders:
+        print(f"  cannot open folder: {folder} ({reason})")
     for kind, (count, size) in sorted(report.by_kind.items(), key=lambda item: (-item[1][1], item[0])):
         print(f"  {kind}: {_files(count)}, {_size(size)}")
     return 0
