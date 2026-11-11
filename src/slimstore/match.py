@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,6 +19,8 @@ from slimstore.text import same_words, words_of
 BUILD_GAP_S = 0.5  # a build step is followed by the next step within this many seconds
 SEARCH_DISTANCE = 12  # fingerprints within this many bits are checked further
 SURE_DISTANCE = 6  # when the words cannot tell, fingerprints this close are the same slide
+PIXEL_DELTA = 40  # grey levels: a pixel has changed when it differs by more than this
+STILL_SHOWN_SHARE = 0.9  # a build step keeps at least this share of what the earlier step showed
 
 
 @dataclass(eq=False)
@@ -40,18 +43,40 @@ def _is_build_step(earlier: SlideCandidate, later: SlideCandidate) -> bool:
     we, wl = Counter(words_of(earlier.text)), Counter(words_of(later.text))
     if not we:  # a picture with no text could be a chart; never fold it away
         return False
-    return we.total() < wl.total() and not (we - wl)
+    return we.total() < wl.total() and not (we - wl) and _still_shown(earlier.image, later.image)
+
+
+def _still_shown(earlier: np.ndarray, later: np.ndarray) -> bool:
+    """Whether the later picture still shows what was drawn on the earlier one, as a build step does.
+    A chart followed by a slide that repeats its title is no build step: the chart is gone."""
+    if earlier.shape != later.shape:
+        return False
+    a = cv2.cvtColor(earlier, cv2.COLOR_BGR2GRAY).astype(np.int16)
+    b = cv2.cvtColor(later, cv2.COLOR_BGR2GRAY).astype(np.int16)
+    drawn = np.abs(a - int(np.median(a))) > PIXEL_DELTA
+    if not drawn.any():
+        return True
+    kept = drawn & (np.abs(a - b) <= PIXEL_DELTA)
+    return kept.sum() >= STILL_SHOWN_SHARE * drawn.sum()
 
 
 def merge_builds(candidates: list[SlideCandidate]) -> list[SlideCandidate]:
     """Join each run of build steps into its complete slide, from the first step's start to the last step's end."""
-    out: list[SlideCandidate] = []
+    return list(iter_merge_builds(candidates))
+
+
+def iter_merge_builds(candidates: Iterable[SlideCandidate]) -> Iterator[SlideCandidate]:
+    """The same, one candidate at a time: each is given out as soon as the next one shows it is complete."""
+    held: SlideCandidate | None = None
     for cand in candidates:
-        if out and _is_build_step(out[-1], cand):
-            first = out.pop()
-            cand = SlideCandidate(Stretch(first.stretch.start_s, cand.stretch.end_s), cand.image, cand.text)
-        out.append(cand)
-    return out
+        if held is not None and _is_build_step(held, cand):
+            cand = SlideCandidate(Stretch(held.stretch.start_s, cand.stretch.end_s, cand.stretch.picture_s),
+                                  cand.image, cand.text)
+        elif held is not None:
+            yield held
+        held = cand
+    if held is not None:
+        yield held
 
 
 def find_or_add_slide(catalogue: Catalogue, recording_id: int, image_bgr: np.ndarray, text: str, *,
@@ -59,12 +84,21 @@ def find_or_add_slide(catalogue: Catalogue, recording_id: int, image_bgr: np.nda
     """The catalogue slide this picture shows, or a new slide saved as a lossless WebP."""
     phash = phash_of(image_bgr)
     for slide_id, distance in catalogue.find_slides_by_fingerprint(phash, SEARCH_DISTANCE):
-        verdict = same_words(text, catalogue.get_slide(slide_id).text)
+        slide = catalogue.get_slide(slide_id)
+        verdict = same_words(text, slide.text)
         if verdict or (verdict is None and distance <= SURE_DISTANCE):
+            if slide.page_number is None and (slide.image_path is None or not slide.image_path.exists()):
+                # an earlier run stopped before this slide's picture was written: write it now
+                catalogue.set_slide_image(slide_id, _save_picture(image_bgr, slides_dir, slide_id))
             return MatchResult(slide_id=slide_id, found=True)
     slide_id = catalogue.add_slide(recording_id, phash, text)
+    catalogue.set_slide_image(slide_id, _save_picture(image_bgr, slides_dir, slide_id))
+    return MatchResult(slide_id=slide_id, found=False)
+
+
+def _save_picture(image_bgr: np.ndarray, slides_dir: Path, slide_id: int) -> Path:
     slides_dir.mkdir(parents=True, exist_ok=True)
     path = slides_dir / f"{slide_id}.webp"
     Image.fromarray(cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB)).save(path, format="WEBP", lossless=True)
-    catalogue.set_slide_image(slide_id, path)
-    return MatchResult(slide_id=slide_id, found=False)
+    return path
+

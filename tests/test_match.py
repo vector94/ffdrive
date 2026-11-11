@@ -1,9 +1,10 @@
+import cv2
 import numpy as np
 from PIL import Image
 
 from slimstore.catalogue import Catalogue
 from slimstore.fingerprint import phash_of
-from slimstore.match import MatchResult, SlideCandidate, find_or_add_slide, merge_builds
+from slimstore.match import MatchResult, SlideCandidate, find_or_add_slide, iter_merge_builds, merge_builds
 from slimstore.pdfs import add_pdf
 from slimstore.screen import classify
 from slimstore.stretches import Stretch, capture
@@ -20,8 +21,21 @@ def test_different_numbers_are_never_the_same():
                       "Budget Quarter 2 budget is 150 thousand euro for the pilot team") is False
 
 
-def test_too_few_words_give_no_answer():
-    assert same_words("Q&A", "Questions") is None
+def test_too_few_words_that_agree_give_no_answer():
+    # The plan had "Q&A" against "Questions" give no answer; short texts that differ are now different
+    # slides (see the next test), so title slides on one template are not merged by their fingerprints.
+    assert same_words("Q&A", "Q & A") is None
+
+
+def test_short_titles_that_differ_are_different_slides():
+    assert same_words("Q&A", "Questions") is False
+    assert same_words("Agenda", "Summary") is False
+    assert same_words("Part 2", "Part 3") is False
+
+
+def test_numbers_written_with_letters_must_agree_too():
+    assert same_words("Q1 budget is 120k euro for the pilot team in Sweden and Norway this year",
+                      "Q2 budget is 150k euro for the pilot team in Sweden and Norway this year") is False
 
 
 def cand(start, end, text):
@@ -83,3 +97,44 @@ def test_unknown_slide_is_saved_as_lossless_webp_and_found_next_time(samples, tm
 def test_a_picture_with_no_text_is_never_folded_away():
     chart, next_slide = cand(0, 5, ""), cand(5, 9, "Results by region for the pilot")
     assert merge_builds([chart, next_slide]) == [chart, next_slide]
+
+
+def picture(*lines):
+    img = np.full((360, 480, 3), 255, np.uint8)
+    for n, line in enumerate(lines):
+        cv2.putText(img, line, (20, 50 + 50 * n), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 0), 2)
+    return img
+
+
+def test_a_chart_is_not_folded_into_the_slide_that_repeats_its_title():
+    chart = picture("Revenue by region")
+    cv2.rectangle(chart, (60, 200), (130, 340), (0, 0, 0), -1); cv2.rectangle(chart, (220, 260), (290, 340), (0, 0, 0), -1)
+    a = SlideCandidate(Stretch(0, 30), chart, "Revenue by region")
+    b = SlideCandidate(Stretch(30, 60), picture("Revenue by region", "Nordics up 10 percent", "Europe flat"),
+                       "Revenue by region Nordics up 10 percent Europe flat")
+    assert merge_builds([a, b]) == [a, b]
+
+
+def test_a_build_step_drawn_on_the_same_slide_still_joins():
+    a = SlideCandidate(Stretch(0, 5), picture("Plan", "first point"), "Plan first point")
+    b = SlideCandidate(Stretch(5, 9), picture("Plan", "first point", "second point"), "Plan first point second point")
+    assert [(c.stretch.start_s, c.stretch.end_s, c.text) for c in merge_builds([a, b])] == [(0, 9, b.text)]
+
+
+def test_build_steps_are_joined_one_at_a_time():
+    def candidates():
+        yield cand(0, 5, "plan first point")
+        yield cand(5, 9, "plan first point second point")
+        yield cand(9, 20, "another slide entirely here")
+        raise AssertionError("read further than needed")
+    first = next(iter_merge_builds(candidates()))
+    assert (first.stretch.start_s, first.stretch.end_s) == (0, 9)
+
+
+def test_a_slide_whose_picture_was_never_saved_gets_it_when_found_again(samples, tmp_path):
+    cat = Catalogue.open(tmp_path / "c.db"); rec = cat.add_source("recording", samples.video, 1, "r")
+    img = frame_at(samples, 52.0, 60.0); text = ocr_text(img)
+    half_made = cat.add_slide(rec, phash_of(img), text)  # as if the run stopped before the picture was written
+    res = find_or_add_slide(cat, rec, img, text, slides_dir=tmp_path / "slides")
+    path = cat.get_slide(half_made).image_path
+    assert res == MatchResult(slide_id=half_made, found=True) and path is not None and Image.open(path).format == "WEBP"
