@@ -15,11 +15,12 @@ from pydantic import BaseModel
 
 from slimstore import db
 from slimstore.catalogue import Catalogue, SourceInUseError
+from slimstore.kinds import kind_of
 from slimstore.library import delete_results, list_items, pdf_document, recording_document
 from slimstore.pdfs import render_page
 from slimstore.pipeline import Transcriber
 from slimstore.transcribe import DEFAULT_MODEL, transcribe_isolated
-from slimstore.web.jobs import JobQueue, find_files, kind_of
+from slimstore.web.jobs import JobQueue, find_files
 
 STATIC = Path(__file__).parent / "static"
 

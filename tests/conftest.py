@@ -1,5 +1,6 @@
 import os
 import shutil
+from pathlib import Path
 
 import psycopg
 import psycopg.sql
@@ -66,3 +67,14 @@ def cat(db):
     catalogue = Catalogue.open(db)
     yield catalogue
     catalogue.close()
+
+
+def place_with(folder: Path, *files: Path, notes: str | None = None) -> Path:
+    """A folder to scan: a copy of each file, notes.txt with the given text, and an empty .DS_Store."""
+    folder.mkdir(parents=True, exist_ok=True)
+    for file in files:
+        shutil.copy(file, folder / file.name)
+    if notes is not None:
+        (folder / "notes.txt").write_text(notes)
+    (folder / ".DS_Store").touch()
+    return folder

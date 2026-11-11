@@ -1,0 +1,113 @@
+"""The places the admin chose to scan, and the files found in them. All the SQL for places and files is here."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from pathlib import Path
+
+from slimstore.catalogue import APP_PLACE, Catalogue
+from slimstore.models import PLACE_KINDS, FileRow, PlaceKind
+
+# Its columns are FileRow's fields, in order.
+_FILE = ("SELECT f.id, p.name, p.kind, f.path, f.size_bytes, f.owner, f.created_at, f.modified_at, f.state, f.note, "
+         "f.content_id, c.sha256, f.author, f.title, f.revision "
+         "FROM files f JOIN places p ON p.id = f.place_id LEFT JOIN contents c ON c.id = f.content_id")
+
+
+class OverlappingPlaceError(Exception):
+    """A folder that is, holds or lies inside another place's folder: its files would be counted twice."""
+
+
+class PlaceNameTakenError(ValueError):
+    """A place of that name already scans another folder."""
+
+
+class Inventory:
+    """Places and their files, kept in the catalogue's database."""
+
+    def __init__(self, catalogue: Catalogue):
+        self._conn = catalogue.connection
+
+    def ensure_place(self, name: str, kind: PlaceKind, root: Path) -> int:
+        """The id of the place called `name` that scans the folder `root`, made if new; it takes the kind given.
+
+        Refuses the app's own place, a name that already scans another folder (PlaceNameTakenError), and a new
+        folder that is, holds or lies inside another place's folder (OverlappingPlaceError).
+        """
+        if name == APP_PLACE:
+            raise ValueError(f"'{APP_PLACE}' is the app's own place; choose another name")
+        if kind not in PLACE_KINDS:
+            raise ValueError(f"a place is a {', '.join(PLACE_KINDS[:-1])} or {PLACE_KINDS[-1]}, not '{kind}'")
+        root = Path(root).resolve()
+        existing = self._conn.execute("SELECT id, root FROM places WHERE name = %s", (name,)).fetchone()
+        if existing is not None:
+            place_id, place_root = existing
+            if place_root != str(root):
+                raise PlaceNameTakenError(f"a place called '{name}' already scans {place_root}")
+            self._conn.execute("UPDATE places SET kind = %s WHERE id = %s", (kind, place_id))
+            return place_id
+        for other, other_root in self._conn.execute("SELECT name, root FROM places WHERE root IS NOT NULL"):
+            _refuse_overlap(root, other, Path(other_root))
+        return self._conn.execute("INSERT INTO places (name, kind, root) VALUES (%s, %s, %s) RETURNING id",
+                                  (name, kind, str(root))).fetchone()[0]
+
+    def known_file(self, place_id: int, path: Path) -> FileRow | None:
+        """What was last recorded at this path of the place, in any state, or None."""
+        row = self._conn.execute(_FILE + " WHERE f.place_id = %s AND f.path = %s", (place_id, str(path))).fetchone()
+        return _file_row(row) if row else None
+
+    def upsert_content(self, sha256: str, kind: str, size_bytes: int) -> int:
+        """The id of the content with this SHA-256, added if new. A content found before keeps its kind."""
+        row = self._conn.execute("INSERT INTO contents (sha256, kind, size_bytes) VALUES (%s, %s, %s) "
+                                 "ON CONFLICT (sha256) DO NOTHING RETURNING id", (sha256, kind, size_bytes)).fetchone()
+        if row is None:
+            row = self._conn.execute("SELECT id FROM contents WHERE sha256 = %s", (sha256,)).fetchone()
+        return row[0]
+
+    def record_file(self, place_id: int, path: Path, *, size_bytes: int, created_at: datetime | None,
+                    modified_at: datetime | None, owner: str | None, state: str, note: str | None = None,
+                    content_id: int | None = None, author: str | None = None, title: str | None = None,
+                    revision: str | None = None) -> int:
+        """Write down a file as just found, and return its id. A path the place had before keeps its id."""
+        return self._conn.execute(
+            "INSERT INTO files (place_id, path, size_bytes, created_at, modified_at, owner, state, note, content_id, "
+            "author, title, revision) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            "ON CONFLICT (place_id, path) DO UPDATE SET size_bytes = EXCLUDED.size_bytes, "
+            "created_at = EXCLUDED.created_at, modified_at = EXCLUDED.modified_at, owner = EXCLUDED.owner, "
+            "state = EXCLUDED.state, note = EXCLUDED.note, content_id = EXCLUDED.content_id, "
+            "author = EXCLUDED.author, title = EXCLUDED.title, revision = EXCLUDED.revision RETURNING id",
+            (place_id, str(path), size_bytes, created_at, modified_at, owner, state, note, content_id, author, title,
+             revision)).fetchone()[0]
+
+    def mark_missing(self, place_id: int, seen: set[Path]) -> int:
+        """End a scan: every file of the place not in `seen` becomes removed, and the place notes the time.
+
+        Returns how many files became removed. A file removed at an earlier scan is not counted again.
+        """
+        removed = self._conn.execute(
+            "UPDATE files SET state = 'removed' WHERE place_id = %s AND state <> 'removed' "
+            "AND path <> ALL(%s::text[])", (place_id, [str(path) for path in seen])).rowcount
+        self._conn.execute("UPDATE places SET scanned_at = now() WHERE id = %s", (place_id,))
+        return removed
+
+    def files(self, states: tuple[str, ...] = ("active",)) -> list[FileRow]:
+        """The files in these states, by place and path. Never those added in the app: they are not storage."""
+        rows = self._conn.execute(_FILE + " WHERE p.kind <> 'app' AND f.state = ANY(%s) ORDER BY p.name, f.path",
+                                  (list(states),)).fetchall()
+        return [_file_row(row) for row in rows]
+
+
+def _file_row(row: tuple) -> FileRow:
+    return FileRow(*row[:3], Path(row[3]), *row[4:])
+
+
+def _refuse_overlap(root: Path, other: str, other_root: Path) -> None:
+    """Raise OverlappingPlaceError if the folder is, lies inside or holds the other place's folder."""
+    if root == other_root:
+        raise OverlappingPlaceError(f"{root} is already scanned as the place '{other}'")
+    if root.is_relative_to(other_root):
+        raise OverlappingPlaceError(f"{root} is inside the place '{other}' ({other_root}), "
+                                    "so its files would be counted twice")
+    if other_root.is_relative_to(root):
+        raise OverlappingPlaceError(f"{root} holds the place '{other}' ({other_root}), "
+                                    "so its files would be counted twice")

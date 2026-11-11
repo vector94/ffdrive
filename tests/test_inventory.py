@@ -1,0 +1,56 @@
+from pathlib import Path
+
+import pytest
+
+from slimstore.catalogue import APP_PLACE
+from slimstore.inventory import Inventory, PlaceNameTakenError
+
+
+def test_a_place_name_scans_one_folder(cat, tmp_path):
+    inventory = Inventory(cat)
+    team = inventory.ensure_place("Team", "shared_site", tmp_path / "a")
+    assert inventory.ensure_place("Team", "shared_site", tmp_path / "a") == team
+    with pytest.raises(PlaceNameTakenError) as refused:
+        inventory.ensure_place("Team", "shared_site", tmp_path / "b")
+    assert isinstance(refused.value, ValueError)
+    assert str(refused.value) == f"a place called 'Team' already scans {(tmp_path / 'a').resolve()}"
+
+
+def test_a_place_takes_the_kind_it_was_last_given(cat, tmp_path):
+    inventory = Inventory(cat)
+    team = inventory.ensure_place("Team", "folder", tmp_path)
+    assert inventory.ensure_place("Team", "shared_site", tmp_path) == team
+    assert cat.connection.execute("SELECT kind FROM places WHERE id = %s", (team,)).fetchone()[0] == "shared_site"
+
+
+def test_the_app_place_is_kept_for_the_app(cat, tmp_path):
+    inventory = Inventory(cat)
+    with pytest.raises(ValueError, match="choose another name"):
+        inventory.ensure_place(APP_PLACE, "folder", tmp_path)
+    with pytest.raises(ValueError, match="not 'app'"):
+        inventory.ensure_place("Mine", "app", tmp_path)
+    assert cat.connection.execute("SELECT count(*) FROM places").fetchone()[0] == 0
+
+
+def test_files_never_lists_those_added_in_the_app(cat):
+    cat.add_source("pdf", Path("/t/x.pdf"), 10, "ab" * 32)
+    assert Inventory(cat).files(("active", "binned", "removed", "empty", "unreadable")) == []
+
+
+def test_the_end_of_a_scan_counts_each_missing_file_once(cat, tmp_path):
+    inventory = Inventory(cat)
+    place = inventory.ensure_place("Team", "folder", tmp_path)
+    for name in ("a.txt", "b.txt"):
+        inventory.record_file(place, tmp_path / name, size_bytes=1, created_at=None, modified_at=None, owner="anna",
+                              state="active")
+    assert inventory.mark_missing(place, {tmp_path / "a.txt"}) == 1
+    assert inventory.mark_missing(place, {tmp_path / "a.txt"}) == 0
+    assert (inventory.known_file(place, tmp_path / "a.txt").state,
+            inventory.known_file(place, tmp_path / "b.txt").state) == ("active", "removed")
+    assert cat.connection.execute("SELECT scanned_at FROM places WHERE id = %s", (place,)).fetchone()[0] is not None
+
+
+def test_a_content_found_again_keeps_its_id_and_kind(cat):
+    rec = cat.add_source("recording", Path("/t/r.mp4"), 10, "ab" * 32)
+    assert Inventory(cat).upsert_content("ab" * 32, "other", 10) == rec
+    assert cat.source(rec).kind == "recording"

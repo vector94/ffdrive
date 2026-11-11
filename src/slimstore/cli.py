@@ -15,6 +15,7 @@ from pathlib import Path
 from slimstore import db
 from slimstore.catalogue import Catalogue
 from slimstore.db import DatabaseUnavailable
+from slimstore.models import PLACE_KINDS
 from slimstore.transcribe import DEFAULT_MODEL
 
 
@@ -26,6 +27,8 @@ def main(argv: list[str] | None = None) -> int:
         catalogue = Catalogue.open(args.db)
         if args.command == "pdf":
             return _pdf_add(catalogue, args.paths)
+        if args.command == "scan":
+            return _scan(catalogue, args)
         return _process(catalogue, args)
     except DatabaseUnavailable as e:
         print(e, file=sys.stderr)
@@ -48,6 +51,11 @@ def _parser() -> argparse.ArgumentParser:
     process.add_argument("--out", type=Path, help="folder for the packages (default: <data>/out)")
     process.add_argument("--model", default=DEFAULT_MODEL, help=f"speech-to-text model (default: {DEFAULT_MODEL})")
     process.add_argument("--force", action="store_true", help="process again from the start")
+    scan = commands.add_parser("scan", help="list every file in a folder and its subfolders as one place")
+    scan.add_argument("path", type=Path, metavar="PATH")
+    scan.add_argument("--name", required=True, help="the place's name, such as \"Team site\"")
+    scan.add_argument("--kind", default="folder", choices=PLACE_KINDS,
+                      help="what kind of place it is (default: folder)")
     app = commands.add_parser("app", help="open the app in your browser: add files, follow them, read the results")
     app.add_argument("--out", type=Path, help="folder for the packages (default: <data>/out)")
     app.add_argument("--port", type=int, default=8000)
@@ -86,6 +94,30 @@ def _process(catalogue: Catalogue, args: argparse.Namespace) -> int:
           f"{report.saved_share:.1%} saved")
     print(f"Package: {report.package_dir}")
     return 0
+
+
+def _scan(catalogue: Catalogue, args: argparse.Namespace) -> int:
+    from slimstore.inventory import OverlappingPlaceError
+    from slimstore.scan import scan_place
+
+    try:
+        report = scan_place(catalogue, args.path, name=args.name, kind=args.kind)
+    except (OverlappingPlaceError, ValueError) as e:  # ValueError: the name is taken, or kept for the app
+        print(e, file=sys.stderr)
+        return 2
+    except OSError as e:  # no such folder, or one that cannot be opened
+        print(f"cannot open: {e.filename}: {e.strerror}" if e.filename else e, file=sys.stderr)
+        return 2
+    print(f"{report.place_name}: {_files(report.files)} ({report.new} new, {report.changed} changed, "
+          f"{report.removed} removed), {report.empty} empty, {report.unreadable} unreadable")
+    for kind, (count, size) in sorted(report.by_kind.items(), key=lambda item: (-item[1][1], item[0])):
+        print(f"  {kind}: {_files(count)}, {_size(size)}")
+    return 0
+
+
+def _files(n: int) -> str:
+    """'1 file', or '2 files'."""
+    return f"{n} file" if n == 1 else f"{n} files"
 
 
 def _app(args: argparse.Namespace) -> int:

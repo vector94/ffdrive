@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
+from typing import Literal, get_args
+
+PlaceKind = Literal["shared_site", "personal_drive", "recording_platform", "folder"]
+PLACE_KINDS: tuple[PlaceKind, ...] = get_args(PlaceKind)
 
 
 class ScreenKind(StrEnum):
@@ -57,3 +62,44 @@ class SourceRecord:
     path: Path
     size_bytes: int
     sha256: str
+
+
+@dataclass(frozen=True)
+class FileRow:
+    """A file found in a scanned place. Empty files and files that could not be read have no content."""
+
+    id: int
+    place_name: str
+    place_kind: PlaceKind
+    path: Path
+    size_bytes: int
+    owner: str | None
+    created_at: datetime | None
+    modified_at: datetime | None
+    state: str  # active, binned, removed, empty or unreadable
+    note: str | None  # why it is unreadable, such as "password-protected"
+    content_id: int | None
+    sha256: str | None
+    author: str | None
+    title: str | None
+    revision: str | None
+
+
+@dataclass(frozen=True)
+class ScanReport:
+    """What one scan of a place found.
+
+    `files` counts every file seen, empty and unreadable ones too; `new`, `changed` and `removed` compare it with
+    the last scan. `total_bytes` and `by_kind` count the active files only: kind -> (number of files, bytes).
+    """
+
+    place_id: int
+    place_name: str
+    files: int
+    new: int
+    changed: int
+    removed: int
+    empty: int
+    unreadable: int
+    total_bytes: int
+    by_kind: dict[str, tuple[int, int]]

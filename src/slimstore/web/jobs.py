@@ -10,18 +10,10 @@ from pathlib import Path
 
 from slimstore.catalogue import Catalogue
 from slimstore.db import DatabaseUnavailable
+from slimstore.kinds import kind_of
 from slimstore.pdfs import UnreadablePdfError, add_pdf
 from slimstore.pipeline import Transcriber, process_recording
 from slimstore.probe import UnreadableMediaError
-
-PDF_TYPES = {".pdf"}
-RECORDING_TYPES = {".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi", ".wmv", ".m4a", ".mp3", ".wav", ".aac", ".ogg",
-                   ".flac"}
-
-
-def kind_of(path: Path) -> str | None:
-    suffix = path.suffix.lower()
-    return "pdf" if suffix in PDF_TYPES else "recording" if suffix in RECORDING_TYPES else None
 
 
 def find_files(folder: Path) -> tuple[list[Path], list[Path]]:

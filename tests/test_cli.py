@@ -3,6 +3,7 @@ import sys
 
 import pytest
 
+from conftest import place_with
 from slimstore.cli import main
 
 
@@ -46,6 +47,26 @@ def test_the_app_says_how_to_start_postgres(monkeypatch, capsys, tmp_path):
     monkeypatch.setenv("SLIMSTORE_DATABASE_URL", "postgresql://slimstore:x@127.0.0.1:1/slimstore")
     assert main(["--data", str(tmp_path), "app", "--no-browser"]) == 2
     assert "docker compose up -d postgres" in capsys.readouterr().err
+
+
+def test_scan_lists_the_files_of_a_place(db, samples, tmp_path, capsys):
+    folder = place_with(tmp_path / "team", samples.pdf, notes="minutes")
+    assert main(["scan", str(folder), "--name", "Team site", "--kind", "shared_site"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].startswith("Team site: 2 files (2 new, 0 changed, 0 removed)")
+    assert any(line.startswith("  pdf: 1 file, ") for line in lines)
+
+
+def test_scan_says_why_it_refuses_a_folder(db, tmp_path, capsys):
+    (tmp_path / "a" / "sub").mkdir(parents=True)
+    (tmp_path / "b").mkdir()
+    assert main(["scan", str(tmp_path / "gone"), "--name", "Team"]) == 2
+    assert "no such folder" in capsys.readouterr().err
+    assert main(["scan", str(tmp_path / "a"), "--name", "Team"]) == 0
+    assert main(["scan", str(tmp_path / "b"), "--name", "Team"]) == 2
+    assert "a place called 'Team' already scans" in capsys.readouterr().err
+    assert main(["scan", str(tmp_path / "a" / "sub"), "--name", "Sub"]) == 2
+    assert "inside the place 'Team'" in capsys.readouterr().err
 
 
 def test_the_command_line_module_never_loads_opencv():
