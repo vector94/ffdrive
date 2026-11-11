@@ -32,3 +32,12 @@ def test_sentences_and_steps(tmp_path):
     assert cat.sentences_for(rec) == linked
     cat.mark_step_done(rec, "slides")
     assert cat.step_done(rec, "slides") and not cat.step_done(rec, "speech")
+
+
+def test_saving_spans_again_replaces_them(tmp_path):
+    cat = Catalogue.open(tmp_path / "c.db")
+    pdf = cat.add_source("pdf", Path("a.pdf"), 1, "p"); s1 = cat.add_slide(pdf, 1, "x", page_number=1)
+    rec = cat.add_source("recording", Path("r.mp4"), 1, "r")
+    spans = [SlideSpan(s1, ScreenKind.SLIDE, 0.0, 10.0), SlideSpan(s1, ScreenKind.SLIDE, 20.0, 30.0)]
+    cat.save_spans(rec, spans); cat.save_spans(rec, spans)
+    assert cat.spans_for(rec) == spans and cat.get_slide(s1).use_count == 2

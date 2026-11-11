@@ -15,24 +15,36 @@ from slimstore.catalogue import Catalogue
 from slimstore.fingerprint import phash_of
 
 
+class UnreadablePdfError(Exception):
+    def __init__(self, path: Path, reason: str):
+        super().__init__(f"{path}: {reason}")
+        self.path = path
+        self.reason = reason
+
+
 def add_pdf(catalogue: Catalogue, pdf_path: Path, render_width: int = 960) -> list[int]:
     """Add every page of a PDF as a slide and return the slide ids in page order.
 
-    A PDF whose content is already in the catalogue, under any name, adds nothing.
+    A PDF whose content is already in the catalogue, under any name, adds nothing. A file that cannot be
+    read, or stops partway, adds nothing either, and raises UnreadablePdfError or the error that stopped it.
     """
     pdf_path = Path(pdf_path)
     sha256 = hashlib.sha256(pdf_path.read_bytes()).hexdigest()
     existing = catalogue.find_source_by_sha256(sha256)
     if existing is not None:
         return catalogue.slides_of_source(existing)
-
-    ids = []
-    with pymupdf.open(pdf_path) as doc:  # a file that is not a PDF fails here, before anything is added
-        source_id = catalogue.add_source("pdf", pdf_path, pdf_path.stat().st_size, sha256)
-        for number, page in enumerate(doc, start=1):
-            image = render_page(page, render_width)
-            ids.append(catalogue.add_slide(source_id, phash_of(image), page.get_text(), page_number=number))
-    return ids
+    try:
+        doc = pymupdf.open(pdf_path)
+    except pymupdf.FileDataError as e:
+        raise UnreadablePdfError(pdf_path, "not a PDF, or damaged") from e
+    with doc:
+        if doc.needs_pass:
+            raise UnreadablePdfError(pdf_path, "password-protected")
+        with catalogue.transaction():  # all pages, or none
+            source_id = catalogue.add_source("pdf", pdf_path, pdf_path.stat().st_size, sha256)
+            return [catalogue.add_slide(source_id, phash_of(render_page(page, render_width)), page.get_text(),
+                                        page_number=number)
+                    for number, page in enumerate(doc, start=1)]
 
 
 def render_page(page: pymupdf.Page, width: int) -> np.ndarray:

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal
 
@@ -40,6 +42,18 @@ class Catalogue:
         db.execute("PRAGMA foreign_keys = ON")
         db.executescript(SCHEMA)
         return cls(db)
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        """Everything written inside happens together, or not at all."""
+        self._db.execute("BEGIN")
+        try:
+            yield
+        except BaseException:
+            self._db.execute("ROLLBACK")
+            self._fingerprints = None
+            raise
+        self._db.execute("COMMIT")
 
     # --- sources -------------------------------------------------------------------------------
 
@@ -123,15 +137,22 @@ class Catalogue:
             (recording_id,)).fetchall()
         return [SlideSpan(r[0], ScreenKind(r[1]), r[2], r[3], Path(r[4]) if r[4] else None) for r in rows]
 
+    def save_spans(self, recording_id: int, spans: list[SlideSpan]) -> None:
+        """Replace all of a recording's time spans at once, keeping the use counts right."""
+        with self.transaction():
+            self._give_back_uses(recording_id)
+            self._db.execute("DELETE FROM spans WHERE recording_id = ?", (recording_id,))
+            for span in spans:
+                self.add_span(recording_id, span)
+
     def save_sentences(self, recording_id: int, linked: list[LinkedSentence]) -> None:
-        self._db.execute("BEGIN")
-        self._db.execute("DELETE FROM sentences WHERE recording_id = ?", (recording_id,))
-        self._db.executemany(
-            "INSERT INTO sentences (recording_id, start_s, end_s, text, unsure, speaker, slide_id) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            [(recording_id, ls.sentence.start_s, ls.sentence.end_s, ls.sentence.text, int(ls.sentence.unsure),
-              ls.sentence.speaker, ls.slide_id) for ls in linked])
-        self._db.execute("COMMIT")
+        with self.transaction():
+            self._db.execute("DELETE FROM sentences WHERE recording_id = ?", (recording_id,))
+            self._db.executemany(
+                "INSERT INTO sentences (recording_id, start_s, end_s, text, unsure, speaker, slide_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [(recording_id, ls.sentence.start_s, ls.sentence.end_s, ls.sentence.text, int(ls.sentence.unsure),
+                  ls.sentence.speaker, ls.slide_id) for ls in linked])
 
     def sentences_for(self, recording_id: int) -> list[LinkedSentence]:
         rows = self._db.execute(
@@ -141,21 +162,24 @@ class Catalogue:
 
     def clear_recording_results(self, recording_id: int) -> None:
         """Undo everything processing this recording added, so it can be processed again."""
-        self._db.execute("BEGIN")
+        with self.transaction():
+            self._give_back_uses(recording_id)
+            self._db.execute("DELETE FROM spans WHERE recording_id = ?", (recording_id,))
+            self._db.execute("DELETE FROM sentences WHERE recording_id = ?", (recording_id,))
+            # Slides first seen in this recording go too, unless another recording now uses them.
+            self._db.execute(
+                "DELETE FROM slides WHERE origin_source_id = ? "
+                "AND id NOT IN (SELECT slide_id FROM spans WHERE slide_id IS NOT NULL) "
+                "AND id NOT IN (SELECT slide_id FROM sentences WHERE slide_id IS NOT NULL)", (recording_id,))
+        self._fingerprints = None
+
+    def _give_back_uses(self, recording_id: int) -> None:
+        """Take this recording off the use count of every slide it uses that another file first showed."""
         used = self._db.execute(
             "SELECT DISTINCT spans.slide_id FROM spans JOIN slides ON slides.id = spans.slide_id "
             "WHERE spans.recording_id = ? AND slides.origin_source_id != ?", (recording_id, recording_id)).fetchall()
         for (slide_id,) in used:
             self._db.execute("UPDATE slides SET use_count = use_count - 1 WHERE id = ?", (slide_id,))
-        self._db.execute("DELETE FROM spans WHERE recording_id = ?", (recording_id,))
-        self._db.execute("DELETE FROM sentences WHERE recording_id = ?", (recording_id,))
-        # Slides first seen in this recording go too, unless another recording now uses them.
-        self._db.execute(
-            "DELETE FROM slides WHERE origin_source_id = ? "
-            "AND id NOT IN (SELECT slide_id FROM spans WHERE slide_id IS NOT NULL) "
-            "AND id NOT IN (SELECT slide_id FROM sentences WHERE slide_id IS NOT NULL)", (recording_id,))
-        self._db.execute("COMMIT")
-        self._fingerprints = None
 
     # --- steps ---------------------------------------------------------------------------------
 

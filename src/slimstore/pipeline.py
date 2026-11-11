@@ -101,5 +101,4 @@ def _slides(recording: Path, recording_id: int, catalogue: Catalogue, data_dir: 
     for cand in merge_builds(candidates):
         found = find_or_add_slide(catalogue, recording_id, cand.image, cand.text, slides_dir=data_dir / "slides")
         spans.append(SlideSpan(found.slide_id, ScreenKind.SLIDE, cand.stretch.start_s, cand.stretch.end_s))
-    for span in merge_adjacent(sorted(spans, key=lambda sp: sp.start_s)):
-        catalogue.add_span(recording_id, span)
+    catalogue.save_spans(recording_id, merge_adjacent(sorted(spans, key=lambda sp: sp.start_s)))

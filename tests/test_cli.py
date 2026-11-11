@@ -23,6 +23,12 @@ def test_pdf_add_cannot_open_a_broken_file(tmp_path, capsys):
     assert "cannot open" in capsys.readouterr().err
 
 
+def test_pdf_add_reports_a_password_protected_pdf(locked_pdf, tmp_path, capsys):
+    assert main(["--data", str(tmp_path / "data"), "pdf", "add", str(locked_pdf)]) == 2
+    err = capsys.readouterr().err
+    assert "cannot open" in err and "password" in err
+
+
 def test_the_command_line_module_never_loads_opencv():
     # The speech step's fresh process re-runs the `slimstore` script, which imports this module.
     code = "import sys, slimstore.cli; sys.exit('cv2' in sys.modules)"

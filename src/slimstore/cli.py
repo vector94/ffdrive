@@ -42,17 +42,15 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _pdf_add(catalogue: Catalogue, paths: list[Path]) -> int:
-    import pymupdf
-
-    from slimstore.pdfs import add_pdf
+    from slimstore.pdfs import UnreadablePdfError, add_pdf
 
     status = 0
     for path in paths:
         try:
             known = catalogue.find_source_by_sha256(hashlib.sha256(path.read_bytes()).hexdigest()) is not None
             ids = add_pdf(catalogue, path)
-        except (OSError, pymupdf.FileDataError) as e:
-            print(f"cannot open: {path}: {getattr(e, 'strerror', None) or e}", file=sys.stderr)
+        except (OSError, UnreadablePdfError) as e:
+            print(f"cannot open: {path}: {getattr(e, 'reason', None) or e.strerror or e}", file=sys.stderr)
             status = 2
             continue
         print(f"{path.name}: already in the catalogue" if known else f"{path.name}: {len(ids)} slides added")

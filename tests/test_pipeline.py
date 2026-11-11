@@ -84,3 +84,19 @@ def test_a_missing_package_is_built_again(samples, tmp_path):
 def test_a_deck_with_no_blank_screen_still_matches_every_pdf_page(samples, tmp_path):
     _, ids, _, m = run(samples, tmp_path, samples.no_blank)
     assert set(ids) <= {s["slide_id"] for s in m["slides"]} and not [s for s in m["slides"] if "image" in s]
+
+
+def test_slides_saved_but_not_marked_done_are_not_saved_twice(samples, tmp_path, monkeypatch):
+    real = Catalogue.mark_step_done
+    def stop_after_the_slides(self, recording_id, step):
+        if step == "slides":
+            raise RuntimeError("power cut")
+        real(self, recording_id, step)
+    monkeypatch.setattr(Catalogue, "mark_step_done", stop_after_the_slides)
+    with pytest.raises(RuntimeError):
+        run(samples, tmp_path, samples.video)
+    monkeypatch.undo()
+    cat, ids, _, _ = run(samples, tmp_path, samples.video)
+    rec = cat.find_source_by_sha256(hashlib.sha256(samples.video.read_bytes()).hexdigest())
+    assert [[round(sp.start_s), round(sp.end_s)] for sp in cat.spans_for(rec) if sp.slide_id == ids[1]] == [[14, 24], [44, 52]]
+    assert cat.get_slide(ids[1]).use_count == 2
