@@ -105,3 +105,19 @@ class ScanReport:
     total_bytes: int
     by_kind: dict[str, tuple[int, int]]
     unopened_folders: list[tuple[Path, str]]
+
+
+@dataclass(frozen=True)
+class DuplicateGroup:
+    """Two or more active files with exactly the same content.
+
+    `copies` are in keep order, so `copies[0]` is `keep`. `extra_bytes` is what the other copies take:
+    `size_bytes` times one less than the number of copies.
+    """
+
+    content_id: int
+    sha256: str
+    size_bytes: int
+    copies: list[FileRow]
+    keep: FileRow
+    extra_bytes: int

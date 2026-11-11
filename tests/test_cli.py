@@ -94,6 +94,25 @@ def test_scan_says_why_it_refuses_a_folder(db, tmp_path, capsys):
     assert "inside the place 'Team'" in capsys.readouterr().err
 
 
+def test_duplicates_lists_each_group_with_the_copy_to_keep_first(db, samples, tmp_path, capsys):
+    team = place_with(tmp_path / "team", samples.pdf)
+    home = place_with(tmp_path / "home", samples.pdf_copy)
+    assert main(["scan", str(team), "--name", "Team site", "--kind", "shared_site"]) == 0
+    assert main(["scan", str(home), "--name", "Personal drive", "--kind", "personal_drive"]) == 0
+    capsys.readouterr()
+    assert main(["duplicates"]) == 0
+    size = samples.pdf.stat().st_size  # a few KB
+    assert capsys.readouterr().out.splitlines() == [
+        f"Roadmap.pdf: 2 copies, {size / 1000:.1f} KB extra",
+        f"  keep Team site: {(team / 'Roadmap.pdf').resolve()}",
+        f"  copy Personal drive: {(home / 'Roadmap (1).pdf').resolve()}"]
+
+
+def test_duplicates_says_when_there_are_none(db, capsys):
+    assert main(["duplicates"]) == 0
+    assert capsys.readouterr().out == "no duplicate files\n"
+
+
 def test_the_command_line_module_never_loads_opencv():
     # The speech step's fresh process re-runs the `slimstore` script, which imports this module.
     code = "import sys, slimstore.cli; sys.exit('cv2' in sys.modules)"

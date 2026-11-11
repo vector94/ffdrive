@@ -29,6 +29,8 @@ def main(argv: list[str] | None = None) -> int:
             return _pdf_add(catalogue, args.paths)
         if args.command == "scan":
             return _scan(catalogue, args)
+        if args.command == "duplicates":
+            return _duplicates(catalogue)
         return _process(catalogue, args)
     except DatabaseUnavailable as e:
         print(e, file=sys.stderr)
@@ -56,6 +58,8 @@ def _parser() -> argparse.ArgumentParser:
     scan.add_argument("--name", required=True, help="the place's name, such as \"Team site\"")
     scan.add_argument("--kind", choices=PLACE_KINDS,
                       help="what kind of place it is; a new one is a folder unless you say, a known one keeps its kind")
+    commands.add_parser("duplicates",
+                        help="list the files stored more than once in the scanned places, and the copy to keep")
     app = commands.add_parser("app", help="open the app in your browser: add files, follow them, read the results")
     app.add_argument("--out", type=Path, help="folder for the packages (default: <data>/out)")
     app.add_argument("--port", type=int, default=8000)
@@ -120,6 +124,19 @@ def _scan(catalogue: Catalogue, args: argparse.Namespace) -> int:
 def _files(n: int) -> str:
     """'1 file', or '2 files'."""
     return f"{n} file" if n == 1 else f"{n} files"
+
+
+def _duplicates(catalogue: Catalogue) -> int:
+    from slimstore.duplicates import find_duplicates
+
+    groups = find_duplicates(catalogue)
+    if not groups:
+        print("no duplicate files")
+    for group in groups:
+        print(f"{group.keep.path.name}: {len(group.copies)} copies, {_size(group.extra_bytes)} extra")
+        for copy in group.copies:
+            print(f"  {'keep' if copy == group.keep else 'copy'} {copy.place_name}: {copy.path}")
+    return 0
 
 
 def _app(args: argparse.Namespace) -> int:
