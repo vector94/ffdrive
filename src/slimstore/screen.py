@@ -12,7 +12,11 @@ from slimstore.faces import haar_faces
 from slimstore.models import ScreenKind
 from slimstore.text import ocr_text, words_of
 
-BLANK_SHARE = 0.99  # a blank screen has at least this share of pixels...
+# A blank screen has at least this share of pixels within BLANK_TOLERANCE of its median. A title slide
+# with two short lines differs in about 1% of its pixels, a one-word title in 0.4%, while a black screen
+# with "Connecting..." or a mouse pointer differs in 0.03%. Dropping a real slide loses information;
+# keeping a loading screen costs one small picture.
+BLANK_SHARE = 0.999
 BLANK_TOLERANCE = 16  # ...within this many grey levels of its median
 BORDER_DARK = 16  # an edge row or column whose brightest pixel is at most this is a black border
 BORDER_MIN_AREA = 0.25  # keep a crop only if at least this share of the picture remains

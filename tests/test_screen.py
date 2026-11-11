@@ -4,6 +4,7 @@ from PIL import Image
 
 from slimstore.models import ScreenKind
 from slimstore.screen import classify, is_blank, remove_black_borders, save_thumbnail
+from slimstore.stretches import Stretch, capture
 from slimstore.text import ocr_text, words_of
 
 
@@ -63,3 +64,17 @@ def test_ocr_reads_a_clear_slide():
     img = np.full((720, 960, 3), 255, np.uint8)
     cv2.putText(img, "Launch plan", (100, 360), cv2.FONT_HERSHEY_SIMPLEX, 3, (0, 0, 0), 6)
     assert "launch" in words_of(ocr_text(img))
+
+
+def test_a_title_slide_cut_to_the_slide_area_is_not_blank(samples):
+    # "Kickoff" and "Questions": two short lines on white cover under 1% of the picture
+    for start, end in [(0.0, 10.0), (52.0, 60.0)]:
+        slide_area = capture(samples.video, [Stretch(start, end)])[0].image[:, 160:1120]
+        assert not is_blank(slide_area)
+
+
+def test_a_mouse_pointer_on_a_black_screen_is_blank():
+    img = np.zeros((720, 1280, 3), np.uint8)
+    cv2.fillPoly(img, [np.array([[600, 300], [600, 324], [607, 318], [612, 330], [616, 328], [611, 317], [620, 317]])],
+                 (255, 255, 255))
+    assert is_blank(img)
