@@ -1,5 +1,6 @@
 import hashlib
 import shutil
+import threading
 import time
 
 import pytest
@@ -240,6 +241,14 @@ def test_places_give_each_place_its_totals_by_name(client, samples, locked_pdf, 
         scanned["files"], scanned["total_bytes"], scanned["by_kind"])  # the same numbers as the scan report
 
 
+def test_places_list_a_scanned_place_with_no_files_but_never_the_apps(client, cat, tmp_path):
+    cat.add_source("pdf", tmp_path / "added.pdf", 10, "ab" * 32)  # a file added in the app: not storage
+    empty = place_with(tmp_path / "empty")  # only .DS_Store, which a scan leaves out
+    assert client.post("/api/scan", json={"path": str(empty), "name": "Empty share"}).json()["files"] == 0
+    assert client.get("/api/places").json() == [
+        {"name": "Empty share", "kind": "folder", "files": 0, "bytes": 0, "by_kind": {}, "empty": 0, "unreadable": 0}]
+
+
 def test_duplicates_give_each_copy_with_its_place_and_path_the_kept_one_first(client, samples, tmp_path):
     assert client.get("/api/duplicates").json() == []
     for folder, name, kind, pdf in (("home", "Personal drive", "personal_drive", samples.pdf_copy),
@@ -287,19 +296,34 @@ def test_a_scan_takes_a_path_in_the_home_folder(client, tmp_path, monkeypatch):
     assert client.post("/api/scan", json={"path": "~/team", "name": "Team site"}).json()["files"] == 1
 
 
+def test_a_path_in_an_unknown_users_home_folder_is_refused(client):
+    scan = client.post("/api/scan", json={"path": "~nosuchuser/team", "name": "Team site"})
+    assert scan.status_code == 400 and scan.json()["detail"] == "no such folder: ~nosuchuser/team"
+    add = client.post("/api/add", json={"path": "~nosuchuser/x.pdf"})
+    assert add.status_code == 400 and add.json()["detail"] == "no such file or folder: ~nosuchuser/x.pdf"
+    for url in ("/api/scan", "/api/add"):  # a user name that cannot even be looked up
+        assert client.post(url, json={"path": "~no\x00user/team", "name": "Team site"}).status_code == 400
+
+
 def test_only_one_scan_runs_at_a_time(client, tmp_path, monkeypatch):
     from slimstore.scan import scan_place
     team, home = place_with(tmp_path / "team", notes="minutes"), place_with(tmp_path / "home", notes="list")
-    second = None
+    second = {}  # the second scan, asked for while the first one runs
 
-    def scan_while_another_is_asked_for(*args, **kwargs):  # the first scan asks for a second before it starts
-        nonlocal second
-        if second is None:
-            second = "asked"  # set first: a second scan let through must not ask for a third
-            second = client.post("/api/scan", json={"path": str(home), "name": "Home"})
+    def ask_for_a_second_scan():
+        second["reply"] = client.post("/api/scan", json={"path": str(home), "name": "Home"})
+
+    def scan_while_another_is_asked_for(*args, **kwargs):
+        if not second:  # only the first scan asks; a second one let through must not ask again
+            second["asked"] = True
+            asking = threading.Thread(target=ask_for_a_second_scan, daemon=True)
+            asking.start()
+            asking.join(5)  # a second scan that waited for the lock would still be waiting
+            second["answered"] = not asking.is_alive()
         return scan_place(*args, **kwargs)
 
     monkeypatch.setattr("slimstore.web.app.scan_place", scan_while_another_is_asked_for)
     assert client.post("/api/scan", json={"path": str(team), "name": "Team site"}).status_code == 200
-    assert second.status_code == 409 and second.json()["detail"] == "a scan is already running"
+    assert second["answered"], "the second scan waited for the first one to end"
+    assert second["reply"].status_code == 409 and second["reply"].json()["detail"] == "a scan is already running"
     assert client.post("/api/scan", json={"path": str(home), "name": "Home"}).status_code == 200  # free again

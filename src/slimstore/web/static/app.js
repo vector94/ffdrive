@@ -104,7 +104,7 @@ async function poll() {
   try { jobs = await api("GET", "/api/jobs"); } catch { /* the app was stopped */ }
   renderJobs(jobs);
   const finished = jobs.filter((j) => j.status === "done" || j.status === "failed").length;
-  if (finished !== finishedCount) { finishedCount = finished; loadLibrary(); }
+  if (finished !== finishedCount) { finishedCount = finished; loadLibrary(); loadStorage(); }
   if (jobs.some((j) => j.status === "waiting" || j.status === "working")) pollTimer = setTimeout(poll, 1000);
 }
 
@@ -291,6 +291,7 @@ async function removeItem(item) {
   try {
     await api("DELETE", `/api/items/${item.id}`);
     loadLibrary();
+    loadStorage();
   } catch (e) { alert(`Could not delete ${item.name}: ${e.message}`); }
 }
 

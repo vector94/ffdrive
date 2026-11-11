@@ -66,7 +66,10 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
 
     @app.post("/api/add")
     def add(request: AddRequest):
-        path = Path(request.path).expanduser()
+        try:
+            path = Path(request.path).expanduser()
+        except (RuntimeError, ValueError):  # "~name" for a user this computer does not know, or cannot look up
+            raise HTTPException(400, f"no such file or folder: {request.path}") from None
         if path.is_dir():
             found, skipped = find_files(path)
         elif path.is_file():
@@ -155,6 +158,10 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
     def scan(request: ScanRequest, cat: Catalogue = Depends(catalogue)):
         if not request.path.strip():  # an empty path would scan the folder the app runs in
             raise HTTPException(400, "give the folder to scan")
+        try:
+            folder = Path(request.path).expanduser()
+        except (RuntimeError, ValueError):  # "~name" for a user this computer does not know, or cannot look up
+            raise HTTPException(400, f"no such folder: {request.path}") from None
         name = request.name.strip()
         if not name:
             raise HTTPException(400, "give the place a name")
@@ -163,7 +170,7 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
         if not scanning.acquire(blocking=False):
             raise HTTPException(409, "a scan is already running")
         try:
-            report = scan_place(cat, Path(request.path).expanduser(), name=name, kind=request.kind)
+            report = scan_place(cat, folder, name=name, kind=request.kind)
         except (OverlappingPlaceError, ValueError) as e:  # ValueError: the name is taken, or kept for the app
             raise HTTPException(409, str(e)) from None
         except OSError as e:  # no such folder, or one that cannot be opened
@@ -174,7 +181,9 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
 
     @app.get("/api/places")
     def places(cat: Catalogue = Depends(catalogue)):
-        return _place_totals(Inventory(cat).files(PRESENT_STATES))
+        inventory = Inventory(cat)
+        files = inventory.files(PRESENT_STATES)  # first: places are never deleted, so each file's place is then listed
+        return _place_totals(inventory.places(), files)
 
     @app.get("/api/duplicates")
     def duplicates(cat: Catalogue = Depends(catalogue)):
@@ -194,21 +203,21 @@ def _scan_reply(report: ScanReport) -> dict:
         "unopened_folders": [{"path": str(folder), "reason": reason} for folder, reason in report.unopened_folders]}
 
 
-def _place_totals(files: list[FileRow]) -> list[dict]:
-    """Each place with files present, by name: its files and bytes, its totals by kind, and how many files are empty
-    or cannot be read. Counted the way a scan counts, so the numbers match its report."""
-    places: dict[str, dict] = {}
-    for row in files:  # by place name, then path
-        place = places.setdefault(row.place_name, {"name": row.place_name, "kind": row.place_kind, "files": 0,
-                                                   "bytes": 0, "by_kind": {}, "empty": 0, "unreadable": 0})
-        kind = place["by_kind"].setdefault(content_kind(row.path), {"files": 0, "bytes": 0})
+def _place_totals(places: list[tuple[str, PlaceKind]], files: list[FileRow]) -> list[dict]:
+    """Each scanned place, by name: its files and bytes, its totals by kind, and how many files are empty or cannot be
+    read; all 0 for a place with no files present. Counted the way a scan counts, so the numbers match its report."""
+    totals = {name: {"name": name, "kind": kind, "files": 0, "bytes": 0, "by_kind": {}, "empty": 0, "unreadable": 0}
+              for name, kind in places}
+    for row in files:
+        place = totals[row.place_name]
+        of_kind = place["by_kind"].setdefault(content_kind(row.path), {"files": 0, "bytes": 0})
         place["files"] += 1
         place["bytes"] += row.size_bytes
-        kind["files"] += 1
-        kind["bytes"] += row.size_bytes
+        of_kind["files"] += 1
+        of_kind["bytes"] += row.size_bytes
         if row.state in ("empty", "unreadable"):
             place[row.state] += 1
-    return list(places.values())
+    return list(totals.values())
 
 
 def _group_reply(group: DuplicateGroup) -> dict:

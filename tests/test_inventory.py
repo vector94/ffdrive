@@ -53,6 +53,15 @@ def test_files_never_lists_those_added_in_the_app(cat):
     assert Inventory(cat).files(("active", "binned", "removed", "empty", "unreadable")) == []
 
 
+def test_places_are_the_scanned_ones_by_name_never_the_apps(cat, tmp_path):
+    cat.add_source("pdf", Path("/t/x.pdf"), 10, "ab" * 32)  # makes the app's place
+    inventory = Inventory(cat)
+    inventory.ensure_place("Team site", "shared_site", tmp_path / "team")
+    inventory.ensure_place("Personal drive", None, tmp_path / "home")
+    assert cat.connection.execute("SELECT count(*) FROM places WHERE kind = 'app'").fetchone()[0] == 1
+    assert inventory.places() == [("Personal drive", "folder"), ("Team site", "shared_site")]
+
+
 def test_the_end_of_a_scan_counts_each_missing_file_once(cat, tmp_path):
     inventory = Inventory(cat)
     place = inventory.ensure_place("Team", "folder", tmp_path)

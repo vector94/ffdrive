@@ -101,6 +101,10 @@ class Inventory:
         self._conn.execute("UPDATE places SET scanned_at = now() WHERE id = %s", (place_id,))
         return removed
 
+    def places(self) -> list[tuple[str, PlaceKind]]:
+        """The name and kind of each scanned place, by name; never the app's place, which is not storage."""
+        return self._conn.execute("SELECT name, kind FROM places WHERE kind <> 'app' ORDER BY name").fetchall()
+
     def files(self, states: tuple[str, ...] = ("active",)) -> list[FileRow]:
         """The files in these states, by place and path. Never those added in the app: they are not storage."""
         rows = self._conn.execute(_FILE + " WHERE p.kind <> 'app' AND f.state = ANY(%s) ORDER BY p.name, f.path",
