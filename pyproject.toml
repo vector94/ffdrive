@@ -10,6 +10,7 @@ dependencies = [
     "pymupdf>=2.1",
     "pytesseract>=0.3.13",
     "faster-whisper>=1.2.1",
+    "opencv-python>=4.10,<5",
 ]
 
 [project.scripts]
