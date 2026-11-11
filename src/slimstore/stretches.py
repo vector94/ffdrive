@@ -12,7 +12,7 @@ import csv
 import logging
 import subprocess
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -83,6 +83,8 @@ class SlideChangeDetector(SceneDetector):
         self._cand_seen_s = 0.0  # newest frame that matched the candidate
         self._since: FrameTimecode | None = None
         self.end_s: float | None = None  # where the video ends, when known
+        self.on_progress: Callable[[float], None] | None = None  # gets the share of the video read so far
+        self._reported = 0.0
         self.seen_before_cut: dict[int, float] = {}  # cut frame number -> when the picture before it was last seen
         self.last_seen_s: float | None = None  # the same for the last stretch, after post_process
         self.stats: list[tuple[float, int]] = []
@@ -97,6 +99,11 @@ class SlideChangeDetector(SceneDetector):
     def process_frame(self, timecode: FrameTimecode, frame_img: np.ndarray) -> list[FrameTimecode]:
         frame = self._small_grey(frame_img)
         now = timecode.seconds
+        if self.on_progress is not None and self.end_s:
+            share = min(1.0, now / self.end_s)
+            if share >= self._reported + 0.01:  # at most about a hundred calls
+                self._reported = share
+                self.on_progress(share)
         if self._ref is None:
             self._ref, self._ref_seen_s = frame, now
             self.stats.append((now, 0))
@@ -149,8 +156,9 @@ def _drop_false_crop_warning(record: logging.LogRecord) -> bool:
 
 
 def find_stretches(video: Path, *, area: SlideArea | None = None, min_stretch_s: float = 3.0,
-                   stats_csv: Path | None = None) -> list[Stretch]:
-    """Every stretch of the recording where the slide stays the same, in order."""
+                   stats_csv: Path | None = None, progress: Callable[[float], None] | None = None) -> list[Stretch]:
+    """Every stretch of the recording where the slide stays the same, in order.
+    `progress` gets the share of the video read so far."""
     stream = open_video(str(video))
     manager = SceneManager()
     manager.auto_downscale = False
@@ -160,6 +168,7 @@ def find_stretches(video: Path, *, area: SlideArea | None = None, min_stretch_s:
         manager.crop = (x0, y0, x1 - 1, y1 - 1)  # PySceneDetect's crop is inclusive
     detector = SlideChangeDetector(min_stretch_s, area.ignore if area is not None else None)
     detector.end_s = stream.duration.seconds if stream.duration is not None else None
+    detector.on_progress = progress
     manager.add_detector(detector)
     log = logging.getLogger("pyscenedetect")
     log.addFilter(_drop_false_crop_warning)
@@ -168,6 +177,8 @@ def find_stretches(video: Path, *, area: SlideArea | None = None, min_stretch_s:
     finally:
         log.removeFilter(_drop_false_crop_warning)
     scenes = manager.get_scene_list(start_in_scene=True)
+    if progress is not None:
+        progress(1.0)
 
     if stats_csv is not None:
         stats_csv.parent.mkdir(parents=True, exist_ok=True)

@@ -9,8 +9,8 @@ import pytest
 
 from slimstore.models import Sentence
 from slimstore.probe import extract_audio
-from slimstore.transcribe import (Word, load_transcript, remove_repeats, run_isolated, to_sentences, transcribe,
-                                  transcribe_isolated)
+from slimstore.transcribe import (Word, load_transcript, read_progress, remove_repeats, run_isolated, to_sentences,
+                                  transcribe, transcribe_isolated)
 
 
 def test_words_become_sentences_with_times():
@@ -74,7 +74,9 @@ def test_a_speech_process_that_dies_gives_an_error_instead_of_waiting_for_ever()
 
 @pytest.mark.slow
 def test_transcribe_the_sample(samples, tmp_path):
-    out = transcribe_isolated(extract_audio(samples.video, tmp_path / "s.wav"), "tiny.en")
+    wav = extract_audio(samples.video, tmp_path / "s.wav")
+    out = transcribe_isolated(wav, "tiny.en")
+    assert read_progress(wav) > 50  # seconds of sound done, written by the speech process as it goes
     text = " ".join(s.text.lower() for s in out)
     assert "launch" in text and "quarter" in text
     assert all(0 <= s.start_s < s.end_s <= 60.5 for s in out)

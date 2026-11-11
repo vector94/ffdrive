@@ -61,3 +61,9 @@ def test_slide_area_of_a_deck_with_no_blank_screen(samples):
 def test_fades_between_slides_are_not_live_video(samples):
     area = find_slide_area(samples.faded)
     assert area.ignore is None and len(find_stretches(samples.faded, area=area)) == 4
+
+
+def test_finding_the_slide_area_reports_each_point(samples):
+    seen = []
+    find_slide_area(samples.video, progress=seen.append)
+    assert len(seen) == 30 and seen[-1] == 1.0

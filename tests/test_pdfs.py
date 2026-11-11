@@ -52,3 +52,9 @@ def test_a_pdf_that_fails_partway_adds_nothing(samples, tmp_path, monkeypatch):
         add_pdf(cat, samples.pdf)
     monkeypatch.undo()
     assert len(add_pdf(cat, samples.pdf)) == 4
+
+
+def test_adding_a_pdf_reports_each_page(samples, tmp_path):
+    seen = []
+    add_pdf(Catalogue.open(tmp_path / "c.db"), samples.pdf, progress=seen.append)
+    assert seen == [0.25, 0.5, 0.75, 1.0]

@@ -98,3 +98,9 @@ def test_a_recording_with_one_frame_per_picture_gives_every_stretch(samples):
 
 def test_the_detector_keeps_no_frames_for_later():
     assert SlideChangeDetector().event_buffer_length == 0
+
+
+def test_finding_stretches_reports_how_far_it_has_got(samples):
+    seen = []
+    find_stretches(samples.video, progress=seen.append)
+    assert len(seen) > 5 and seen == sorted(seen) and seen[-1] >= 0.95

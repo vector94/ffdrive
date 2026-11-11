@@ -124,6 +124,28 @@ function stateText(job) {
   return `done · ${size(job.size_before)} → ${size(job.size_after)} (${saved(job.size_before, job.size_after)} saved)`;
 }
 
+function progressLine(job) {
+  const parts = [];
+  if (job.status === "working" && job.fraction !== null && job.fraction !== undefined) {
+    parts.push(`${Math.floor(job.fraction * 100)}%`);
+  }
+  if (job.status === "working" && job.detail) parts.push(job.detail);
+  if (job.started) {
+    const end = job.finished || Date.now() / 1000;
+    parts.push(job.finished ? `took ${clock(end - job.started)}` : `${clock(end - job.started)} elapsed`);
+  }
+  return parts.join(" · ");
+}
+
+function progressBar(job) {
+  if (job.status === "waiting") return null;
+  const known = job.fraction !== null && job.fraction !== undefined;
+  const width = job.status === "done" ? 100 : known ? Math.round(job.fraction * 100) : 30;
+  const moving = job.status === "working" && !known;  // a short step: the bar moves without a share
+  return el("div", { class: `bar ${job.status}${moving ? " unknown" : ""}` },
+    el("div", { style: `width: ${width}%` }));
+}
+
 function renderJobs(jobs) {
   $("#progress-card").hidden = jobs.length === 0;
   const list = $("#jobs");
@@ -134,7 +156,9 @@ function renderJobs(jobs) {
       el("span", { class: "name", title: job.path }, job.name),
       el("span", { class: "steps" }, steps.map((s, i) => el("span", { class: stepClass(job, s, i, steps) },
         STEP_NAMES[s]))),
-      el("span", { class: "state" }, stateText(job))));
+      el("span", { class: "state" }, stateText(job)),
+      progressBar(job),
+      el("span", { class: "detail" }, progressLine(job))));
   }
 }
 

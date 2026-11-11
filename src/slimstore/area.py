@@ -7,6 +7,7 @@ belong to the slides. The slide's edges are then found by growing out over the s
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -44,8 +45,9 @@ class _Point:
     faces: np.ndarray  # where faces were seen in the first picture
 
 
-def find_slide_area(video: Path, *, points: int = 30, face_boxes=haar_faces) -> SlideArea:
-    """Sample the recording and find its slide area."""
+def find_slide_area(video: Path, *, points: int = 30, face_boxes=haar_faces,
+                    progress: Callable[[float], None] | None = None) -> SlideArea:
+    """Sample the recording and find its slide area. `progress` gets the share of points read."""
     cap = cv2.VideoCapture(str(video))
     try:
         fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
@@ -58,6 +60,8 @@ def find_slide_area(video: Path, *, points: int = 30, face_boxes=haar_faces) -> 
             if a is not None and b is not None:
                 full_size = a.shape[1], a.shape[0]
                 reduced.append(_reduce(a, b, face_boxes))  # keeps 60 full-size pictures out of memory
+            if progress is not None:
+                progress((i + 1) / points)
     finally:
         cap.release()
     if not reduced:

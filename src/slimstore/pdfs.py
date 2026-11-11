@@ -6,6 +6,7 @@ A PDF slide is a pointer to its page: no picture is stored, because the PDF itse
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -22,7 +23,8 @@ class UnreadablePdfError(Exception):
         self.reason = reason
 
 
-def add_pdf(catalogue: Catalogue, pdf_path: Path, render_width: int = 960) -> list[int]:
+def add_pdf(catalogue: Catalogue, pdf_path: Path, render_width: int = 960,
+            progress: Callable[[float], None] | None = None) -> list[int]:
     """Add every page of a PDF as a slide and return the slide ids in page order.
 
     A PDF whose content is already in the catalogue, under any name, adds nothing. A file that cannot be
@@ -42,9 +44,13 @@ def add_pdf(catalogue: Catalogue, pdf_path: Path, render_width: int = 960) -> li
             raise UnreadablePdfError(pdf_path, "password-protected")
         with catalogue.transaction():  # all pages, or none
             source_id = catalogue.add_source("pdf", pdf_path, pdf_path.stat().st_size, sha256)
-            return [catalogue.add_slide(source_id, phash_of(render_page(page, render_width)), page.get_text(),
-                                        page_number=number)
-                    for number, page in enumerate(doc, start=1)]
+            ids = []
+            for number, page in enumerate(doc, start=1):
+                ids.append(catalogue.add_slide(source_id, phash_of(render_page(page, render_width)), page.get_text(),
+                                               page_number=number))
+                if progress is not None:
+                    progress(number / doc.page_count)
+            return ids
 
 
 def render_page(page: pymupdf.Page, width: int) -> np.ndarray:

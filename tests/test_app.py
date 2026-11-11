@@ -47,6 +47,7 @@ def test_a_folder_is_processed_pdfs_first_and_other_files_are_listed(samples, cl
     assert [(j["name"], j["status"], j["step"]) for j in jobs] == [("Roadmap.pdf", "done", "pages"),
                                                                     ("Kick off.mp4", "done", "package")]
     assert jobs[1]["size_after"] < jobs[1]["size_before"]
+    assert jobs[1]["fraction"] == 1.0 and jobs[1]["started"] <= jobs[1]["finished"]  # what the progress bar shows
     assert [i["name"] for i in client.get("/api/items").json()] == ["Kick off.mp4", "Roadmap.pdf"]
 
 

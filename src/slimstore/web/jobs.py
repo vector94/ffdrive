@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import queue
 import threading
+import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -40,6 +41,10 @@ class Job:
     message: str = ""
     size_before: int | None = None
     size_after: int | None = None
+    fraction: float | None = None  # how far the current step is, from 0 to 1, when known
+    detail: str = ""  # what the current step is doing, such as "08:12 of 19:34 transcribed"
+    started: float | None = None  # seconds since 1970, for the elapsed time
+    finished: float | None = None
 
 
 class JobQueue:
@@ -81,20 +86,24 @@ class JobQueue:
         catalogue = Catalogue.open(self.data_dir / "catalogue.db")  # this thread's own connection
         while True:
             job = self._queue.get()
-            self._set(job, status="working")
+            self._set(job, status="working", started=time.time())
+
+            def progress(step, fraction=None, detail="", job=job):
+                self._set(job, step=step, fraction=fraction, detail=detail)
+
             try:
                 if job.kind == "pdf":
-                    self._set(job, step="pages")
-                    ids = add_pdf(catalogue, Path(job.path))
+                    self._set(job, step="pages", fraction=0.0)
+                    ids = add_pdf(catalogue, Path(job.path), progress=lambda f, job=job: self._set(job, fraction=f))
                     self._set(job, status="done", message=f"{len(ids)} pages",
                               size_before=Path(job.path).stat().st_size)
                 else:
                     report = process_recording(Path(job.path), catalogue=catalogue, data_dir=self.data_dir,
                                                out_dir=self.out_dir, model_name=self.model_name,
-                                               transcriber=self.transcriber,
-                                               progress=lambda step: self._set(job, step=step))
+                                               transcriber=self.transcriber, progress=progress)
                     self._set(job, status="done", size_before=report.before_bytes, size_after=report.after_bytes)
+                self._set(job, fraction=1.0, detail="", finished=time.time())
             except (UnreadableMediaError, UnreadablePdfError) as e:
-                self._set(job, status="failed", message=f"cannot open: {e.reason}")
+                self._set(job, status="failed", message=f"cannot open: {e.reason}", finished=time.time())
             except Exception as e:  # shown on the page; the queue carries on with the next file
-                self._set(job, status="failed", message=f"{type(e).__name__}: {e}")
+                self._set(job, status="failed", message=f"{type(e).__name__}: {e}", finished=time.time())

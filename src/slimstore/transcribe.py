@@ -126,8 +126,29 @@ def transcribe(wav: Path, *, model_name: str = DEFAULT_MODEL) -> list[Sentence]:
     if "condition_on_previous_text" in inspect.signature(pipeline.transcribe).parameters:
         options["condition_on_previous_text"] = False  # stops one misheard sentence from repeating
     segments, _ = pipeline.transcribe(audio, **options)
-    words = [Word(w.start, w.end, w.word, w.probability) for seg in segments for w in (seg.words or [])]
+    words: list[Word] = []
+    for seg in segments:  # each segment is ready as soon as its part of the sound is done
+        words.extend(Word(w.start, w.end, w.word, w.probability) for w in (seg.words or []))
+        _write_progress(progress_path(wav), seg.end)
     return remove_repeats(to_sentences(words))
+
+
+def progress_path(wav: Path) -> Path:
+    """Where the speech process writes how far it has got, in seconds of sound, for the main process to read."""
+    return wav.with_name(wav.name + ".progress")
+
+
+def read_progress(wav: Path) -> float | None:
+    try:
+        return float(progress_path(wav).read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def _write_progress(path: Path, seconds: float) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(f"{seconds:.1f}")
+    tmp.replace(path)  # the reader never sees half a number
 
 
 def transcribe_isolated(wav: Path, model_name: str) -> list[Sentence]:

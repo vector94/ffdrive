@@ -1,6 +1,7 @@
 import hashlib
 import json
 import shutil
+import time
 from pathlib import Path
 
 import pytest
@@ -161,7 +162,35 @@ def test_slides_are_matched_while_the_pictures_are_still_being_taken(samples, tm
     assert len(taken) == 7 and first_match[0] < 7
 
 
+def recorder():
+    seen = []
+    return seen, lambda step, fraction=None, detail="": seen.append((step, fraction, detail))
+
+
 def test_progress_names_each_step_as_it_starts(samples, tmp_path):
-    steps = []
-    run(samples, tmp_path, samples.video, progress=steps.append)
+    seen, progress = recorder()
+    run(samples, tmp_path, samples.video, progress=progress)
+    steps = [step for n, (step, _, _) in enumerate(seen) if n == 0 or seen[n - 1][0] != step]
     assert steps == ["check", "speech", "slides", "link", "package"]
+
+
+def test_speech_progress_comes_from_the_speech_process(samples, tmp_path):
+    from slimstore.transcribe import progress_path
+
+    def halfway_then_done(wav, model_name):  # stands in for the real speech process
+        progress_path(wav).write_text("30.0")
+        time.sleep(1.5)
+        return []
+    seen, progress = recorder()
+    run(samples, tmp_path, samples.video, transcriber=halfway_then_done, progress=progress)
+    speech = [(fraction, detail) for step, fraction, detail in seen if step == "speech" and fraction is not None]
+    assert speech[-1][0] == pytest.approx(0.5, abs=0.01) and speech[-1][1] == "00:30 of 01:00 transcribed"
+    assert ("speech", None, "loading the speech model") in seen  # before the first words are ready
+
+
+def test_slides_progress_moves_from_start_to_end(samples, tmp_path):
+    seen, progress = recorder()
+    run(samples, tmp_path, samples.video, progress=progress)
+    fractions = [fraction for step, fraction, _ in seen if step == "slides" and fraction is not None]
+    assert len(fractions) > 10 and fractions == sorted(fractions) and fractions[-1] == pytest.approx(1.0)
+    assert any(detail.startswith("reading picture") for step, _, detail in seen if step == "slides")
