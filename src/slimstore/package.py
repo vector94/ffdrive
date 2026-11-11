@@ -48,9 +48,23 @@ def _slide_entry(catalogue: Catalogue, recording_id: int, slide_id: int, times: 
     return entry
 
 
+def package_dir_for(info: MediaInfo, out_dir: Path) -> Path:
+    """Where a recording's package goes: out_dir/<recording stem>.slim."""
+    return out_dir / f"{info.path.stem}.slim"
+
+
+def read_report(package_dir: Path, before_bytes: int) -> PackageReport:
+    """The report for a package that was built earlier."""
+    return PackageReport(package_dir, before_bytes, _size_of(package_dir))
+
+
+def _size_of(folder: Path) -> int:
+    return sum(f.stat().st_size for f in folder.rglob("*") if f.is_file())
+
+
 def build_level_a(catalogue: Catalogue, recording_id: int, info: MediaInfo, out_dir: Path) -> PackageReport:
     """Write out_dir/<recording stem>.slim with manifest.json, new slide pictures and speaker thumbnails."""
-    package_dir = out_dir / f"{info.path.stem}.slim"
+    package_dir = package_dir_for(info, out_dir)
     if package_dir.exists():
         shutil.rmtree(package_dir)
     package_dir.mkdir(parents=True)
@@ -78,5 +92,4 @@ def build_level_a(catalogue: Catalogue, recording_id: int, info: MediaInfo, out_
             for ls in catalogue.sentences_for(recording_id)],
     }
     (package_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
-    after = sum(f.stat().st_size for f in package_dir.rglob("*") if f.is_file())
-    return PackageReport(package_dir, info.size_bytes, after)
+    return read_report(package_dir, info.size_bytes)

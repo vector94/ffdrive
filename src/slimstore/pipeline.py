@@ -1,0 +1,105 @@
+"""One recording from start to end: check, speech, slides, link, package.
+
+This module only calls the step modules; the picture and sound logic lives in them.
+Each finished step is recorded in the catalogue, so running again skips it.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from dataclasses import asdict
+from pathlib import Path
+
+from slimstore.area import find_slide_area
+from slimstore.catalogue import Catalogue
+from slimstore.link import link, merge_adjacent
+from slimstore.match import SlideCandidate, find_or_add_slide, merge_builds
+from slimstore.models import ScreenKind, Sentence, SlideSpan
+from slimstore.package import PackageReport, build_level_a, package_dir_for, read_report
+from slimstore.probe import MediaInfo, extract_audio, extract_subtitles, probe_media
+from slimstore.screen import classify, save_thumbnail
+from slimstore.stretches import capture, find_stretches, split_long
+from slimstore.text import ocr_text
+from slimstore.transcribe import DEFAULT_MODEL, load_transcript, transcribe_isolated
+
+Transcriber = Callable[[Path, str], list[Sentence]]
+
+
+def process_recording(recording: Path, *, catalogue: Catalogue, data_dir: Path, out_dir: Path,
+                      model_name: str = DEFAULT_MODEL, force: bool = False,
+                      transcriber: Transcriber = transcribe_isolated) -> PackageReport:
+    """Make the level A smaller version of a recording. Raises UnreadableMediaError for a file we cannot read."""
+    info = probe_media(recording)
+    recording_id = catalogue.add_source("recording", recording, info.size_bytes, info.sha256)
+    if force:
+        catalogue.clear_recording_results(recording_id)
+        catalogue.clear_steps(recording_id)
+    work = data_dir / "work" / str(recording_id)
+    work.mkdir(parents=True, exist_ok=True)
+    sentences_json = work / "sentences.json"
+
+    if not catalogue.step_done(recording_id, "speech"):
+        sentences = _speech(recording, info, work, model_name, transcriber)
+        sentences_json.write_text(json.dumps([asdict(s) for s in sentences], ensure_ascii=False, indent=2),
+                                  encoding="utf-8")
+        catalogue.mark_step_done(recording_id, "speech")
+
+    if not catalogue.step_done(recording_id, "slides"):
+        if info.has_video:
+            _slides(recording, recording_id, catalogue, data_dir, work)
+        catalogue.mark_step_done(recording_id, "slides")
+
+    if catalogue.step_done(recording_id, "package"):
+        package_dir = package_dir_for(info, out_dir)
+        if (package_dir / "manifest.json").exists():
+            return read_report(package_dir, info.size_bytes)
+        return build_level_a(catalogue, recording_id, info, out_dir)  # e.g. another --out: build it there
+    sentences = [Sentence(**s) for s in json.loads(sentences_json.read_text(encoding="utf-8"))]
+    catalogue.save_sentences(recording_id, link(sentences, catalogue.spans_for(recording_id)))
+    report = build_level_a(catalogue, recording_id, info, out_dir)
+    catalogue.mark_step_done(recording_id, "package")
+    return report
+
+
+def _speech(recording: Path, info: MediaInfo, work: Path, model_name: str,
+            transcriber: Transcriber) -> list[Sentence]:
+    """Subtitles already in the file, then a .vtt or .srt next to it, and only then speech to text."""
+    if not info.has_audio:
+        return []
+    if info.subtitle_streams:
+        srt = extract_subtitles(recording, work / "subtitles.srt")
+        if srt is not None:
+            return load_transcript(srt)
+    for suffix in (".vtt", ".srt"):
+        sidecar = recording.with_suffix(suffix)
+        if sidecar.is_file():
+            return load_transcript(sidecar)
+    wav = extract_audio(recording, work / "sound.wav")
+    try:
+        return transcriber(wav, model_name)
+    finally:
+        wav.unlink(missing_ok=True)
+
+
+def _slides(recording: Path, recording_id: int, catalogue: Catalogue, data_dir: Path, work: Path) -> None:
+    """Find the stretches, sort each picture, match the slides and store the time spans."""
+    area = find_slide_area(recording)
+    stretches = split_long(find_stretches(recording, area=area, stats_csv=work / "changes.csv"))
+    spans: list[SlideSpan] = []
+    candidates: list[SlideCandidate] = []
+    for cap in capture(recording, stretches, area=area):
+        kind, clean = classify(cap.image)
+        if kind is ScreenKind.BLANK:
+            continue
+        if kind is ScreenKind.SPEAKER_ONLY:
+            thumb = data_dir / "thumbnails" / f"{recording_id}-{round(cap.stretch.start_s * 1000)}.webp"
+            spans.append(SlideSpan(None, ScreenKind.SPEAKER_ONLY, cap.stretch.start_s, cap.stretch.end_s,
+                                   thumbnail=save_thumbnail(clean, thumb)))
+        else:
+            candidates.append(SlideCandidate(cap.stretch, clean, ocr_text(clean)))
+    for cand in merge_builds(candidates):
+        found = find_or_add_slide(catalogue, recording_id, cand.image, cand.text, slides_dir=data_dir / "slides")
+        spans.append(SlideSpan(found.slide_id, ScreenKind.SLIDE, cand.stretch.start_s, cand.stretch.end_s))
+    for span in merge_adjacent(sorted(spans, key=lambda sp: sp.start_s)):
+        catalogue.add_span(recording_id, span)

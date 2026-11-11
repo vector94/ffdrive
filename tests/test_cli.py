@@ -1,0 +1,38 @@
+import subprocess
+import sys
+
+import pytest
+
+from slimstore.cli import main
+
+
+def test_cannot_open(samples, tmp_path, capsys):
+    assert main(["--data", str(tmp_path / "data"), "process", str(samples.broken)]) == 2
+    assert "cannot open" in capsys.readouterr().err
+
+
+def test_pdf_add_reports_copies(samples, tmp_path, capsys):
+    main(["--data", str(tmp_path / "data"), "pdf", "add", str(samples.pdf), str(samples.pdf_copy)])
+    out = capsys.readouterr().out
+    assert "Roadmap.pdf: 4 slides added" in out and "Roadmap (1).pdf: already in the catalogue" in out
+
+
+def test_pdf_add_cannot_open_a_broken_file(tmp_path, capsys):
+    bad = tmp_path / "broken.pdf"; bad.write_bytes(b"not a pdf")
+    assert main(["--data", str(tmp_path / "data"), "pdf", "add", str(bad)]) == 2
+    assert "cannot open" in capsys.readouterr().err
+
+
+def test_the_command_line_module_never_loads_opencv():
+    # The speech step's fresh process re-runs the `slimstore` script, which imports this module.
+    code = "import sys, slimstore.cli; sys.exit('cv2' in sys.modules)"
+    assert subprocess.run([sys.executable, "-c", code]).returncode == 0
+
+
+@pytest.mark.slow
+def test_process_end_to_end(samples, tmp_path, capsys):
+    data = str(tmp_path / "data")
+    main(["--data", data, "pdf", "add", str(samples.pdf)])
+    assert main(["--data", data, "process", str(samples.video), "--model", "tiny.en"]) == 0
+    out = capsys.readouterr().out
+    assert "Kick off.mp4:" in out and "saved" in out and "Kick off.slim" in out
