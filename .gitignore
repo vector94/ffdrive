@@ -39,3 +39,6 @@ dist/
 .DS_Store
 .vscode/
 .idea/
+
+# Design decisions still under discussion, kept out of git for now
+/design/

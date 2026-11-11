@@ -42,6 +42,7 @@ The diagrams are drawn with PlantUML. To redraw one after changing its `.puml` f
 ## Development
 
 ```bash
+docker compose up -d --wait postgres   # the catalogue's database, on 127.0.0.1:5433
 uv run pytest -m "not slow"     # the quick tests, about a minute
 uv run pytest                   # everything; downloads a small speech-to-text model the first time
 ```

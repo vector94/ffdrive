@@ -1,9 +1,13 @@
+import os
 import shutil
 
+import psycopg
+import psycopg.sql
 import pymupdf
 import pytest
 
 from samples import VERSION, SampleSet, make_samples
+from slimstore.db import DEFAULT_DATABASE_URL, DatabaseUnavailable, connect, migrate
 
 
 @pytest.fixture(scope="session")
@@ -21,3 +25,35 @@ def locked_pdf(samples, tmp_path):
     with pymupdf.open(samples.pdf) as doc:
         doc.save(path, encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw="secret", owner_pw="owner")
     return path
+
+
+@pytest.fixture(scope="session")
+def test_database():
+    """A throwaway database, made and migrated once per test run and dropped at the end. Returns its address."""
+    name = f"slimstore_test_{os.getpid()}"
+    base, _, _ = DEFAULT_DATABASE_URL.rpartition("/")
+    try:
+        admin = connect(f"{base}/postgres")
+    except DatabaseUnavailable as error:
+        pytest.exit(str(error), returncode=1)
+    admin.execute(psycopg.sql.SQL("CREATE DATABASE {}").format(psycopg.sql.Identifier(name)))
+    url = f"{base}/{name}"
+    try:
+        with connect(url) as conn:
+            migrate(conn)
+        yield url
+    finally:
+        admin.execute(psycopg.sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(psycopg.sql.Identifier(name)))
+        admin.close()
+
+
+@pytest.fixture
+def db(test_database, monkeypatch) -> str:
+    """The test database with every table emptied; SLIMSTORE_DATABASE_URL points at it. Returns the address."""
+    with connect(test_database) as conn:
+        tables = [r[0] for r in conn.execute(
+            "SELECT quote_ident(tablename) FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'schema_migrations'")]
+        if tables:
+            conn.execute(f"TRUNCATE {', '.join(tables)} RESTART IDENTITY CASCADE")
+    monkeypatch.setenv("SLIMSTORE_DATABASE_URL", test_database)
+    return test_database
