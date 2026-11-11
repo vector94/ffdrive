@@ -67,3 +67,33 @@ def test_finding_the_slide_area_reports_each_point(samples):
     seen = []
     find_slide_area(samples.video, progress=seen.append)
     assert len(seen) == 30 and seen[-1] == 1.0
+
+
+def editing_view_samples():
+    """PowerPoint's editing view, as in a recorded lecture: a ribbon, a thumbnail panel whose highlight moves
+    and whose numbers change as it scrolls, a status bar with the slide number, and the slide itself."""
+    out = []
+    for i, text in enumerate(TEXTS):
+        a = np.full((720, 1280, 3), 0xE6, np.uint8)
+        a[:110] = 0xF8
+        cv2.putText(a, "File  Home  Insert  Draw  Design", (20, 80), FONT, 0.8, (60, 60, 60), 2)
+        current = i % 4
+        for k in range(6):
+            y = 130 + 95 * k
+            a[y:y + 80, 20:127] = 255
+            cv2.putText(a, str(k + 1 + i % 3), (24, y + 20), FONT, 0.5, (0, 0, 0), 1)
+        cv2.rectangle(a, (16, 126 + 95 * current), (131, 214 + 95 * current), (0, 90, 230), 3)
+        cv2.putText(a, f"Slide {current + 1} of 41", (20, 708), FONT, 0.6, (60, 60, 60), 1)
+        a[130:670, 290:1010] = 255
+        cv2.putText(a, text, (330, 260), FONT, 2, (0, 0, 0), 4)
+        out.append((a, a.copy()))
+    return out
+
+
+def test_the_slide_is_found_inside_powerpoints_editing_view():
+    area = slide_area_from_samples(editing_view_samples(), face_boxes=lambda f: [])
+    assert area.box == pytest.approx((290, 130, 1010, 670), abs=8)
+
+
+def test_slide_area_of_the_editing_view_sample(samples):
+    assert find_slide_area(samples.editing_view).box == pytest.approx((290, 130, 1010, 670), abs=8)

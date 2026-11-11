@@ -194,3 +194,12 @@ def test_slides_progress_moves_from_start_to_end(samples, tmp_path):
     fractions = [fraction for step, fraction, _ in seen if step == "slides" and fraction is not None]
     assert len(fractions) > 10 and fractions == sorted(fractions) and fractions[-1] == pytest.approx(1.0)
     assert any(detail.startswith("reading picture") for step, _, detail in seen if step == "slides")
+
+
+def test_a_powerpoint_editing_view_gives_one_slide_per_page(samples, tmp_path):
+    # the thumbnails, status bar, webcams and mouse pointer change too; none of them may split or add slides
+    _, ids, _, m = run(samples, tmp_path, samples.editing_view)
+    assert [s["pdf"]["page"] for s in m["slides"] if "pdf" in s] == [1, 2, 3, 4]
+    assert [s for s in m["slides"] if "image" in s] == []  # the black waiting screen is dropped as blank
+    page3 = next(s for s in m["slides"] if s.get("pdf", {}).get("page") == 3)
+    assert [[round(a), round(b)] for a, b in page3["spans"]] == [[24, 34], [52, 60]]  # the pointer moved at 29 s

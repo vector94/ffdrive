@@ -25,6 +25,17 @@ LIVE_MIN_POINTS = 3
 LIVE_WIDEN = 8  # pixels, at analysis size
 JOIN_DISTANCE = 10  # pixels, at analysis size: changes this close belong to the same group
 MIN_GROUP_SHARE = 0.05  # groups of changes at least this share of the largest group belong to the slides
+# A slide framed by something else on screen (PowerPoint's editing view, a meeting window, black bars) is a
+# rectangle of a slide's proportions whose border shows at almost every sample point:
+SLIDE_PROPORTIONS = (1.2, 1.9)  # width / height: 4:3 is 1.33, 16:10 is 1.6, 16:9 is 1.78
+MIN_FRAME_SHARE = 0.15  # it covers at least this share of the picture
+BORDER_PERSISTS = 0.9  # its border is an edge at this share of the points or more
+BORDER_COVERED = 0.7  # along at least this share of its length
+MIN_CONTENT_SHARE = 0.25  # it holds at least this share of the content changes; the smallest such rectangle wins
+EDGE_LOW, EDGE_HIGH = 20, 60  # Canny thresholds: a white slide on PowerPoint's light grey is about 25 levels
+# Between two points where more than this share of the picture changed (a black waiting screen, a switch of
+# view), nearly everything differs; such pairs say nothing about where the slide is, so the frame test skips them.
+SCENE_CHANGE = 0.5
 MIN_SLIDE_SHARE = 0.001  # below this share of changing pixels, the slide area is the whole picture
 BG_TOLERANCE = 16  # grey levels
 BG_SHARE = 0.9  # share of a row or column that must look like the slide's background to grow over it
@@ -102,19 +113,74 @@ def _area_of(points: list[_Point], full_size: tuple[int, int]) -> SlideArea:
         live = cv2.dilate(live.astype(np.uint8), np.ones((2 * LIVE_WIDEN + 1,) * 2, np.uint8)) > 0
 
     changed = np.zeros(size[::-1], bool)
-    for prev, nxt in zip(a_small, a_small[1:]):
-        changed |= _differs(prev, nxt)
+    steady_pairs = []  # pairs of neighbouring points that are not a scene change
+    for n, (prev, nxt) in enumerate(zip(a_small, a_small[1:])):
+        pair = _differs(prev, nxt)
+        changed |= pair
+        if pair.mean() <= SCENE_CHANGE:
+            steady_pairs.append(n)
     slide = changed & ~live
 
     if slide.mean() < MIN_SLIDE_SHARE:
         return SlideArea((0, 0, full_w, full_h), _scaled_mask(live, (0, 0, full_w, full_h), scale))
 
-    x0, y0, x1, y1 = _slide_groups_box(slide)
-    median = np.median(np.stack(a_small), axis=0).astype(np.uint8)
-    x0, y0, x1, y1 = _grow_over_background(median, live, (x0, y0, x1, y1))
+    framed = _framed_slide(a_small, steady_pairs, live)
+    if framed is not None:
+        x0, y0, x1, y1 = framed
+    else:  # nothing frames the slide: take every sizeable group of changes and grow over the background
+        x0, y0, x1, y1 = _slide_groups_box(slide)
+        median = np.median(np.stack(a_small), axis=0).astype(np.uint8)
+        x0, y0, x1, y1 = _grow_over_background(median, live, (x0, y0, x1, y1))
 
     box = (round(x0 / scale), round(y0 / scale), min(full_w, round(x1 / scale)), min(full_h, round(y1 / scale)))
     return SlideArea(box, _scaled_mask(live, box, scale))
+
+
+def _framed_slide(pictures: list[np.ndarray], steady_pairs: list[int],
+                  live: np.ndarray) -> tuple[int, int, int, int] | None:
+    """The slide's rectangle when something frames it, or None.
+
+    Candidates are rectangles of a slide's proportions, at least 15% of the picture, whose border is an
+    edge at almost every sample point: the slide in PowerPoint's editing view, inside a meeting window or
+    between black bars, but also that editing view or window itself, and the whole picture. They sit inside
+    one another, and the slide is the smallest that still holds a real share of the content changes.
+
+    Content changes are edges (text, lines, pictures) that differ between neighbouring points. Counting
+    edges rather than pixels keeps a solid block, such as a webcam tile appearing, from weighing more than
+    a slide's new text. The frame of the picture counts as an edge, so a slide that fills the screen, or
+    touches its top and bottom, is found too. A slide template with a framed box on every slide would be
+    taken for the slide; that has not been seen yet.
+    """
+    h, w = pictures[0].shape
+    widen = np.ones((3, 3), np.uint8)
+    edges = [cv2.dilate(cv2.Canny(p, EDGE_LOW, EDGE_HIGH), widen) > 0 for p in pictures]
+    content = np.zeros((h, w), np.int32)
+    for n in steady_pairs:
+        content += edges[n] ^ edges[n + 1]
+    content[live] = 0
+    total = int(content.sum())
+    if total == 0:
+        return None
+    seen = np.zeros((h, w), np.int32)
+    for picture in pictures:
+        framed = cv2.copyMakeBorder(picture, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0)
+        seen += cv2.dilate(cv2.Canny(framed, EDGE_LOW, EDGE_HIGH), widen)[1:-1, 1:-1] > 0
+    border = (seen >= BORDER_PERSISTS * len(pictures)).astype(np.uint8)
+    contours, _ = cv2.findContours(border, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+    best: tuple[int, tuple[int, int, int, int]] | None = None
+    for x, y, cw, ch in {cv2.boundingRect(c) for c in contours}:
+        if cw * ch < MIN_FRAME_SHARE * w * h or not SLIDE_PROPORTIONS[0] <= cw / ch <= SLIDE_PROPORTIONS[1]:
+            continue
+        edge = np.concatenate([border[y, x:x + cw], border[y + ch - 1, x:x + cw],
+                               border[y:y + ch, x], border[y:y + ch, x + cw - 1]])
+        if edge.mean() < BORDER_COVERED or content[y:y + ch, x:x + cw].sum() < MIN_CONTENT_SHARE * total:
+            continue
+        if best is None or cw * ch < best[0]:
+            best = (cw * ch, (x, y, x + cw, y + ch))
+    if best is None:
+        return None
+    x0, y0, x1, y1 = best[1]  # a rectangle within 2 pixels of the picture's edge reaches the edge
+    return (0 if x0 <= 2 else x0, 0 if y0 <= 2 else y0, w if x1 >= w - 2 else x1, h if y1 >= h - 2 else y1)
 
 
 def _slide_groups_box(slide: np.ndarray) -> tuple[int, int, int, int]:

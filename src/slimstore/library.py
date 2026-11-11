@@ -29,6 +29,8 @@ def list_items(catalogue: Catalogue, out_dir: Path) -> list[dict]:
 
 
 def _overlap(start: float, end: float, section: dict) -> float:
+    if end <= start:  # a sentence with no length: the section on screen at that moment
+        return 1e-9 if section["start"] <= start < section["end"] else 0.0
     return min(end, section["end"]) - max(start, section["start"])
 
 

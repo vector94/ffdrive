@@ -14,13 +14,14 @@ from PIL import Image
 from slimstore.catalogue import Catalogue
 from slimstore.fingerprint import phash_of
 from slimstore.stretches import Stretch
-from slimstore.text import same_words, words_of
+from slimstore.text import numbers_conflict, same_words, words_of
 
 BUILD_GAP_S = 0.5  # a build step is followed by the next step within this many seconds
 SEARCH_DISTANCE = 12  # fingerprints within this many bits are checked further
 SURE_DISTANCE = 6  # when the words cannot tell, fingerprints this close are the same slide
 PIXEL_DELTA = 40  # grey levels: a pixel has changed when it differs by more than this
 STILL_SHOWN_SHARE = 0.9  # a build step keeps at least this share of what the earlier step showed
+NEARLY_IDENTICAL = 0.01  # two pictures of one slide differ in fewer than this share of pixels: the mouse pointer
 
 
 @dataclass(eq=False)
@@ -86,7 +87,10 @@ def find_or_add_slide(catalogue: Catalogue, recording_id: int, image_bgr: np.nda
     for slide_id, distance in catalogue.find_slides_by_fingerprint(phash, SEARCH_DISTANCE):
         slide = catalogue.get_slide(slide_id)
         verdict = same_words(text, slide.text)
-        if verdict or (verdict is None and distance <= SURE_DISTANCE):
+        same = verdict or (verdict is None and distance <= SURE_DISTANCE)
+        if not same and verdict is False and not numbers_conflict(text, slide.text):
+            same = _nearly_identical(image_bgr, slide.image_path)  # the reading wavered; the pictures decide
+        if same:
             if slide.page_number is None and (slide.image_path is None or not slide.image_path.exists()):
                 # an earlier run stopped before this slide's picture was written: write it now
                 catalogue.set_slide_image(slide_id, _save_picture(image_bgr, slides_dir, slide_id))
@@ -94,6 +98,21 @@ def find_or_add_slide(catalogue: Catalogue, recording_id: int, image_bgr: np.nda
     slide_id = catalogue.add_slide(recording_id, phash, text)
     catalogue.set_slide_image(slide_id, _save_picture(image_bgr, slides_dir, slide_id))
     return MatchResult(slide_id=slide_id, found=False)
+
+
+def _nearly_identical(image_bgr: np.ndarray, stored: Path | None) -> bool:
+    """Whether a picture is the stored picture of a slide but for a few pixels, such as the mouse pointer.
+    A table of small words reads differently each time, while its pictures stay the same."""
+    if stored is None or not stored.exists():
+        return False
+    other = cv2.imread(str(stored))
+    if other is None:
+        return False
+    if other.shape != image_bgr.shape:
+        other = cv2.resize(other, (image_bgr.shape[1], image_bgr.shape[0]), interpolation=cv2.INTER_AREA)
+    a = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2GRAY).astype(np.int16)
+    b = cv2.cvtColor(other, cv2.COLOR_BGR2GRAY).astype(np.int16)
+    return (np.abs(a - b) > PIXEL_DELTA).mean() < NEARLY_IDENTICAL
 
 
 def _save_picture(image_bgr: np.ndarray, slides_dir: Path, slide_id: int) -> Path:

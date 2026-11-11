@@ -18,7 +18,12 @@ This document sums up where Slimstore stands two days before the hackathon. It c
   - read a recording in time order;
   - delete results.
 
-  The first real test, a 20-minute class lecture, got the transcript, the slide order and the linking right. But its pictures show the whole screen instead of just the slide, which stored 4 slides twice. Fixing that is next.
+  The first real test was a 20-minute class lecture, recorded in PowerPoint's editing view with webcams. It got the transcript, the slide order and the linking right, but its pictures showed the whole screen. Fixed since:
+  - **The slide is found by its frame.** The app takes the smallest slide-shaped rectangle that is on screen all the time and holds the slide's changes.
+  - **Text recognition keeps only the words it is confident about.** Drawings no longer add junk words.
+  - **Slides match more reliably.** A number that text recognition missed is no longer a conflict, and two nearly identical pictures count as one slide.
+
+  The lecture now gives its 8 real slides, each picture showing just the slide, in 346 KB instead of 114.8 MB.
 
 ## Timeline
 

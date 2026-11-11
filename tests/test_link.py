@@ -27,3 +27,8 @@ def test_pieces_of_one_slide_are_joined_again():
 def test_separate_showings_stay_separate():
     spans = [SlideSpan(3, S, 0, 10), SlideSpan(4, S, 10, 20), SlideSpan(3, S, 20, 30)]
     assert merge_adjacent(spans) == spans
+
+
+def test_a_sentence_with_no_length_goes_to_the_slide_on_screen_then():
+    spans = [SlideSpan(1, S, 0, 10), SlideSpan(2, S, 10, 20)]
+    assert link([Sentence(14.2, 14.2, "Sorry.")], spans)[0].slide_id == 2

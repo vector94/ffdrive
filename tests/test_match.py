@@ -138,3 +138,25 @@ def test_a_slide_whose_picture_was_never_saved_gets_it_when_found_again(samples,
     res = find_or_add_slide(cat, rec, img, text, slides_dir=tmp_path / "slides")
     path = cat.get_slide(half_made).image_path
     assert res == MatchResult(slide_id=half_made, found=True) and path is not None and Image.open(path).format == "WEBP"
+
+
+def test_a_number_the_reading_missed_is_no_conflict():
+    full = "Ethernet IEEE 802.3 Drafted on a napkin by Robert Metcalf while at XEROX PARC early 1970 ALOHA 1968"
+    assert same_words(full, full.replace("802.3", "")) is True
+
+
+def test_when_the_words_waver_nearly_identical_pictures_are_the_same_slide(tmp_path):
+    cat = Catalogue.open(tmp_path / "c.db"); rec = cat.add_source("recording", tmp_path / "r.mp4", 1, "r")
+    table = picture("The Layer Cake", "Application  Transport", "Network  Link")
+    first = find_or_add_slide(cat, rec, table, "The Layer Cake Application Transport Network Link", slides_dir=tmp_path / "s")
+    pointer = table.copy(); cv2.fillPoly(pointer, [np.array([[300, 200], [300, 222], [306, 217], [318, 215]])], (0, 0, 0))
+    again = find_or_add_slide(cat, rec, pointer, "The Layer Cake Telnet NTP Session", slides_dir=tmp_path / "s")
+    assert again == MatchResult(slide_id=first.slide_id, found=True)
+
+
+def test_nearly_identical_pictures_with_conflicting_numbers_stay_apart(tmp_path):
+    cat = Catalogue.open(tmp_path / "c.db"); rec = cat.add_source("recording", tmp_path / "r.mp4", 1, "r")
+    q1 = picture("Budget", "Quarter 1 budget is 120 thousand")
+    first = find_or_add_slide(cat, rec, q1, "Budget Quarter 1 budget is 120 thousand", slides_dir=tmp_path / "s")
+    q2 = picture("Budget", "Quarter 2 budget is 150 thousand")
+    assert find_or_add_slide(cat, rec, q2, "Budget Quarter 2 budget is 150 thousand", slides_dir=tmp_path / "s").found is False

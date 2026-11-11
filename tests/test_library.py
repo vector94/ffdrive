@@ -79,3 +79,9 @@ def test_a_pdf_that_a_recording_uses_cannot_be_deleted_until_the_recording_is(sa
     delete_results(cat, rec, data_dir=data, out_dir=out)
     delete_results(cat, pdf, data_dir=data, out_dir=out)
     assert list_items(cat, out) == [] and samples.pdf.exists()
+
+
+def test_a_sentence_with_no_length_sits_under_the_slide_on_screen(samples, tmp_path):
+    cat, _, rec, *_ = process(samples, tmp_path, samples.video, say((16.0, 16.0, "Sorry.")))
+    section = next(s for s in recording_document(cat, rec)["sections"] if s["sentences"])
+    assert section["kind"] == "slide" and round(section["start"]) == 14

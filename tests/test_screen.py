@@ -1,5 +1,6 @@
 import cv2
 import numpy as np
+import pytesseract
 from PIL import Image
 
 from slimstore.models import ScreenKind
@@ -78,3 +79,11 @@ def test_a_mouse_pointer_on_a_black_screen_is_blank():
     cv2.fillPoly(img, [np.array([[600, 300], [600, 324], [607, 318], [612, 330], [616, 328], [611, 317], [620, 317]])],
                  (255, 255, 255))
     assert is_blank(img)
+
+
+def test_text_keeps_only_the_words_it_reads_with_confidence(monkeypatch):
+    # Tesseract reads drawings as junk ("Tae") with low confidence; slide text reads at 85 to 96
+    data = {"text": ["Ethernet", "IEEE", "802.3", "", "Tae", "Drafted", "on"], "conf": [95, 93, 90, -1, 31, 91, 88],
+            "block_num": [1, 1, 1, 1, 2, 3, 3], "par_num": [1] * 7, "line_num": [1] * 7}
+    monkeypatch.setattr(pytesseract, "image_to_data", lambda *a, **kw: data)
+    assert ocr_text(np.zeros((10, 10, 3), np.uint8)) == "Ethernet IEEE 802.3\nDrafted on"

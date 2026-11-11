@@ -16,7 +16,7 @@ from pathlib import Path
 import pymupdf
 from PIL import Image, ImageDraw
 
-VERSION = "2"  # bump to regenerate cached samples after changing this file
+VERSION = "3"  # bump to regenerate cached samples after changing this file
 
 FRAME_W, FRAME_H = 1280, 720
 PAGE_W, PAGE_H = 720, 540  # points, 4:3
@@ -67,6 +67,7 @@ class SampleSet:
     clicked_past: Path  # page 1 for 20 s, page 2 for only 1.5 s, page 3 for 10 s
     short_last: Path  # page 1 for 20 s, then page 4 for the last 2 s
     changes_only: Path  # the Kick off schedule with one frame per picture, as some screen recorders write
+    editing_view: Path  # the slides shown in PowerPoint's editing view, inside a meeting window with webcams
     schedule: list[ScheduleItem]
 
 
@@ -85,6 +86,7 @@ def _sample_set(dest: Path) -> SampleSet:
         clicked_past=dest / "clicked past.mp4",
         short_last=dest / "short last slide.mp4",
         changes_only=dest / "changes only.mp4",
+        editing_view=dest / "editing view.mp4",
         schedule=[ScheduleItem(label, start, end) for label, start, end, _ in SCHEDULE],
     )
 
@@ -161,6 +163,8 @@ def make_samples(dest: Path) -> SampleSet:
     _ffmpeg("-f", "concat", "-safe", "0", "-i", stills, "-fps_mode", "vfr", "-c:v", "libx264", "-pix_fmt", "yuv420p",
             samples.changes_only)
 
+    _editing_view(samples.pdf, work, samples.editing_view)
+
     shutil.rmtree(work)
     marker.write_text("ok\n")
     return samples
@@ -171,6 +175,78 @@ def _silent_talk(frames: dict[str, Path], shown: list[tuple[str, float]], stem: 
     listing = stem.with_suffix(".txt")
     listing.write_text("".join(f"file '{s.as_posix()}'\n" for s in segments))
     _ffmpeg("-f", "concat", "-safe", "0", "-i", listing, "-c", "copy", out)
+
+
+# (picture, seconds) for the editing view: a black waiting screen, the pages with the thumbnail panel's
+# highlight following them, the mouse pointer moved on page 3 at 29 s, the panel scrolled and a participant
+# joining at 34 s, and page 2 and page 3 shown again.
+EDITING_SCHEDULE = [
+    ("wait", 4), ((0, 0, None, False), 10), ((1, 0, None, False), 10), ((2, 0, (520, 420), False), 5),
+    ((2, 0, (760, 300), False), 5), ((3, 1, None, True), 10), ((1, 0, None, True), 8), ((2, 0, None, True), 8),
+]
+CANVAS = (290, 130, 1010, 670)  # where the slide sits in the editing view
+
+
+def _editing_view(pdf: Path, work: Path, out: Path) -> None:
+    doc = pymupdf.open(pdf)
+    pages = []
+    for page in doc:  # PAGE_W is 720 points, so zoom 1 gives the 720 x 540 canvas
+        pix = page.get_pixmap(alpha=False)
+        pages.append(Image.frombytes("RGB", (pix.width, pix.height), pix.samples))
+    doc.close()
+    segments = []
+    for n, (what, seconds) in enumerate(EDITING_SCHEDULE):
+        frame = work / f"edit{n}.png"
+        if what == "wait":
+            _waiting_screen(frame)
+        else:
+            _editing_frame(pages, *what, frame)
+        segments.append(_segment(frame, seconds, "", work / f"edit{n}"))
+    listing = work / "edit.txt"
+    listing.write_text("".join(f"file '{s.as_posix()}'\n" for s in segments))
+    joined = work / "edit-joined.mp4"
+    _ffmpeg("-f", "concat", "-safe", "0", "-i", listing, "-c", "copy", joined)
+    _ffmpeg("-i", joined, "-f", "lavfi", "-i", f"color=c=white:s=50x50:r={FPS}", "-filter_complex",
+            "[0:v][1:v]overlay=x='1165+45*sin(t*4)':y='55+30*cos(t*3)':shortest=1[v]",  # a webcam that keeps moving
+            "-map", "[v]", "-map", "0:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "copy", out)
+
+
+def _waiting_screen(out: Path) -> None:
+    frame = Image.new("RGB", (FRAME_W, FRAME_H), "black")
+    ImageDraw.Draw(frame).rectangle([1110, 20, 1270, 140], fill=(0x30, 0x30, 0x30))
+    frame.save(out)
+
+
+def _editing_frame(pages: list, current: int, scroll: int, pointer: tuple | None, joined: bool, out: Path) -> None:
+    frame = Image.new("RGB", (FRAME_W, FRAME_H), (0x20, 0x20, 0x20))  # the meeting window
+    d = ImageDraw.Draw(frame)
+    d.rectangle([0, 0, 1099, 719], fill=(0xE6, 0xE6, 0xE6))  # PowerPoint's grey editing area
+    d.rectangle([0, 0, 1099, 29], fill=(0xDE, 0xDE, 0xDE))  # browser tabs
+    d.rectangle([12, 4, 230, 29], fill=(0xF4, 0xF4, 0xF4))
+    d.text((22, 10), "Lecture 2 - PowerPoint", fill=(40, 40, 40))
+    d.rectangle([0, 30, 1099, 109], fill=(0xFA, 0xFA, 0xFA))  # the ribbon
+    d.text((20, 45), "File   Home   Insert   Draw   Design   Transitions   Slide Show   Review   View", fill=(60, 60, 60))
+    d.text((20, 80), "From Beginning   From Current Slide   Present Live   Always Use Subtitles", fill=(90, 90, 90))
+    for k, page in enumerate(pages):  # the thumbnail panel, with the current slide highlighted
+        y = 125 + 135 * (k - scroll)
+        if 110 <= y <= 560:
+            frame.paste(page.resize((160, 120)), (30, y))
+            d.text((10, y), str(k + 1), fill=(60, 60, 60))
+            if k == current:
+                d.rectangle([25, y - 5, 194, y + 124], outline=(0xD0, 0x5A, 0x1E), width=3)
+    d.rectangle([0, 690, 1099, 719], fill=(0xF3, 0xF3, 0xF3))  # the status bar
+    d.text((12, 698), f"Slide {current + 1} of 41", fill=(70, 70, 70))
+    x0, y0, x1, y1 = CANVAS
+    frame.paste(pages[current], (x0, y0))
+    if pointer:
+        px, py = pointer
+        d.polygon([(px, py), (px, py + 22), (px + 6, py + 17), (px + 11, py + 27), (px + 15, py + 25),
+                   (px + 10, py + 15), (px + 18, py + 15)], fill="black", outline="white")
+    d.rectangle([1110, 20, 1270, 140], fill=(0x30, 0x30, 0x30))  # webcam tiles
+    if joined:
+        d.rectangle([1110, 150, 1270, 270], fill=(0x3A, 0x55, 0x8C))
+        d.ellipse([1165, 180, 1215, 230], fill=(0xE0, 0xC0, 0x9A))
+    frame.save(out)
 
 
 def _write_pdf(path: Path, pages: list[tuple[str, str]]) -> None:

@@ -10,6 +10,8 @@ JOIN_GAP_S = 0.5  # neighbouring pieces of one showing this close together are j
 
 
 def _overlap(sentence: Sentence, span: SlideSpan) -> float:
+    if sentence.end_s <= sentence.start_s:  # no length ("Sorry."): the span on screen at that moment
+        return 1e-9 if span.start_s <= sentence.start_s < span.end_s else 0.0
     return min(sentence.end_s, span.end_s) - max(sentence.start_s, span.start_s)
 
 
