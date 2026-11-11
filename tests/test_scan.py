@@ -39,7 +39,15 @@ def test_empty_unreadable_and_locked_files_are_flagged(cat, locked_pdf, tmp_path
     assert rows["secret.txt"].content_id is None
     locked = rows["Locked roadmap.pdf"]
     assert (locked.state, locked.note) == ("unreadable", "password-protected") and locked.content_id is not None
-    assert (report.files, report.empty, report.unreadable, report.by_kind) == (3, 1, 2, {})
+    assert (report.files, report.empty, report.unreadable) == (3, 1, 2)
+    assert report.by_kind == {"pdf": (1, locked_pdf.stat().st_size), "other": (2, 8)}
+
+
+def test_the_totals_count_the_files_that_cannot_be_opened_too(cat, samples, locked_pdf, tmp_path):
+    folder = place_with(tmp_path / "team", samples.pdf, locked_pdf)
+    report = scan_place(cat, folder, name="Team site", kind="shared_site")
+    both = samples.pdf.stat().st_size + locked_pdf.stat().st_size
+    assert report.total_bytes == both and report.by_kind["pdf"] == (2, both)
 
 
 def test_a_rescan_marks_moved_and_deleted_files_removed(cat, samples, tmp_path):
@@ -132,14 +140,12 @@ def test_hidden_files_and_folders_are_left_out(cat, tmp_path):
     assert scan_place(cat, folder, name="Team site", kind="shared_site").files == 1
 
 
-@pytest.mark.parametrize("name, rev", [("Roadmap rev B.pdf", "B"), ("spec_v2.pdf", "2"), ("LZT R1A.pdf", "R1A"),
-                                       ("Roadmap.pdf", None)])
+@pytest.mark.parametrize("name, rev", [
+    ("Roadmap rev B.pdf", "B"), ("spec_v2.pdf", "2"), ("LZT R1A.pdf", "R1A"), ("Roadmap.pdf", None),
+    ("Design Review.pdf", None), ("Revenue plan.pdf", None), ("revB.pdf", "B"), ("Roadmap rev PA1.pdf", "PA1"),
+    ("Revision 12.pdf", "12"), ("Roadmap rev.pdf", None)])
 def test_revision_from_name(name, rev):
     assert revision_from_name(name) == rev
-
-
-def test_the_extension_is_not_a_revision():
-    assert revision_from_name("Roadmap rev.pdf") is None
 
 
 def test_a_pdf_gives_its_author_title_and_revision(cat, tmp_path):
@@ -166,7 +172,7 @@ def test_a_damaged_pdf_is_flagged_and_keeps_its_fingerprint(cat, tmp_path):
     assert (row.note, row.sha256) == ("not a PDF, or damaged", sha256_of(folder / "broken.pdf"))
 
 
-def test_a_folder_that_cannot_be_opened_is_flagged(cat, tmp_path):
+def test_a_folder_that_cannot_be_opened_is_reported_but_is_not_a_file(cat, tmp_path):
     folder = place_with(tmp_path / "team", notes="minutes")
     hr = folder / "HR"
     hr.mkdir()
@@ -177,7 +183,60 @@ def test_a_folder_that_cannot_be_opened_is_flagged(cat, tmp_path):
     finally:
         hr.chmod(0o700)
     [row] = Inventory(cat).files(("unreadable",))
-    assert (row.path.name, row.note, report.files, report.unreadable) == ("HR", "Permission denied", 2, 1)
+    assert (row.path.name, row.note) == ("HR", "this folder cannot be opened: Permission denied")
+    assert (report.files, report.unreadable, report.total_bytes, report.by_kind) == (1, 1, 7, {"other": (1, 7)})
+
+
+def test_files_inside_a_folder_that_can_no_longer_be_opened_become_unreadable(cat, tmp_path):
+    folder = place_with(tmp_path / "team")
+    (folder / "sub").mkdir()
+    (folder / "sub" / "a.txt").write_text("minutes")
+    scan_place(cat, folder, name="Team site", kind="shared_site")
+    [before] = Inventory(cat).files()
+    (folder / "sub").chmod(0)
+    try:
+        report = scan_place(cat, folder, name="Team site", kind="shared_site")
+    finally:
+        (folder / "sub").chmod(0o700)
+    a = next(f for f in Inventory(cat).files(("unreadable",)) if f.path.name == "a.txt")
+    assert (a.state, a.note, a.content_id) == ("unreadable", "its folder cannot be opened", before.content_id)
+    assert (report.files, report.removed, report.total_bytes) == (1, 0, 7)
+
+
+def test_a_folder_inside_a_folder_that_can_no_longer_be_opened_stays_a_folder(cat, tmp_path):
+    folder = place_with(tmp_path / "team")
+    inner = folder / "sub" / "inner"
+    inner.mkdir(parents=True)
+    inner.chmod(0)
+    try:
+        scan_place(cat, folder, name="Team site")
+        (folder / "sub").chmod(0)
+        try:
+            report = scan_place(cat, folder, name="Team site")
+        finally:
+            (folder / "sub").chmod(0o700)
+    finally:
+        inner.chmod(0o700)
+    assert sorted((f.path.name, f.note) for f in Inventory(cat).files(("unreadable",))) == [
+        ("inner", "this folder cannot be opened: Permission denied"),
+        ("sub", "this folder cannot be opened: Permission denied")]
+    assert (report.files, report.unreadable, report.removed) == (0, 1, 0)
+
+
+def test_files_come_back_when_their_folder_can_be_opened_again(cat, tmp_path):
+    folder = place_with(tmp_path / "team")
+    (folder / "sub").mkdir()
+    (folder / "sub" / "a.txt").write_text("minutes")
+    scan_place(cat, folder, name="Team site", kind="shared_site")
+    (folder / "sub").chmod(0)
+    try:
+        scan_place(cat, folder, name="Team site", kind="shared_site")
+    finally:
+        (folder / "sub").chmod(0o700)
+    report = scan_place(cat, folder, name="Team site", kind="shared_site")
+    assert [(f.path.name, f.state) for f in Inventory(cat).files(("active", "empty", "unreadable"))] == [
+        ("a.txt", "active")]
+    assert (report.files, report.new, report.changed, report.removed, report.unreadable) == (1, 0, 1, 0, 0)
 
 
 def test_a_place_whose_folder_cannot_be_opened_is_left_as_it_was(cat, tmp_path):

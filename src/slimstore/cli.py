@@ -54,8 +54,8 @@ def _parser() -> argparse.ArgumentParser:
     scan = commands.add_parser("scan", help="list every file in a folder and its subfolders as one place")
     scan.add_argument("path", type=Path, metavar="PATH")
     scan.add_argument("--name", required=True, help="the place's name, such as \"Team site\"")
-    scan.add_argument("--kind", default="folder", choices=PLACE_KINDS,
-                      help="what kind of place it is (default: folder)")
+    scan.add_argument("--kind", choices=PLACE_KINDS,
+                      help="what kind of place it is; a new one is a folder unless you say, a known one keeps its kind")
     app = commands.add_parser("app", help="open the app in your browser: add files, follow them, read the results")
     app.add_argument("--out", type=Path, help="folder for the packages (default: <data>/out)")
     app.add_argument("--port", type=int, default=8000)

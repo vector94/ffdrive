@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from datetime import datetime
 from pathlib import Path
 
@@ -28,33 +29,43 @@ class Inventory:
     def __init__(self, catalogue: Catalogue):
         self._conn = catalogue.connection
 
-    def ensure_place(self, name: str, kind: PlaceKind, root: Path) -> int:
-        """The id of the place called `name` that scans the folder `root`, made if new; it takes the kind given.
+    def ensure_place(self, name: str, kind: PlaceKind | None, root: Path) -> int:
+        """The id of the place called `name` that scans the folder `root`, made if new.
 
+        A new place takes the kind given, or "folder" when none is. A known place keeps its kind unless one is given.
         Refuses the app's own place, a name that already scans another folder (PlaceNameTakenError), and a new
         folder that is, holds or lies inside another place's folder (OverlappingPlaceError).
         """
         if name == APP_PLACE:
             raise ValueError(f"'{APP_PLACE}' is the app's own place; choose another name")
-        if kind not in PLACE_KINDS:
+        if kind is not None and kind not in PLACE_KINDS:
             raise ValueError(f"a place is a {', '.join(PLACE_KINDS[:-1])} or {PLACE_KINDS[-1]}, not '{kind}'")
         root = Path(root).resolve()
-        existing = self._conn.execute("SELECT id, root FROM places WHERE name = %s", (name,)).fetchone()
+        # FOR UPDATE: inside a scan's transaction, a second scan of the same place waits until this one has ended.
+        existing = self._conn.execute("SELECT id, root FROM places WHERE name = %s FOR UPDATE", (name,)).fetchone()
         if existing is not None:
             place_id, place_root = existing
             if place_root != str(root):
                 raise PlaceNameTakenError(f"a place called '{name}' already scans {place_root}")
-            self._conn.execute("UPDATE places SET kind = %s WHERE id = %s", (kind, place_id))
+            if kind is not None:
+                self._conn.execute("UPDATE places SET kind = %s WHERE id = %s", (kind, place_id))
             return place_id
         for other, other_root in self._conn.execute("SELECT name, root FROM places WHERE root IS NOT NULL"):
             _refuse_overlap(root, other, Path(other_root))
         return self._conn.execute("INSERT INTO places (name, kind, root) VALUES (%s, %s, %s) RETURNING id",
-                                  (name, kind, str(root))).fetchone()[0]
+                                  (name, kind or "folder", str(root))).fetchone()[0]
 
     def known_file(self, place_id: int, path: Path) -> FileRow | None:
         """What was last recorded at this path of the place, in any state, or None."""
         row = self._conn.execute(_FILE + " WHERE f.place_id = %s AND f.path = %s", (place_id, str(path))).fetchone()
         return _file_row(row) if row else None
+
+    def files_under(self, place_id: int, folder: Path, states: tuple[str, ...] = ("active",)) -> list[FileRow]:
+        """What the place recorded inside this folder and its subfolders, in these states, by path."""
+        rows = self._conn.execute(
+            _FILE + " WHERE f.place_id = %s AND starts_with(f.path, %s) AND f.state = ANY(%s) ORDER BY f.path",
+            (place_id, os.path.join(folder, ""), list(states))).fetchall()  # the folder with a "/" at the end
+        return [_file_row(row) for row in rows]
 
     def upsert_content(self, sha256: str, kind: str, size_bytes: int) -> int:
         """The id of the content with this SHA-256, added if new. A content found before keeps its kind."""

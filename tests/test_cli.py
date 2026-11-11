@@ -57,6 +57,18 @@ def test_scan_lists_the_files_of_a_place(db, samples, tmp_path, capsys):
     assert any(line.startswith("  pdf: 1 file, ") for line in lines)
 
 
+def test_scan_keeps_the_kind_of_a_place_unless_one_is_given(db, cat, tmp_path):
+    folder = place_with(tmp_path / "team", notes="minutes")
+
+    def kind():
+        return cat.connection.execute("SELECT kind FROM places WHERE name = 'Team site'").fetchone()[0]
+
+    assert main(["scan", str(folder), "--name", "Team site", "--kind", "shared_site"]) == 0
+    assert main(["scan", str(folder), "--name", "Team site"]) == 0 and kind() == "shared_site"
+    assert main(["scan", str(folder), "--name", "Team site", "--kind", "personal_drive"]) == 0
+    assert kind() == "personal_drive"
+
+
 def test_scan_says_why_it_refuses_a_folder(db, tmp_path, capsys):
     (tmp_path / "a" / "sub").mkdir(parents=True)
     (tmp_path / "b").mkdir()

@@ -89,8 +89,9 @@ class FileRow:
 class ScanReport:
     """What one scan of a place found.
 
-    `files` counts every file seen, empty and unreadable ones too; `new`, `changed` and `removed` compare it with
-    the last scan. `total_bytes` and `by_kind` count the active files only: kind -> (number of files, bytes).
+    `files`, `total_bytes` and `by_kind` (kind -> (number of files, bytes)) count every file present: active, empty
+    and unreadable. `new`, `changed` and `removed` compare the files with the last scan. `unreadable` also counts the
+    subfolders that cannot be opened, which are not files.
     """
 
     place_id: int

@@ -16,11 +16,27 @@ def test_a_place_name_scans_one_folder(cat, tmp_path):
     assert str(refused.value) == f"a place called 'Team' already scans {(tmp_path / 'a').resolve()}"
 
 
-def test_a_place_takes_the_kind_it_was_last_given(cat, tmp_path):
+def test_a_place_keeps_its_kind_unless_one_is_given(cat, tmp_path):
     inventory = Inventory(cat)
-    team = inventory.ensure_place("Team", "folder", tmp_path)
-    assert inventory.ensure_place("Team", "shared_site", tmp_path) == team
-    assert cat.connection.execute("SELECT kind FROM places WHERE id = %s", (team,)).fetchone()[0] == "shared_site"
+    team = inventory.ensure_place("Team", None, tmp_path)
+
+    def kind():
+        return cat.connection.execute("SELECT kind FROM places WHERE id = %s", (team,)).fetchone()[0]
+
+    assert kind() == "folder"
+    assert inventory.ensure_place("Team", "shared_site", tmp_path) == team and kind() == "shared_site"
+    assert inventory.ensure_place("Team", None, tmp_path) == team and kind() == "shared_site"
+
+
+def test_the_files_under_a_folder_are_those_inside_it(cat, tmp_path):
+    inventory = Inventory(cat)
+    place = inventory.ensure_place("Team", None, tmp_path)
+    for name in ("sub", "sub/a.txt", "sub/deeper/b.txt", "sub2/c.txt", "d.txt"):
+        inventory.record_file(place, tmp_path / name, size_bytes=1, created_at=None, modified_at=None, owner="anna",
+                              state="active")
+    assert [f.path for f in inventory.files_under(place, tmp_path / "sub", ("active",))] == [
+        tmp_path / "sub" / "a.txt", tmp_path / "sub" / "deeper" / "b.txt"]
+    assert inventory.files_under(place, tmp_path / "sub", ("removed",)) == []
 
 
 def test_the_app_place_is_kept_for_the_app(cat, tmp_path):
