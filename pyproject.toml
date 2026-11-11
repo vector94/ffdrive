@@ -1,0 +1,29 @@
+[project]
+name = "slimstore"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "scenedetect>=0.7.3",
+    "imagehash>=4.3.2",
+    "pillow",
+    "numpy>=2.0",
+    "pymupdf>=2.1",
+    "pytesseract>=0.3.13",
+    "faster-whisper>=1.2.1",
+]
+
+[project.scripts]
+slimstore = "slimstore.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[dependency-groups]
+dev = ["pytest>=8.3"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tests"]
+markers = ["slow: downloads and runs a speech-to-text model"]
+filterwarnings = ["ignore:builtin type .* has no __module__ attribute:DeprecationWarning"]

@@ -18,6 +18,17 @@ Planning. There is no code yet.
 
 The two diagrams are drawn with PlantUML. To redraw one after changing its `.puml` file, run `plantuml -tpng docs/design.puml`.
 
+## Development
+
+```bash
+brew install ffmpeg tesseract   # once
+uv sync
+uv run pytest -m "not slow"     # the quick tests
+uv run pytest                   # everything; downloads a small speech-to-text model the first time
+```
+
+The tests make their own sample files with known slide timings (`tests/samples.py`) and keep them in pytest's cache folder between runs.
+
 ## Sample files
 
 Put Ericsson's sample files in a folder named `data/`. Git ignores that folder, so the files are never uploaded.
