@@ -1,0 +1,41 @@
+# Sample files from Ericsson and anything the app produces from them.
+# These must never be uploaded.
+/data/
+/samples/
+/output/
+
+# Recordings and sound, wherever they are
+*.mp4
+*.mov
+*.mkv
+*.avi
+*.webm
+*.wav
+*.mp3
+*.m4a
+*.opus
+
+# The catalogue and model files
+*.db
+*.sqlite
+*.sqlite3
+/models/
+
+# Secrets
+.env
+.env.*
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# Node
+node_modules/
+dist/
+
+# Editors and operating system
+.DS_Store
+.vscode/
+.idea/

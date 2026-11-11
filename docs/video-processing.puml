@@ -1,0 +1,77 @@
+@startuml video-processing
+' Data Storage Optimization: how one recording is processed (proposal)
+skinparam dpi 150
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+skinparam ArrowColor #44546A
+skinparam ActivityBackgroundColor #E6ECF3
+skinparam ActivityBorderColor #14213D
+skinparam ActivityDiamondBackgroundColor #FFF4D6
+skinparam ActivityDiamondBorderColor #14213D
+skinparam PartitionBorderColor #8497B0
+skinparam PartitionBackgroundColor #FFFFFF
+skinparam NoteBackgroundColor #FFFFFF
+skinparam NoteBorderColor #8497B0
+
+title Processing one recording
+
+start
+:**A recording**
+for example Kickoff.mp4, 2 hours, 1 GB;
+:**Take out the sound and one picture per second**
+//ffmpeg//;
+
+fork
+  partition "Sound" {
+    :Detect the language;
+    if (Swedish?) then (yes)
+      :**Speech to text**
+      //KB-Whisper//;
+    else (no)
+      :**Speech to text**
+      //Whisper large-v3-turbo//
+      (Parakeet v3 where speed matters);
+    endif
+    :Text with the time of each sentence;
+  }
+fork again
+  partition "Pictures" {
+    if (Do we have the PDF of the slides?) then (yes)
+      :**Compare each picture with the PDF slides**
+      //picture fingerprint, then picture comparison,//
+      //then the words//;
+      if (Does it match a slide?) then (yes)
+        :Keep a pointer to the PDF slide.
+        Its text comes from the PDF;
+      else (no)
+        :Keep the picture
+        and read the text on it
+        //Tesseract//;
+      endif
+    else (no)
+      :**Find where the picture changes**
+      and keep one picture per slide;
+      :Read the text on each picture
+      //Tesseract//;
+    endif
+    :Slides with the time each one appeared;
+  }
+end fork
+
+:**Link each sentence to the slide**
+that was on screen when it was said;
+:**Build the smaller version**;
+note right
+  **Level A:** text and slides, about 2 MB
+  **Level B:** level A plus compressed sound,
+  about 16 to 24 MB
+  **Level C:** a smaller video, size to be measured
+end note
+:Save to the catalogue and add to search;
+note right
+  The original recording stays
+  until clean-up is approved.
+end note
+stop
+@enduml

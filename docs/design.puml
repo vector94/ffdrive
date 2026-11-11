@@ -1,0 +1,81 @@
+@startuml design
+' Data Storage Optimization: how the app works inside (draft)
+skinparam dpi 150
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+skinparam componentStyle rectangle
+skinparam ArrowColor #44546A
+skinparam ArrowFontSize 10
+skinparam ActorBorderColor #14213D
+skinparam ActorBackgroundColor #FFFFFF
+skinparam RectangleBorderColor #8497B0
+skinparam RectangleBackgroundColor #FFFFFF
+skinparam ComponentBackgroundColor #E6ECF3
+skinparam ComponentBorderColor #14213D
+skinparam DatabaseBackgroundColor #FFF4D6
+skinparam DatabaseBorderColor #14213D
+skinparam FolderBackgroundColor #F2F2F2
+skinparam FolderBorderColor #14213D
+skinparam NoteBackgroundColor #FFFFFF
+skinparam NoteBorderColor #8497B0
+
+actor "Storage admin" as admin
+folder "**Storage places**\nshared sites, personal drives, folders" as places
+actor "Content owner" as owner
+
+rectangle "The app" as app {
+  component "**Scanner**\nlists files,\nfinds copies" as scanner
+  component "**Processor**\nsplits files\ninto parts" as processor
+  component "**Matcher**\nrecords how\nfiles connect" as matcher
+  component "**Shrinker**\nmakes smaller\nversions" as shrinker
+  component "**Clean-up**\nproposes, removes,\nrestores" as cleanup
+  component "**Rules**\nand 'important'\nmarks" as rules
+
+  database "**Catalogue**\nfiles, slides, connections,\nproposals, log" as catalogue
+
+  component "**Search and ask**\npassages and\nanswers" as search
+  component "**Viewer**\ntext next to\neach slide" as viewer
+  component "**Export**\nstructured\ndata" as export
+  component "**Savings**\nbefore, after,\npercentage" as savings
+}
+
+actor "General user" as user
+actor "AI and data team" as ai
+
+' top row, left to right
+admin -[hidden]right- places
+places -[hidden]right- owner
+
+admin --> scanner : runs the steps,\napproves clean-up
+places --> scanner : files are\nread in place
+cleanup -up-> places : removes what\nwas approved
+owner --> rules : marks content\nas important
+
+' the admin's path, left to right
+scanner -right-> processor
+processor -right-> matcher
+matcher -right-> shrinker
+shrinker -right-> cleanup
+rules -left-> cleanup : limit what may\nbe proposed
+
+' every step writes what it learns into the catalogue
+scanner --> catalogue
+processor --> catalogue
+matcher --> catalogue
+shrinker --> catalogue
+cleanup --> catalogue
+
+' these only read from the catalogue
+catalogue --> search
+catalogue --> viewer
+catalogue --> export
+catalogue --> savings
+search -[hidden]right- viewer
+viewer -[hidden]right- export
+export -[hidden]right- savings
+
+search <-- user
+viewer <-- user
+export <-- ai
+@enduml
