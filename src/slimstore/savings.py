@@ -1,7 +1,7 @@
 """How much space Slimstore saves: what the scanned places take before and after, by cause (9.1, 9.2, 9.4).
 
-"After" also holds Slimstore's own data: its slide pictures, thumbnails and tables. Repeated parts, the third cause
-of 9.2 (slides stored once, 8.9), come in a later step.
+"After" also holds Slimstore's own data: its slide pictures, thumbnails, page pictures and tables. Repeated parts,
+the third cause of 9.2 (slides stored once, 8.9), come in a later step.
 """
 
 from __future__ import annotations
@@ -12,10 +12,11 @@ from pathlib import Path
 from slimstore.catalogue import Catalogue
 from slimstore.duplicates import find_duplicates
 from slimstore.inventory import Inventory
-from slimstore.models import FileRow, FileSaving, SavingsReport
+from slimstore.models import PRESENT_STATES, FileRow, FileSaving, SavingsReport
 
-_PRESENT = ("active", "empty", "unreadable")  # every file that takes space in its place, read or not
-_OWN_FOLDERS = ("slides", "thumbnails")  # what Slimstore keeps in its data folder, besides its tables
+# What Slimstore keeps in its data folder, besides its tables. Packages count through each file's package size;
+# working files are temporary, and files added in the app are not storage.
+_OWN_FOLDERS = ("slides", "thumbnails", "pages")
 
 
 def savings_report(catalogue: Catalogue, data_dir: Path) -> SavingsReport:
@@ -26,7 +27,7 @@ def savings_report(catalogue: Catalogue, data_dir: Path) -> SavingsReport:
     and so does a file that cannot be read.
     """
     not_kept = {copy.id for group in find_duplicates(catalogue) for copy in group.copies[1:]}
-    files = [_saving(catalogue, row, not_kept) for row in Inventory(catalogue).files(_PRESENT)]
+    files = [_saving(catalogue, row, not_kept) for row in Inventory(catalogue).files(PRESENT_STATES)]
     own_data = sum(_bytes_under(Path(data_dir) / folder) for folder in _OWN_FOLDERS) + catalogue.own_table_bytes()
     before = sum(saving.before_bytes for saving in files)
     after = sum(saving.after_bytes for saving in files) + own_data
@@ -56,5 +57,13 @@ def _saved(files: list[FileSaving], cause: str) -> int:
 
 def _bytes_under(folder: Path) -> int:
     """The total size of the regular files in a folder and its subfolders, or 0 when the folder does not exist."""
-    found = ((parent / name).lstat() for parent, _, names in folder.walk() for name in names)  # links not followed
-    return sum(st.st_size for st in found if stat.S_ISREG(st.st_mode))
+    return sum(_regular_size(parent / name) for parent, _, names in folder.walk() for name in names)
+
+
+def _regular_size(path: Path) -> int:
+    """The size of a regular file. A link counts 0, and so does a file gone since its folder was listed."""
+    try:
+        st = path.lstat()  # a link is not followed
+    except FileNotFoundError:  # deleted while counting, such as a picture of results being removed
+        return 0
+    return st.st_size if stat.S_ISREG(st.st_mode) else 0

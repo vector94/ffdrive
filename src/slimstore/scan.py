@@ -19,7 +19,7 @@ import pymupdf
 from slimstore.catalogue import Catalogue
 from slimstore.inventory import Inventory
 from slimstore.kinds import content_kind
-from slimstore.models import FileRow, PlaceKind, ScanReport
+from slimstore.models import PRESENT_STATES, FileRow, PlaceKind, ScanReport
 from slimstore.probe import sha256_of
 
 _REVISION = re.compile(
@@ -28,7 +28,6 @@ _REVISION = re.compile(
     re.IGNORECASE)
 
 BEHIND_A_FOLDER = "its folder cannot be opened"  # a file seen earlier inside a folder that can no longer be opened
-_PRESENT = ("active", "empty", "unreadable")
 
 _Found = tuple[Path, FileRow | None, dict[str, Any]]  # a file, what the last scan recorded there, what is recorded now
 
@@ -63,7 +62,7 @@ def scan_place(catalogue: Catalogue, root: Path, *, name: str, kind: PlaceKind |
             inventory.record_file(place_id, path, **details)
             files.append((path, known, details))
         for folder, _ in unopened:  # what was seen in it is probably still there: unreadable, not removed
-            for row in inventory.files_under(place_id, folder, _PRESENT):
+            for row in inventory.files_under(place_id, folder, PRESENT_STATES):
                 details = _as_recorded(row) | {"state": "unreadable", "note": BEHIND_A_FOLDER}
                 inventory.record_file(place_id, row.path, **details)
                 files.append((row.path, row, details))

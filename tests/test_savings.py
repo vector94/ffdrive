@@ -8,7 +8,7 @@ from slimstore.models import FileSaving
 from slimstore.pdfs import add_pdf
 from slimstore.probe import sha256_of
 from slimstore.savings import savings_report
-from slimstore.scan import scan_place
+from slimstore.scan import BEHIND_A_FOLDER, scan_place
 
 
 def processed(cat, recording: Path, package_bytes: int = 1000) -> int:
@@ -115,6 +115,17 @@ def test_a_file_that_cannot_be_read_is_never_counted_as_its_smaller_version(cat,
     assert (saving.after_bytes, saving.cause) == (5000, "kept")
 
 
+def test_a_copy_that_cannot_be_read_is_never_a_duplicate(cat, samples, tmp_path):
+    home = place_with(tmp_path / "home", samples.pdf_copy)
+    scan_place(cat, place_with(tmp_path / "team", samples.pdf), name="Team site", kind="shared_site")
+    scan_place(cat, home, name="Personal drive", kind="personal_drive")
+    cat.connection.execute("UPDATE files SET state = 'unreadable', note = %s WHERE path = %s",
+                           (BEHIND_A_FOLDER, str((home / "Roadmap (1).pdf").resolve())))  # its content is kept
+    r = savings_report(cat, tmp_path / "data")
+    assert [(f.place_name, f.cause) for f in r.files] == [("Personal drive", "kept"), ("Team site", "kept")]
+    assert r.by_cause["duplicates"] == 0
+
+
 def test_an_empty_file_is_listed_and_takes_nothing(cat, tmp_path):
     folder = place_with(tmp_path / "team", notes="minutes")
     (folder / "empty.txt").touch()
@@ -135,11 +146,37 @@ def test_removed_and_binned_files_do_not_count(cat, tmp_path):
     assert (r.before_bytes, r.files) == (0, [])
 
 
-def test_own_data_is_the_slides_and_thumbnails_with_the_tables(cat, tmp_path):
+def test_a_copy_deleted_since_the_last_scan_leaves_the_savings(cat, samples, tmp_path):
+    home = place_with(tmp_path / "home", samples.pdf_copy)
+    scan_place(cat, place_with(tmp_path / "team", samples.pdf), name="Team site", kind="shared_site")
+    scan_place(cat, home, name="Personal drive", kind="personal_drive")
+    (home / "Roadmap (1).pdf").unlink()
+    scan_place(cat, home, name="Personal drive")
+    r = savings_report(cat, tmp_path / "data")
+    assert (r.before_bytes, r.by_cause["duplicates"]) == (samples.pdf.stat().st_size, 0)
+    assert [(f.place_name, f.cause) for f in r.files] == [("Team site", "kept")]
+
+
+def test_own_data_is_the_slides_thumbnails_and_pages_with_the_tables(cat, tmp_path):
     data = tmp_path / "data"
     for name, size in (("slides/7.png", 300), ("slides/old/8.png", 20), ("thumbnails/3-1500.webp", 4000),
-                       ("out/Kick off.slim/manifest.json", 999), ("work/3/audio.wav", 999), ("uploads/a.pdf", 999)):
+                       ("pages/12.png", 5000), ("out/Kick off.slim/manifest.json", 999), ("work/3/audio.wav", 999),
+                       ("uploads/a.pdf", 999)):
         (data / name).parent.mkdir(parents=True, exist_ok=True)
         (data / name).write_bytes(bytes(size))
     (data / "slides" / "9.png").symlink_to(data / "uploads" / "a.pdf")  # a link is not a file of its own
-    assert savings_report(cat, data).own_data_bytes == 4320 + cat.own_table_bytes()
+    assert savings_report(cat, data).own_data_bytes == 9320 + cat.own_table_bytes()
+
+
+def test_a_picture_deleted_during_the_count_counts_nothing(cat, tmp_path, monkeypatch):
+    slides = tmp_path / "data" / "slides"
+    slides.mkdir(parents=True)
+    (slides / "7.png").write_bytes(bytes(300))
+    real_walk = Path.walk
+
+    def walk_listing_a_picture_deleted_since(self, *args, **kwargs):
+        for parent, folders, names in real_walk(self, *args, **kwargs):
+            yield parent, folders, [*names, "8.png"]  # listed, then deleted before it was looked at
+
+    monkeypatch.setattr(Path, "walk", walk_listing_a_picture_deleted_since)
+    assert savings_report(cat, tmp_path / "data").own_data_bytes == 300 + cat.own_table_bytes()
