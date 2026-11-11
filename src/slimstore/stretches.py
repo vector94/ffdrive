@@ -9,12 +9,25 @@ again); a missed change loses a slide.
 from __future__ import annotations
 
 import csv
+import logging
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 import cv2
 import numpy as np
-from scenedetect import FrameTimecode, SceneDetector, SceneManager, open_video
+
+# PySceneDetect loads its optional PyAV backend whenever PyAV is installed (faster-whisper needs it), and that
+# puts PyAV's copy of ffmpeg's libraries next to OpenCV's. We only use the OpenCV backend, so PyAV is hidden
+# while PySceneDetect loads. faster-whisper uses PyAV in its own process (see transcribe_isolated).
+_hide_pyav = "av" not in sys.modules
+if _hide_pyav:
+    sys.modules["av"] = None  # makes "import av" fail, so PySceneDetect skips that backend
+try:
+    from scenedetect import FrameTimecode, SceneDetector, SceneManager, open_video
+finally:
+    if _hide_pyav:
+        del sys.modules["av"]
 
 from slimstore.area import SlideArea
 
@@ -97,6 +110,12 @@ class SlideChangeDetector(SceneDetector):
         return cv2.resize(cv2.cvtColor(frame_img, cv2.COLOR_BGR2GRAY), size, interpolation=cv2.INTER_AREA)
 
 
+def _drop_false_crop_warning(record: logging.LogRecord) -> bool:
+    """PySceneDetect 0.7.3 compares its one-past-the-end crop with the frame size, so a crop that reaches
+    the right or bottom edge warns "crop ends outside of video boundary" although the cut itself is right."""
+    return "crop ends outside of video boundary" not in record.getMessage()
+
+
 def find_stretches(video: Path, *, area: SlideArea | None = None, min_stretch_s: float = 3.0,
                    stats_csv: Path | None = None) -> list[Stretch]:
     """Every stretch of the recording where the slide stays the same, in order."""
@@ -109,7 +128,12 @@ def find_stretches(video: Path, *, area: SlideArea | None = None, min_stretch_s:
         manager.crop = (x0, y0, x1 - 1, y1 - 1)  # PySceneDetect's crop is inclusive
     detector = SlideChangeDetector(min_stretch_s, area.ignore if area is not None else None)
     manager.add_detector(detector)
-    manager.detect_scenes(video=stream)  # never frame_skip: a briefly shown slide could be missed
+    log = logging.getLogger("pyscenedetect")
+    log.addFilter(_drop_false_crop_warning)
+    try:
+        manager.detect_scenes(video=stream)  # never frame_skip: a briefly shown slide could be missed
+    finally:
+        log.removeFilter(_drop_false_crop_warning)
     scenes = manager.get_scene_list(start_in_scene=True)
 
     if stats_csv is not None:

@@ -1,6 +1,10 @@
+import logging
+import subprocess
+import sys
+
 import numpy as np
 
-from slimstore.area import find_slide_area
+from slimstore.area import SlideArea, find_slide_area
 from slimstore.stretches import Stretch, capture, changed, find_stretches, split_long
 
 
@@ -55,3 +59,15 @@ def test_capture_cuts_out_the_slide_area(samples):
     [cap] = capture(samples.meeting, [Stretch(14.0, 24.0)], area=area)
     x0, y0, x1, y1 = area.box
     assert cap.image.shape[:2] == (y1 - y0, x1 - x0)
+
+
+def test_a_slide_area_reaching_the_frame_edge_gives_no_warning(samples, caplog):
+    with caplog.at_level(logging.WARNING):
+        find_stretches(samples.video, area=SlideArea((160, 0, 1120, 720), None))
+    assert [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING] == []
+
+
+def test_finding_stretches_never_loads_pyav():
+    # PySceneDetect loads PyAV when it can; PyAV's copy of ffmpeg's libraries must not sit next to OpenCV's
+    code = "import sys, slimstore.stretches; sys.exit(sys.modules.get('av') is not None)"
+    assert subprocess.run([sys.executable, "-c", code]).returncode == 0
