@@ -2,6 +2,7 @@ import subprocess
 import sys
 import wave
 
+import numpy as np
 import pytest
 
 from slimstore.models import Sentence
@@ -17,6 +18,12 @@ def test_words_become_sentences_with_times():
     assert [x.text for x in s] == ["Welcome everyone.", "The launch moves."]
     assert (s[0].start_s, s[0].end_s, s[1].start_s, s[1].end_s) == (0.0, 0.8, 1.0, 2.5)
     assert s[1].unsure and not s[0].unsure
+
+
+def test_sentences_hold_plain_python_values():
+    # faster-whisper gives numpy numbers; the sentences are stored as JSON and in SQLite
+    s = to_sentences([Word(np.float64(0.0), np.float64(0.5), " Hi.", np.float64(0.3))])[0]
+    assert type(s.start_s) is float and type(s.end_s) is float and type(s.unsure) is bool
 
 
 def test_three_identical_sentences_in_a_row_collapse():

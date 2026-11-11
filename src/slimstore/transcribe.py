@@ -49,7 +49,8 @@ def to_sentences(words: list[Word]) -> list[Sentence]:
         if word.text.strip().endswith(SENTENCE_END) or i == len(words) - 1:
             text = " ".join(w.text.strip() for w in current).strip()
             mean = sum(w.probability for w in current) / len(current)
-            sentences.append(Sentence(current[0].start_s, current[-1].end_s, text, unsure=mean < UNSURE_BELOW))
+            sentences.append(Sentence(float(current[0].start_s), float(current[-1].end_s), text,
+                                      unsure=bool(mean < UNSURE_BELOW)))  # plain values, not numpy ones
             current = []
     return sentences
 
