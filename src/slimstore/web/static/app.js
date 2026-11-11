@@ -162,6 +162,105 @@ function renderJobs(jobs) {
   }
 }
 
+// ---- Storage --------------------------------------------------------------------------------
+
+const PLACE_KINDS = {
+  shared_site: "Shared site", personal_drive: "Personal drive", recording_platform: "Recording platform",
+  folder: "Folder",
+};
+const CONTENT_KINDS = { pdf: "PDF", pptx: "PowerPoint", recording: "Recording", other: "Other" };
+
+function scanNote(text, error = false) {
+  const n = $("#scan-note");
+  n.textContent = text;
+  n.classList.toggle("error", error);
+}
+
+function fileCount(n) {
+  return n === 1 ? "1 file" : `${n} files`;
+}
+
+// What the command line prints after a scan, then each folder that could not be opened.
+function scanText(report) {
+  return [
+    `${report.place_name}: ${fileCount(report.files)} (${report.new} new, ${report.changed} changed, ` +
+      `${report.removed} removed), ${report.empty} empty, ${report.unreadable} unreadable`,
+    ...report.unopened_folders.map((folder) => `cannot open folder: ${folder.path} (${folder.reason})`),
+  ].join("\n");
+}
+
+$("#scan-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const body = { path: $("#scan-path").value.trim(), name: $("#scan-name").value.trim() };
+  if ($("#scan-kind").value) body.kind = $("#scan-kind").value;  // none sent: a known place keeps its kind
+  $("#scan-button").disabled = true;
+  scanNote(`Scanning ${body.path}…`);
+  try {
+    scanNote(scanText(await api("POST", "/api/scan", body)));
+    event.target.reset();
+    loadStorage();
+  } catch (e) {
+    scanNote(e.message, true);
+  } finally {
+    $("#scan-button").disabled = false;
+  }
+});
+
+async function loadStorage() {
+  let places, savings, groups;
+  try {
+    [places, savings, groups] = await Promise.all(
+      [api("GET", "/api/places"), api("GET", "/api/savings"), api("GET", "/api/duplicates")]);
+  } catch { return; }  // the app was stopped
+  $("#no-places").hidden = places.length > 0;
+  $("#storage").hidden = places.length === 0;
+  renderSavings(savings);
+  renderPlaces(places);
+  renderDuplicates(groups);
+}
+
+function renderSavings(report) {
+  // The share as it is: below 0 when Slimstore's own data takes more than it saves.
+  $("#savings").textContent = `Before ${size(report.before_bytes)} → after ${size(report.after_bytes)}, ` +
+    `${(report.saved_share * 100).toFixed(1)}% saved`;
+  $("#causes").replaceChildren(
+    ...Object.entries(report.by_cause).map(([cause, bytes]) =>
+      el("li", {}, `${cause[0].toUpperCase()}${cause.slice(1)}: ${size(bytes)} saved`)),
+    el("li", {}, `Slimstore's own data: ${size(report.own_data_bytes)}, counted in "after"`));
+}
+
+// The totals by kind of file, the largest first, as the command line lists them.
+function kindTotals(byKind) {
+  return Object.entries(byKind)
+    .sort(([kindA, a], [kindB, b]) => b.bytes - a.bytes || kindA.localeCompare(kindB))
+    .map(([kind, t]) => el("div", {}, `${CONTENT_KINDS[kind] || kind}: ${fileCount(t.files)}, ${size(t.bytes)}`));
+}
+
+function renderPlaces(places) {
+  $("#places tbody").replaceChildren(...places.map((place) => {
+    const flags = [];
+    if (place.empty) flags.push(`${place.empty} empty`);
+    if (place.unreadable) flags.push(`${place.unreadable} cannot be read`);
+    return el("tr", {},
+      el("td", {}, place.name),
+      el("td", {}, PLACE_KINDS[place.kind] || place.kind),
+      el("td", { class: "num" }, place.files, flags.length ? el("div", { class: "flags" }, flags.join(", ")) : null),
+      el("td", { class: "num" }, size(place.bytes)),
+      el("td", { class: "kinds" }, kindTotals(place.by_kind)));
+  }));
+}
+
+function renderDuplicates(groups) {
+  $("#no-duplicates").hidden = groups.length > 0;
+  $("#duplicates").replaceChildren(...groups.map((group) => el("li", {},
+    el("div", { class: "group" }, `${group.keep.path.split("/").pop()}: ${group.copies.length} copies, ` +
+      `${size(group.extra_bytes)} extra`),
+    el("ul", { class: "copies" }, group.copies.map((copy) => el("li", {},
+      el("span", { class: copy.keep ? "tag keep" : "tag" }, copy.keep ? "keep" : "copy"),
+      el("span", {}, copy.place_name),
+      el("span", { class: "path" }, copy.path)))))));
+}
+
 // ---- Library --------------------------------------------------------------------------------
 
 async function loadLibrary() {
@@ -270,6 +369,7 @@ function route() {
   $("#home-view").hidden = false;
   document.title = "Slimstore";
   loadLibrary();
+  loadStorage();
 }
 
 window.addEventListener("hashchange", route);

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import shutil
+import threading
 from collections.abc import Iterator
+from dataclasses import asdict
 from pathlib import Path
 
 import cv2
@@ -15,10 +17,15 @@ from pydantic import BaseModel
 
 from slimstore import db
 from slimstore.catalogue import Catalogue, SourceInUseError
-from slimstore.kinds import kind_of
+from slimstore.duplicates import find_duplicates
+from slimstore.inventory import Inventory, OverlappingPlaceError
+from slimstore.kinds import content_kind, kind_of
 from slimstore.library import delete_results, list_items, pdf_document, recording_document
+from slimstore.models import PRESENT_STATES, DuplicateGroup, FileRow, PlaceKind, SavingsReport, ScanReport
 from slimstore.pdfs import render_page
 from slimstore.pipeline import Transcriber
+from slimstore.savings import savings_report
+from slimstore.scan import scan_place
 from slimstore.transcribe import DEFAULT_MODEL, transcribe_isolated
 from slimstore.web.jobs import JobQueue, find_files
 
@@ -29,6 +36,12 @@ class AddRequest(BaseModel):
     path: str
 
 
+class ScanRequest(BaseModel):
+    path: str
+    name: str
+    kind: PlaceKind | None = None  # left out: a new place is a folder, a known one keeps its kind
+
+
 def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL,
                transcriber: Transcriber = transcribe_isolated, database_url: str | None = None) -> FastAPI:
     data_dir, out_dir = Path(data_dir).resolve(), Path(out_dir).resolve()
@@ -36,6 +49,7 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
     Catalogue.open(url).close()  # create the tables before any request reads them
     jobs = JobQueue(data_dir=data_dir, out_dir=out_dir, model_name=model_name, transcriber=transcriber,
                     database_url=url)
+    scanning = threading.Lock()  # one scan at a time: two could both add the same new place, or overlapping ones
     app = FastAPI(title="Slimstore", docs_url=None, redoc_url=None)
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
@@ -137,4 +151,82 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
             raise HTTPException(404, "no such thumbnail")
         return FileResponse(path, media_type="image/webp")
 
+    @app.post("/api/scan")
+    def scan(request: ScanRequest, cat: Catalogue = Depends(catalogue)):
+        if not request.path.strip():  # an empty path would scan the folder the app runs in
+            raise HTTPException(400, "give the folder to scan")
+        name = request.name.strip()
+        if not name:
+            raise HTTPException(400, "give the place a name")
+        if jobs.busy():
+            raise HTTPException(409, "wait until processing has finished")
+        if not scanning.acquire(blocking=False):
+            raise HTTPException(409, "a scan is already running")
+        try:
+            report = scan_place(cat, Path(request.path).expanduser(), name=name, kind=request.kind)
+        except (OverlappingPlaceError, ValueError) as e:  # ValueError: the name is taken, or kept for the app
+            raise HTTPException(409, str(e)) from None
+        except OSError as e:  # no such folder, or one that cannot be opened
+            raise HTTPException(400, f"cannot open: {e.filename}: {e.strerror}" if e.filename else str(e)) from None
+        finally:
+            scanning.release()
+        return _scan_reply(report)
+
+    @app.get("/api/places")
+    def places(cat: Catalogue = Depends(catalogue)):
+        return _place_totals(Inventory(cat).files(PRESENT_STATES))
+
+    @app.get("/api/duplicates")
+    def duplicates(cat: Catalogue = Depends(catalogue)):
+        return [_group_reply(group) for group in find_duplicates(cat)]
+
+    @app.get("/api/savings")
+    def savings(files: bool = False, cat: Catalogue = Depends(catalogue)):
+        return _savings_reply(savings_report(cat, data_dir), with_files=files)
+
     return app
+
+
+def _scan_reply(report: ScanReport) -> dict:
+    """A scan report as JSON: the totals by kind as {kind: {files, bytes}}, and each folder that could not be opened."""
+    return asdict(report) | {
+        "by_kind": {kind: {"files": count, "bytes": size} for kind, (count, size) in report.by_kind.items()},
+        "unopened_folders": [{"path": str(folder), "reason": reason} for folder, reason in report.unopened_folders]}
+
+
+def _place_totals(files: list[FileRow]) -> list[dict]:
+    """Each place with files present, by name: its files and bytes, its totals by kind, and how many files are empty
+    or cannot be read. Counted the way a scan counts, so the numbers match its report."""
+    places: dict[str, dict] = {}
+    for row in files:  # by place name, then path
+        place = places.setdefault(row.place_name, {"name": row.place_name, "kind": row.place_kind, "files": 0,
+                                                   "bytes": 0, "by_kind": {}, "empty": 0, "unreadable": 0})
+        kind = place["by_kind"].setdefault(content_kind(row.path), {"files": 0, "bytes": 0})
+        place["files"] += 1
+        place["bytes"] += row.size_bytes
+        kind["files"] += 1
+        kind["bytes"] += row.size_bytes
+        if row.state in ("empty", "unreadable"):
+            place[row.state] += 1
+    return list(places.values())
+
+
+def _group_reply(group: DuplicateGroup) -> dict:
+    """A duplicate group as JSON: its copies in keep order, so the kept one comes first and is marked."""
+    return {"content_id": group.content_id, "sha256": group.sha256, "size_bytes": group.size_bytes,
+            "extra_bytes": group.extra_bytes, "keep": _copy_reply(group.keep),
+            "copies": [_copy_reply(row) | {"keep": row.id == group.keep.id} for row in group.copies]}
+
+
+def _copy_reply(row: FileRow) -> dict:
+    """Where one copy of a file is."""
+    return {"place_name": row.place_name, "place_kind": row.place_kind, "path": str(row.path)}
+
+
+def _savings_reply(report: SavingsReport, *, with_files: bool) -> dict:
+    """The savings report as JSON, with the list of files only when asked for."""
+    reply = asdict(report)
+    files = reply.pop("files")
+    if with_files:
+        reply["files"] = [saving | {"path": str(saving["path"])} for saving in files]
+    return reply

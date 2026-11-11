@@ -35,6 +35,40 @@
     </section>
 
     <section class="card">
+      <h2>Storage</h2>
+      <form id="scan-form" class="row">
+        <input id="scan-path" type="text" autocomplete="off" required aria-label="Folder to scan"
+               placeholder="Paste a folder path, for example ~/Shared/Team site">
+        <input id="scan-name" type="text" autocomplete="off" required aria-label="Place name"
+               placeholder="Place name, such as Team site">
+        <select id="scan-kind" aria-label="Kind of place">
+          <option value="">Same kind as before</option>
+          <option value="shared_site">Shared site</option>
+          <option value="personal_drive">Personal drive</option>
+          <option value="recording_platform">Recording platform</option>
+          <option value="folder">Folder</option>
+        </select>
+        <button id="scan-button" type="submit">Scan</button>
+      </form>
+      <p id="scan-note" class="note" role="status"></p>
+      <p id="no-places" class="note">No places scanned yet. Scan a folder above.</p>
+      <div id="storage" hidden>
+        <p id="savings" class="savings"></p>
+        <ul id="causes" class="causes"></ul>
+        <h3>Places</h3>
+        <table id="places">
+          <thead>
+            <tr><th>Place</th><th>Kind</th><th class="num">Files</th><th class="num">Size</th><th>By kind</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+        <h3>Duplicates</h3>
+        <p id="no-duplicates" class="note">No duplicate files.</p>
+        <ul id="duplicates" class="groups"></ul>
+      </div>
+    </section>
+
+    <section class="card">
       <h2>Library</h2>
       <p id="empty" class="note">Nothing processed yet. Add a folder or a file above.</p>
       <table id="library" hidden>

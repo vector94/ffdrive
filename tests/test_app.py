@@ -1,9 +1,11 @@
+import hashlib
 import shutil
 import time
 
 import pytest
 from fastapi.testclient import TestClient
 
+from conftest import place_with
 from slimstore.models import Sentence
 from slimstore.web.app import create_app
 
@@ -128,3 +130,176 @@ def test_the_page_loads_and_fetches_nothing_from_the_internet(client):
 
 def test_thumbnails_come_only_from_their_own_folder(client):
     assert client.get("/api/thumbnails/..%2Fcatalogue.db").status_code == 404
+
+
+def test_scan_then_savings_and_duplicates(client, samples, tmp_path):
+    team = place_with(tmp_path / "team", samples.pdf); home = place_with(tmp_path / "home", samples.pdf_copy)
+    assert client.post("/api/scan", json={"path": str(team), "name": "Team site", "kind": "shared_site"}).json()["files"] == 1
+    client.post("/api/scan", json={"path": str(home), "name": "Personal drive", "kind": "personal_drive"})
+    [group] = client.get("/api/duplicates").json()
+    assert group["keep"]["place_name"] == "Team site"
+    assert client.get("/api/savings").json()["by_cause"]["duplicates"] == samples.pdf.stat().st_size
+
+
+def test_scan_errors(client, tmp_path):
+    missing = client.post("/api/scan", json={"path": str(tmp_path / "gone"), "name": "Team site"})
+    assert missing.status_code == 400 and missing.json()["detail"] == f"no such folder: {tmp_path / 'gone'}"
+    locked = place_with(tmp_path / "locked", notes="minutes")
+    locked.chmod(0)
+    try:
+        unopened = client.post("/api/scan", json={"path": str(locked), "name": "Locked"})
+    finally:
+        locked.chmod(0o700)
+    assert unopened.status_code == 400
+    assert unopened.json()["detail"] == f"cannot open: {locked.resolve()}: Permission denied"
+    team = place_with(tmp_path / "team", notes="minutes")
+    (team / "sub").mkdir()
+    assert client.post("/api/scan", json={"path": str(team), "name": "Team site"}).status_code == 200  # none left locked
+    inside = client.post("/api/scan", json={"path": str(team / "sub"), "name": "Sub"})
+    assert inside.status_code == 409 and "inside the place 'Team site'" in inside.json()["detail"]
+
+
+def test_scan_refuses_a_name_used_for_another_folder_and_the_apps_own_name(client, tmp_path):
+    first, other = place_with(tmp_path / "a", notes="minutes"), place_with(tmp_path / "b", notes="minutes")
+    assert client.post("/api/scan", json={"path": str(first), "name": "Team"}).status_code == 200
+    taken = client.post("/api/scan", json={"path": str(other), "name": "Team"})
+    assert taken.status_code == 409
+    assert taken.json()["detail"] == f"a place called 'Team' already scans {first.resolve()}"
+    own = client.post("/api/scan", json={"path": str(other), "name": "Added in the app"})
+    assert own.status_code == 409
+    assert own.json()["detail"] == "'Added in the app' is the app's own place; choose another name"
+
+
+def test_scan_waits_until_processing_has_finished(client, tmp_path, monkeypatch):
+    from slimstore.web.jobs import JobQueue
+    monkeypatch.setattr(JobQueue, "busy", lambda self: True)  # as while a file is being processed
+    team = place_with(tmp_path / "team", notes="minutes")
+    refused = client.post("/api/scan", json={"path": str(team), "name": "Team site"})
+    assert refused.status_code == 409 and refused.json()["detail"] == "wait until processing has finished"
+    assert client.get("/api/places").json() == []
+
+
+def test_scan_refuses_a_blank_folder_or_name_and_the_kind_app(client, tmp_path):
+    team = place_with(tmp_path / "team", notes="minutes")
+    no_name = client.post("/api/scan", json={"path": str(team), "name": "  "})
+    assert no_name.status_code == 400 and no_name.json()["detail"] == "give the place a name"
+    no_folder = client.post("/api/scan", json={"path": " ", "name": "Team site"})  # never the app's own folder
+    assert no_folder.status_code == 400 and no_folder.json()["detail"] == "give the folder to scan"
+    assert client.post("/api/scan", json={"path": str(team), "name": "Team site", "kind": "app"}).status_code == 422
+    assert client.get("/api/places").json() == []
+
+
+def test_a_scan_without_a_kind_keeps_the_kind_of_a_known_place(client, tmp_path):
+    team = str(place_with(tmp_path / "team", notes="minutes"))
+
+    def kind():
+        [place] = client.get("/api/places").json()
+        return place["kind"]
+
+    assert client.post("/api/scan", json={"path": team, "name": "Team site"}).status_code == 200
+    assert kind() == "folder"
+    client.post("/api/scan", json={"path": team, "name": "Team site", "kind": "shared_site"})
+    assert kind() == "shared_site"
+    assert client.post("/api/scan", json={"path": team, "name": "Team site"}).status_code == 200  # kind left out
+    assert kind() == "shared_site"
+    assert client.post("/api/scan", json={"path": team, "name": "Team site", "kind": None}).status_code == 200
+    assert kind() == "shared_site"
+
+
+def test_a_scan_replies_with_its_report(client, samples, locked_pdf, tmp_path):
+    team = place_with(tmp_path / "team", samples.pdf, locked_pdf, notes="minutes")
+    (team / "empty.txt").touch()
+    (team / "HR").mkdir()
+    (team / "HR").chmod(0)
+    try:
+        reply = client.post("/api/scan", json={"path": str(team), "name": "Team site", "kind": "shared_site"}).json()
+    finally:
+        (team / "HR").chmod(0o700)
+    pdf, locked = samples.pdf.stat().st_size, locked_pdf.stat().st_size
+    assert reply == {"place_id": reply["place_id"], "place_name": "Team site", "files": 4, "new": 4, "changed": 0,
+                     "removed": 0, "empty": 1, "unreadable": 1, "total_bytes": pdf + locked + 7,
+                     "by_kind": {"pdf": {"files": 2, "bytes": pdf + locked}, "other": {"files": 2, "bytes": 7}},
+                     "unopened_folders": [{"path": str((team / "HR").resolve()), "reason": "Permission denied"}]}
+
+
+def test_places_give_each_place_its_totals_by_name(client, samples, locked_pdf, tmp_path):
+    team = place_with(tmp_path / "team", samples.pdf, locked_pdf, notes="minutes")
+    (team / "empty.txt").touch()
+    home = place_with(tmp_path / "home", samples.pdf_copy)
+    scanned = client.post("/api/scan", json={"path": str(team), "name": "Team site", "kind": "shared_site"}).json()
+    client.post("/api/scan", json={"path": str(home), "name": "Personal drive"})
+    pdf, locked = samples.pdf.stat().st_size, locked_pdf.stat().st_size
+    places = client.get("/api/places").json()
+    assert places == [
+        {"name": "Personal drive", "kind": "folder", "files": 1, "bytes": pdf,
+         "by_kind": {"pdf": {"files": 1, "bytes": pdf}}, "empty": 0, "unreadable": 0},
+        {"name": "Team site", "kind": "shared_site", "files": 4, "bytes": pdf + locked + 7,
+         "by_kind": {"pdf": {"files": 2, "bytes": pdf + locked}, "other": {"files": 2, "bytes": 7}},
+         "empty": 1, "unreadable": 1}]
+    assert (places[1]["files"], places[1]["bytes"], places[1]["by_kind"]) == (
+        scanned["files"], scanned["total_bytes"], scanned["by_kind"])  # the same numbers as the scan report
+
+
+def test_duplicates_give_each_copy_with_its_place_and_path_the_kept_one_first(client, samples, tmp_path):
+    assert client.get("/api/duplicates").json() == []
+    for folder, name, kind, pdf in (("home", "Personal drive", "personal_drive", samples.pdf_copy),
+                                    ("old", "Old files", "folder", samples.pdf),
+                                    ("team", "Team site", "shared_site", samples.pdf)):
+        client.post("/api/scan", json={"path": str(place_with(tmp_path / folder, pdf)), "name": name, "kind": kind})
+    size = samples.pdf.stat().st_size
+    kept = {"place_name": "Team site", "place_kind": "shared_site",
+            "path": str((tmp_path / "team/Roadmap.pdf").resolve())}
+    [group] = client.get("/api/duplicates").json()
+    assert group == {
+        "content_id": group["content_id"], "sha256": hashlib.sha256(samples.pdf.read_bytes()).hexdigest(),
+        "size_bytes": size, "extra_bytes": 2 * size, "keep": kept,
+        "copies": [kept | {"keep": True},
+                   {"place_name": "Old files", "place_kind": "folder",
+                    "path": str((tmp_path / "old/Roadmap.pdf").resolve()), "keep": False},
+                   {"place_name": "Personal drive", "place_kind": "personal_drive",
+                    "path": str((tmp_path / "home/Roadmap (1).pdf").resolve()), "keep": False}]}
+
+
+def test_savings_leave_out_the_files_unless_asked(client, samples, tmp_path):
+    team = place_with(tmp_path / "team", samples.pdf); home = place_with(tmp_path / "home", samples.pdf_copy)
+    client.post("/api/scan", json={"path": str(team), "name": "Team site", "kind": "shared_site"})
+    client.post("/api/scan", json={"path": str(home), "name": "Personal drive", "kind": "personal_drive"})
+    report = client.get("/api/savings").json()
+    assert set(report) == {"before_bytes", "after_bytes", "saved_bytes", "saved_share", "by_cause", "own_data_bytes"}
+    size = samples.pdf.stat().st_size
+    assert client.get("/api/savings?files=1").json()["files"] == [
+        {"path": str((home / "Roadmap (1).pdf").resolve()), "place_name": "Personal drive", "before_bytes": size,
+         "after_bytes": 0, "cause": "duplicate"},
+        {"path": str((team / "Roadmap.pdf").resolve()), "place_name": "Team site", "before_bytes": size,
+         "after_bytes": size, "cause": "kept"}]
+
+
+def test_savings_count_the_apps_own_data_folder(client, tmp_path):
+    before = client.get("/api/savings").json()["own_data_bytes"]
+    (tmp_path / "data" / "slides").mkdir(parents=True)
+    (tmp_path / "data" / "slides" / "1.png").write_bytes(bytes(1000))
+    assert client.get("/api/savings").json()["own_data_bytes"] == before + 1000
+
+
+def test_a_scan_takes_a_path_in_the_home_folder(client, tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    place_with(tmp_path / "team", notes="minutes")
+    assert client.post("/api/scan", json={"path": "~/team", "name": "Team site"}).json()["files"] == 1
+
+
+def test_only_one_scan_runs_at_a_time(client, tmp_path, monkeypatch):
+    from slimstore.scan import scan_place
+    team, home = place_with(tmp_path / "team", notes="minutes"), place_with(tmp_path / "home", notes="list")
+    second = None
+
+    def scan_while_another_is_asked_for(*args, **kwargs):  # the first scan asks for a second before it starts
+        nonlocal second
+        if second is None:
+            second = "asked"  # set first: a second scan let through must not ask for a third
+            second = client.post("/api/scan", json={"path": str(home), "name": "Home"})
+        return scan_place(*args, **kwargs)
+
+    monkeypatch.setattr("slimstore.web.app.scan_place", scan_while_another_is_asked_for)
+    assert client.post("/api/scan", json={"path": str(team), "name": "Team site"}).status_code == 200
+    assert second.status_code == 409 and second.json()["detail"] == "a scan is already running"
+    assert client.post("/api/scan", json={"path": str(home), "name": "Home"}).status_code == 200  # free again
