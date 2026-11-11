@@ -14,12 +14,12 @@ from pathlib import Path
 from slimstore.area import find_slide_area
 from slimstore.catalogue import Catalogue
 from slimstore.link import link, merge_adjacent
-from slimstore.match import SlideCandidate, find_or_add_slide, merge_builds
+from slimstore.match import SlideCandidate, find_or_add_slide, iter_merge_builds
 from slimstore.models import ScreenKind, Sentence, SlideSpan
 from slimstore.package import PackageReport, build_level_a, package_dir_for, package_sha256, read_report
 from slimstore.probe import MediaInfo, extract_audio, extract_subtitles, probe_media
 from slimstore.screen import classify, save_thumbnail
-from slimstore.stretches import capture, find_stretches, split_long
+from slimstore.stretches import find_stretches, iter_capture, split_long
 from slimstore.text import ocr_text
 from slimstore.transcribe import DEFAULT_MODEL, load_transcript, transcribe_isolated
 
@@ -91,22 +91,27 @@ def _speech(recording: Path, info: MediaInfo, work: Path, model_name: str,
 
 
 def _slides(recording: Path, recording_id: int, catalogue: Catalogue, data_dir: Path, work: Path) -> None:
-    """Find the stretches, sort each picture, match the slides and store the time spans."""
+    """Find the stretches, sort each picture, match the slides and store the time spans.
+
+    Pictures go through one at a time, so memory holds a few of them, however long the recording is.
+    """
     area = find_slide_area(recording)
     stretches = split_long(find_stretches(recording, area=area, stats_csv=work / "changes.csv"))
     spans: list[SlideSpan] = []
-    candidates: list[SlideCandidate] = []
-    for cap in capture(recording, stretches, area=area):
-        kind, clean = classify(cap.image)
-        if kind is ScreenKind.BLANK:
-            continue
-        if kind is ScreenKind.SPEAKER_ONLY:
-            thumb = data_dir / "thumbnails" / f"{recording_id}-{round(cap.stretch.start_s * 1000)}.webp"
-            spans.append(SlideSpan(None, ScreenKind.SPEAKER_ONLY, cap.stretch.start_s, cap.stretch.end_s,
-                                   thumbnail=save_thumbnail(clean, thumb)))
-        else:
-            candidates.append(SlideCandidate(cap.stretch, clean, ocr_text(clean)))
-    for cand in merge_builds(candidates):
+
+    def slide_candidates():
+        for cap in iter_capture(recording, stretches, area=area):
+            kind, clean = classify(cap.image)
+            if kind is ScreenKind.BLANK:
+                continue
+            if kind is ScreenKind.SPEAKER_ONLY:
+                thumb = data_dir / "thumbnails" / f"{recording_id}-{round(cap.stretch.start_s * 1000)}.webp"
+                spans.append(SlideSpan(None, ScreenKind.SPEAKER_ONLY, cap.stretch.start_s, cap.stretch.end_s,
+                                       thumbnail=save_thumbnail(clean, thumb)))
+            else:
+                yield SlideCandidate(cap.stretch, clean, ocr_text(clean))
+
+    for cand in iter_merge_builds(slide_candidates()):
         found = find_or_add_slide(catalogue, recording_id, cand.image, cand.text, slides_dir=data_dir / "slides")
         spans.append(SlideSpan(found.slide_id, ScreenKind.SLIDE, cand.stretch.start_s, cand.stretch.end_s))
     catalogue.save_spans(recording_id, merge_adjacent(sorted(spans, key=lambda sp: sp.start_s)))

@@ -12,6 +12,7 @@ import inspect
 import multiprocessing
 import re
 import wave
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -131,5 +132,11 @@ def transcribe(wav: Path, *, model_name: str = DEFAULT_MODEL) -> list[Sentence]:
 
 def transcribe_isolated(wav: Path, model_name: str) -> list[Sentence]:
     """`transcribe` in a fresh process, so faster-whisper never shares a process with OpenCV."""
-    with multiprocessing.get_context("spawn").Pool(1) as pool:
-        return pool.apply(transcribe, (wav,), {"model_name": model_name})
+    return run_isolated(transcribe, wav, model_name=model_name)
+
+
+def run_isolated(fn, *args, **kwargs):
+    """fn(*args, **kwargs) in a fresh process. If that process dies (out of memory, a crash in native code),
+    this raises BrokenProcessPool instead of waiting for ever, as multiprocessing.Pool would."""
+    with ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn")) as pool:
+        return pool.submit(fn, *args, **kwargs).result()

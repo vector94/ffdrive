@@ -147,3 +147,15 @@ def test_a_name_with_a_colon_or_a_leading_dash_can_be_processed(samples, tmp_pat
     rep = process_recording(Path(odd.name), catalogue=cat, data_dir=Path("data"), out_dir=Path("out"),
                             transcriber=fake_transcriber)
     assert set(ids) <= {s["slide_id"] for s in manifest_of(rep)["slides"]}
+
+
+def test_slides_are_matched_while_the_pictures_are_still_being_taken(samples, tmp_path, monkeypatch):
+    # so memory holds a few pictures, not one per stretch of a long recording
+    import slimstore.pipeline as pipeline
+    import slimstore.stretches as stretches
+    taken, first_match = [], []
+    real_take, real_find = stretches._picture_at, pipeline.find_or_add_slide
+    monkeypatch.setattr(stretches, "_picture_at", lambda *a: taken.append(1) or real_take(*a))
+    monkeypatch.setattr(pipeline, "find_or_add_slide", lambda *a, **kw: first_match.append(len(taken)) or real_find(*a, **kw))
+    run(samples, tmp_path, samples.video)
+    assert len(taken) == 7 and first_match[0] < 7

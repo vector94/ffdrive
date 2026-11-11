@@ -1,13 +1,15 @@
+import os
 import subprocess
 import sys
 import wave
+from concurrent.futures.process import BrokenProcessPool
 
 import numpy as np
 import pytest
 
 from slimstore.models import Sentence
 from slimstore.probe import extract_audio
-from slimstore.transcribe import (Word, load_transcript, remove_repeats, to_sentences, transcribe,
+from slimstore.transcribe import (Word, load_transcript, remove_repeats, run_isolated, to_sentences, transcribe,
                                   transcribe_isolated)
 
 
@@ -62,6 +64,12 @@ def test_the_speech_module_never_loads_opencv():
     # between OpenCV's and faster-whisper's copies of ffmpeg's libraries.
     code = "import sys, slimstore.transcribe; sys.exit('cv2' in sys.modules)"
     assert subprocess.run([sys.executable, "-c", code]).returncode == 0
+
+
+def test_a_speech_process_that_dies_gives_an_error_instead_of_waiting_for_ever():
+    # out of memory, or a crash inside CTranslate2: the worker process ends without an answer
+    with pytest.raises(BrokenProcessPool):
+        run_isolated(os._exit, 3)
 
 
 @pytest.mark.slow
