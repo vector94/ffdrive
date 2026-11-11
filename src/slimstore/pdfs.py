@@ -26,9 +26,9 @@ def add_pdf(catalogue: Catalogue, pdf_path: Path, render_width: int = 960) -> li
     if existing is not None:
         return catalogue.slides_of_source(existing)
 
-    source_id = catalogue.add_source("pdf", pdf_path, pdf_path.stat().st_size, sha256)
     ids = []
-    with pymupdf.open(pdf_path) as doc:
+    with pymupdf.open(pdf_path) as doc:  # a file that is not a PDF fails here, before anything is added
+        source_id = catalogue.add_source("pdf", pdf_path, pdf_path.stat().st_size, sha256)
         for number, page in enumerate(doc, start=1):
             image = render_page(page, render_width)
             ids.append(catalogue.add_slide(source_id, phash_of(image), page.get_text(), page_number=number))

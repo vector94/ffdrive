@@ -1,3 +1,8 @@
+import hashlib
+
+import pymupdf
+import pytest
+
 from slimstore.catalogue import Catalogue
 from slimstore.pdfs import add_pdf
 
@@ -18,3 +23,11 @@ def test_adding_the_same_pdf_again_adds_nothing(samples, tmp_path):
 def test_a_renamed_copy_is_recognised(samples, tmp_path):   # Review Focus 5
     cat = Catalogue.open(tmp_path / "c.db"); ids = add_pdf(cat, samples.pdf)
     assert add_pdf(cat, samples.pdf_copy) == ids
+
+
+def test_a_file_that_is_not_a_pdf_adds_nothing(tmp_path):
+    cat = Catalogue.open(tmp_path / "c.db")
+    bad = tmp_path / "broken.pdf"; bad.write_bytes(b"not a pdf")
+    with pytest.raises(pymupdf.FileDataError):
+        add_pdf(cat, bad)
+    assert cat.find_source_by_sha256(hashlib.sha256(b"not a pdf").hexdigest()) is None
