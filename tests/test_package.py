@@ -40,7 +40,7 @@ def test_saved_share():
     assert PackageReport(Path("x"), 1000, 20).saved_share == pytest.approx(0.98)
 
 
-def test_a_slide_first_seen_in_an_earlier_recording_points_to_that_recording(tmp_path):
+def test_a_slide_first_seen_in_an_earlier_recording_travels_with_this_package_too(tmp_path):
     cat = Catalogue.open(tmp_path / "c.db")
     store = tmp_path / "store"; store.mkdir(); Image.new("RGB", (8, 8)).save(store / "x.webp", lossless=True)
     first = cat.add_source("recording", Path("Kick off.mp4"), 1_000_000, "r1")
@@ -50,8 +50,8 @@ def test_a_slide_first_seen_in_an_earlier_recording_points_to_that_recording(tmp
     rep = build_level_a(cat, second, MediaInfo(Path("Follow up.mp4"), 10.0, 2_000_000, True, False, 0, "r2"),
                         tmp_path / "out")
     slide = json.loads((rep.package_dir / "manifest.json").read_text())["slides"][0]
-    assert slide["recording"] == {"path": "Kick off.mp4", "image": f"slides/{s}.webp"} and "image" not in slide
-    assert not (rep.package_dir / "slides" / f"{s}.webp").exists()
+    # clean-up may delete the earlier recording, so its picture must not live only there
+    assert slide["image"] == f"slides/{s}.webp" and (rep.package_dir / "slides" / f"{s}.webp").exists()
 
 
 def test_building_again_replaces_the_package(tmp_path):

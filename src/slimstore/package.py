@@ -31,26 +31,35 @@ def _copy(src: Path, package_dir: Path, name: str) -> str:
     return name
 
 
-def _slide_entry(catalogue: Catalogue, recording_id: int, slide_id: int, times: list[list[float]],
-                 package_dir: Path) -> dict:
+def _slide_entry(catalogue: Catalogue, slide_id: int, times: list[list[float]], package_dir: Path) -> dict:
     slide = catalogue.get_slide(slide_id)
     entry: dict = {"slide_id": slide_id}
     if slide.page_number is not None:
         entry["pdf"] = {"path": str(catalogue.source_path(slide.origin_source_id)), "page": slide.page_number}
     elif slide.image_path is not None:
-        name = f"slides/{slide_id}{slide.image_path.suffix}"
-        if slide.origin_source_id == recording_id:  # first seen here: the picture travels with this package
-            entry["image"] = _copy(slide.image_path, package_dir, name)
-        else:  # first seen in an earlier recording: its package carries the picture
-            entry["recording"] = {"path": str(catalogue.source_path(slide.origin_source_id)), "image": name}
+        # The picture travels with every package that shows it, even when an earlier recording showed it
+        # first: clean-up may delete that recording.
+        entry["image"] = _copy(slide.image_path, package_dir, f"slides/{slide_id}{slide.image_path.suffix}")
     entry["text"] = slide.text
     entry["spans"] = times
     return entry
 
 
 def package_dir_for(info: MediaInfo, out_dir: Path) -> Path:
-    """Where a recording's package goes: out_dir/<recording stem>.slim."""
-    return out_dir / f"{info.path.stem}.slim"
+    """Where a recording's package goes: out_dir/<stem>.slim, or out_dir/<stem> <first 8 of its sha256>.slim
+    when that name already holds another recording's package (two talk.mp4 files in different folders)."""
+    plain = out_dir / f"{info.path.stem}.slim"
+    if not plain.exists() or package_sha256(plain) == info.sha256:
+        return plain
+    return out_dir / f"{info.path.stem} {info.sha256[:8]}.slim"
+
+
+def package_sha256(package_dir: Path) -> str | None:
+    """The sha256 of the recording a package folder was built from, or None if it holds no readable package."""
+    try:
+        return json.loads((package_dir / "manifest.json").read_text(encoding="utf-8"))["source"]["sha256"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
 
 
 def read_report(package_dir: Path, before_bytes: int) -> PackageReport:
@@ -63,11 +72,16 @@ def _size_of(folder: Path) -> int:
 
 
 def build_level_a(catalogue: Catalogue, recording_id: int, info: MediaInfo, out_dir: Path) -> PackageReport:
-    """Write out_dir/<recording stem>.slim with manifest.json, new slide pictures and speaker thumbnails."""
+    """Write the package folder with manifest.json, the slide pictures and the speaker thumbnails.
+
+    It is built in a hidden folder next to it and then put in place, so a stopped run leaves no half
+    package, and only a package of this same recording is ever replaced.
+    """
     package_dir = package_dir_for(info, out_dir)
-    if package_dir.exists():
-        shutil.rmtree(package_dir)
-    package_dir.mkdir(parents=True)
+    building = out_dir / f".{package_dir.name}.building"
+    if building.exists():
+        shutil.rmtree(building)
+    building.mkdir(parents=True)
 
     spans = catalogue.spans_for(recording_id)  # in time order
     times: dict[int, list[list[float]]] = {}  # slide id -> its spans, in order of first span
@@ -79,11 +93,10 @@ def build_level_a(catalogue: Catalogue, recording_id: int, info: MediaInfo, out_
         "level": "A",
         "source": {"name": info.path.name, "size_bytes": info.size_bytes, "sha256": info.sha256,
                    "duration_s": float(info.duration_s)},
-        "slides": [_slide_entry(catalogue, recording_id, slide_id, slide_times, package_dir)
-                   for slide_id, slide_times in times.items()],
+        "slides": [_slide_entry(catalogue, slide_id, slide_times, building) for slide_id, slide_times in times.items()],
         "speaker_only": [
             {"start": float(span.start_s), "end": float(span.end_s),
-             "thumbnail": _copy(span.thumbnail, package_dir, f"thumbnails/{span.thumbnail.name}")
+             "thumbnail": _copy(span.thumbnail, building, f"thumbnails/{span.thumbnail.name}")
              if span.thumbnail else None}
             for span in spans if span.kind is ScreenKind.SPEAKER_ONLY],
         "sentences": [
@@ -91,5 +104,8 @@ def build_level_a(catalogue: Catalogue, recording_id: int, info: MediaInfo, out_
              "slide_id": ls.slide_id, "unsure": bool(ls.sentence.unsure), "speaker": ls.sentence.speaker}
             for ls in catalogue.sentences_for(recording_id)],
     }
-    (package_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    (building / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    if package_dir.exists():  # package_dir_for only gives a folder that holds this recording's package
+        shutil.rmtree(package_dir)
+    building.rename(package_dir)
     return read_report(package_dir, info.size_bytes)

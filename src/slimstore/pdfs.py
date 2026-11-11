@@ -28,7 +28,7 @@ def add_pdf(catalogue: Catalogue, pdf_path: Path, render_width: int = 960) -> li
     A PDF whose content is already in the catalogue, under any name, adds nothing. A file that cannot be
     read, or stops partway, adds nothing either, and raises UnreadablePdfError or the error that stopped it.
     """
-    pdf_path = Path(pdf_path)
+    pdf_path = Path(pdf_path).resolve()  # stored absolute, so the pointer works from any folder
     sha256 = hashlib.sha256(pdf_path.read_bytes()).hexdigest()
     existing = catalogue.find_source_by_sha256(sha256)
     if existing is not None:

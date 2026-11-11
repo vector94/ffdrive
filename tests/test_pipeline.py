@@ -1,5 +1,7 @@
 import hashlib
 import json
+import shutil
+from pathlib import Path
 
 import pytest
 
@@ -100,3 +102,48 @@ def test_slides_saved_but_not_marked_done_are_not_saved_twice(samples, tmp_path,
     rec = cat.find_source_by_sha256(hashlib.sha256(samples.video.read_bytes()).hexdigest())
     assert [[round(sp.start_s), round(sp.end_s)] for sp in cat.spans_for(rec) if sp.slide_id == ids[1]] == [[14, 24], [44, 52]]
     assert cat.get_slide(ids[1]).use_count == 2
+
+
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def manifest_of(report):
+    return json.loads((report.package_dir / "manifest.json").read_text())
+
+
+def test_the_same_recording_by_another_path_is_not_processed_again(samples, tmp_path, monkeypatch):
+    cat, ids, first, _ = run(samples, tmp_path, samples.video)
+    monkeypatch.chdir(samples.video.parent)
+    rep = process_recording(Path(samples.video.name), catalogue=cat, data_dir=tmp_path / "data",
+                            out_dir=tmp_path / "out", transcriber=lambda *a: pytest.fail("processed again"))
+    assert rep.package_dir == first.package_dir and cat.get_slide(ids[1]).use_count == 2
+    assert len([s for s in manifest_of(rep)["slides"] if "image" in s]) == 1
+
+
+def test_a_copy_of_a_recording_under_another_name_is_not_processed_again(samples, tmp_path):
+    cat, ids, first, _ = run(samples, tmp_path, samples.video)
+    copy = tmp_path / "Kick off (1).mp4"; shutil.copyfile(samples.video, copy)
+    rep = process_recording(copy, catalogue=cat, data_dir=tmp_path / "data", out_dir=tmp_path / "out",
+                            transcriber=lambda *a: pytest.fail("processed again"))
+    assert rep.package_dir == first.package_dir and cat.get_slide(ids[1]).use_count == 2
+
+
+def test_two_recordings_with_the_same_name_keep_their_own_packages(samples, tmp_path):
+    jan, feb = tmp_path / "jan" / "talk.mp4", tmp_path / "feb" / "talk.mp4"
+    for src, dst in [(samples.video, jan), (samples.no_blank, feb)]:
+        dst.parent.mkdir(); shutil.copyfile(src, dst)
+    cat = Catalogue.open(tmp_path / "data" / "catalogue.db"); add_pdf(cat, samples.pdf)
+    reports = [process_recording(p, catalogue=cat, data_dir=tmp_path / "data", out_dir=tmp_path / "out",
+                                 transcriber=fake_transcriber) for p in (jan, feb, jan)]
+    assert reports[0].package_dir != reports[1].package_dir and reports[2].package_dir == reports[0].package_dir
+    assert [manifest_of(r)["source"]["sha256"] for r in reports] == [sha(jan), sha(feb), sha(jan)]
+
+
+def test_a_name_with_a_colon_or_a_leading_dash_can_be_processed(samples, tmp_path, monkeypatch):
+    odd = tmp_path / "-intro: Q1 review.mp4"; shutil.copyfile(samples.video, odd)
+    monkeypatch.chdir(tmp_path)
+    cat = Catalogue.open(tmp_path / "data" / "catalogue.db"); ids = add_pdf(cat, samples.pdf)
+    rep = process_recording(Path(odd.name), catalogue=cat, data_dir=Path("data"), out_dir=Path("out"),
+                            transcriber=fake_transcriber)
+    assert set(ids) <= {s["slide_id"] for s in manifest_of(rep)["slides"]}

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from slimstore.area import find_slide_area
@@ -16,7 +16,7 @@ from slimstore.catalogue import Catalogue
 from slimstore.link import link, merge_adjacent
 from slimstore.match import SlideCandidate, find_or_add_slide, merge_builds
 from slimstore.models import ScreenKind, Sentence, SlideSpan
-from slimstore.package import PackageReport, build_level_a, package_dir_for, read_report
+from slimstore.package import PackageReport, build_level_a, package_dir_for, package_sha256, read_report
 from slimstore.probe import MediaInfo, extract_audio, extract_subtitles, probe_media
 from slimstore.screen import classify, save_thumbnail
 from slimstore.stretches import capture, find_stretches, split_long
@@ -30,8 +30,16 @@ def process_recording(recording: Path, *, catalogue: Catalogue, data_dir: Path, 
                       model_name: str = DEFAULT_MODEL, force: bool = False,
                       transcriber: Transcriber = transcribe_isolated) -> PackageReport:
     """Make the level A smaller version of a recording. Raises UnreadableMediaError for a file we cannot read."""
+    # Absolute paths everywhere: the same file reached another way is the same recording, the stored paths
+    # work from any folder, and ffmpeg never reads a name such as "-intro.mp4" or "Sync: Q1.mp4" as an option.
+    recording, data_dir, out_dir = Path(recording).resolve(), Path(data_dir).resolve(), Path(out_dir).resolve()
     info = probe_media(recording)
-    recording_id = catalogue.add_source("recording", recording, info.size_bytes, info.sha256)
+    known = catalogue.find_source_by_sha256(info.sha256)
+    if known is not None:  # the same content under any name is never processed twice
+        recording_id = known
+        info = replace(info, path=catalogue.source_path(known))  # its package keeps the first name
+    else:
+        recording_id = catalogue.add_source("recording", recording, info.size_bytes, info.sha256)
     if force:
         catalogue.clear_recording_results(recording_id)
         catalogue.clear_steps(recording_id)
@@ -52,7 +60,7 @@ def process_recording(recording: Path, *, catalogue: Catalogue, data_dir: Path, 
 
     if catalogue.step_done(recording_id, "package"):
         package_dir = package_dir_for(info, out_dir)
-        if (package_dir / "manifest.json").exists():
+        if package_sha256(package_dir) == info.sha256:
             return read_report(package_dir, info.size_bytes)
         return build_level_a(catalogue, recording_id, info, out_dir)  # e.g. another --out: build it there
     sentences = [Sentence(**s) for s in json.loads(sentences_json.read_text(encoding="utf-8"))]
