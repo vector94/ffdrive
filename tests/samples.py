@@ -16,7 +16,7 @@ from pathlib import Path
 import pymupdf
 from PIL import Image, ImageDraw
 
-VERSION = "1"  # bump to regenerate cached samples after changing this file
+VERSION = "2"  # bump to regenerate cached samples after changing this file
 
 FRAME_W, FRAME_H = 1280, 720
 PAGE_W, PAGE_H = 720, 540  # points, 4:3
@@ -62,6 +62,11 @@ class SampleSet:
     audio_only: Path
     subtitled: Path
     broken: Path
+    no_blank: Path  # the deck shown p1, p2, p3, p4, p2 with no blank screen in between
+    faded: Path  # four slides of 10 s joined by 0.7 s fades, at 30 fps
+    clicked_past: Path  # page 1 for 20 s, page 2 for only 1.5 s, page 3 for 10 s
+    short_last: Path  # page 1 for 20 s, then page 4 for the last 2 s
+    changes_only: Path  # the Kick off schedule with one frame per picture, as some screen recorders write
     schedule: list[ScheduleItem]
 
 
@@ -75,6 +80,11 @@ def _sample_set(dest: Path) -> SampleSet:
         audio_only=dest / "audio only.m4a",
         subtitled=dest / "subtitled.mp4",
         broken=dest / "broken.mp4",
+        no_blank=dest / "no blank.mp4",
+        faded=dest / "faded.mp4",
+        clicked_past=dest / "clicked past.mp4",
+        short_last=dest / "short last slide.mp4",
+        changes_only=dest / "changes only.mp4",
         schedule=[ScheduleItem(label, start, end) for label, start, end, _ in SCHEDULE],
     )
 
@@ -116,20 +126,51 @@ def make_samples(dest: Path) -> SampleSet:
 
     samples.broken.write_bytes(random.Random(0).randbytes(1024))
 
+    # The webcam is a bright square that keeps moving, as a person on camera does. (Random noise is
+    # no stand-in: the encoder turns it into a still texture that changes only at key frames.)
     _ffmpeg(
         "-i", samples.video,
-        "-f", "lavfi", "-i", f"color=c=gray:s=240x180:r={FPS},noise=alls=80:allf=t+u",
+        "-f", "lavfi", "-i", f"color=c=0x303030:s=240x180:r={FPS}",
+        "-f", "lavfi", "-i", f"color=c=white:s=60x60:r={FPS}",
         "-filter_complex",
+        "[1:v][2:v]overlay=x='90+80*sin(t*5)':y='60+50*cos(t*3.7)'[cam];"
         "[0:v]scale=960:540,pad=1280:720:40:100:color=0x202020,"
         "drawbox=x=0:y=0:w=1280:h=60:color=0x404040:t=fill[bg];"
-        "[bg][1:v]overlay=1010:510:shortest=1[v]",
+        "[bg][cam]overlay=1010:510:shortest=1[v]",
         "-map", "[v]", "-map", "0:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "copy",
         samples.meeting,
     )
 
+    _silent_talk(frames, [("p1", 10), ("p2", 10), ("p3", 10), ("p4", 10), ("p2", 8)], work / "nb", samples.no_blank)
+    _silent_talk(frames, [("p1", 20), ("p2", 1.5), ("p3", 10)], work / "cp", samples.clicked_past)
+    _silent_talk(frames, [("p1", 20), ("p4", 2)], work / "sl", samples.short_last)
+
+    fades = []
+    for i in range(len(PAGES)):
+        fades += ["-loop", "1", "-framerate", "30", "-t", "10", "-i", frames[f"p{i + 1}"]]
+    _ffmpeg(*fades, "-filter_complex",
+            "[0][1]xfade=transition=fade:duration=0.7:offset=9.3[a];"
+            "[a][2]xfade=transition=fade:duration=0.7:offset=18.6[b];"
+            "[b][3]xfade=transition=fade:duration=0.7:offset=27.9,format=yuv420p[v]",
+            "-map", "[v]", "-c:v", "libx264", "-r", "30", samples.faded)
+
+    stills = work / "stills.txt"  # one frame per picture, each lasting until the next one
+    last = SCHEDULE[-1][0]
+    stills.write_text("".join(f"file '{frames[label].as_posix()}'\nduration {end - start}\n"
+                              for label, start, end, _ in SCHEDULE) + f"file '{frames[last].as_posix()}'\n")
+    _ffmpeg("-f", "concat", "-safe", "0", "-i", stills, "-fps_mode", "vfr", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+            samples.changes_only)
+
     shutil.rmtree(work)
     marker.write_text("ok\n")
     return samples
+
+
+def _silent_talk(frames: dict[str, Path], shown: list[tuple[str, float]], stem: Path, out: Path) -> None:
+    segments = [_segment(frames[label], duration, "", stem.with_name(f"{stem.name}{n}")) for n, (label, duration) in enumerate(shown)]
+    listing = stem.with_suffix(".txt")
+    listing.write_text("".join(f"file '{s.as_posix()}'\n" for s in segments))
+    _ffmpeg("-f", "concat", "-safe", "0", "-i", listing, "-c", "copy", out)
 
 
 def _write_pdf(path: Path, pages: list[tuple[str, str]]) -> None:

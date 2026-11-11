@@ -3,6 +3,7 @@ import numpy as np
 import pytest
 
 from slimstore.area import find_slide_area, slide_area_from_samples
+from slimstore.stretches import find_stretches
 
 FONT = cv2.FONT_HERSHEY_SIMPLEX
 TEXTS = ["Kickoff", "Launch plan", "Budget Q1", "Budget Q2", "Questions"] * 6
@@ -50,3 +51,13 @@ def test_slide_area_of_the_meeting_sample(samples):
 
 def test_slide_area_of_the_plain_sample(samples):
     assert find_slide_area(samples.video).box == pytest.approx((160, 0, 1120, 720), abs=16)
+
+
+def test_slide_area_of_a_deck_with_no_blank_screen(samples):
+    # titles and body texts change as separate groups; the box must still hold the whole slide
+    assert find_slide_area(samples.no_blank).box == pytest.approx((160, 0, 1120, 720), abs=16)
+
+
+def test_fades_between_slides_are_not_live_video(samples):
+    area = find_slide_area(samples.faded)
+    assert area.ignore is None and len(find_stretches(samples.faded, area=area)) == 4

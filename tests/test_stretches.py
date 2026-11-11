@@ -5,7 +5,8 @@ import sys
 import numpy as np
 
 from slimstore.area import SlideArea, find_slide_area
-from slimstore.stretches import Stretch, capture, changed, find_stretches, split_long
+from slimstore.stretches import SlideChangeDetector, Stretch, capture, changed, find_stretches, split_long
+from slimstore.text import ocr_text, words_of
 
 
 def test_stretches_follow_the_slide_changes(samples):
@@ -71,3 +72,29 @@ def test_finding_stretches_never_loads_pyav():
     # PySceneDetect loads PyAV when it can; PyAV's copy of ffmpeg's libraries must not sit next to OpenCV's
     code = "import sys, slimstore.stretches; sys.exit(sys.modules.get('av') is not None)"
     assert subprocess.run([sys.executable, "-c", code]).returncode == 0
+
+
+def words_on(capture_):
+    return " ".join(words_of(ocr_text(capture_.image)))
+
+
+def test_a_slide_clicked_past_does_not_take_the_place_of_the_one_before(samples):
+    caps = capture(samples.clicked_past, find_stretches(samples.clicked_past))
+    assert "kickoff" in words_on(caps[0]) and "120" in words_on(caps[-1])
+
+
+def test_a_short_last_slide_does_not_take_the_place_of_the_one_before(samples):
+    caps = capture(samples.short_last, find_stretches(samples.short_last))
+    assert len(caps) == 1 and "kickoff" in words_on(caps[0])
+
+
+def test_a_recording_with_one_frame_per_picture_gives_every_stretch(samples):
+    stretches = find_stretches(samples.changes_only)
+    assert [round(s.start_s) for s in stretches] == [0, 10, 14, 24, 34, 44, 52]
+    texts = [words_on(c) for c in capture(samples.changes_only, stretches)]
+    assert "kickoff" in texts[0] and "launch" in texts[2] and "120" in texts[3] and "150" in texts[4]
+    assert "launch" in texts[5] and "questions" in texts[6]
+
+
+def test_the_detector_keeps_no_frames_for_later():
+    assert SlideChangeDetector().event_buffer_length == 0

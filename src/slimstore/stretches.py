@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import csv
 import logging
+import subprocess
 import sys
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -40,6 +42,9 @@ MIN_CHANGED_PIXELS = 20  # the picture has changed when at least this many pixel
 class Stretch:
     start_s: float
     end_s: float
+    picture_s: float | None = None  # when this stretch's own picture was last seen; None: just before the end
+
+
 
 
 @dataclass(eq=False)
@@ -61,7 +66,11 @@ def changed(a: np.ndarray, b: np.ndarray, ignore: np.ndarray | None = None) -> b
 
 
 class SlideChangeDetector(SceneDetector):
-    """Reports a cut where a changed picture appeared, once it has stayed the same for `min_stretch_s`."""
+    """Reports a cut where a changed picture appeared, once it has stayed the same for `min_stretch_s`.
+
+    It also remembers when each stretch's own picture was last seen, so the picture is taken from the
+    stretch itself and not from a picture shown for less than `min_stretch_s` before the next one.
+    """
 
     def __init__(self, min_stretch_s: float = 3.0, ignore: np.ndarray | None = None):
         super().__init__()
@@ -69,38 +78,61 @@ class SlideChangeDetector(SceneDetector):
         self._ignore_full = ignore
         self._ignore: np.ndarray | None = None
         self._ref: np.ndarray | None = None
+        self._ref_seen_s = 0.0  # newest frame that matched the reference picture
         self._cand: np.ndarray | None = None
+        self._cand_seen_s = 0.0  # newest frame that matched the candidate
         self._since: FrameTimecode | None = None
-        self._fps = 25.0
+        self.end_s: float | None = None  # where the video ends, when known
+        self.seen_before_cut: dict[int, float] = {}  # cut frame number -> when the picture before it was last seen
+        self.last_seen_s: float | None = None  # the same for the last stretch, after post_process
         self.stats: list[tuple[float, int]] = []
 
     @property
     def event_buffer_length(self) -> int:
-        return int(self.min_stretch_s * self._fps) + 1
+        return 0  # cuts come up to min_stretch_s late, but no frames have to be kept for them
 
     def get_metrics(self) -> list[str]:
         return ["changed_pixels"]
 
     def process_frame(self, timecode: FrameTimecode, frame_img: np.ndarray) -> list[FrameTimecode]:
-        self._fps = float(timecode.frame_rate) or self._fps
         frame = self._small_grey(frame_img)
         now = timecode.seconds
         if self._ref is None:
-            self._ref = frame
+            self._ref, self._ref_seen_s = frame, now
             self.stats.append((now, 0))
             return []
+        cuts = []
+        # Some screen recorders write a frame only when the screen changes, so no frame arrives while a
+        # picture stays. A candidate that lasted long enough is confirmed when a different picture arrives.
+        if (self._cand is not None and now - self._since.seconds >= self.min_stretch_s
+                and changed(frame, self._cand, self._ignore)):
+            cuts.append(self._confirm())
         count = changed_pixels(frame, self._ref, self._ignore)
         self.stats.append((now, count))
         if count < MIN_CHANGED_PIXELS:
-            self._cand = None  # same slide, or back to it
-            return []
-        if self._cand is None or changed(frame, self._cand, self._ignore):
-            self._cand, self._since = frame, timecode
-            return []
-        if now - self._since.seconds >= self.min_stretch_s:
-            self._ref, self._cand = self._cand, None
-            return [self._since]
-        return []
+            self._cand, self._ref_seen_s = None, now  # same slide, or back to it
+        elif self._cand is None or changed(frame, self._cand, self._ignore):
+            self._cand, self._since, self._cand_seen_s = frame, timecode, now
+        else:
+            self._cand_seen_s = now
+            if now - self._since.seconds >= self.min_stretch_s:
+                cuts.append(self._confirm())
+        return cuts
+
+    def post_process(self, timecode: FrameTimecode) -> list[FrameTimecode]:
+        end = max(timecode.seconds, self.end_s or 0.0)
+        cuts = []
+        if self._cand is not None and end - self._since.seconds >= self.min_stretch_s:
+            cuts.append(self._confirm())
+        self.last_seen_s = self._ref_seen_s
+        return cuts
+
+    def _confirm(self) -> FrameTimecode:
+        """The candidate becomes the reference picture; the cut is where it first appeared."""
+        cut = self._since
+        self.seen_before_cut[cut.frame_num] = self._ref_seen_s
+        self._ref, self._ref_seen_s, self._cand = self._cand, self._cand_seen_s, None
+        return cut
 
     def _small_grey(self, frame_img: np.ndarray) -> np.ndarray:
         h, w = frame_img.shape[:2]
@@ -127,6 +159,7 @@ def find_stretches(video: Path, *, area: SlideArea | None = None, min_stretch_s:
         x0, y0, x1, y1 = area.box
         manager.crop = (x0, y0, x1 - 1, y1 - 1)  # PySceneDetect's crop is inclusive
     detector = SlideChangeDetector(min_stretch_s, area.ignore if area is not None else None)
+    detector.end_s = stream.duration.seconds if stream.duration is not None else None
     manager.add_detector(detector)
     log = logging.getLogger("pyscenedetect")
     log.addFilter(_drop_false_crop_warning)
@@ -143,7 +176,10 @@ def find_stretches(video: Path, *, area: SlideArea | None = None, min_stretch_s:
             writer.writerow(["time_s", "changed_pixels"])
             writer.writerows((f"{t:.3f}", n) for t, n in detector.stats)
 
-    return [Stretch(start.seconds, end.seconds) for start, end in scenes]
+    last = len(scenes) - 1
+    return [Stretch(start.seconds, end.seconds,
+                    detector.last_seen_s if i == last else detector.seen_before_cut.get(end.frame_num))
+            for i, (start, end) in enumerate(scenes)]
 
 
 def split_long(stretches: list[Stretch], every_s: float = 120.0) -> list[Stretch]:
@@ -154,23 +190,37 @@ def split_long(stretches: list[Stretch], every_s: float = 120.0) -> list[Stretch
         while s.end_s - start > every_s:
             out.append(Stretch(start, start + every_s))
             start += every_s
-        out.append(Stretch(start, s.end_s))
+        out.append(Stretch(start, s.end_s, s.picture_s))
     return out
 
 
 def capture(video: Path, stretches: list[Stretch], *, area: SlideArea | None = None,
             before_end_s: float = 0.5) -> list[Capture]:
-    """One full-size picture per stretch, taken shortly before it ends, kept in memory only."""
-    stream = open_video(str(video))
-    captures = []
+    """One full-size picture per stretch, kept in memory only."""
+    return list(iter_capture(video, stretches, area=area, before_end_s=before_end_s))
+
+
+def iter_capture(video: Path, stretches: list[Stretch], *, area: SlideArea | None = None,
+                 before_end_s: float = 0.5) -> Iterator[Capture]:
+    """One picture per stretch, one at a time: taken `before_end_s` before the stretch's own picture was
+    last seen (or before the stretch ends), falling back to that moment and then to the stretch's start."""
     for s in stretches:
-        for t in (max(s.start_s, s.end_s - before_end_s), max(s.start_s, s.end_s - 1.0), s.start_s):
-            stream.seek(t)
-            frame = stream.read()
-            if frame is not False and frame is not None:
+        seen = s.picture_s if s.picture_s is not None else s.end_s
+        for t in dict.fromkeys((max(s.start_s, seen - before_end_s), max(s.start_s, seen - 0.001), s.start_s)):
+            frame = _picture_at(video, t)
+            if frame is not None:
                 if area is not None:
                     x0, y0, x1, y1 = area.box
                     frame = frame[y0:y1, x0:x1].copy()
-                captures.append(Capture(s, frame))
+                yield Capture(s, frame)
                 break
-    return captures
+
+
+def _picture_at(video: Path, t: float) -> np.ndarray | None:
+    """The first frame at or after `t` seconds, with ffmpeg's exact seeking. PySceneDetect's seek works out
+    a frame number from the average frame rate, which lands on the wrong picture in variable-rate videos."""
+    out = subprocess.run(["ffmpeg", "-loglevel", "error", "-ss", f"{t:.3f}", "-i", str(video), "-frames:v", "1",
+                          "-f", "image2pipe", "-c:v", "bmp", "-"], capture_output=True).stdout
+    if not out:
+        return None
+    return cv2.imdecode(np.frombuffer(out, np.uint8), cv2.IMREAD_COLOR)

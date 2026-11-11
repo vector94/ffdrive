@@ -79,3 +79,8 @@ def test_a_missing_package_is_built_again(samples, tmp_path):
                             transcriber=lambda *a: pytest.fail("speech should not run again"))
     assert rep.package_dir == tmp_path / "elsewhere" / "Kick off.slim"
     assert (rep.package_dir / "manifest.json").exists() and rep.after_bytes == first.after_bytes
+
+
+def test_a_deck_with_no_blank_screen_still_matches_every_pdf_page(samples, tmp_path):
+    _, ids, _, m = run(samples, tmp_path, samples.no_blank)
+    assert set(ids) <= {s["slide_id"] for s in m["slides"]} and not [s for s in m["slides"] if "image" in s]
