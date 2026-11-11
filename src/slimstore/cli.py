@@ -12,24 +12,32 @@ import hashlib
 import sys
 from pathlib import Path
 
+from slimstore import db
 from slimstore.catalogue import Catalogue
+from slimstore.db import DatabaseUnavailable
 from slimstore.transcribe import DEFAULT_MODEL
 
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
-    catalogue = Catalogue.open(args.data / "catalogue.db")
-    if args.command == "pdf":
-        return _pdf_add(catalogue, args.paths)
-    if args.command == "app":
-        return _app(args)
-    return _process(catalogue, args)
+    try:
+        if args.command == "app":
+            return _app(args)
+        catalogue = Catalogue.open(args.db)
+        if args.command == "pdf":
+            return _pdf_add(catalogue, args.paths)
+        return _process(catalogue, args)
+    except DatabaseUnavailable as e:
+        print(e, file=sys.stderr)
+        return 2
 
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="slimstore", description="Free up storage without losing information.")
     parser.add_argument("--data", type=Path, default=Path("data"),
-                        help="folder for the catalogue and the stored slides (default: data)")
+                        help="folder for the stored slides and working files (default: data)")
+    parser.add_argument("--db", default=db.database_url(), metavar="URL",
+                        help="address of the PostgreSQL database (default: $SLIMSTORE_DATABASE_URL, else the local Docker one)")
     commands = parser.add_subparsers(dest="command", required=True)
     pdf = commands.add_parser("pdf", help="work with PDF files")
     pdf_commands = pdf.add_subparsers(dest="pdf_command", required=True)
@@ -89,7 +97,8 @@ def _app(args: argparse.Namespace) -> int:
     from slimstore.web.app import create_app
 
     url = f"http://127.0.0.1:{args.port}"
-    web = create_app(data_dir=args.data, out_dir=args.out or args.data / "out", model_name=args.model)
+    web = create_app(data_dir=args.data, out_dir=args.out or args.data / "out", model_name=args.model,
+                     database_url=args.db)
     if not args.no_browser:
         threading.Timer(1.5, webbrowser.open, (url,)).start()
     print(f"Slimstore is running at {url} (press Ctrl+C to stop)")

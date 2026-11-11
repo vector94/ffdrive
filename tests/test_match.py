@@ -2,7 +2,6 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from slimstore.catalogue import Catalogue
 from slimstore.fingerprint import phash_of
 from slimstore.match import MatchResult, SlideCandidate, find_or_add_slide, iter_merge_builds, merge_builds
 from slimstore.pdfs import add_pdf
@@ -65,26 +64,26 @@ def frame_at(samples, start, end):
     return clean
 
 
-def test_a_pdf_slide_is_found_and_nothing_is_saved(samples, tmp_path):
-    cat = Catalogue.open(tmp_path / "c.db"); ids = add_pdf(cat, samples.pdf)
-    rec = cat.add_source("recording", samples.video, 1, "r")
+def test_a_pdf_slide_is_found_and_nothing_is_saved(cat, samples, tmp_path):
+    ids = add_pdf(cat, samples.pdf)
+    rec = cat.add_source("recording", samples.video, 1, "r" * 64)
     img = frame_at(samples, 14.0, 24.0)
     res = find_or_add_slide(cat, rec, img, ocr_text(img), slides_dir=tmp_path / "slides")
     assert res == MatchResult(slide_id=ids[1], found=True)
     assert not (tmp_path / "slides").exists() or list((tmp_path / "slides").iterdir()) == []
 
 
-def test_same_template_with_other_numbers_is_a_new_slide(samples, tmp_path):
-    cat = Catalogue.open(tmp_path / "c.db"); pdf = cat.add_source("pdf", samples.pdf, 1, "p")
+def test_same_template_with_other_numbers_is_a_new_slide(cat, samples, tmp_path):
+    pdf = cat.add_source("pdf", samples.pdf, 1, "p" * 64)
     q1 = frame_at(samples, 24.0, 34.0)
     cat.add_slide(pdf, phash_of(q1), ocr_text(q1), page_number=3)
-    rec = cat.add_source("recording", samples.video, 1, "r")
+    rec = cat.add_source("recording", samples.video, 1, "r" * 64)
     q2 = frame_at(samples, 34.0, 44.0)
     assert find_or_add_slide(cat, rec, q2, ocr_text(q2), slides_dir=tmp_path / "slides").found is False
 
 
-def test_unknown_slide_is_saved_as_lossless_webp_and_found_next_time(samples, tmp_path):
-    cat = Catalogue.open(tmp_path / "c.db"); rec = cat.add_source("recording", samples.video, 1, "r")
+def test_unknown_slide_is_saved_as_lossless_webp_and_found_next_time(cat, samples, tmp_path):
+    rec = cat.add_source("recording", samples.video, 1, "r" * 64)
     img = frame_at(samples, 52.0, 60.0); text = ocr_text(img)
     first = find_or_add_slide(cat, rec, img, text, slides_dir=tmp_path / "slides")
     path = cat.get_slide(first.slide_id).image_path
@@ -131,8 +130,8 @@ def test_build_steps_are_joined_one_at_a_time():
     assert (first.stretch.start_s, first.stretch.end_s) == (0, 9)
 
 
-def test_a_slide_whose_picture_was_never_saved_gets_it_when_found_again(samples, tmp_path):
-    cat = Catalogue.open(tmp_path / "c.db"); rec = cat.add_source("recording", samples.video, 1, "r")
+def test_a_slide_whose_picture_was_never_saved_gets_it_when_found_again(cat, samples, tmp_path):
+    rec = cat.add_source("recording", samples.video, 1, "r" * 64)
     img = frame_at(samples, 52.0, 60.0); text = ocr_text(img)
     half_made = cat.add_slide(rec, phash_of(img), text)  # as if the run stopped before the picture was written
     res = find_or_add_slide(cat, rec, img, text, slides_dir=tmp_path / "slides")
@@ -145,8 +144,8 @@ def test_a_number_the_reading_missed_is_no_conflict():
     assert same_words(full, full.replace("802.3", "")) is True
 
 
-def test_when_the_words_waver_nearly_identical_pictures_are_the_same_slide(tmp_path):
-    cat = Catalogue.open(tmp_path / "c.db"); rec = cat.add_source("recording", tmp_path / "r.mp4", 1, "r")
+def test_when_the_words_waver_nearly_identical_pictures_are_the_same_slide(cat, tmp_path):
+    rec = cat.add_source("recording", tmp_path / "r.mp4", 1, "r" * 64)
     table = picture("The Layer Cake", "Application  Transport", "Network  Link")
     first = find_or_add_slide(cat, rec, table, "The Layer Cake Application Transport Network Link", slides_dir=tmp_path / "s")
     pointer = table.copy(); cv2.fillPoly(pointer, [np.array([[300, 200], [300, 222], [306, 217], [318, 215]])], (0, 0, 0))
@@ -154,8 +153,8 @@ def test_when_the_words_waver_nearly_identical_pictures_are_the_same_slide(tmp_p
     assert again == MatchResult(slide_id=first.slide_id, found=True)
 
 
-def test_nearly_identical_pictures_with_conflicting_numbers_stay_apart(tmp_path):
-    cat = Catalogue.open(tmp_path / "c.db"); rec = cat.add_source("recording", tmp_path / "r.mp4", 1, "r")
+def test_nearly_identical_pictures_with_conflicting_numbers_stay_apart(cat, tmp_path):
+    rec = cat.add_source("recording", tmp_path / "r.mp4", 1, "r" * 64)
     q1 = picture("Budget", "Quarter 1 budget is 120 thousand")
     first = find_or_add_slide(cat, rec, q1, "Budget Quarter 1 budget is 120 thousand", slides_dir=tmp_path / "s")
     q2 = picture("Budget", "Quarter 2 budget is 150 thousand")

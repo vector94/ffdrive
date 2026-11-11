@@ -48,7 +48,9 @@ class Job:
 
 
 class JobQueue:
-    def __init__(self, *, data_dir: Path, out_dir: Path, model_name: str, transcriber: Transcriber):
+    def __init__(self, *, data_dir: Path, out_dir: Path, model_name: str, transcriber: Transcriber,
+                 database_url: str):
+        self.database_url = database_url
         self.data_dir, self.out_dir = data_dir, out_dir
         self.model_name, self.transcriber = model_name, transcriber
         self._jobs: list[Job] = []
@@ -83,7 +85,7 @@ class JobQueue:
                 setattr(job, key, value)
 
     def _work(self) -> None:
-        catalogue = Catalogue.open(self.data_dir / "catalogue.db")  # this thread's own connection
+        catalogue = Catalogue.open(self.database_url)  # this thread's own connection
         while True:
             job = self._queue.get()
             self._set(job, status="working", started=time.time())

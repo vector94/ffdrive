@@ -73,15 +73,22 @@ def process_recording(recording: Path, *, catalogue: Catalogue, data_dir: Path, 
     if catalogue.step_done(recording_id, "package"):
         package_dir = package_dir_for(info, out_dir)
         if package_sha256(package_dir) == info.sha256:
-            return read_report(package_dir, info.size_bytes)
-        return build_level_a(catalogue, recording_id, info, out_dir)  # e.g. another --out: build it there
+            return _remember(catalogue, recording_id, read_report(package_dir, info.size_bytes))
+        # e.g. another --out: build it there
+        return _remember(catalogue, recording_id, build_level_a(catalogue, recording_id, info, out_dir))
     report("link")
     sentences = [Sentence(**s) for s in json.loads(sentences_json.read_text(encoding="utf-8"))]
     catalogue.save_sentences(recording_id, link(sentences, catalogue.spans_for(recording_id)))
     report("package")
     package = build_level_a(catalogue, recording_id, info, out_dir)
     catalogue.mark_step_done(recording_id, "package")
-    return package
+    return _remember(catalogue, recording_id, package)
+
+
+def _remember(catalogue: Catalogue, recording_id: int, report: PackageReport) -> PackageReport:
+    """Record where the package is and how big, then hand the report back."""
+    catalogue.set_package(recording_id, report.package_dir, report.after_bytes)
+    return report
 
 
 def _speech(recording: Path, info: MediaInfo, work: Path, model_name: str, transcriber: Transcriber,

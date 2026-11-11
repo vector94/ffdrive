@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from slimstore import db
 from slimstore.catalogue import Catalogue, SourceInUseError
 from slimstore.library import delete_results, list_items, pdf_document, recording_document
 from slimstore.pdfs import render_page
@@ -27,16 +28,17 @@ class AddRequest(BaseModel):
 
 
 def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL,
-               transcriber: Transcriber = transcribe_isolated) -> FastAPI:
+               transcriber: Transcriber = transcribe_isolated, database_url: str | None = None) -> FastAPI:
     data_dir, out_dir = Path(data_dir).resolve(), Path(out_dir).resolve()
-    db = data_dir / "catalogue.db"
-    Catalogue.open(db).close()  # create the catalogue before any request reads it
-    jobs = JobQueue(data_dir=data_dir, out_dir=out_dir, model_name=model_name, transcriber=transcriber)
+    url = database_url or db.database_url()
+    Catalogue.open(url).close()  # create the tables before any request reads them
+    jobs = JobQueue(data_dir=data_dir, out_dir=out_dir, model_name=model_name, transcriber=transcriber,
+                    database_url=url)
     app = FastAPI(title="Slimstore", docs_url=None, redoc_url=None)
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
     def catalogue() -> Catalogue:
-        return Catalogue.open(db)  # one connection per request: SQLite connections stay in their thread
+        return Catalogue.open(url)  # one connection per request
 
     @app.get("/", include_in_schema=False)
     def page():

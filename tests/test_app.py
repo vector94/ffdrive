@@ -13,7 +13,7 @@ def talk(wav, model_name):
 
 
 @pytest.fixture
-def client(tmp_path):
+def client(db, tmp_path):
     with TestClient(create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "data" / "out", transcriber=talk)) as c:
         yield c
 

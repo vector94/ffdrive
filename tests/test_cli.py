@@ -6,27 +6,33 @@ import pytest
 from slimstore.cli import main
 
 
-def test_cannot_open(samples, tmp_path, capsys):
+def test_cannot_open(db, samples, tmp_path, capsys):
     assert main(["--data", str(tmp_path / "data"), "process", str(samples.broken)]) == 2
     assert "cannot open" in capsys.readouterr().err
 
 
-def test_pdf_add_reports_copies(samples, tmp_path, capsys):
+def test_pdf_add_reports_copies(db, samples, tmp_path, capsys):
     main(["--data", str(tmp_path / "data"), "pdf", "add", str(samples.pdf), str(samples.pdf_copy)])
     out = capsys.readouterr().out
     assert "Roadmap.pdf: 4 slides added" in out and "Roadmap (1).pdf: already in the catalogue" in out
 
 
-def test_pdf_add_cannot_open_a_broken_file(tmp_path, capsys):
+def test_pdf_add_cannot_open_a_broken_file(db, tmp_path, capsys):
     bad = tmp_path / "broken.pdf"; bad.write_bytes(b"not a pdf")
     assert main(["--data", str(tmp_path / "data"), "pdf", "add", str(bad)]) == 2
     assert "cannot open" in capsys.readouterr().err
 
 
-def test_pdf_add_reports_a_password_protected_pdf(locked_pdf, tmp_path, capsys):
+def test_pdf_add_reports_a_password_protected_pdf(db, locked_pdf, tmp_path, capsys):
     assert main(["--data", str(tmp_path / "data"), "pdf", "add", str(locked_pdf)]) == 2
     err = capsys.readouterr().err
     assert "cannot open" in err and "password" in err
+
+
+def test_the_command_line_says_how_to_start_postgres(monkeypatch, capsys, tmp_path):
+    monkeypatch.setenv("SLIMSTORE_DATABASE_URL", "postgresql://slimstore:x@127.0.0.1:1/slimstore")
+    assert main(["--data", str(tmp_path), "pdf", "add", "a.pdf"]) == 2
+    assert "docker compose up -d postgres" in capsys.readouterr().err
 
 
 def test_the_command_line_module_never_loads_opencv():
@@ -35,7 +41,7 @@ def test_the_command_line_module_never_loads_opencv():
     assert subprocess.run([sys.executable, "-c", code]).returncode == 0
 
 
-def test_the_app_listens_on_this_laptop_only(tmp_path, monkeypatch):
+def test_the_app_listens_on_this_laptop_only(db, tmp_path, monkeypatch):
     import uvicorn
     seen = {}
     monkeypatch.setattr(uvicorn, "run", lambda app, **kw: seen.update(kw))
@@ -44,7 +50,7 @@ def test_the_app_listens_on_this_laptop_only(tmp_path, monkeypatch):
 
 
 @pytest.mark.slow
-def test_process_end_to_end(samples, tmp_path, capsys):
+def test_process_end_to_end(db, samples, tmp_path, capsys):
     data = str(tmp_path / "data")
     main(["--data", data, "pdf", "add", str(samples.pdf)])
     assert main(["--data", data, "process", str(samples.video), "--model", "tiny.en"]) == 0

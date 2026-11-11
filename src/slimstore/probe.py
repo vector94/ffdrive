@@ -54,7 +54,7 @@ def probe_media(path: Path) -> MediaInfo:
         has_video=kinds.count("video") - attached_pictures > 0,
         has_audio="audio" in kinds,
         subtitle_streams=kinds.count("subtitle"),
-        sha256=_sha256(path),
+        sha256=sha256_of(path),
     )
 
 
@@ -74,7 +74,7 @@ def extract_subtitles(path: Path, out_srt: Path) -> Path | None:
     return out_srt
 
 
-def _sha256(path: Path) -> str:
+def sha256_of(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as f:
         while chunk := f.read(1 << 20):

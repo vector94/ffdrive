@@ -7,6 +7,7 @@ import pymupdf
 import pytest
 
 from samples import VERSION, SampleSet, make_samples
+from slimstore.catalogue import Catalogue
 from slimstore.db import DEFAULT_DATABASE_URL, DatabaseUnavailable, connect, migrate
 
 
@@ -57,3 +58,11 @@ def db(test_database, monkeypatch) -> str:
             conn.execute(f"TRUNCATE {', '.join(tables)} RESTART IDENTITY CASCADE")
     monkeypatch.setenv("SLIMSTORE_DATABASE_URL", test_database)
     return test_database
+
+
+@pytest.fixture
+def cat(db):
+    """A catalogue on the emptied test database, closed after the test."""
+    catalogue = Catalogue.open(db)
+    yield catalogue
+    catalogue.close()
