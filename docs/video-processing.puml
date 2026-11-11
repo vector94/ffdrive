@@ -1,5 +1,5 @@
 @startuml video-processing
-' Data Storage Optimization: how one recording is processed (proposal)
+' Slimstore: how one recording is processed (proposal)
 skinparam dpi 150
 skinparam shadowing false
 skinparam defaultFontName Arial
@@ -19,56 +19,72 @@ title Processing one recording
 start
 :**A recording**
 for example Kickoff.mp4, 2 hours, 1 GB;
-:**Take out the sound and one picture per second**
-//ffmpeg//;
+:**1. Check the recording and take out the sound**
+//ffprobe, ffmpeg//;
+note right
+  In detail: video-processing-1-extract
+end note
 
 fork
   partition "Sound" {
-    :Detect the language;
-    if (Swedish?) then (yes)
-      :**Speech to text**
-      //KB-Whisper//;
-    else (no)
-      :**Speech to text**
-      //Whisper large-v3-turbo//
-      (Parakeet v3 where speed matters);
-    endif
-    :Text with the time of each sentence;
+    :**2. Speech to text**
+    //faster-whisper, running Whisper large-v3-turbo//
+    (Parakeet v3 where speed matters);
+    note left
+      English only for now.
+      In detail: video-processing-2-speech
+    end note
+    :Label who is speaking (later)
+    //pyannote Community-1//;
+    :Sentences with their times;
   }
 fork again
   partition "Pictures" {
-    if (Do we have the PDF of the slides?) then (yes)
-      :**Compare each picture with the PDF slides**
-      //picture fingerprint, then picture comparison,//
-      //then the words//;
-      if (Does it match a slide?) then (yes)
-        :Keep a pointer to the PDF slide.
-        Its text comes from the PDF;
-      else (no)
-        :Keep the picture
-        and read the text on it
-        //Tesseract//;
-      endif
+    :Find the slide area, leaving out any webcam
+    //OpenCV//;
+    :**3. Find the stretches where the slide stays the same**
+    reading the recording directly, no picture files
+    //PySceneDetect, with our own change test//;
+    note right
+      In detail: video-processing-3-slides
+    end note
+    :Take one picture late in each stretch;
+    :Drop blank screens, remove black borders,
+    mark stretches that show only a speaker
+    //OpenCV, Tesseract//;
+    :Look for the same slide in the catalogue:
+    earlier in this recording, every processed PDF,
+    every earlier recording
+    //imagehash, EmbeddingGemma 2, PyMuPDF//;
+    if (Same slide found?) then (yes)
+      :Add the time span to that slide.
+      No picture is saved;
     else (no)
-      :**Find where the picture changes**
-      and keep one picture per slide;
-      :Read the text on each picture
-      //Tesseract//;
+      :Save the picture //(WebP)//,
+      read its text //(Tesseract)//
+      and add it to the catalogue;
     endif
-    :Slides with the time each one appeared;
+    :Slides with the times each one was on screen;
   }
 end fork
 
-:**Link each sentence to the slide**
-that was on screen when it was said;
-:**Build the smaller version**;
+:**4. Link each sentence to the slide**
+that was on screen when it was said
+//our own code//;
+note right
+  No sound: the result is slides only.
+  No pictures: the result is sentences only.
+end note
+:**5. Build the smaller version**
+//ffmpeg for the sound (Opus) and the video (AV1)//;
 note right
   **Level A:** text and slides, about 2 MB
   **Level B:** level A plus compressed sound,
-  about 16 to 24 MB
+  about 14 to 22 MB
   **Level C:** a smaller video, size to be measured
 end note
-:Save to the catalogue and add to search;
+:Save to the catalogue and add to search
+//SQLite, sqlite-vec, EmbeddingGemma 2//;
 note right
   The original recording stays
   until clean-up is approved.

@@ -31,12 +31,12 @@ How the model is run matters on a Mac. faster-whisper uses only the processor th
 
 | Option | What it is | Verdict |
 |----------------------|------------------------------------------|----------------------------------------|
-| Match each picture to the known PDF slides | Compare one picture per second with the slides we already have. | Our pick when the PDF exists. Slide changes fall out of the matching. |
+| Match each picture to the known PDF slides | Compare one picture per second with the slides we already have. | Replaced: we now find the stretches first and match one picture per stretch, about 40 comparisons in place of 7,200. |
 | slide-lecture-sync | A Python project that gives the time span of each slide of a given PDF. | Ready-made, worth a trial. |
 | Slideo | Matches video pictures to PDF pages. Written in Rust, a proof of concept, GPL-3.0 licence. | Worth reading for its method. |
 | MaViLS | A research method that combines the text on the slide, the picture and the speech. Code and test data are public. | The best source of ideas for hard cases. |
-| Compare one picture per second, our own code | Call it a new slide when the picture changes and then stays still. | Fallback when there is no PDF. |
-| PySceneDetect | Fast, rule-based detection of cuts. | Alternative fallback. |
+| Compare one picture per second, our own code | Call it a new slide when the picture changes and then stays still. | Fallback if PySceneDetect disappoints. |
+| PySceneDetect | Rule-based detection of changes, reading the video directly. | Our pick for finding the stretches. See section 16. |
 | TransNetV2 | A neural detector built for film cuts. More accurate than PySceneDetect on film. | More than slides need, and not tested on slides. |
 | video2slides, slideextract | Small projects that pull unique slides out of a lecture video. | Worth a quick trial. |
 | slidegeist, lecture2notes | Projects that give slides together with a timed transcript. | The closest to an all-in-one tool. Try slidegeist first. |
@@ -147,6 +147,53 @@ Guides for a Mac with 24 GB of memory point to models of about 27 billion parame
 | JPEG XL | Good for pictures with text, but few programs open it. | Not chosen. |
 | JPEG | Blurs the edges of text. | Not for slides. |
 
+## 15. Taking the sound and pictures out of a recording
+
+| Option | What it is | Verdict |
+|----------------------|------------------------------------------|----------------------------------------|
+| ffmpeg, as a separate program | The standard tool. Reads nearly every format. | Our pick. |
+| PyAV | ffmpeg's engine used from inside Python. faster-whisper already includes it. | Alternative with no temporary files, but more code. |
+| OpenCV | A picture library. It was the fastest at reading pictures in order in one 2024 test. | Cannot read sound, so not enough alone. |
+| TorchCodec | PyTorch's own reader, strongest when jumping around inside many videos. | No clear gain for reading one recording from start to end. |
+| decord | An older reader for AI work. One comparison warns of memory problems. | Not chosen. |
+| ffmpeg 8's Whisper filter | Since version 8.0 (22 August 2025), ffmpeg can turn speech into text itself, through whisper.cpp. It needs a build with that option switched on. | Interesting, but it ties us to one speech engine. |
+
+Other facts:
+
+- Speech-to-text engines such as Whisper and Parakeet expect sound with one channel at 16,000 samples per second.
+- faster-whisper can read a video file directly and take out the sound itself, so a separate sound file is optional with that engine.
+- In one older test, ffmpeg took about 1 minute 36 seconds to go through a 38-minute file, because it reads the whole file even when it keeps few pictures.
+- Jumping straight to a chosen moment is fast. That suits the later step of taking one full-size picture per slide.
+
+## 16. Removing repeated pictures from a recording
+
+| Option | What it is | Verdict |
+|----------------------|------------------------------------------|----------------------------------------|
+| PySceneDetect | Open source under the BSD licence, version 0.7.3 from 8 November 2026, about 4,200 stars on GitHub. Reads the video directly and gives the start and end of each stretch. Five ways to spot a change, one of them based on picture fingerprints. It can ignore part of the picture, shrink pictures for speed, set a minimum stretch length, and write a spreadsheet of how much each picture differs from the last, for tuning. Its documentation advises against skipping pictures except at very high frame rates. One user reported about 20 minutes for an 80-minute H.265 video, and its makers say it lacks proper multi-threading. | Our pick for finding the stretches. We checked the version and features by installing it. |
+| vid2slides | Made for Zoom and Meet recordings. Drops pictures that are mostly a face, finds a frame around the slides, spots slide changes with a hidden Markov model, and reads text with Tesseract. Last updated in 2020, needs conda, Linux or Mac only. | We copy its face filter and its slide-area detection, not the whole tool. |
+| Our own code with imagehash | Compare the fingerprint of each picture with the one before, and keep one picture per stretch that stays the same. | Replaced by PySceneDetect for finding the stretches. imagehash is still used for merging repeats and matching the PDF. |
+| ffmpeg freezedetect | Reports stretches where the mean difference between pictures stays under a noise level for at least a set time (by default -60 dB and 2 seconds). | Fast first try. Sensitive to anything moving in the picture. |
+| ffmpeg select with a scene score, or scdet | Keeps or reports pictures where the change from the previous one passes a threshold. One tool uses 0.20, slidegeist uses 0.025 as its starting point, and scdet suggests 8 to 14 on its own scale. | Alternative. |
+| ffmpeg mpdecimate | Drops nearly identical pictures. A 2026 change adds a mode that keeps one picture for each long run of repeats; we did not check which release has it. | Possible, but it gives no time spans directly. |
+| Opencast video segmenter | Gives the exact times of slide changes in Opencast, a lecture-recording system. Uses ffmpeg's scene detection, a minimum segment length (60 seconds by default) and a stability setting. | Proven method to copy. |
+| slidegeist | Slides and a timed transcript from a lecture video. Uses Opencast's tuning approach and takes each slide's picture 80% of the way through its stretch. | Baseline to compare against. |
+| video2slides | Picture comparison or background modelling, then removes repeats with dhash, phash or ahash fingerprints. A study of the same approach found that a speaker's face moving produced many extra pictures. | Alternative baseline. |
+| Video-2-Slide-Extractor | An OpenCV tool with a stability check and a similarity threshold for repeats. | Worth reading. |
+| captube | A Rust tool that turns a slide lecture into a PDF of its unique slides, using ffmpeg's key pictures and fingerprints. | Shows the same idea. |
+| imagededup | Finds duplicate and nearly duplicate pictures with four kinds of fingerprint or an AI model. Its documentation says fingerprints work well for exact or near-exact copies and the AI model for altered pictures. | Alternative for merging repeats. |
+
+When we installed PySceneDetect's faster video reader on the Mac, it brought a second copy of ffmpeg's libraries next to OpenCV's, and macOS warned that this "may cause spurious casting failures and mysterious crashes". PySceneDetect can also read the video through OpenCV alone.
+
+## 17. Turning speech into text in practice
+
+| Point | What we found |
+|----------------------|----------------------------------------------------------------------|
+| faster-whisper version | 1.2.1, from 31 October 2025, is the newest release we found. |
+| What it offers | A built-in Silero speech detector that skips silence, a batched mode that reads several stretches of sound at once, and int8 settings for running on a processor. |
+| Invented text in silence | A known Whisper problem. The usual advice is to run a speech detector first, so silence never reaches the model. A speech detector can also drop quiet speech. |
+| Repeated text | Whisper normally uses the text it just wrote as a hint for the next window, so one mistake can spread. Sources advise switching that off. A 2026 study measured very large error increases from it on one test set. |
+| Spotting repeats | faster-whisper flags output that compresses too well, which is the mark of repeated text, and can try again. A filter for repeated phrases is also advised. |
+
 ## Sources
 
 **Speech to text and speakers**
@@ -183,6 +230,47 @@ Guides for a Mac with 24 GB of memory point to models of about 27 billion parame
 - [Opus recommended settings](https://wiki.xiph.org/Opus_Recommended_Settings)
 - [FFmpeg AV1 encoding guide](https://trac.ffmpeg.org/wiki/Encode/AV1?version=52)
 - [Long video understanding, CVPR 2026](https://openaccess.thecvf.com/content/CVPR2026/papers/Doorenbos_Video_Panels_for_Long_Video_Understanding_CVPR_2026_paper.pdf)
+
+**Taking the sound and pictures out of a recording**
+
+- [A new "whisper" audio filter in FFmpeg](https://www.neowin.net/news/a-powerful-new-whisper-audio-filter-brings-ai-transcription-to-ffmpeg/)
+- [FFmpeg 8.0 integrates Whisper](https://heise.de/-10522091)
+- [TorchCodec announcement](https://pytorch.org/blog/torchcodec/)
+- [Python video decoders compared](https://gh.hhj520.top/NevermindNilas/python-decoders-benchmarks)
+- [Fast video reading in Python](https://towardsdatascience.com/lightning-fast-video-reading-in-python-c1438771c4e6)
+- [How to extract frames from video with FFmpeg](https://dev.to/javidjamae/how-to-extract-frames-from-video-with-ffmpeg-7kk)
+- [Fastest way to extract frames using ffmpeg](https://dev.library.kiwix.org/content/stackoverflow_en_nopic_2021-08/questions/10957412/fastest-way-to-extract-frames-using-ffmpeg)
+- [faster-whisper: how it reads sound](https://github.com/SYSTRAN/faster-whisper/blob/2036d126343053c15ec9009df49b62a17126f81f/faster_whisper/audio.py)
+- [Extracting sound for Whisper](https://dev.to/kyle_clipspeedai/how-to-extract-audio-from-video-and-transcribe-it-with-whisper-api-38c0)
+
+**Removing repeated pictures**
+
+- [PySceneDetect changelog](https://scenedetect.com/changelog/)
+- [PySceneDetect command-line documentation](https://scenedetect.com/cli)
+- [PySceneDetect speed discussion](https://www.github.com/Breakthrough/PySceneDetect/issues/342)
+- [SceneStats, on PySceneDetect's performance limits](https://github.com/Breakthrough/SceneStats)
+- [PySceneDetect licence](https://scenedetect.com/copyright)
+- [vid2slides](https://github.com/patrickmineault/vid2slides)
+- [ffmpeg freezedetect, source and options](https://ffmpeg.org/doxygen/8.0/vf__freezedetect_8c_source.html)
+- [ffmpeg freezedetect, filter documentation](https://ayosec.github.io/ffmpeg-filters-docs/5.1/Filters/Video/freezedetect.html)
+- [ffmpeg scdet filter](https://ayosec.github.io/ffmpeg-filters-docs/4.4/Filters/Video/scdet.html)
+- [Opencast video segmentation](https://docs.opencast.org/r/12.x/admin/modules/videosegmentation/)
+- [slidegeist](https://pypi.org/project/slidegeist/)
+- [video2slides](https://github.com/binh234/video2slides)
+- [Video to slides with background subtraction](https://learnopencv.com/video-to-slides-converter-using-background-subtraction/)
+- [Study of the background estimation approach](https://cyberleninka.ru/article/n/develop-an-application-that-converts-videos-into-slides-utilizing-background-estimation-and-frame-differencing-in-opencv)
+- [Video-2-Slide-Extractor](https://awesome.ecosyste.ms/projects/github.com%2Ftill0196%2Fvideo2slide_extractor)
+- [captube](https://docs.rs/crate/captube/0.1.0/source/src/extract.rs)
+- [imagededup](https://github.com/skysense/imagededup/blob/master/README.md)
+
+**Turning speech into text in practice**
+
+- [faster-whisper on Anaconda](https://anaconda.org/anaconda/faster-whisper)
+- [faster-whisper review](https://www.promptquorum.com/power-local-llm/faster-whisper-review)
+- [Why Whisper hallucinates on silence](https://www.dograh.com/feeds/blog/whisper-hallucination-silence)
+- [Investigation of Whisper hallucinations](https://arxiv.org/html/2501.11378v1)
+- [Study of previous-text conditioning in Whisper](https://arxiv.org/pdf/2603.06193)
+- [Whisper repetition hallucination](https://yage.ai/share/whisper-repetition-hallucination-en-20260526.html)
 
 **Search and answers**
 

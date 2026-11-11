@@ -69,20 +69,22 @@ The main document has 56 functional and 25 non-functional requirements behind th
 
 ![How one recording is processed](video-processing.png)
 
-1. ffmpeg takes out the sound and one picture per second.
-2. The sound becomes text with times: KB-Whisper for Swedish, Whisper for everything else.
-3. Each picture is matched to the PDF slides. A match keeps only a pointer to the PDF slide. A picture that matches nothing is kept, and its text is read.
+1. ffprobe checks the recording, and ffmpeg takes out the sound.
+2. The sound becomes text with times, using Whisper through faster-whisper. English only for now. Who is speaking is labelled later.
+3. The app finds the slide area, leaving out any webcam. PySceneDetect, with a change test of our own, finds the stretches where the slide stays the same, reading the recording directly. One picture is taken per stretch, blank screens are dropped, and stretches showing only a speaker are marked. Each slide is then looked for in the catalogue: earlier in the recording, in every processed PDF and in every earlier recording. A match adds a time span and saves no picture. A slide found nowhere is kept, and its text is read.
 4. Each sentence is linked to the slide that was on screen when it was said.
 5. The smaller version is built at one of three levels:
    - **A:** text and slides, about 2 MB for a two-hour recording.
-   - **B:** level A plus compressed sound, about 16 to 24 MB.
+   - **B:** level A plus compressed sound, about 14 to 22 MB.
    - **C:** a smaller video, for recordings that must stay as video.
+
+Steps 1, 2 and 3 are worked out in detail in the main document. Step 3 shows how a recording becomes one picture per slide, or none when the PDF is available, without saving any picture files along the way.
 
 ## The tools (draft)
 
 - **The app:** Python with FastAPI, React for the screens, SQLite for the catalogue.
 - **Reading files:** SHA-256 fingerprints, PyMuPDF for PDFs, a perceptual hash for "looks the same", Tesseract for text on pictures.
-- **Recordings:** ffmpeg, Whisper for speech to text (KB-Whisper for Swedish), and matching each picture to the known PDF slides.
+- **Recordings:** ffmpeg, Whisper through faster-whisper for speech to text (English only for now), PySceneDetect for finding the slides, and imagehash for merging repeats and matching the PDF.
 - **Search and answers:** SQLite text search, EmbeddingGemma 2 for search by meaning, and a local language model through Ollama.
 
 Everything runs on one laptop for now. The choices were checked against the latest tools on 11 November 2026.
@@ -92,7 +94,7 @@ Everything runs on one laptop for now. The choices were checked against the late
 We cannot be sure of these three until they run on real recordings:
 
 - **Speech to text:** how fast and how accurate each engine is.
-- **Finding the slides** in a video, and matching each one to the same slide in a PDF.
+- **Finding the slides** in a video, and matching each one to the same slide already in the catalogue.
 - **Search by meaning:** how often the right piece is found.
 
 ## Build order

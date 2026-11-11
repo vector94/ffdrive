@@ -356,7 +356,7 @@ For now everything runs on one laptop. A desktop PC with a graphics card can tak
 | Fingerprint of a whole file | SHA-256 | A standard way to turn a file's content into a short code. Two different files practically never get the same code. | BLAKE3, which is faster on large files. Worth switching only if fingerprinting becomes the slow step. |
 | Reading PDFs | PyMuPDF | One library gives each page's text, a picture of the page, and details such as author and date. It is fast on normal PDFs. | Docling, MinerU or Marker. They understand difficult or scanned PDFs better, but are much heavier. |
 | Reading PowerPoint files | MarkItDown | Microsoft's open tool for Office files. | Converting the file to PDF first. |
-| "Looks the same" fingerprint | Perceptual hash | A code that stays nearly the same when a picture changes slightly. A slide seen in a video and the same slide in a PDF get nearly the same code. | PDQ, a similar code made by Meta. |
+| "Looks the same" fingerprint | Perceptual hash, through the imagehash library | A code that stays nearly the same when a picture changes slightly. A slide seen in a video and the same slide in a PDF get nearly the same code. | PDQ, a similar code made by Meta. |
 | Confirming two pictures show the same slide | Picture comparison with EmbeddingGemma 2 | Used only when two fingerprints are close but not equal. It copes better with blurry video than a fingerprint does. | Comparing the words only. |
 | Finding nearly-the-same text | MinHash | A standard way to find texts that share most of their words, such as a slide where one date changed. | SimHash, which scored lower in the test we found. |
 | Reading text on pictures | Tesseract | Slides are clean printed text, which it handles well. | GLM-OCR or PaddleOCR-VL. These newer small AI models are more accurate and can also describe a slide's layout. |
@@ -367,11 +367,12 @@ For now everything runs on one laptop. A desktop PC with a graphics card can tak
 
 | Job | Tool | Why this one | Main alternative |
 |--------------------|--------------------|----------------------------------|--------------------------|
-| Sound and still pictures from a video | ffmpeg | The standard tool for this. | No realistic one. |
-| Speech to text (needs a trial) | Whisper large-v3-turbo by default, KB-Whisper for Swedish, Parakeet v3 where speed matters | The engine can be swapped. KB-Whisper is Whisper retrained on Swedish by Sweden's National Library, and its makers report about 47% fewer word errors on Swedish. Parakeet is much faster on English. | The newest leaders on the public leaderboard, such as Nemotron 3.5 Transcribe and Qwen3-ASR, which are aimed at NVIDIA hardware. Or an online service, which is not allowed until Ericsson says so. |
-| Finding the slides (needs a trial) | Match each picture to the known PDF slides | When the PDF exists, the slide changes fall out of the matching, and a matched slide gets perfect text from the PDF. | When no PDF exists: compare one picture per second and keep one per slide, or use a ready-made tool such as slidegeist or PySceneDetect. |
-| Matching a video picture to a PDF slide (needs a trial) | Perceptual hash, then picture comparison, then the words | Three checks, from the cheapest to the most careful. If the app is not sure, it keeps the picture and makes no link. | slide-lecture-sync, a ready-made open-source project to try. |
-| Keeping the sound (level B) | Opus, at about 16 to 24 kbit per second | The standard open format for speech. Two hours take about 16 to 24 MB. | Not keeping the sound (level A). |
+| Checking a recording and taking out the sound | ffprobe and ffmpeg | The standard tools for this. | PyAV, ffmpeg's engine used from inside Python. |
+| Speech to text (needs a trial) | Whisper large-v3-turbo by default, Parakeet v3 where speed matters. English only for now. | The engine can be swapped. Parakeet is much faster on English. Swedish comes later, with KB-Whisper: Whisper retrained on Swedish by Sweden's National Library, whose makers report about 47% fewer word errors on Swedish. | The newest leaders on the public leaderboard, such as Nemotron 3.5 Transcribe and Qwen3-ASR, which are aimed at NVIDIA hardware. Or an online service, which is not allowed until Ericsson says so. |
+| Finding the slides (needs a trial) | PySceneDetect, with a change test of our own | Reads the recording directly and gives the start and end of each stretch where the slide stays the same, so no picture files are saved. Our change test counts changed pixels, because PySceneDetect's built-in tests miss small text changes. It can ignore everything outside the slide area and has a minimum stretch length. Open source under the BSD licence. | ffmpeg's freezedetect, slidegeist, or our own loop comparing one picture per second. |
+| Spotting a speaker with no slide | OpenCV's face detection, plus Tesseract | A stretch counts as "speaker only" when faces cover much of the picture and almost no text is found. The idea comes from vid2slides. | Treating such stretches as ordinary slides. |
+| Finding the same slide in the catalogue (needs a trial) | Perceptual hash, then picture comparison, then the words | Searches every processed PDF and every earlier recording, not only the recording's own PDF. Three checks, from the cheapest to the most careful, and the words must agree before two slides count as the same. If the app is not sure, it keeps the picture. | slide-lecture-sync, which matches a recording against one given PDF. |
+| Keeping the sound (level B) | Opus, at about 16 to 24 kbit per second | The standard open format for speech. Two hours take about 14 to 22 MB. | Not keeping the sound (level A). |
 | Keeping a smaller video (level C) | AV1, through ffmpeg | For recordings that must stay as video. | H.265, an older format that more players support. |
 | Speaker names | pyannote Community-1, through WhisperX | The main open tool for telling speakers apart. Left for last. | Leaving speakers out. |
 
@@ -389,15 +390,15 @@ For now everything runs on one laptop. A desktop PC with a graphics card can tak
 
 These are marked "needs a trial" above. We cannot be sure of them until they run on Ericsson's real recordings:
 
-- **Speech to text:** the time taken and the errors of each of the three engines, especially with accents or mixed Swedish and English.
-- **Finding and matching the slides:** how many pictures are matched to the right PDF slide. Animations, a presenter's camera in the corner, video compression and window borders can all fool it.
+- **Speech to text:** the time taken and the errors of each of the two engines on English recordings, especially with accents.
+- **Finding and matching the slides:** how well PySceneDetect finds the slide changes, and how many slides are matched to the right slide in the catalogue. Animations, a presenter's camera in the corner, video compression and window borders can all fool it.
 - **Search by meaning:** how often the right piece is found, for EmbeddingGemma 2 against Qwen3-Embedding.
 
 ### What has to be installed on the laptop
 
 - ffmpeg.
-- The Python libraries: PyMuPDF, MarkItDown, faster-whisper, sqlite-vec and the perceptual hash library.
-- The model files, each downloaded once: Whisper, KB-Whisper and EmbeddingGemma 2.
+- The Python libraries: PyMuPDF, MarkItDown, faster-whisper, PySceneDetect, OpenCV, imagehash and sqlite-vec.
+- The model files, each downloaded once: Whisper and EmbeddingGemma 2.
 
 Tesseract, Ghostscript, Ollama with a language model, Python, Node and Docker are already installed.
 
@@ -412,10 +413,10 @@ This is the current focus. It shows how one recording becomes a smaller version.
 
 ![How one recording is processed](video-processing.png)
 
-1. **A recording comes in.** ffmpeg takes out the sound and one picture per second.
-2. **The sound becomes text.** The app detects the language, then uses KB-Whisper for Swedish and Whisper large-v3-turbo for everything else. The result is text with the time of each sentence.
-3. **The pictures become slides.** If we have the PDF of the slides, each picture is compared with them. A match keeps only a pointer to the PDF slide, and its text comes from the PDF. A picture that matches nothing is kept, and its text is read. With no PDF at all, the app finds where the picture changes and keeps one picture per slide.
-4. **Text and slides are joined.** Each sentence is linked to the slide that was on screen when it was said.
+1. **A recording comes in.** ffprobe checks it, and ffmpeg takes out the sound. No pictures are saved: step 3 reads them straight from the recording.
+2. **The sound becomes text.** faster-whisper, running Whisper large-v3-turbo, turns the speech into text, with the time of each sentence. We handle English only for now. Swedish comes later. Who is speaking is labelled later, with pyannote.
+3. **The pictures become slides.** PySceneDetect reads the recording and finds the stretches where the slide stays the same, and one picture is taken late in each stretch. Blank screens are dropped, and stretches that show only a speaker are marked. Each remaining slide is then looked for in the catalogue: earlier in the same recording, in every processed PDF and in every earlier recording. A match adds a time span to the slide already there and saves no picture, and a PDF slide's text comes from the PDF. A slide found nowhere is saved as a picture, its text is read, and it is added to the catalogue.
+4. **Text and slides are joined.** Each sentence is linked to the slide that was on screen when it was said. With no sound, the result is slides only; with no pictures, sentences only.
 5. **The smaller version is built** at one of the three levels below, saved to the catalogue and added to search. The original recording stays until clean-up is approved.
 
 The diagram is drawn with PlantUML. The file is "video-processing.puml".
@@ -427,16 +428,158 @@ Sizes are for a two-hour recording that starts at 1 GB.
 | Level | What is kept | Size | Good for |
 |-----|----------------------------|--------------------|------------------------------|
 | A | Text and slides | About 2 MB, the figure in Ericsson's brief | The largest saving |
-| B | Level A plus the sound, compressed for speech | About 16 to 24 MB, our own calculation | People can still listen, and the voices are kept. It still saves about 98%. |
+| B | Level A plus the sound, compressed for speech | About 14 to 22 MB, our own calculation | People can still listen, and the voices are kept. It still saves about 98%. |
 | C | A smaller video | Not known until measured | Recordings that must stay as video, such as a software demonstration |
 
 Playing the slides of level B in time with its sound comes close to the original recording. That is one answer to the brief's question of whether a recording can be recreated as a video.
 
 ### What to measure first
 
-- The three speech engines on the same recording: time taken and errors.
-- How many pictures are matched to the right PDF slide.
+- The two speech engines on the same English recording: time taken and errors.
+- How well PySceneDetect finds the slide changes, and how long it takes on a two-hour recording.
+- How many slides are matched to the right slide in the catalogue.
 - The real size of levels A, B and C.
+
+### Step 1 in detail: checking the recording and taking out the sound
+
+This zooms in on the first box of the diagram above. It is a proposal.
+
+![Step 1 in detail](video-processing-1-extract.png)
+
+1. **Read the file's details** with ffprobe: how long it is, the size of its picture, which sound tracks it has, and whether it carries a subtitle track, which step 2 can use as the transcript. A file that cannot be read is marked "cannot open" and shown to the admin.
+2. **Save the sound as a plain sound file** with ffmpeg: the main sound track, one channel, 16,000 samples per second. This is the form speech-to-text engines expect. It takes about 230 MB for two hours and is deleted after speech to text.
+3. **Note in the catalogue what was made,** so that a stopped job can continue where it left off.
+
+No pictures are taken out in this step. PySceneDetect reads them straight from the recording in step 3, so no picture files are written.
+
+A recording with no sound skips speech to text, and one with no pictures skips step 3.
+
+The diagram's file is "video-processing-1-extract.puml".
+
+#### Choices in this step, and their alternatives
+
+| Choice | What we picked | Alternatives |
+|----------------|--------------------------|--------------------------------------------------------|
+| The tools | ffprobe and ffmpeg, run as separate programs | PyAV: ffmpeg's engine used from inside Python. ffmpeg 8's own speech-to-text filter: one tool for two steps, but it needs a special build and ties us to one engine. |
+| Form of the sound | A plain sound file (WAV) | FLAC: the same sound in a smaller file. No file at all: faster-whisper can read the recording directly, but other engines such as Parakeet cannot, so this would tie us to one engine. |
+| The pictures | Not taken out here, but read directly in step 3 | Saving one small picture per second: about 7,200 files and 100 to 200 MB for two hours. Easier to check by eye, but it uses disk space for nothing. |
+
+#### What this step has to cope with
+
+- A recording with several sound tracks: take the main one.
+- A job that was stopped halfway: continue from where it stopped.
+- Little free disk space: the sound file is deleted as soon as speech to text has used it.
+
+How long this step takes on the laptop is not known yet, because ffmpeg is not installed. Taking out the sound is usually quick, but it has to be measured.
+
+### Step 2 in detail: turning speech into text
+
+This zooms in on the second box of the diagram above. It is a proposal, and it handles English only for now.
+
+![Step 2 in detail](video-processing-2-speech.png)
+
+Some newer recordings already have a transcript, because transcription was switched on during the meeting. That transcript is used, as requirement 3.9 says, and only needs splitting into sentences. Step 1 notes whether the recording carries one as a subtitle track. Otherwise:
+
+1. **Find where someone is speaking,** and skip silence and music. faster-whisper has a speech detector built in, Silero VAD. This matters because Whisper tends to invent text during long silences.
+2. **Turn the speech into text** with faster-whisper running Whisper large-v3-turbo. The sound is read in windows of about 30 seconds. Each window is read without the previous window's text, so one mistake is not repeated through the rest of the recording.
+3. **Note the time of each word,** so a sentence can later be placed exactly on its slide.
+4. **Remove obvious mistakes:** the same sentence repeated many times, or text where nobody spoke. Parts the engine is unsure about are marked, not removed.
+5. **Split the text into sentences,** each with its start and end time.
+6. **Label who is speaking,** later: each sentence gets a speaker, such as "Speaker 1", or a name where it is known. This uses pyannote Community-1, through WhisperX, and is left for last. A transcript that already names its speakers keeps those names.
+7. **Save the sentences to the catalogue** as structured data (JSON), then delete the sound file. The brief estimates about 50 KB of text for two hours.
+
+The diagram's file is "video-processing-2-speech.puml".
+
+#### Choices in this step, and their alternatives
+
+| Choice | What we picked | Alternatives |
+|----------------|--------------------------|--------------------------------------------------------|
+| The engine | faster-whisper running Whisper large-v3-turbo | Parakeet v3, through parakeet-mlx on the Mac: much faster on English, and compared in the trial. mlx-whisper: the same Whisper model on the Mac's graphics chip, faster on this laptop but Mac only. whisper.cpp. ffmpeg 8's own Whisper filter. The newest leaderboard models, such as Nemotron 3.5 Transcribe, which are aimed at NVIDIA hardware. |
+| Skipping silence | Silero VAD, built into faster-whisper | No speech detector: simpler, but text gets invented in silences. |
+| Word times | faster-whisper's own | WhisperX: lines each word up with the sound more precisely, and can add speaker names later. |
+| Speed | Several windows at once, using faster-whisper's batched mode | One window at a time, which is slower. |
+| Who is speaking | Later: pyannote Community-1, through WhisperX | Leaving speakers out. NeMo's speaker tools, which need NVIDIA hardware. |
+| Existing transcripts | Used when present | Always transcribing: one consistent quality, but slower. |
+| Output | Sentences with times, as JSON | Subtitle files (SRT or VTT), the standard video players read. They can be made from the JSON when needed. |
+
+#### What this step has to cope with
+
+| Case | What happens |
+|----------------------------|--------------------------------------------------|
+| Long silence or music | The speech detector skips it, so no text is invented. |
+| The same sentence repeated over and over | Removed in pass 4. Reading each window without the previous window's text makes it rarer. |
+| Quiet or distant speech | The speech detector may take it for silence. Its sensitivity has to be tuned. |
+| Product names and technical terms | Whisper accepts a short starting prompt, so words from the slides' text can be given as hints. To be tried. |
+| Several people talking at once | The text may mix them. Telling speakers apart comes later, with pyannote. |
+| A recording that is not in English | Not handled for now. |
+| A job that was stopped halfway | It continues from the last finished window. |
+
+How long this step takes on the laptop is the biggest unknown. On a Mac, faster-whisper uses only the processor. One source puts it at roughly 8 to 12 times faster than real time, which would be about 10 to 15 minutes for two hours. The trial measures it, against Parakeet.
+
+Numbers to tune: the speech detector's sensitivity, and when a sentence counts as repeated.
+
+### Step 3 in detail: from a recording to one picture per slide
+
+This zooms in on how the pictures of a recording become slides, without keeping any repeats. It is a proposal.
+
+![Step 3 in detail](video-processing-3-slides.png)
+
+The recording is read once. Pictures are only held in memory, and the only ones saved are slides found nowhere in the catalogue. Three passes decide what stays:
+
+1. **Find the stretches where the slide stays the same.** First the app finds the slide area. It looks at about 30 points spread over the recording. What changes between points is the slide; what never changes is menus, borders and background; what moves within half a second, or keeps showing a face, is live video such as a webcam, and is ignored. The slide's edges are then found around the changing area. Then PySceneDetect scans the recording inside that area and gives the start and end time of each stretch. Its built-in change tests average over the whole picture and miss small text changes on white slides, so the change test is our own: it counts the pixels that changed, so a slide where only a number changes still starts a new stretch. A stretch shorter than 3 seconds is merged away: that is usually an animation, a window switch or a mouse pointer passing. A stretch longer than 2 minutes is checked again every 2 minutes, so a whiteboard drawn slowly is not missed. Pieces that turn out to show the same thing are joined again in pass 3. For each stretch, one full-size picture is taken 0.5 seconds before it ends, so a slide whose points appear one by one is complete. When the points appear more than 3 seconds apart, each step becomes its own stretch; a step whose words all appear in the next stretch is joined to it, so only the complete slide is kept.
+2. **Drop blank screens, and mark stretches that show only a speaker.** A black or white screen, or the loading picture before screen sharing starts, has almost even brightness. It is dropped and keeps nothing. This is checked on the whole picture, before any borders are removed: otherwise a black screen with a small "Connecting..." text could be cropped down to that text and kept as a slide. Then any black borders around the slide are removed, so it matches other copies better. In a meeting where nobody shares a screen, the picture is just faces. A stretch counts as "speaker only" when faces cover much of the picture and almost no text is found on it. It keeps a small picture and goes no further. A slide showing photos of people still has text, so it is not mistaken for a speaker.
+3. **Look for the same slide in the catalogue.** The search covers slides shown earlier in this recording, every processed PDF and every earlier recording, not only the PDF that belongs to this recording. Three checks run from the cheapest to the most careful: fingerprint, then picture comparison, then the words. A slide counts as the same only when the words agree too, so two slides with the same template but different numbers, such as a Q1 and a Q2 budget slide, are never merged. Every fingerprint in the catalogue is compared at once, so no matching slide is missed, and this stays fast even across a whole organisation's slides.
+    - **Found:** the new time span is added to the slide already in the catalogue, and no picture is saved. A PDF slide's text comes from the PDF. Each slide counts how many recordings and documents use it.
+    - **Not found:** the picture is saved as WebP, its text is read with Tesseract, and it is added to the catalogue as a new slide. A screen full of code or terminal text, recognised by its dark background and dense fine detail, is saved with settings that keep small text sharp.
+
+For this to work, PDFs are processed before recordings, so their slides are already in the catalogue when a recording is searched.
+
+For the example recording, Kickoff.mp4: about 40 to 60 stretches, then 40 slides. With Roadmap.pdf already processed, all 40 are found in the catalogue, so they become 40 time spans and no stored pictures.
+
+The diagram's file is "video-processing-3-slides.puml".
+
+#### Tools for this step
+
+| Pass | Tool | Why |
+|--------------------|------------------------------|----------------------------------------------|
+| Finding the slide area | OpenCV | About 30 sample points: what changes between them is the slide, what moves within half a second or keeps showing a face is live video and is ignored, and the slide's edges are found around the changing area. A fixed area would fail, because recordings have different layouts. |
+| Finding the stretches | PySceneDetect, with a change test of our own | PySceneDetect reads the recording directly, ignores everything outside the slide area and gives start and end times. Its built-in change tests average over the whole picture and miss small text changes, so ours counts changed pixels. It writes a spreadsheet of its numbers for tuning. |
+| Spotting blank screens, and removing black borders | OpenCV | A blank screen has almost even brightness. Black borders are the dark edges around the slide. |
+| Spotting a speaker with no slide | OpenCV's face detection, plus Tesseract | The idea comes from vid2slides. Requiring almost no text avoids dropping slides that show photos of people. |
+| Spotting screens of code or terminal text | OpenCV | A dark background with dense fine detail. |
+| The first check in the catalogue search | imagehash | The Python library for picture fingerprints. |
+| Looking up fingerprints quickly | numpy | Every fingerprint is compared at once. Unlike an index split into parts, this never misses a match, and it stays fast for tens of thousands of slides. |
+| Comparing pictures more carefully | EmbeddingGemma 2 | Used only when two fingerprints are close but not equal. |
+| Comparing the words | PyMuPDF for a PDF's text, Tesseract for a picture's | Decides between slides that look alike but say different things. |
+| Joining build steps | Our own code | A stretch whose words all appear in the next stretch is a step of the same slide. |
+
+Alternatives for finding the stretches: ffmpeg's freezedetect, which reports where the picture stops changing; slidegeist, which gives slides and a transcript in one go; or our own loop comparing one picture per second. We run slidegeist on the same sample as a baseline.
+
+#### What this step has to cope with
+
+| Case | What happens |
+|----------------------------|--------------------------------------------------|
+| A slide whose points appear one by one | The picture is taken 0.5 seconds before the stretch ends, so it is complete. Steps more than 3 seconds apart are joined to the complete slide. |
+| The presenter's camera in a corner, or a meeting toolbar | Only the slide area is compared, so movement outside it does not count as a change. A camera inside the slide area is ignored as live video. |
+| A meeting where nobody shares a screen | The stretch is marked "speaker only". |
+| A black or white screen, or the loading picture before screen sharing starts | It is dropped and keeps nothing. |
+| A black screen with a small "Connecting..." text or a mouse pointer | It is checked as blank before borders are removed, so it is dropped. |
+| A video playing inside a slide | The picture keeps changing, which gives many short stretches in a row. The app joins them into one stretch, keeps at most one picture every few seconds, and marks it as moving content. |
+| Going back to an earlier slide | Pass 3 finds it in the catalogue and adds the new time span. |
+| The same slide shown in another meeting, or kept in another PDF | Pass 3 finds it, so it is stored once for the whole organisation. |
+| Two slides with the same template but different numbers | Their words differ, so they are kept as two slides. |
+| Two slides that differ only slightly | They are kept apart if their words or fingerprints differ enough. Where the line lies has to be tuned. |
+| A whiteboard drawn slowly | No sudden change is detected, so stretches longer than 2 minutes are checked again every 2 minutes. |
+| A 4:3 slide shown on a wide screen, with black bars at the sides | The black borders are removed before matching, so the slide matches other copies better. |
+| A screen of code or terminal text | It is saved with settings that keep small text sharp. |
+
+#### Things to know before building
+
+- PySceneDetect can skip pictures to go faster, but its own documentation advises against it except for very high frame rates, because a briefly shown slide can be missed. We do not skip.
+- How long a scan takes is not known. One user reported about 20 minutes for an 80-minute video in the H.265 format. We measure it on the laptop.
+- PySceneDetect uses OpenCV, and its faster video reader brings a second copy of ffmpeg's libraries. When we installed both on the Mac, macOS warned that this may cause crashes. If it does, PySceneDetect can read the video through OpenCV alone.
+
+Numbers to tune on real recordings: the change test's thresholds, the slide-area rules, the 3-second minimum, how close two fingerprints and two pictures must be before the words are compared, how much the words may differ for two slides to count as the same, how much of the picture faces must cover for "speaker only", how even the brightness must be to count as a blank screen, and how often long stretches are checked again.
 
 ## How search will work (draft)
 
