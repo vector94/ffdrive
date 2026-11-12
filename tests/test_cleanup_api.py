@@ -176,3 +176,28 @@ def test_cleanup_stats_endpoint_tracks_proposed_approved_and_done_marks(db, fold
         assert (done_stats["scanned_files"], done_stats["before_bytes"], done_stats["files"],
                 done_stats["freed_bytes"]) == (1, pdf_bytes, 0, 0)
         assert done_stats["done"] == {"files": 2, "freed_bytes": pdf_bytes, "freed_estimated": False}
+
+
+def test_the_page_lists_the_bin_restores_from_it_and_sets_how_long_it_keeps_files(db, folders, samples, tmp_path):
+    team, home = folders
+    with app(tmp_path) as client:
+        scanned(client, folders)
+        copy = next(m for m in client.get("/api/cleanup/marks?status=proposed").json() if m["why"] == "copy")
+        client.post("/api/cleanup/approve", json={"ids": [copy["id"]], "due_on": "2000-01-01"})
+        client.post("/api/cleanup/run")
+        held = client.get("/api/cleanup/bin").json()
+        assert (held["held_bytes"], held["days"]) == (samples.pdf.stat().st_size, {"copies": 30, "replaced": 90})
+        [entry] = held["files"]
+        assert {k: entry[k] for k in ("mark_id", "kind", "path", "place_name", "size_bytes", "pointer_path")} == {
+            "mark_id": copy["id"], "kind": "copy", "path": str((home / "Roadmap (1).pdf").resolve()),
+            "place_name": "Personal drive", "size_bytes": samples.pdf.stat().st_size,
+            "pointer_path": str((home / "Roadmap (1).pdf.ffdrive.html").resolve())}
+        days = client.put("/api/cleanup/bin/days", json={"copies": 60})
+        assert days.json() == {"copies": 60, "replaced": 90}
+        wrong = client.put("/api/cleanup/bin/days", json={"replaced": 0})
+        assert (wrong.status_code, wrong.json()["detail"]) == (422, "the bin keeps files between 1 and 3650 days")
+        [restored] = client.post("/api/cleanup/restore", json={"ids": [copy["id"]]}).json()
+        assert restored["status"] == "restored" and (home / "Roadmap (1).pdf").exists()
+        assert client.get("/api/cleanup/bin").json()["files"] == []
+        again = client.post("/api/cleanup/restore", json={"ids": [copy["id"]]})
+        assert (again.status_code, again.json()["detail"]) == (409, f"mark {copy['id']} has nothing in the bin to restore")

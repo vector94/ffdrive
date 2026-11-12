@@ -200,3 +200,58 @@ test("the admin changes a proposal: the choices show what each frees, none delet
     expect(JSON.parse(String(sent?.[1]?.body))).toEqual({ action: "downgrade", level: "C", target: 360 });
     expect(document.body.textContent).not.toMatch(/level/i); // 给人看的话里没有级别的名字
   });
+
+const inBin = (extra: object = {}) => ({
+  held_bytes: 2_639, days: { copies: 30, replaced: 90 },
+  files: [{ mark_id: 6, kind: "copy", path: "/home/Deck 6 (1).pdf", place_name: "Personal drive", size_bytes: 2_639,
+    binned_at: "2026-11-12T12:00:00Z", keep_until: "2026-12-12T12:00:00Z",
+    pointer_path: "/home/Deck 6 (1).pdf.ffdrive.html", placed_path: null }],
+  ...extra,
+});
+
+test("the bin shows the space it holds and until when each file can be restored, restores one, and sets its days",
+  async () => {
+    const fetch = serve((url, init) => {
+      if (url.pathname === "/api/cleanup/stats") return { body: stats() };
+      if (url.pathname === "/api/cleanup/marks") return { body: [] };
+      if (url.pathname === "/api/cleanup/proposals") return { body: proposals() };
+      if (url.pathname === "/api/cleanup/bin") return { body: inBin() };
+      if (url.pathname === "/api/cleanup/restore") return { body: [mark(6, { status: "restored" })] };
+      if (url.pathname === "/api/cleanup/bin/days") return { body: JSON.parse(String(init?.body)) };
+      return undefined;
+    });
+    const user = userEvent.setup();
+    render(<CleanupView />);
+    const bin = (await screen.findByRole("heading", { name: "Bin" })).closest("section")!;
+    expect(await within(bin).findByText("The bin holds 2.6 KB in 1 file.")).toBeInTheDocument();
+    expect(within(bin).getByText("Personal drive · 2.6 KB · can be restored until 12 Dec 2026")).toBeInTheDocument();
+    expect(screen.getByText(/copies and empty files for 30 days, originals replaced by a smaller version for 90/))
+      .toBeInTheDocument();
+
+    await user.click(within(bin).getByRole("button", { name: "Restore Deck 6 (1).pdf" }));
+    await waitFor(() => expect(screen.getByText("1 mark restored.")).toBeInTheDocument());
+    const sent = fetch.mock.calls.find(([input]) => String(input).endsWith("/api/cleanup/restore"));
+    expect(JSON.parse(String(sent?.[1]?.body))).toEqual({ ids: [6] });
+
+    const copies = within(bin).getByLabelText("Copies and empty files, days");
+    await user.clear(copies);
+    await user.type(copies, "45");
+    await user.click(within(bin).getByRole("button", { name: "Save days" }));
+    await waitFor(() => expect(within(bin).getByText(
+      "The bin now keeps copies and empty files 45 days, and replaced originals 90.")).toBeInTheDocument());
+    const days = fetch.mock.calls.find(([input]) => String(input).endsWith("/api/cleanup/bin/days"));
+    expect([days?.[1]?.method, JSON.parse(String(days?.[1]?.body))]).toEqual(["PUT", { copies: 45, replaced: 90 }]);
+  });
+
+test("an empty bin says so", async () => {
+  serve((url) => {
+    if (url.pathname === "/api/cleanup/stats") return { body: stats() };
+    if (url.pathname === "/api/cleanup/marks") return { body: [] };
+    if (url.pathname === "/api/cleanup/proposals") return { body: proposals() };
+    if (url.pathname === "/api/cleanup/bin") return { body: inBin({ held_bytes: 0, files: [] }) };
+    return undefined;
+  });
+  render(<CleanupView />);
+  const bin = (await screen.findByRole("heading", { name: "Bin" })).closest("section")!;
+  expect(await within(bin).findByText("The bin is empty.")).toBeInTheDocument();
+});

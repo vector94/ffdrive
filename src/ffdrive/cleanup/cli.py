@@ -8,7 +8,7 @@ from pathlib import Path
 
 # 这个模块由 ffdrive 命令在启动时导入，所以顶部只导入轻的东西；清理的其余部分在命令里导入。
 
-STATUSES = ("proposed", "approved", "done", "failed", "cancelled", "declined", "withdrawn")
+STATUSES = ("proposed", "approved", "done", "failed", "cancelled", "declined", "withdrawn", "restored")
 STEPS = (1440, 1080, 720, 480, 360)  # 缩小的尺寸，和 cleanup.media.STEPS 一样；这里不导入，命令启动时只导入轻的东西
 
 
@@ -38,7 +38,16 @@ def add_parser(commands) -> None:
             command.add_argument("--on", type=date.fromisoformat, metavar="YYYY-MM-DD",
                                  help="the day to carry them out (default: 7 days for a deletion, 30 for a downgrade)")
     sub.add_parser("stats", help="show the estimated storage freed and how many files clean-up processes")
-    sub.add_parser("run", help="carry out every approved mark whose day has come")
+    sub.add_parser("run", help="carry out every approved mark whose day has come, and purge what the bin has kept "
+                              "long enough")
+    sub.add_parser("bin", help="list what waits in the bin, the space it holds, and until when each file can be "
+                               "restored")
+    restore = sub.add_parser("restore", help="put files back from the bin where they were")
+    restore.add_argument("ids", type=int, nargs="+", metavar="ID", help="the marks that put them in the bin")
+    settings = sub.add_parser("settings", help="show, or change, how long the bin keeps files")
+    settings.add_argument("--copies-days", type=int, metavar="DAYS", help="for copies and empty files (default 30)")
+    settings.add_argument("--replaced-days", type=int, metavar="DAYS",
+                          help="for originals replaced by a smaller version (default 90)")
 
 
 def _add_what(command) -> None:
@@ -109,10 +118,25 @@ def main(catalogue, args: argparse.Namespace) -> int:
             _print(decline(catalogue, args.ids, me))
         elif command == "cancel":
             _print(cancel(catalogue, args.ids, me, now))
+        elif command == "bin":
+            _print_bin(catalogue)
+        elif command == "restore":
+            from ffdrive.cleanup.bin import restore
+
+            _print(restore(catalogue, args.ids, me, now))
+        elif command == "settings":
+            from ffdrive.cleanup.bin import bin_days, set_bin_days
+
+            days = (set_bin_days(catalogue, copies=args.copies_days, replaced=args.replaced_days)
+                    if args.copies_days is not None or args.replaced_days is not None else bin_days(catalogue))
+            print(_keeps(days))
         else:
             _print(run_due(catalogue, args.data, now, me))
     except (MarkRefused, CleanupRefused) as refused:
         print(f"refused: {refused.reason}", file=sys.stderr)
+        return 2
+    except ValueError as wrong:  # a number of days the bin cannot keep files for
+        print(f"refused: {wrong}", file=sys.stderr)
         return 2
     except KeyError as missing:
         print(f"refused: no mark {missing.args[0]}", file=sys.stderr)
@@ -134,6 +158,23 @@ def _print(marks) -> None:
         print(f"  effects: {mark.effects}")
         if mark.outcome:
             print(f"  outcome: {mark.outcome}")
+
+
+def _keeps(days: dict[str, int], who: str = "The bin") -> str:
+    return (f"{who} keeps copies and empty files {days['copies']} days, and originals replaced by a smaller version "
+            f"{days['replaced']} days.")
+
+
+def _print_bin(catalogue) -> None:
+    """What waits in the bin, the first put there first: each with its mark, its place, its size and when it goes."""
+    from ffdrive.cleanup.bin import bin_days, held, held_bytes
+    from ffdrive.readable import size
+
+    entries = held(catalogue)
+    print(f"The bin holds {size(held_bytes(catalogue))} in {_files(len(entries))}. {_keeps(bin_days(catalogue), 'It')}")
+    for entry in entries:
+        print(f"#{entry.mark_id} {entry.path.name}, {entry.place_name}, {size(entry.size_bytes)}, "
+              f"kept until {entry.keep_until:%d %b %Y}: {entry.path}")
 
 
 def _files(n: int) -> str:

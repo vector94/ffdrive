@@ -1,7 +1,7 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, type FormEvent } from "react";
 import {
-  getJson, messageOf, sendJson, type ChoiceReply, type CleanupStatsReply, type DuplicateProposalsReply,
-  type MarkReply, type ProposalsReply, type RefreshReply,
+  getJson, messageOf, sendJson, type BinDays, type BinEntryReply, type BinReply, type ChoiceReply,
+  type CleanupStatsReply, type DuplicateProposalsReply, type MarkReply, type ProposalsReply, type RefreshReply,
 } from "../api/client";
 import { Failure } from "../components/Failure";
 import { Message, Notice } from "../components/Notice";
@@ -21,6 +21,7 @@ export function CleanupView() {
   const groups = usePolling((signal) => getJson<ProposalsReply>("/api/cleanup/proposals", { signal }).then((r) => r.data),
     10_000);
   const stats = usePolling((signal) => getJson<CleanupStatsReply>("/api/cleanup/stats", { signal }).then((r) => r.data), 10_000);
+  const bin = usePolling((signal) => getJson<BinReply>("/api/cleanup/bin", { signal }).then((r) => r.data), 10_000);
   const [unticked, setUnticked] = useState<Set<number>>(new Set());
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<Said>(null);
@@ -28,7 +29,9 @@ export function CleanupView() {
     marks.reload();
     groups.reload();
     stats.reload();
+    bin.reload();
   });
+  const keeps = bin.data?.days ?? { copies: 30, replaced: 90 };
 
   const all = marks.data ?? [];
   const duplicates = groups.data?.duplicates ?? [];
@@ -78,8 +81,9 @@ export function CleanupView() {
     <div className="max-w-5xl">
       <h1 tabIndex={-1} className="mb-5 text-[22px] font-semibold tracking-tight">Clean-up</h1>
       <Notice title="Nothing is deleted or changed until you approve it and its day comes.">
-        A deletion waits 7 days and a downgrade 30, so it can still be cancelled. There is no bin: once carried out,
-        it cannot be undone.
+        A deletion waits 7 days and a downgrade 30, so it can still be cancelled. Once carried out, a file waits in the
+        bin, where it can be restored: {`copies and empty files for ${keeps.copies} days, originals replaced by a `
+          + `smaller version for ${keeps.replaced}.`} The only copy of anything is never deleted.
       </Notice>
       {marks.error ? (
         <Failure what="The clean-up marks" error={marks.error} className="mb-3" />
@@ -175,7 +179,104 @@ export function CleanupView() {
           </ul>
         )}
       </Section>
+
+      <BinSection bin={bin.data} error={bin.error} busy={busy}
+        restore={(entry) => send("/api/cleanup/restore", [entry.mark_id], "restored")} />
     </div>
+  );
+}
+
+/** The bin: what clean-up took out of storage, the space it holds until its files are purged, and until when each
+ * one can be put back (8.6); and how long it keeps files, which the admin can change. */
+function BinSection({ bin, error, busy, restore }: {
+  bin: BinReply | undefined;
+  error: unknown;
+  busy: boolean;
+  restore: (entry: BinEntryReply) => void;
+}) {
+  return (
+    <Section title="Bin">
+      {error ? <Failure what="The bin" error={error} /> : !bin ? <p className="text-muted">Loading…</p> : (
+        <>
+          <p className="mb-3">
+            {bin.files.length ? `The bin holds ${size(bin.held_bytes)} in ${files(bin.files.length)}.` : "The bin is empty."}
+          </p>
+          {bin.files.length > 0 && (
+            <ul className="grid gap-3">
+              {bin.files.map((entry) => (
+                <li key={entry.mark_id} className="flex gap-3 rounded-md border border-line bg-surface px-4 py-3">
+                  <div className="min-w-0 flex-1">
+                    <h3 className="font-medium break-all" title={entry.path}>{base(entry.path)}</h3>
+                    <p className="text-sm text-muted">
+                      {`${entry.place_name} · ${size(entry.size_bytes)} · can be restored until ${day(entry.keep_until)}`}
+                    </p>
+                    <p className="text-sm">{entry.kind === "replaced" ? "Replaced by its smaller version."
+                      : entry.pointer_path ? "A copy: a pointer to the copy kept is in its place." : "An empty file."}</p>
+                  </div>
+                  <div className="shrink-0">
+                    <button type="button" disabled={busy} className={SECONDARY} aria-label={`Restore ${base(entry.path)}`}
+                      onClick={() => restore(entry)}>Restore</button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+          <DaysForm days={bin.days} />
+        </>
+      )}
+    </Section>
+  );
+}
+
+/** How long the bin keeps copies and empty files, and originals replaced by a smaller version. */
+function DaysForm({ days }: { days: BinDays }) {
+  const ids = useId();
+  const [copies, setCopies] = useState(String(days.copies));
+  const [replaced, setReplaced] = useState(String(days.replaced));
+  const [said, setSaid] = useState<Said>(null);
+  const [saving, setSaving] = useState(false);
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    setSaving(true);
+    setSaid(null);
+    try {
+      const reply = await sendJson<BinDays>("PUT", "/api/cleanup/bin/days",
+        { copies: Number(copies), replaced: Number(replaced) });
+      setSaid({ text: `The bin now keeps copies and empty files ${reply.copies} days, and replaced originals `
+        + `${reply.replaced}.`, problem: false });
+      announceChange();
+    } catch (failure) {
+      setSaid({ text: messageOf(failure), problem: true });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form onSubmit={save} className="mt-5 grid max-w-lg gap-3">
+      <h3 className="font-semibold">How long the bin keeps files</h3>
+      <div className="flex flex-wrap gap-4">
+        <label htmlFor={`${ids}-copies`} className="grid gap-1 text-sm">
+          Copies and empty files, days
+          <input id={`${ids}-copies`} type="number" min={1} max={3650} required value={copies}
+            onChange={(event) => setCopies(event.target.value)} className={DAYS} />
+        </label>
+        <label htmlFor={`${ids}-replaced`} className="grid gap-1 text-sm">
+          Replaced originals, days
+          <input id={`${ids}-replaced`} type="number" min={1} max={3650} required value={replaced}
+            onChange={(event) => setReplaced(event.target.value)} className={DAYS} />
+        </label>
+      </div>
+      <div className="flex flex-wrap items-center gap-3">
+        <button type="submit" disabled={saving} className={SECONDARY}>Save days</button>
+        {said && (
+          <p role={said.problem ? "alert" : "status"} className={`text-sm ${said.problem ? "text-bad" : ""}`}>
+            {said.problem ? <Message text={said.text} /> : said.text}
+          </p>
+        )}
+      </div>
+    </form>
   );
 }
 
@@ -249,8 +350,9 @@ function Bar({ label, text, width, tone }: { label: string; text: string; width:
 
 const STATES: Record<MarkReply["status"], string> = {
   proposed: "Proposed", approved: "Approved", done: "Done", failed: "Could not be done", cancelled: "Cancelled",
-  declined: "Declined", withdrawn: "Withdrawn",
+  declined: "Declined", withdrawn: "Withdrawn", restored: "Restored",
 };
+const DAYS = "w-28 rounded-md border border-line bg-surface px-3 py-2 text-[15px] tabular-nums";
 
 /** 提议里的一组，带一行说明这一组怎么排列。 */
 function Group({ title, note, children }: { title: string; note: string; children: React.ReactNode }) {
@@ -396,7 +498,8 @@ function ChangeForm({ mark, onClose }: { mark: MarkReply; onClose: () => void })
   );
 }
 
-const name = (mark: MarkReply) => mark.path.split(/[\\/]/).pop() || mark.path;
+const base = (path: string) => path.split(/[\\/]/).pop() || path;
+const name = (mark: MarkReply) => base(mark.path);
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 const files = (n: number) => `${count(n)} ${n === 1 ? "file" : "files"}`;

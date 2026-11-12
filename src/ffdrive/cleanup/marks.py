@@ -22,6 +22,15 @@ _COLUMNS = ("id, file_id, path, place_name, sha256, size_bytes, action, level, t
             "approved_at, due_at, finished_at, outcome, changed_by, changed_at")
 
 
+class CleanupRefused(Exception):
+    """A mark cannot be approved, declined, cancelled or restored now, or another process is cleaning up. `reason`
+    says why, for people."""
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
 @dataclass(frozen=True)
 class Proposal:
     """对一个文件提出的一件事：删除它，或者把它降到某个级别。"""

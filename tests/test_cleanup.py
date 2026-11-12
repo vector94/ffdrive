@@ -427,10 +427,11 @@ def test_nothing_is_carried_out_before_its_day(cat, proposed, tmp_path):
 def test_a_copy_is_deleted_on_its_day_and_the_kept_one_stays(cat, proposed, samples, tmp_path):
     approve(cat, [proposed["delete"].id], "anna", NOW)
     [mark] = run_due(cat, tmp_path / "data", NOW + timedelta(days=7), "anna")
-    assert (mark.status, mark.outcome) == ("done", f"deleted; {(tmp_path / 'team' / 'Roadmap.pdf').resolve()} stays")
+    assert (mark.status, mark.outcome) == ("done", "moved to the bin; Roadmap (1).pdf.ffdrive.html points to "
+                                                   f"{(tmp_path / 'team' / 'Roadmap.pdf').resolve()}")
     assert not (tmp_path / "home" / "Roadmap (1).pdf").exists() and (tmp_path / "team" / "Roadmap.pdf").exists()
-    [row] = [r for r in Inventory(cat).files(("removed",))]
-    assert (row.path.name, row.note) == ("Roadmap (1).pdf", "deleted in clean-up")
+    [row] = [r for r in Inventory(cat).files(("binned",))]
+    assert (row.path.name, row.note) == ("Roadmap (1).pdf", "moved to the bin in clean-up")
     history = Marks(cat).history(mark.id)
     assert [e.event for e in history] == ["proposed", "approved", "started", "done"]
     assert history[-1].detail["freed_bytes"] == samples.pdf.stat().st_size and history[-1].by_whom == "anna"
@@ -492,7 +493,7 @@ def test_an_empty_file_is_deleted(cat, tmp_path):
     scan_place(cat, team, name="Team site", kind="shared_site")
     refresh_proposals(cat, NOW)
     approve(cat, [Marks(cat).all()[0].id], "anna", NOW)
-    assert run_due(cat, tmp_path / "data", NOW + timedelta(days=7), "anna")[0].outcome == "deleted"
+    assert run_due(cat, tmp_path / "data", NOW + timedelta(days=7), "anna")[0].outcome == "moved to the bin"
     assert not (team / "empty.txt").exists()
 
 
@@ -507,7 +508,7 @@ def test_keeping_only_the_text_puts_the_package_in_the_files_place_and_deletes_t
     change_mark(cat, mark.id, "downgrade", "A", None, "anna", NOW)  # proposed shrinking; the admin keeps only the text
     approve(cat, [mark.id], "anna", NOW)
     [done] = run_due(cat, data, NOW + timedelta(days=30), "anna")
-    assert done.outcome == "replaced by no audio.ffdrive"
+    assert done.outcome == "replaced by no audio.ffdrive; the recording is in the bin"
     assert sorted(p.name for p in team.iterdir() if not p.name.startswith(".")) == ["no audio.ffdrive"]
     assert {"figures", "manifest.json", "slides", "thumbnails"} <= {p.name for p in (team / "no audio.ffdrive").iterdir()}
 

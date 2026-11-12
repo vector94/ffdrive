@@ -1,5 +1,6 @@
--- 清理：每个文件最多一个还没有结束的标记，删除它，或者把它降到某个级别；批准以后到了日期由 ffdrive 执行，
--- 不设隔离区，执行以后不能撤回。标记保留文件的路径和地点的名字，忘掉一个地点以后记录也还在（N1.4）。
+-- Clean-up: each file has at most one mark not finished yet, to delete it or downgrade it to a level. Once approved,
+-- ffdrive carries it out on its day, into the bin (013_bin.sql), from where it can be restored. A mark keeps the
+-- file's path and its place's name, so its record outlives a forgotten place (N1.4).
 CREATE TABLE cleanup_marks (
     id              BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     file_id         BIGINT REFERENCES files(id) ON DELETE SET NULL,

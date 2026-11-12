@@ -59,6 +59,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cleanup/bin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Bin */
+        get: operations["bin__api_cleanup_bin_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cleanup/bin/days": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Bin Days */
+        put: operations["bin_days__api_cleanup_bin_days_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cleanup/cancel": {
         parameters: {
             query?: never;
@@ -190,6 +224,23 @@ export interface paths {
         put?: never;
         /** Propose */
         post: operations["propose_api_cleanup_propose_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cleanup/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore Marks */
+        post: operations["restore_marks_api_cleanup_restore_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -663,6 +714,64 @@ export interface components {
             /** Question */
             question: string;
         };
+        /**
+         * BinDays
+         * @description How many days the bin keeps copies and empty files, and originals replaced by a smaller version.
+         */
+        BinDays: {
+            /** Copies */
+            copies: number;
+            /** Replaced */
+            replaced: number;
+        };
+        /** BinDaysRequest */
+        BinDaysRequest: {
+            /** Copies */
+            copies?: number | null;
+            /** Replaced */
+            replaced?: number | null;
+        };
+        /**
+         * BinEntryReply
+         * @description A file waiting in the bin, where it can be restored until `keep_until`, when it is purged.
+         */
+        BinEntryReply: {
+            /**
+             * Binned At
+             * Format: date-time
+             */
+            binned_at: string;
+            /**
+             * Keep Until
+             * Format: date-time
+             */
+            keep_until: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "copy" | "replaced";
+            /** Mark Id */
+            mark_id: number;
+            /** Path */
+            path: string;
+            /** Place Name */
+            place_name: string;
+            /** Placed Path */
+            placed_path: string | null;
+            /** Pointer Path */
+            pointer_path: string | null;
+            /** Size Bytes */
+            size_bytes: number;
+        };
+        /** BinReply */
+        BinReply: {
+            days: components["schemas"]["BinDays"];
+            /** Files */
+            files: components["schemas"]["BinEntryReply"][];
+            /** Held Bytes */
+            held_bytes: number;
+        };
         /** Body_upload_api_upload_post */
         Body_upload_api_upload_post: {
             /** Files */
@@ -1128,7 +1237,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "proposed" | "approved" | "done" | "failed" | "cancelled" | "declined" | "withdrawn";
+            status: "proposed" | "approved" | "done" | "failed" | "cancelled" | "declined" | "withdrawn" | "restored";
             /** Target */
             target: number | null;
             /** What */
@@ -1787,6 +1896,59 @@ export interface operations {
             };
         };
     };
+    bin__api_cleanup_bin_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BinReply"];
+                };
+            };
+        };
+    };
+    bin_days__api_cleanup_bin_days_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BinDaysRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BinDays"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     cancel_marks_api_cleanup_cancel_post: {
         parameters: {
             query?: never;
@@ -1856,7 +2018,7 @@ export interface operations {
     marks_api_cleanup_marks_get: {
         parameters: {
             query?: {
-                status?: ("proposed" | "approved" | "done" | "failed" | "cancelled" | "declined" | "withdrawn")[] | null;
+                status?: ("proposed" | "approved" | "done" | "failed" | "cancelled" | "declined" | "withdrawn" | "restored")[] | null;
             };
             header?: never;
             path?: never;
@@ -2050,6 +2212,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RefreshReply"];
+                };
+            };
+        };
+    };
+    restore_marks_api_cleanup_restore_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarkIds"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarkReply"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

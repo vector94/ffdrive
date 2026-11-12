@@ -6,7 +6,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from ffdrive.catalogue import Catalogue
-from ffdrive.cleanup.marks import REPLACING, Mark, Marks
+from ffdrive.cleanup.bin import bin_days, bin_file, move, purge_due, record, write_pointer
+from ffdrive.cleanup.marks import REPLACING, CleanupRefused, Mark, Marks
 from ffdrive.cleanup.media import CannotDowngrade, place_package, smaller_pdf, smaller_picture, smaller_video
 from ffdrive.cleanup.propose import ONLY_COPY, checked_package, deletes_only_copy
 from ffdrive.content import content_fingerprint
@@ -16,14 +17,6 @@ from ffdrive.probe import sha256_of
 from ffdrive.readable import size
 
 DEFAULT_WAIT = {"delete": timedelta(days=7), "downgrade": timedelta(days=30)}  # 批准到执行之间默认等多久
-
-
-class CleanupRefused(Exception):
-    """一个标记现在不能批准、拒绝或取消，或者另一个进程正在执行清理。`reason` 是给人看的原因。"""
-
-    def __init__(self, reason: str):
-        super().__init__(reason)
-        self.reason = reason
 
 
 def approve(catalogue: Catalogue, ids: list[int], by_whom: str, now: datetime,
@@ -60,17 +53,20 @@ def _change(catalogue: Catalogue, ids: list[int], from_status: str, to_status: s
 
 
 def run_due(catalogue: Catalogue, data_dir: Path, now: datetime, by_whom: str) -> list[Mark]:
-    """执行每个已经批准、到了日期的标记，日期早的先做。每个标记先再检查一次（N1.1、N1.6），通不过就记为失败，文件
-    不动。执行以后不能撤回：没有隔离区。同一时间只有一个进程执行清理。"""
+    """Carry out every approved mark whose day has come, the earliest first, then purge what the bin has kept long
+    enough. Each mark is checked again first (N1.1, N1.6); one that does not pass fails, and its file stays as it is.
+    What clean-up takes out of storage goes into the bin, where it can be restored until it is purged (8.6). One run
+    at a time."""
     marks = Marks(catalogue)
     if not marks.take_run_lock():
         raise CleanupRefused("a clean-up run is already going on")
     try:
+        data_dir = Path(data_dir).resolve()
         done = []
         for mark in marks.due(now):
             marks.note(mark.id, "started", by_whom, {})
             try:
-                outcome = _carry_out(catalogue, mark, Path(data_dir).resolve())
+                outcome = _carry_out(catalogue, mark, data_dir, now)
             except CannotDowngrade as refused:
                 marks.set_status(mark.id, "failed", by_whom, {"reason": refused.reason}, finished_at=now,
                                  outcome=refused.reason)
@@ -80,77 +76,128 @@ def run_due(catalogue: Catalogue, data_dir: Path, now: datetime, by_whom: str) -
                 marks.set_status(mark.id, "done", by_whom, outcome, finished_at=now, outcome=outcome["outcome"],
                                  **actual)
             done.append(marks.get(mark.id))
+        purge_due(catalogue, now, by_whom)
         return done
     finally:
         marks.release_run_lock()
 
 
-def _carry_out(catalogue: Catalogue, mark: Mark, data_dir: Path) -> dict:
-    """执行一个标记并给出结果；先检查文件还是标记时的那个文件。"""
+def _carry_out(catalogue: Catalogue, mark: Mark, data_dir: Path, now: datetime) -> dict:
+    """Carry out one mark and say how it went, after checking the file is still the one marked. A run that stopped
+    after moving the file into the bin, before recording it, is picked up where it stopped."""
     if mark.file_id is None:
         raise CannotDowngrade("its place was forgotten since it was marked")
-    if not mark.path.exists():
+    if mark.action == "delete" and deletes_only_copy(mark):  # N1.1, checked again: a mark from before the rule never runs
+        raise CannotDowngrade(ONLY_COPY)
+    binned = bin_file(data_dir, mark)
+    resumed = not mark.path.exists() and binned.is_file() and _is_the_file_marked(binned, mark)
+    if not mark.path.exists() and not resumed:
         started = sum(1 for entry in Marks(catalogue).history(mark.id) if entry.event == "started")
-        if started > 1:  # 上一次执行在记下结果以前停了：文件已经由它处理掉
+        if started > 1:  # the run before dealt with the file, and stopped before recording it
             return {"outcome": "it was already gone: the run before stopped before recording it"}
         raise CannotDowngrade("the file is no longer there")
-    before = mark.path.stat().st_size
-    if mark.sha256 is None:
-        if before != 0:
-            raise CannotDowngrade("the file is no longer empty")
-    elif sha256_of(mark.path) != mark.sha256:
-        raise CannotDowngrade("the file changed since it was marked")
+    if not resumed:
+        _check_unchanged(mark)
+    before = (binned if resumed else mark.path).stat().st_size
     if mark.action == "delete":
-        if deletes_only_copy(mark):  # N1.1, checked again: a mark from before the rule never runs
-            raise CannotDowngrade(ONLY_COPY)
-        if mark.keep_path is not None:
-            _check_kept(mark)
-        mark.path.unlink()
-        _removed(catalogue, mark, "deleted in clean-up")
-        stays = f"; {mark.keep_path} stays" if mark.keep_path else ""
-        return {"outcome": f"deleted{stays}", "freed_bytes": before}
+        same_bytes = _check_kept(mark, binned if resumed else mark.path) if mark.keep_path is not None else True
+        if not resumed:
+            move(mark.path, binned)
+        pointer = None
+        if mark.keep_path is not None:  # a copy: whoever looks for it finds a pointer to the copy kept (8.5)
+            kept_place = Marks(catalogue).kept_files({mark.keep_file_id}).get(mark.keep_file_id, (None, 0))[0]
+            saved_with = () if same_bytes else Inventory(catalogue).file_by_id(mark.file_id).left_out
+            pointer = write_pointer(mark, kept_place, now, now + timedelta(days=bin_days(catalogue)["copies"]),
+                                    saved_with)
+        _binned(catalogue, mark, "copy", binned, now, pointer=pointer)
+        said = f"; {pointer.name} points to {mark.keep_path}" if pointer else ""
+        return {"outcome": f"moved to the bin{said}", "freed_bytes": before}
     if mark.level in REPLACING:
-        row = next((r for r in Inventory(catalogue).files(("active",)) if r.id == mark.file_id), None)
+        row = Inventory(catalogue).file_by_id(mark.file_id)
         package = checked_package(catalogue, row.content_id if row else None, mark.sha256)
         if package is None:
             raise CannotDowngrade("its package is missing, or does not pass its check")
-        placed = place_package(package[0], mark.path)
-        mark.path.unlink()
-        _removed(catalogue, mark, f"replaced by {placed.name} in clean-up")
-        return {"outcome": f"replaced by {placed.name}", "freed_bytes": before - package[1]}
-    return _smaller_in_place(mark, data_dir, before)
+        placed = (_placed_before(mark) if resumed else None) or place_package(package[0], mark.path)
+        if not resumed:
+            move(mark.path, binned)
+        _binned(catalogue, mark, "replaced", binned, now, placed=placed)
+        return {"outcome": f"replaced by {placed.name}; the recording is in the bin", "freed_bytes": before - package[1]}
+    return _smaller_in_place(catalogue, mark, data_dir, before, now)
 
 
-def _check_kept(mark: Mark) -> None:
-    """删除一份副本以前，保留的那一份必须还在，而且内容仍然完全相同（N1.1）。"""
+def _check_unchanged(mark: Mark) -> None:
+    """The file must still be the one marked: empty if it was, else the same bytes."""
+    if mark.sha256 is None:
+        if mark.path.stat().st_size != 0:
+            raise CannotDowngrade("the file is no longer empty")
+    elif sha256_of(mark.path) != mark.sha256:
+        raise CannotDowngrade("the file changed since it was marked")
+
+
+def _is_the_file_marked(path: Path, mark: Mark) -> bool:
+    return path.stat().st_size == 0 if mark.sha256 is None else sha256_of(path) == mark.sha256
+
+
+def _placed_before(mark: Mark) -> Path | None:
+    """The smaller version a run that stopped had already placed next to the file, if there is one."""
+    from ffdrive.package import SUFFIX, package_sha256
+
+    folder = mark.path.parent / f"{mark.path.stem}{SUFFIX}"
+    return folder if package_sha256(folder) == mark.sha256 else None
+
+
+def _binned(catalogue: Catalogue, mark: Mark, kind: str, binned: Path, now: datetime, *, pointer: Path | None = None,
+            placed: Path | None = None, placed_sha256: str | None = None) -> None:
+    """Record the file in the bin. When nothing of it is left in its place, its row in the catalogue says it is in the
+    bin, and who may find its content in search is worked out again (Stage 2)."""
+    from ffdrive.outbox import queue_contents  # here: outbox uses the modules this one uses
+
+    with catalogue.transaction():
+        record(catalogue, mark, kind, binned, now, pointer=pointer, placed=placed, placed_sha256=placed_sha256)
+        if placed_sha256 is None:  # not a smaller file made in its place, which keeps its row until the next scan
+            row = catalogue.connection.execute(
+                "UPDATE files SET state = 'binned', note = 'moved to the bin in clean-up' WHERE id = %s "
+                "RETURNING content_id", (mark.file_id,)).fetchone()
+            if row and row[0] is not None:
+                queue_contents(catalogue, [row[0]])
+
+
+def _check_kept(mark: Mark, this_copy: Path) -> bool:
+    """Before a copy goes, the copy to keep must still be there with the very same content (N1.1). Returns whether
+    their bytes are the same too."""
     if not mark.keep_path.exists():
         raise CannotDowngrade(f"the copy to keep is gone: {mark.keep_path}")
     if sha256_of(mark.keep_path) == mark.sha256:
-        return
-    kept, removed = (content_fingerprint(p, sha256_of(p)) for p in (mark.keep_path, mark.path))
+        return True
+    kept, removed = (content_fingerprint(p, sha256_of(p)) for p in (mark.keep_path, this_copy))
     if kept.sha256 is None or (kept.method, kept.sha256) != (removed.method, removed.sha256):
         raise CannotDowngrade(f"the copy to keep no longer has the same content: {mark.keep_path}")
+    return False
 
 
-def _smaller_in_place(mark: Mark, data_dir: Path, before: int) -> dict:
-    """在 ffdrive 的工作文件夹里做出较小的一份，检查它，再把原文件换成它；原文件的名字和格式不变。"""
+def _smaller_in_place(catalogue: Catalogue, mark: Mark, data_dir: Path, before: int, now: datetime) -> dict:
+    """Make the smaller version in ffdrive's working folder and check it; then the original goes into the bin and the
+    smaller one takes its name and format. If that last step fails, the original is put back."""
     work = data_dir / "work" / "cleanup" / str(mark.id)
     smaller = work / mark.path.name
+    staged = mark.path.parent / f".{mark.path.name}.ffdrive-new"
     make = {"recording": smaller_video, "image": smaller_picture, "pdf": smaller_pdf}[content_kind(mark.path)]
     try:
         make(mark.path, smaller, mark.target)
         after = smaller.stat().st_size
         if after >= before:
             raise CannotDowngrade(f"the {mark.target}p version is not smaller ({size(after)})")
-        staged = mark.path.parent / f".{mark.path.name}.ffdrive-new"
         shutil.copyfile(smaller, staged)
-        os.replace(staged, mark.path)  # 在同一个文件夹里换名，一步完成
+        binned = bin_file(data_dir, mark)
+        move(mark.path, binned)
+        try:
+            os.replace(staged, mark.path)  # renamed in the same folder: in one step
+        except OSError:
+            move(binned, mark.path)
+            raise
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    return {"outcome": f"{size(before)} → {size(after)} at {mark.target}p; the next scan records its new content",
-            "freed_bytes": before - after}
-
-
-def _removed(catalogue: Catalogue, mark: Mark, note: str) -> None:
-    """文件已经删掉：catalogue 里马上记为 removed，不用等下一次扫描。"""
-    catalogue.connection.execute("UPDATE files SET state = 'removed', note = %s WHERE id = %s", (note, mark.file_id))
+        staged.unlink(missing_ok=True)
+    _binned(catalogue, mark, "replaced", binned, now, placed=mark.path, placed_sha256=sha256_of(mark.path))
+    return {"outcome": f"{size(before)} → {size(after)} at {mark.target}p; the next scan records its new content; "
+                       "the original is in the bin", "freed_bytes": before - after}
