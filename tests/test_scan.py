@@ -172,6 +172,31 @@ def test_a_pdf_gives_its_author_title_and_revision(cat, tmp_path):
     assert row.created_at == datetime.fromtimestamp(getattr(st, "st_birthtime", st.st_ctime), UTC)
 
 
+def pdf_with_raw_title(path: Path, raw_title: bytes) -> Path:
+    """A one-page PDF whose title is the given PDF string, written exactly as it is."""
+    with pymupdf.open() as doc:
+        doc.new_page()
+        doc.set_metadata({"title": "placeholder"})
+        doc.save(path)
+    with pymupdf.open(path) as doc:
+        info = int(doc.xref_get_key(-1, "Info")[1].split()[0])
+        doc.xref_set_key(info, "Title", raw_title.decode("latin-1"))
+        doc.saveIncr()
+    return path
+
+
+@pytest.mark.parametrize("raw_title, stored", [
+    (b"<FEFF005200000061>", "Ra"),  # "R", NUL, "a": PostgreSQL text cannot hold a NUL
+    (b"<FEFFD800>", "???")])  # half of a character pair: PyMuPDF gives three characters UTF-8 cannot hold
+def test_a_pdf_with_an_odd_title_does_not_stop_the_scan(cat, tmp_path, raw_title, stored):
+    folder = place_with(tmp_path / "team", notes="minutes")
+    pdf_with_raw_title(folder / "odd.pdf", raw_title)
+    report = scan_place(cat, folder, name="Team site")
+    rows = {f.path.name: f for f in Inventory(cat).files()}
+    assert (report.files, sorted(rows)) == (2, ["notes.txt", "odd.pdf"])
+    assert rows["odd.pdf"].title == stored
+
+
 def test_a_damaged_pdf_is_flagged_and_keeps_its_fingerprint(cat, tmp_path):
     folder = tmp_path / "team"
     folder.mkdir()

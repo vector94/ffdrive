@@ -160,6 +160,31 @@ def test_scan_errors(client, tmp_path):
     assert inside.status_code == 409 and "inside the place 'Team site'" in inside.json()["detail"]
 
 
+@pytest.mark.parametrize("folder, name, status", [("team/sub", "Sub", 409), ("other", "Team site", 409),
+                                                   ("other", "Added in the app", 409), ("gone", "Gone", 400)])
+def test_the_command_line_and_the_app_give_the_same_message_for_a_refused_scan(client, tmp_path, capsys, folder,
+                                                                                name, status):
+    from slimstore.cli import main
+    (place_with(tmp_path / "team", notes="minutes") / "sub").mkdir()
+    place_with(tmp_path / "other", notes="minutes")
+    data = ["--data", str(tmp_path / "data")]
+    assert main([*data, "scan", str(tmp_path / "team"), "--name", "Team site"]) == 0
+    capsys.readouterr()
+    assert main([*data, "scan", str(tmp_path / folder), "--name", name]) == 2
+    reply = client.post("/api/scan", json={"path": str(tmp_path / folder), "name": name})
+    assert (reply.status_code, reply.json()["detail"]) == (status, capsys.readouterr().err.strip())
+
+
+def test_a_scan_never_passes_an_unexpected_error_off_as_a_refusal(client, tmp_path, monkeypatch):
+    def fail(path):
+        raise UnicodeEncodeError("utf-8", "\udc80", 0, 1, "surrogates not allowed")  # a bug, not a refusal
+
+    monkeypatch.setattr("slimstore.scan.sha256_of", fail)
+    team = place_with(tmp_path / "team", notes="minutes")
+    with pytest.raises(UnicodeEncodeError):  # the test client raises what the app answers 500 with
+        client.post("/api/scan", json={"path": str(team), "name": "Team site"})
+
+
 def test_scan_refuses_a_name_used_for_another_folder_and_the_apps_own_name(client, tmp_path):
     first, other = place_with(tmp_path / "a", notes="minutes"), place_with(tmp_path / "b", notes="minutes")
     assert client.post("/api/scan", json={"path": str(first), "name": "Team"}).status_code == 200

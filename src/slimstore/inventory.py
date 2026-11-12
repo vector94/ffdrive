@@ -15,12 +15,20 @@ _FILE = ("SELECT f.id, p.name, p.kind, f.path, f.size_bytes, f.owner, f.created_
          "FROM files f JOIN places p ON p.id = f.place_id LEFT JOIN contents c ON c.id = f.content_id")
 
 
-class OverlappingPlaceError(Exception):
+class PlaceRefused(Exception):
+    """A place the catalogue will not record as asked. The message says why, in words for the admin."""
+
+
+class OverlappingPlaceError(PlaceRefused):
     """A folder that is, holds or lies inside another place's folder: its files would be counted twice."""
 
 
-class PlaceNameTakenError(ValueError):
+class PlaceNameTakenError(PlaceRefused):
     """A place of that name already scans another folder."""
+
+
+class ReservedPlaceNameError(PlaceRefused):
+    """The name of the app's own place, which holds the files added in the app; a scanned place cannot take it."""
 
 
 class Inventory:
@@ -33,11 +41,12 @@ class Inventory:
         """The id of the place called `name` that scans the folder `root`, made if new.
 
         A new place takes the kind given, or "folder" when none is. A known place keeps its kind unless one is given.
-        Refuses the app's own place, a name that already scans another folder (PlaceNameTakenError), and a new
-        folder that is, holds or lies inside another place's folder (OverlappingPlaceError).
+        Refuses the app's own place (ReservedPlaceNameError), a name that already scans another folder
+        (PlaceNameTakenError), and a new folder that is, holds or lies inside another place's folder
+        (OverlappingPlaceError). All three are a PlaceRefused.
         """
         if name == APP_PLACE:
-            raise ValueError(f"'{APP_PLACE}' is the app's own place; choose another name")
+            raise ReservedPlaceNameError(f"'{APP_PLACE}' is the app's own place; choose another name")
         if kind is not None and kind not in PLACE_KINDS:
             raise ValueError(f"a place is a {', '.join(PLACE_KINDS[:-1])} or {PLACE_KINDS[-1]}, not '{kind}'")
         root = Path(root).resolve()

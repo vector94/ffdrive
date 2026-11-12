@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from slimstore.catalogue import APP_PLACE
-from slimstore.inventory import Inventory, PlaceNameTakenError
+from slimstore.inventory import Inventory, PlaceNameTakenError, PlaceRefused, ReservedPlaceNameError
 
 
 def test_a_place_name_scans_one_folder(cat, tmp_path):
@@ -12,7 +12,7 @@ def test_a_place_name_scans_one_folder(cat, tmp_path):
     assert inventory.ensure_place("Team", "shared_site", tmp_path / "a") == team
     with pytest.raises(PlaceNameTakenError) as refused:
         inventory.ensure_place("Team", "shared_site", tmp_path / "b")
-    assert isinstance(refused.value, ValueError)
+    assert isinstance(refused.value, PlaceRefused)
     assert str(refused.value) == f"a place called 'Team' already scans {(tmp_path / 'a').resolve()}"
 
 
@@ -41,7 +41,7 @@ def test_the_files_under_a_folder_are_those_inside_it(cat, tmp_path):
 
 def test_the_app_place_is_kept_for_the_app(cat, tmp_path):
     inventory = Inventory(cat)
-    with pytest.raises(ValueError, match="choose another name"):
+    with pytest.raises(ReservedPlaceNameError, match="choose another name"):
         inventory.ensure_place(APP_PLACE, "folder", tmp_path)
     with pytest.raises(ValueError, match="not 'app'"):
         inventory.ensure_place("Mine", "app", tmp_path)

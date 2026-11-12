@@ -17,7 +17,7 @@ from typing import Any
 import pymupdf
 
 from slimstore.catalogue import Catalogue
-from slimstore.inventory import Inventory
+from slimstore.inventory import Inventory, PlaceRefused
 from slimstore.kinds import content_kind
 from slimstore.models import PRESENT_STATES, FileRow, PlaceKind, ScanReport
 from slimstore.probe import sha256_of
@@ -45,7 +45,7 @@ def scan_place(catalogue: Catalogue, root: Path, *, name: str, kind: PlaceKind |
     the last scan become removed. Names starting with "." and symbolic links are left out, and links are never
     followed. A subfolder that cannot be opened is listed in the report, not stored, and the files seen in it earlier
     stay, unreadable. A folder that cannot be opened at all raises its OSError and changes nothing; a missing one
-    raises NotADirectoryError.
+    raises NotADirectoryError. A place the catalogue refuses raises a PlaceRefused (see Inventory.ensure_place).
     """
     root = Path(root)
     if not root.is_dir():
@@ -68,6 +68,14 @@ def scan_place(catalogue: Catalogue, root: Path, *, name: str, kind: PlaceKind |
                 files.append((row.path, row, details))
         removed = inventory.mark_missing(place_id, {path for path, _, _ in files})
     return _report(place_id, name, files, unopened, removed)
+
+
+def why_not_scanned(error: PlaceRefused | OSError) -> str:
+    """What to tell the admin when scan_place refuses the place or cannot open its folder. The command line and the
+    app both say this, so they always say the same."""
+    if isinstance(error, OSError) and error.filename:
+        return f"cannot open: {error.filename}: {error.strerror}"
+    return str(error)  # a refusal, or "no such folder: …"
 
 
 def _walk(root: Path, unopened: list[tuple[Path, str]]) -> Iterator[tuple[Path, os.stat_result]]:
@@ -159,8 +167,10 @@ def _read_pdf(path: Path) -> tuple[str | None, str | None, str | None]:
 
 
 def _text(value: str | None) -> str | None:
-    """A detail as text, or None when it is blank."""
-    return (value or "").strip() or None
+    """A detail as text the database can store, or None when it is blank. NUL characters are dropped, and each
+    character that cannot be written as UTF-8, such as half of a broken character pair, becomes "?"."""
+    text = (value or "").replace("\x00", "").encode("utf-8", "replace").decode("utf-8")
+    return text.strip() or None
 
 
 def _owner(uid: int) -> str:

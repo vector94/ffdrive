@@ -94,6 +94,17 @@ def test_scan_says_why_it_refuses_a_folder(db, tmp_path, capsys):
     assert "inside the place 'Team'" in capsys.readouterr().err
 
 
+def test_scan_never_passes_an_unexpected_error_off_as_a_refusal(db, tmp_path, monkeypatch):
+    folder = place_with(tmp_path / "team", notes="minutes")
+
+    def fail(path):
+        raise UnicodeEncodeError("utf-8", "\udc80", 0, 1, "surrogates not allowed")  # a bug, not a refusal
+
+    monkeypatch.setattr("slimstore.scan.sha256_of", fail)
+    with pytest.raises(UnicodeEncodeError):
+        main(["--data", str(tmp_path / "data"), "scan", str(folder), "--name", "Team site"])
+
+
 def test_duplicates_lists_each_group_with_the_copy_to_keep_first(db, samples, tmp_path, capsys):
     team = place_with(tmp_path / "team", samples.pdf)
     home = place_with(tmp_path / "home", samples.pdf_copy)

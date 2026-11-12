@@ -105,16 +105,13 @@ def _process(catalogue: Catalogue, args: argparse.Namespace) -> int:
 
 
 def _scan(catalogue: Catalogue, args: argparse.Namespace) -> int:
-    from slimstore.inventory import OverlappingPlaceError
-    from slimstore.scan import scan_place
+    from slimstore.inventory import PlaceRefused
+    from slimstore.scan import scan_place, why_not_scanned
 
     try:
         report = scan_place(catalogue, args.path, name=args.name, kind=args.kind)
-    except (OverlappingPlaceError, ValueError) as e:  # ValueError: the name is taken, or kept for the app
-        print(e, file=sys.stderr)
-        return 2
-    except OSError as e:  # no such folder, or one that cannot be opened
-        print(f"cannot open: {e.filename}: {e.strerror}" if e.filename else e, file=sys.stderr)
+    except (PlaceRefused, OSError) as e:  # a refused place, or no such folder, or one that cannot be opened
+        print(why_not_scanned(e), file=sys.stderr)
         return 2
     print(f"{report.place_name}: {_files(report.files)} ({report.new} new, {report.changed} changed, "
           f"{report.removed} removed), {report.empty} empty, {report.unreadable} unreadable")

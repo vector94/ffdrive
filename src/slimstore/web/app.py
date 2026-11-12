@@ -18,14 +18,14 @@ from pydantic import BaseModel
 from slimstore import db
 from slimstore.catalogue import Catalogue, SourceInUseError
 from slimstore.duplicates import find_duplicates
-from slimstore.inventory import Inventory, OverlappingPlaceError
+from slimstore.inventory import Inventory, PlaceRefused
 from slimstore.kinds import content_kind, kind_of
 from slimstore.library import delete_results, list_items, pdf_document, recording_document
 from slimstore.models import PRESENT_STATES, DuplicateGroup, FileRow, PlaceKind, SavingsReport, ScanReport
 from slimstore.pdfs import render_page
 from slimstore.pipeline import Transcriber
 from slimstore.savings import savings_report
-from slimstore.scan import scan_place
+from slimstore.scan import scan_place, why_not_scanned
 from slimstore.transcribe import DEFAULT_MODEL, transcribe_isolated
 from slimstore.web.jobs import JobQueue, find_files
 
@@ -171,10 +171,10 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
             raise HTTPException(409, "a scan is already running")
         try:
             report = scan_place(cat, folder, name=name, kind=request.kind)
-        except (OverlappingPlaceError, ValueError) as e:  # ValueError: the name is taken, or kept for the app
-            raise HTTPException(409, str(e)) from None
+        except PlaceRefused as e:  # the name is taken or kept for the app, or the folder overlaps another place
+            raise HTTPException(409, why_not_scanned(e)) from None
         except OSError as e:  # no such folder, or one that cannot be opened
-            raise HTTPException(400, f"cannot open: {e.filename}: {e.strerror}" if e.filename else str(e)) from None
+            raise HTTPException(400, why_not_scanned(e)) from None
         finally:
             scanning.release()
         return _scan_reply(report)
