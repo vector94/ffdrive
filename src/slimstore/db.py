@@ -27,14 +27,20 @@ def connect(url: str | None = None) -> psycopg.Connection:
         raise DatabaseUnavailable(
             "the database address is not valid; check SLIMSTORE_DATABASE_URL or --db") from None
     except psycopg.OperationalError as error:
-        try:
-            parts = conninfo_to_dict(url)
-            where = f"{parts.get('host', 'localhost')}:{parts.get('port', 5432)}"
-        except psycopg.ProgrammingError:
-            where = "the given address"
-        raise DatabaseUnavailable(
-            f"cannot reach the database at {where}; start it with `docker compose up -d postgres`"
-        ) from error
+        raise DatabaseUnavailable(unreachable_message(url)) from error
+
+
+def unreachable_message(url: str | None = None) -> str:
+    """The plain message for a database that cannot be reached, or stopped answering: where it is and how to start it.
+
+    It never holds the password, nor the driver's own words, which can hold other details of the connection.
+    """
+    try:
+        parts = conninfo_to_dict(url or database_url())
+        where = f"{parts.get('host', 'localhost')}:{parts.get('port', 5432)}"
+    except psycopg.ProgrammingError:
+        where = "the given address"
+    return f"cannot reach the database at {where}; start it with `docker compose up -d postgres`"
 
 
 def migrate(conn: psycopg.Connection) -> list[str]:

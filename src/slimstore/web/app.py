@@ -8,9 +8,10 @@ from dataclasses import asdict
 from pathlib import Path
 
 import cv2
+import psycopg
 import pymupdf
-from fastapi import Depends, FastAPI, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -60,6 +61,15 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
             yield cat
         finally:
             cat.close()
+
+    @app.exception_handler(db.DatabaseUnavailable)
+    def database_unavailable(request: Request, error: db.DatabaseUnavailable) -> JSONResponse:
+        return JSONResponse({"detail": str(error)}, status_code=503)  # the plain message db.py builds
+
+    @app.exception_handler(psycopg.OperationalError)
+    def connection_lost(request: Request, error: psycopg.OperationalError) -> JSONResponse:
+        # The same plain message; never psycopg's own words, which can hold details of the connection.
+        return JSONResponse({"detail": db.unreachable_message(url)}, status_code=503)
 
     @app.get("/", include_in_schema=False)
     def page():

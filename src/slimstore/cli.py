@@ -12,6 +12,8 @@ import hashlib
 import sys
 from pathlib import Path
 
+import psycopg
+
 from slimstore import db
 from slimstore.catalogue import Catalogue
 from slimstore.db import DatabaseUnavailable
@@ -38,6 +40,9 @@ def main(argv: list[str] | None = None) -> int:
         return _process(catalogue, args)
     except DatabaseUnavailable as e:
         print(e, file=sys.stderr)
+        return 2
+    except psycopg.OperationalError:  # the connection was lost during the command, such as a long scan
+        print(db.unreachable_message(args.db), file=sys.stderr)  # never psycopg's words: they can hold details
         return 2
 
 

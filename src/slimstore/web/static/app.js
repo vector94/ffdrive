@@ -206,12 +206,20 @@ $("#scan-form").addEventListener("submit", async (event) => {
   }
 });
 
+let storageError = "";  // why the Storage card could not be loaded, while its status line says so
+
 async function loadStorage() {
   let places, savings, groups;
   try {
     [places, savings, groups] = await Promise.all(
       [api("GET", "/api/places"), api("GET", "/api/savings"), api("GET", "/api/duplicates")]);
-  } catch { return; }  // the app was stopped
+  } catch (e) {  // such as the database being down: the numbers below are no longer current
+    storageError = e.message;
+    scanNote(storageError, true);
+    return;
+  }
+  if (storageError && $("#scan-note").textContent === storageError) scanNote("");  // it loads again
+  storageError = "";
   $("#no-places").hidden = places.length > 0;
   $("#storage").hidden = places.length === 0;
   renderSavings(savings);

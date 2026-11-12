@@ -3,6 +3,7 @@ import shutil
 import threading
 import time
 
+import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
@@ -46,6 +47,30 @@ def test_a_job_fails_politely_when_the_database_cannot_be_reached(tmp_path, samp
         time.sleep(0.1)
     [job] = jobs.snapshot()
     assert job["status"] == "failed" and "cannot reach the database" in job["message"] and not jobs.busy()
+
+
+UNREACHABLE = "cannot reach the database at 127.0.0.1:5433; start it with `docker compose up -d postgres`"
+
+
+def test_a_database_that_cannot_be_reached_answers_503_with_the_plain_message(client, tmp_path, monkeypatch):
+    def refused(*args, **kwargs):
+        raise psycopg.OperationalError('connection to server at "127.0.0.1", port 5433 failed: Connection refused')
+
+    monkeypatch.setattr(psycopg, "connect", refused)  # the database stopped after the app started
+    replies = [client.get(url) for url in ("/api/places", "/api/savings", "/api/duplicates", "/api/items")]
+    replies.append(client.post("/api/scan", json={"path": str(tmp_path), "name": "Team site"}))
+    assert [(reply.status_code, reply.json()["detail"]) for reply in replies] == [(503, UNREACHABLE)] * 5
+
+
+def test_a_connection_lost_during_a_request_answers_503_without_psycopgs_words(client, monkeypatch):
+    from slimstore.inventory import Inventory
+
+    def lost(self, states=("active",)):
+        raise psycopg.OperationalError("consuming input failed: server closed the connection unexpectedly")
+
+    monkeypatch.setattr(Inventory, "files", lost)
+    reply = client.get("/api/places")
+    assert (reply.status_code, reply.json()["detail"]) == (503, UNREACHABLE)
 
 
 def wait(client, timeout=120):
