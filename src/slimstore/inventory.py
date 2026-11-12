@@ -46,6 +46,7 @@ class Inventory:
     """Places and their files, kept in the catalogue's database."""
 
     def __init__(self, catalogue: Catalogue):
+        self._catalogue = catalogue
         self._conn = catalogue.connection
 
     def take_scan_lock(self) -> None:
@@ -154,6 +155,9 @@ class Inventory:
                 raise UnknownPlaceError(f"no place called '{name}'")
             removed = self._conn.execute("DELETE FROM files WHERE place_id = %s", (row[0],)).rowcount
             self._conn.execute("DELETE FROM places WHERE id = %s", (row[0],))
+            from slimstore.versions import rebuild_version_links  # here: versions uses this module
+
+            rebuild_version_links(self._catalogue)  # the links its files' names made go with them
         return removed
 
     def places(self) -> list[tuple[str, PlaceKind]]:
@@ -163,6 +167,12 @@ class Inventory:
     def place_roots(self) -> dict[str, str]:
         """Each scanned place's folder, by name; never the app's place, which has none."""
         return dict(self._conn.execute("SELECT name, root FROM places WHERE kind <> 'app'").fetchall())
+
+    def copies_of(self, content_id: int) -> list[FileRow]:
+        """The files in the scanned places that hold this content, by place and path."""
+        rows = self._conn.execute(_FILE + " WHERE p.kind <> 'app' AND f.state = 'active' AND f.content_id = %s "
+                                  "ORDER BY p.name, f.path", (content_id,)).fetchall()
+        return [_file_row(row) for row in rows]
 
     def files(self, states: tuple[str, ...] = ("active",)) -> list[FileRow]:
         """The files in these states, by place and path. Never those added in the app: they are not storage."""

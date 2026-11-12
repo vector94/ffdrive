@@ -135,6 +135,9 @@ def scan_place(catalogue: Catalogue, root: Path, *, name: str, kind: PlaceKind |
                 inventory.record_file(place_id, row.path, **details)
                 files.append((row.path, row, details))
         removed = inventory.mark_missing(place_id, {path for path, _, _ in files})
+        from slimstore.versions import rebuild_version_links  # here: versions reads the names this module parses
+
+        rebuild_version_links(catalogue)
     return _report(place_id, name, files, unopened, removed)
 
 

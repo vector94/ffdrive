@@ -10,6 +10,7 @@ from slimstore.catalogue import Catalogue
 from slimstore.models import ScreenKind, SourceRecord
 from slimstore.package import find_package, read_report
 from slimstore.text import UNREAD_FLAG
+from slimstore.versions import rebuild_version_links
 
 
 def list_items(catalogue: Catalogue, out_dir: Path) -> list[dict]:
@@ -120,6 +121,7 @@ def delete_results(catalogue: Catalogue, source_id: int, *, data_dir: Path, out_
     for picture in catalogue.delete_source(source_id):
         if picture.resolve().is_relative_to(data_dir):  # only ever Slimstore's own copies
             picture.unlink(missing_ok=True)
+    rebuild_version_links(catalogue)  # its name in the app no longer links versions
     for page_number in pages:
         page_picture(data_dir, src.sha256, page_number).unlink(missing_ok=True)
     package = find_package(out_dir, src.path, src.sha256)  # a recording's package, or a PDF's smaller copy

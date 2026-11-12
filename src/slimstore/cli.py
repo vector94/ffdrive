@@ -214,8 +214,11 @@ def _savings(catalogue: Catalogue, data_dir: Path) -> int:
     report = savings_report(catalogue, data_dir)
     print(f"Before: {_size(report.before_bytes)}. After: {_size(report.after_bytes)}. "
           f"Saved: {report.saved_share:.1%}.")
-    for cause, saved in report.by_cause.items():
+    causes = dict(report.by_cause)
+    repeated = causes.pop("repeated slides", 0)  # kept once in Slimstore's own data: not a part of "saved"
+    for cause, saved in causes.items():
         print(f"  {cause}: {_size(saved)}")
+    print(f"Repeated slides stored once: {_size(repeated)}, in Slimstore's own data; not part of \"saved\".")
     print(f"Slimstore's own data: {_size(report.own_data_bytes)}, counted in \"after\".")
     return 0
 

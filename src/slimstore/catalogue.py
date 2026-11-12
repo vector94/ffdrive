@@ -227,6 +227,14 @@ class Catalogue:
             "WHERE spans.content_id = ANY(%(ids)s) AND slides.page_number IS NOT NULL))", {"ids": content_ids}).fetchall()
         return {Path(path) for (path,) in pictures}, {sha256 for (sha256,) in pdfs}
 
+    def repeated_pictures(self, content_ids: list[int]) -> list[tuple[Path, int]]:
+        """The pictures of slides shown more than once that are kept for these contents, as kept_for counts them, each
+        with how many files show it."""
+        return [(Path(path), uses) for path, uses in self._conn.execute(
+            "SELECT image_path, use_count FROM slides WHERE image_path IS NOT NULL AND use_count > 1 "
+            "AND (origin_content_id = ANY(%(ids)s) OR id IN (SELECT slide_id FROM spans "
+            "WHERE content_id = ANY(%(ids)s) AND slide_id IS NOT NULL))", {"ids": content_ids}).fetchall()]
+
     def package_sizes(self) -> dict[int, int]:
         """Every package's size, by content: one query for all of them, however many files share them."""
         return dict(self._conn.execute(

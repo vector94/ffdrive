@@ -36,6 +36,7 @@ from slimstore.kinds import LOCKED_OR_OLD_DECK, NOT_A_DECK, OLD_OFFICE
 from slimstore.match import save_picture
 from slimstore.pdfs import render_page
 from slimstore.probe import sha256_of
+from slimstore.versions import rebuild_version_links
 
 CONVERT_TIMEOUT_S = 300  # LibreOffice gets this long to draw a deck before the text-only pictures are used
 EMU_PER_POINT = 12700
@@ -215,6 +216,7 @@ def add_pptx(catalogue: Catalogue, pptx_path: Path, *, data_dir: Path, render_wi
                 if progress is not None:
                     progress((index + 1) / len(slides))
             _log(catalogue, source_id, slides, fallback_reason)
+            rebuild_version_links(catalogue)  # its name may make it a version of another document
             return ids
     except BaseException:
         for picture in written:

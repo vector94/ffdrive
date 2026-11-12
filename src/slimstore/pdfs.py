@@ -14,6 +14,7 @@ import pymupdf
 
 from slimstore.catalogue import Catalogue
 from slimstore.fingerprint import phash_of
+from slimstore.versions import rebuild_version_links
 
 
 class UnreadablePdfError(Exception):
@@ -50,6 +51,7 @@ def add_pdf(catalogue: Catalogue, pdf_path: Path, render_width: int = 960,
                                                page_number=number))
                 if progress is not None:
                     progress(number / doc.page_count)
+            rebuild_version_links(catalogue)  # its name may make it a version of another document
             return ids
 
 

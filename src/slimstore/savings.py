@@ -2,8 +2,11 @@
 
 "After" also holds Slimstore's own data that serves the scanned places (9.4): the slide pictures, speaker thumbnails
 and PDF page pictures it keeps for what they hold, and all its tables. Pictures kept only for files added in the app
-are left out, as those files are. Repeated parts, the third cause of 9.2 (slides stored once, 8.9), come in a later
-step.
+are left out, as those files are.
+
+Repeated parts, the third cause of 9.2: a slide shown in several files is kept once in Slimstore's own data (8.9).
+"repeated slides" says how much that keeps from being stored again. It is not a part of "saved": "before" never held
+those pictures, and "after" counts the one kept.
 """
 
 from __future__ import annotations
@@ -30,11 +33,14 @@ def savings_report(catalogue: Catalogue, data_dir: Path) -> SavingsReport:
     before = sum(saving.before_bytes for saving in files)
     scanned = sorted({row.content_id for row in rows if row.content_id is not None})
     own_data = _own_data(catalogue, Path(data_dir), scanned) if before else 0  # nothing scanned: nothing to weigh
+    repeated = sum((uses - 1) * _regular_size(picture) for picture, uses in catalogue.repeated_pictures(scanned)) \
+        if before else 0
     after = sum(saving.after_bytes for saving in files) + own_data
     return SavingsReport(before_bytes=before, after_bytes=after, saved_bytes=before - after,
                          saved_share=(before - after) / before if before else 0.0,
                          by_cause={"duplicates": _saved(files, "duplicate"),
-                                   "smaller versions": _saved(files, "smaller version")},
+                                   "smaller versions": _saved(files, "smaller version"),
+                                   "repeated slides": repeated},  # kept once; not a part of saved_bytes
                          own_data_bytes=own_data, files=files)
 
 

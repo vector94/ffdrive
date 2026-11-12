@@ -57,7 +57,7 @@ def test_a_processed_recording_counts_its_smaller_version(cat, samples, tmp_path
     processed(cat, folder / samples.video.name, package_bytes=1000)
     r = savings_report(cat, tmp_path / "data")
     size = samples.video.stat().st_size
-    assert r.by_cause == {"duplicates": 0, "smaller versions": size - 1000}
+    assert r.by_cause == {"duplicates": 0, "smaller versions": size - 1000, "repeated slides": 0}
     assert r.before_bytes == size  # the copy added through the app is not counted again
     assert [(f.after_bytes, f.cause) for f in r.files] == [(1000, "smaller version")]
 
@@ -69,7 +69,7 @@ def test_a_recording_with_two_copies_counts_once_per_cause(cat, samples, tmp_pat
     processed(cat, videos / samples.video.name, package_bytes=1000)
     r = savings_report(cat, tmp_path / "data")
     size = samples.video.stat().st_size
-    assert r.by_cause == {"duplicates": size, "smaller versions": size - 1000}
+    assert r.by_cause == {"duplicates": size, "smaller versions": size - 1000, "repeated slides": 0}
     assert r.after_bytes == 1000 + r.own_data_bytes
 
 
@@ -91,7 +91,7 @@ def test_a_package_as_big_as_its_recording_saves_nothing(cat, tmp_path):
 def test_an_empty_catalogue_saves_nothing_without_error(cat, tmp_path):
     r = savings_report(cat, tmp_path / "data")
     assert (r.before_bytes, r.saved_share, r.files) == (0, 0.0, [])
-    assert r.by_cause == {"duplicates": 0, "smaller versions": 0}
+    assert r.by_cause == {"duplicates": 0, "smaller versions": 0, "repeated slides": 0}
     assert (r.own_data_bytes, r.after_bytes) == (0, 0)  # nothing scanned, so nothing of Slimstore's to weigh
 
 

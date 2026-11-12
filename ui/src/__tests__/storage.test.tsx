@@ -125,7 +125,7 @@ test("the two scenarios use the report's numbers", async () => {
   }));
   render(<StorageView />);
   expect(await screen.findByText(exactly("Only remove duplicates: frees 300.0 B (30.0%)"))).toBeInTheDocument();
-  expect(screen.getByText(exactly("Also replace recordings with their smaller versions: frees 800.0 B (80.0%)")))
+  expect(screen.getByText(exactly("Also replace recordings and PDFs with their smaller versions: frees 800.0 B (80.0%)")))
     .toBeInTheDocument(); // more clean-up never frees less
   expect(screen.getByText(/includes Slimstore's own data/)).toHaveTextContent("20.0 B");
 });
@@ -142,8 +142,8 @@ test("when Slimstore's own data outweighs what clean-up frees, nothing is called
   render(<StorageView />);
   expect(await screen.findByText(exactly("No space saved yet: 251.3 KB more than before"))).toBeInTheDocument();
   expect(screen.getByText(exactly("Only remove duplicates: frees 2.6 KB (0.2%)"))).toBeInTheDocument();
-  expect(screen.getByText(exactly("Also replace recordings with their smaller versions: frees 2.6 KB (0.2%). "
-    + "No recording in these places has a smaller version yet."))).toBeInTheDocument(); // not a copy of the line above
+  expect(screen.getByText(exactly("Also replace recordings and PDFs with their smaller versions: frees 2.6 KB (0.2%). "
+    + "No recording or PDF in these places has a smaller version yet."))).toBeInTheDocument(); // not a copy of the line above
 });
 
 test("the places table says which folder each place is", async () => {
@@ -177,4 +177,21 @@ test("a scan's callouts can show every file", async () => {
   expect(within(result).queryByText("empty 21.txt")).toBeNull();
   await userEvent.setup().click(within(result).getByRole("button", { name: "Show all 25" }));
   expect(within(result).getByText("empty 25.txt")).toBeInTheDocument();
+});
+
+test("repeated slides show on a line of their own, kept once and not part of the total saved", async () => {
+  serve(storage({
+    "/api/savings": {
+      body: {
+        before_bytes: 1000, after_bytes: 220, saved_bytes: 780, saved_share: 0.78,
+        by_cause: { duplicates: 300, "smaller versions": 500, "repeated slides": 2000 }, own_data_bytes: 20,
+      },
+    },
+  }));
+  render(<StorageView />);
+  const term = await screen.findByText("Repeated slides stored once");
+  expect(term.nextElementSibling).toHaveTextContent("2.0 KB");
+  expect(screen.getByText("Recordings and PDFs replaced by smaller versions").nextElementSibling)
+    .toHaveTextContent("500.0 B");
+  expect(screen.getByText(/kept once in Slimstore's own data/)).toHaveTextContent("not part of the space saved");
 });

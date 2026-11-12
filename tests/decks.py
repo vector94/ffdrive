@@ -24,6 +24,15 @@ def make_pdf_with_meta(path: Path, *, mod_date: str | None = None, creation_date
     return path
 
 
+def make_deck(path: Path, pages: list[str]) -> Path:
+    """A 16:9 PDF with one slide per text, the text written large near the top."""
+    with pymupdf.open() as doc:
+        for text in pages:
+            doc.new_page(width=960, height=540).insert_text((40, 120), text, fontsize=30)
+        doc.save(path)
+    return path
+
+
 def make_pptx(path: Path, slides: list[Slide], *, modified: datetime | None = None, title: str = "",
               author: str = "", subject: str = "", hidden: tuple[int, ...] = ()) -> Path:
     """A 4:3 deck of title-and-bullets slides, with the properties given. `hidden` holds the numbers (from 1) of the

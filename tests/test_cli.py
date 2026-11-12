@@ -210,6 +210,7 @@ def test_savings_prints_the_size_before_and_after_and_what_saves_it(db, cat, sam
         f"Before: {readable(before)}. After: {readable(after)}. Saved: {(before - after) / before:.1%}.",
         f"  duplicates: {readable(size)}",
         "  smaller versions: 0.0 B",
+        "Repeated slides stored once: 0.0 B, in Slimstore's own data; not part of \"saved\".",
         f"Slimstore's own data: {readable(own)}, counted in \"after\"."]
 
 

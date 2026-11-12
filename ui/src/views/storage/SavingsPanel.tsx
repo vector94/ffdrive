@@ -26,6 +26,7 @@ function Report({ savings }: { savings: SavingsReply }) {
   const [beforeWidth, afterWidth] = barWidths(before, after);
   const duplicates = savings.by_cause.duplicates ?? 0;
   const smaller = savings.by_cause["smaller versions"] ?? 0;
+  const repeated = savings.by_cause["repeated slides"] ?? 0; // kept once in Slimstore's own data; not part of saved
   return (
     <div className="grid gap-6">
       <div className="grid max-w-2xl gap-2">
@@ -40,9 +41,14 @@ function Report({ savings }: { savings: SavingsReply }) {
       <dl className="grid max-w-md grid-cols-[minmax(0,1fr)_auto] gap-x-6 gap-y-1 text-sm">
         <dt>Duplicates removed</dt>
         <dd className="text-right tabular-nums">{size(duplicates)}</dd>
-        <dt>Recordings replaced by smaller versions</dt>
+        <dt>Recordings and PDFs replaced by smaller versions</dt>
         <dd className="text-right tabular-nums">{size(smaller)}</dd>
+        <dt>Repeated slides stored once</dt>
+        <dd className="text-right tabular-nums">{size(repeated)}</dd>
       </dl>
+      <p className="-mt-4 max-w-2xl text-sm text-muted">
+        A slide shown in more than one file is kept once in Slimstore's own data. That is not part of the space saved.
+      </p>
       <p className="max-w-2xl text-sm">
         “After” includes Slimstore's own data: <strong className="tabular-nums">{size(savings.own_data_bytes)}</strong>{" "}
         for its slide pictures, thumbnails, page pictures and tables.
@@ -55,9 +61,9 @@ function Report({ savings }: { savings: SavingsReply }) {
             <span className="font-medium">Only remove duplicates:</span> {frees(duplicates, before)}
           </li>
           <li className={smaller ? undefined : "text-muted"}>
-            <span className="font-medium">Also replace recordings with their smaller versions:</span>{" "}
+            <span className="font-medium">Also replace recordings and PDFs with their smaller versions:</span>{" "}
             {frees(duplicates + smaller, before)}
-            {!smaller && ". No recording in these places has a smaller version yet."}
+            {!smaller && ". No recording or PDF in these places has a smaller version yet."}
           </li>
         </ul>
       </div>
