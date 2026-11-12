@@ -16,8 +16,7 @@ from ffdrive.catalogue import Catalogue
 from ffdrive.cleanup.carry import CleanupRefused, approve, cancel, decline, run_due
 from ffdrive.cleanup.groups import proposal_groups
 from ffdrive.cleanup.marks import Mark, Marks, describe
-from ffdrive.cleanup.propose import (MarkRefused, admin_proposal, change_mark, mark_choices, only_copy,
-                                       refresh_proposals)
+from ffdrive.cleanup.propose import MarkRefused, admin_proposal, change_mark, mark_choices, refresh_proposals
 from ffdrive.cleanup.stats import cleanup_stats
 from ffdrive.db import DatabaseUnavailable
 
@@ -53,7 +52,7 @@ class MarkReply(BaseModel):
 
 
 class ChoiceReply(BaseModel):
-    """一个提议可以改成的一件事。`only_copy`：删除的是唯一的一份，执行以后内容从此没有了。"""
+    """一个提议可以改成的一件事。删除唯一的一份从来不在里面（N1.1）。"""
     action: Literal["delete", "downgrade"]
     level: Literal["A", "A'", "B"] | None
     target: int | None
@@ -61,7 +60,6 @@ class ChoiceReply(BaseModel):
     effects: str
     freed_bytes: int
     freed_estimated: bool
-    only_copy: bool
     current: bool  # 提议现在就是这一件
 
 
@@ -168,8 +166,7 @@ def cleanup_router(catalogue: Callable[[], Iterator[Catalogue]], data_dir: Path)
             raise HTTPException(404, f"no mark {mark_id}") from None
         return [{"action": p.action, "level": p.level, "target": p.target, "what": describe(p.action, p.level, p.target),
                  "effects": p.effects, "freed_bytes": p.freed_bytes, "freed_estimated": p.freed_estimated,
-                 "only_copy": only_copy(p), "current": (p.action, p.level, p.target) == (mark.action, mark.level,
-                                                                                          mark.target)}
+                 "current": (p.action, p.level, p.target) == (mark.action, mark.level, mark.target)}
                 for p in found]
 
     @router.post("/marks/{mark_id}/change", response_model=MarkReply)

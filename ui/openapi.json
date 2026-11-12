@@ -305,7 +305,7 @@
         "type": "object"
       },
       "ChoiceReply": {
-        "description": "\u4e00\u4e2a\u63d0\u8bae\u53ef\u4ee5\u6539\u6210\u7684\u4e00\u4ef6\u4e8b\u3002`only_copy`\uff1a\u5220\u9664\u7684\u662f\u552f\u4e00\u7684\u4e00\u4efd\uff0c\u6267\u884c\u4ee5\u540e\u5185\u5bb9\u4ece\u6b64\u6ca1\u6709\u4e86\u3002",
+        "description": "\u4e00\u4e2a\u63d0\u8bae\u53ef\u4ee5\u6539\u6210\u7684\u4e00\u4ef6\u4e8b\u3002\u5220\u9664\u552f\u4e00\u7684\u4e00\u4efd\u4ece\u6765\u4e0d\u5728\u91cc\u9762\uff08N1.1\uff09\u3002",
         "properties": {
           "action": {
             "enum": [
@@ -347,10 +347,6 @@
             ],
             "title": "Level"
           },
-          "only_copy": {
-            "title": "Only Copy",
-            "type": "boolean"
-          },
           "target": {
             "anyOf": [
               {
@@ -375,7 +371,6 @@
           "effects",
           "freed_bytes",
           "freed_estimated",
-          "only_copy",
           "current"
         ],
         "title": "ChoiceReply",

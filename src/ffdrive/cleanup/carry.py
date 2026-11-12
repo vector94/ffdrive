@@ -8,7 +8,7 @@ from pathlib import Path
 from ffdrive.catalogue import Catalogue
 from ffdrive.cleanup.marks import Mark, Marks
 from ffdrive.cleanup.media import CannotDowngrade, place_package, smaller_pdf, smaller_picture, smaller_video
-from ffdrive.cleanup.propose import checked_package
+from ffdrive.cleanup.propose import ONLY_COPY, checked_package, deletes_only_copy
 from ffdrive.content import content_fingerprint
 from ffdrive.inventory import Inventory
 from ffdrive.kinds import content_kind
@@ -50,6 +50,9 @@ def _change(catalogue: Catalogue, ids: list[int], from_status: str, to_status: s
             mark = marks.get(mark_id)
             if mark.status != from_status:
                 raise CleanupRefused(f"mark {mark_id} is {mark.status}; only a {from_status} mark can be {to_status}")
+            if to_status == "approved" and deletes_only_copy(mark):  # N1.1; only a mark from before the rule can
+                raise CleanupRefused(f"mark {mark_id} would delete the only copy of {mark.path.name}: ffdrive never "
+                                     "deletes the only copy")
             changes = fields(mark)
             marks.set_status(mark_id, to_status, by_whom,
                              {key: str(value) for key, value in changes.items() if key == "due_at"}, **changes)
@@ -98,6 +101,8 @@ def _carry_out(catalogue: Catalogue, mark: Mark, data_dir: Path) -> dict:
     elif sha256_of(mark.path) != mark.sha256:
         raise CannotDowngrade("the file changed since it was marked")
     if mark.action == "delete":
+        if deletes_only_copy(mark):  # N1.1, checked again: a mark from before the rule never runs
+            raise CannotDowngrade(ONLY_COPY)
         if mark.keep_path is not None:
             _check_kept(mark)
         mark.path.unlink()

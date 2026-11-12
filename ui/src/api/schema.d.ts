@@ -690,7 +690,7 @@ export interface components {
         };
         /**
          * ChoiceReply
-         * @description 一个提议可以改成的一件事。`only_copy`：删除的是唯一的一份，执行以后内容从此没有了。
+         * @description 一个提议可以改成的一件事。删除唯一的一份从来不在里面（N1.1）。
          */
         ChoiceReply: {
             /**
@@ -708,8 +708,6 @@ export interface components {
             freed_estimated: boolean;
             /** Level */
             level: ("A" | "A'" | "B") | null;
-            /** Only Copy */
-            only_copy: boolean;
             /** Target */
             target: number | null;
             /** What */

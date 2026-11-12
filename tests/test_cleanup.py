@@ -13,10 +13,10 @@ from conftest import place_with
 from ffdrive.catalogue import Catalogue
 from ffdrive.cleanup.carry import CleanupRefused, approve, cancel, decline, run_due
 from ffdrive.cleanup.groups import proposal_groups
-from ffdrive.cleanup.marks import Marks
+from ffdrive.cleanup.marks import Marks, Proposal
 from ffdrive.cleanup.media import video_size
 from ffdrive.cleanup.propose import (MarkRefused, admin_proposal, change_mark, find_proposals, mark_choices,
-                                       only_copy, refresh_proposals)
+                                       refresh_proposals)
 from ffdrive.cleanup.stats import StageStats, cleanup_stats
 from ffdrive.cli import main
 from ffdrive.documents import process_document
@@ -233,13 +233,28 @@ def test_proposing_again_keeps_marks_withdraws_what_no_longer_applies_and_never_
 
 # --- 管理员自己的标记 -------------------------------------------------------------------------------------
 
-def test_the_only_copy_is_never_proposed_for_deletion_but_the_admin_may_choose_it_with_a_warning(cat, samples, tmp_path):
+def test_the_only_copy_is_never_proposed_and_can_never_be_marked_for_deletion(cat, samples, tmp_path):  # N1.1
     team = place_with(tmp_path / "team", samples.pdf)
     scan_place(cat, team, name="Team site", kind="shared_site")
     assert find_proposals(cat, NOW) == []
-    proposal = admin_proposal(cat, team / "Roadmap.pdf", "delete", None, None, NOW)
-    assert (proposal.keep_path, proposal.freed_bytes, only_copy(proposal)) == (None, samples.pdf.stat().st_size, True)
-    assert proposal.effects == "This is the only copy: once it is deleted, its content is gone for good."
+    with pytest.raises(MarkRefused, match="^it is the only copy of its content: ffdrive never deletes it$"):
+        admin_proposal(cat, team / "Roadmap.pdf", "delete", None, None, NOW)
+    assert Marks(cat).all() == []
+
+
+def test_a_mark_that_would_delete_the_only_copy_is_never_approved_nor_carried_out(cat, samples, tmp_path):  # N1.1
+    team = place_with(tmp_path / "team", samples.pdf)
+    scan_place(cat, team, name="Team site", kind="shared_site")
+    [row] = Inventory(cat).files(("active",))
+    old = Marks(cat).add(Proposal(row.id, row.path, row.place_name, row.sha256, row.size_bytes, "delete", None, None,
+                                  None, None, "admin", "made before the rule", "gone", row.size_bytes, False), "anna")
+    with pytest.raises(CleanupRefused, match=f"^mark {old.id} would delete the only copy of Roadmap.pdf: ffdrive never "
+                                             "deletes the only copy$"):
+        approve(cat, [old.id], "anna", NOW)
+    cat.connection.execute("UPDATE cleanup_marks SET status = 'approved', due_at = %s WHERE id = %s", (NOW, old.id))
+    [failed] = run_due(cat, tmp_path / "data", NOW, "anna")
+    assert (failed.status, failed.outcome) == ("failed", "it is the only copy of its content: ffdrive never deletes it")
+    assert (team / "Roadmap.pdf").exists()
 
 
 def test_the_admin_may_mark_the_kept_copy_and_the_other_one_is_kept_instead(cat, samples, tmp_path):
@@ -251,17 +266,16 @@ def test_the_admin_may_mark_the_kept_copy_and_the_other_one_is_kept_instead(cat,
     assert (proposal.why, proposal.keep_path) == ("admin", (home / "Roadmap (1).pdf").resolve())
 
 
-def test_deleting_the_last_copy_not_marked_warns_and_a_file_with_an_open_mark_cannot_be_marked(cat, samples, tmp_path):
+def test_the_last_copy_not_marked_cannot_be_marked_and_a_file_with_an_open_mark_cannot_be_marked(cat, samples, tmp_path):
     team = place_with(tmp_path / "team", samples.pdf)
     home = place_with(tmp_path / "home", samples.pdf_copy)
     scan_place(cat, team, name="Team site", kind="shared_site")
     scan_place(cat, home, name="Personal drive", kind="personal_drive")
     refresh_proposals(cat, NOW)  # Roadmap (1).pdf is proposed for deletion
     [mark] = Marks(cat).all()
-    last = admin_proposal(cat, team / "Roadmap.pdf", "delete", None, None, NOW)
-    assert (last.keep_path, only_copy(last)) == (None, True)
-    assert last.effects == ("Every other copy is already marked for deletion, so this is the last one: once it is "
-                            "deleted, its content is gone for good.")
+    with pytest.raises(MarkRefused, match="^every other copy is already marked for deletion, so it is the last one: "
+                                          "ffdrive never deletes it$"):
+        admin_proposal(cat, team / "Roadmap.pdf", "delete", None, None, NOW)
     with pytest.raises(MarkRefused, match=f"already has a mark that is not finished: #{mark.id}"):
         admin_proposal(cat, home / "Roadmap (1).pdf", "delete", None, None, NOW)
 
@@ -298,7 +312,7 @@ def test_a_file_that_cannot_be_read_is_never_marked(cat, locked_pdf, tmp_path):
 
 # --- 管理员改提议 --------------------------------------------------------------------------------------
 
-def test_the_admin_changes_a_shrink_to_a_smaller_size_then_to_deleting_the_only_copy(cat, tmp_path):
+def test_the_admin_changes_a_shrink_to_a_smaller_size_but_never_to_deleting_the_only_copy(cat, tmp_path):
     team = tmp_path / "team"
     team.mkdir()
     photo(team / "site.png", size=(2000, 1600))
@@ -309,8 +323,7 @@ def test_the_admin_changes_a_shrink_to_a_smaller_size_then_to_deleting_the_only_
     assert mark.what == "shrink to 1440p"
     _, found = mark_choices(cat, mark.id)
     assert [(p.action, p.level, p.target) for p in found] == [
-        ("delete", None, None), *(("downgrade", "B", step) for step in (1440, 1080, 720, 480, 360))]
-    assert only_copy(found[0]) and found[0].freed_bytes == mark.size_bytes
+        ("downgrade", "B", step) for step in (1440, 1080, 720, 480, 360)]  # never delete: it is the only copy (N1.1)
 
     smaller = change_mark(cat, mark.id, "downgrade", "B", 360, "anna", NOW)
     assert (smaller.what, smaller.status, smaller.changed_by, smaller.changed_at) == (
@@ -320,12 +333,10 @@ def test_the_admin_changes_a_shrink_to_a_smaller_size_then_to_deleting_the_only_
     assert refresh_proposals(cat, NOW, large_bytes=EVERY_SIZE) == (0, 0, 0)  # 管理员改过的提议不再动
     assert Marks(cat).get(mark.id).target == 360
 
-    gone = change_mark(cat, mark.id, "delete", None, None, "anna", NOW)
-    assert (gone.what, gone.keep_path, gone.freed_bytes, gone.freed_estimated) == ("delete", None, mark.size_bytes, False)
-    assert gone.effects == "This is the only copy: once it is deleted, its content is gone for good."
+    with pytest.raises(MarkRefused, match="^site.png cannot be changed to delete; it can be changed to shrink to 1440p"):
+        change_mark(cat, mark.id, "delete", None, None, "anna", NOW)
     assert [(e.event, e.detail) for e in Marks(cat).history(mark.id)][1:] == [
-        ("changed", {"from": "shrink to 1440p", "to": "shrink to 360p"}),
-        ("changed", {"from": "shrink to 360p", "to": "delete"})]
+        ("changed", {"from": "shrink to 1440p", "to": "shrink to 360p"})]
     assert [m.path.name for m in proposal_groups(cat).downgrades] == ["site.png"]
 
 
@@ -593,9 +604,8 @@ def test_the_command_line_marks_a_file_itself(db, samples, tmp_path, capsys):
     team = place_with(tmp_path / "team", samples.pdf, samples.video)
     main(["--data", data, "scan", str(team), "--name", "Team site"])
     capsys.readouterr()
-    assert main(["--data", data, "cleanup", "mark", str(team / "Roadmap.pdf"), "--delete"]) == 0
-    out = capsys.readouterr().out.splitlines()
-    assert out[3] == "  effects: This is the only copy: once it is deleted, its content is gone for good."
+    assert main(["--data", data, "cleanup", "mark", str(team / "Roadmap.pdf"), "--delete"]) == 2
+    assert capsys.readouterr().err == "refused: it is the only copy of its content: ffdrive never deletes it\n"
     assert main(["--data", data, "cleanup", "mark", str(tmp_path / "elsewhere.pdf"), "--delete"]) == 2
     assert capsys.readouterr().err == f"refused: {(tmp_path / 'elsewhere.pdf').resolve()} is not a file found in a " \
                                       "scanned place\n"
@@ -619,13 +629,13 @@ def test_the_command_line_lists_what_a_proposal_can_become_and_changes_it(db, tm
     out = capsys.readouterr().out.splitlines()
     assert out[0] == f"#{mark_id} site.png can be changed to:"
     assert [line.split(",")[0].strip() for line in out[1::2]] == [
-        "delete", "shrink to 1440p (now)", "shrink to 1080p", "shrink to 720p", "shrink to 480p", "shrink to 360p"]
-    assert out[2] == "    WARNING: This is the only copy: once it is deleted, its content is gone for good."
+        "shrink to 1440p (now)", "shrink to 1080p", "shrink to 720p", "shrink to 480p", "shrink to 360p"]
+    assert not any("WARNING" in line for line in out)
     assert main(["--data", data, "cleanup", "change", mark_id, "--shrink", "720"]) == 0
     assert capsys.readouterr().out.startswith(f"#{mark_id} proposed: shrink to 720p, frees about ")
     assert main(["--data", data, "cleanup", "change", mark_id, "--keep-text"]) == 2
     assert capsys.readouterr().err == (
-        "refused: site.png cannot be changed to keep only the text and pictures; it can be changed to delete, "
+        "refused: site.png cannot be changed to keep only the text and pictures; it can be changed to "
         "shrink to 1440p, shrink to 1080p, shrink to 720p, shrink to 480p, shrink to 360p\n")
 
 

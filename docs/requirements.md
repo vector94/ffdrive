@@ -262,7 +262,7 @@ Three others cannot be tested until we pick a number for them, after trying real
 
 | ID | Requirement | Example | Basis |
 |--------|----------------------------------------|----------------------------------------|------------|
-| N1.1 | The tool never proposes deleting the only copy of any information. Only the storage admin can choose to delete it, after a warning that its content is gone for good. | A leaver's file that exists nowhere else is never proposed for deletion. The admin changes its proposal to delete and sees "This is the only copy: once it is deleted, its content is gone for good." | Stated |
+| N1.1 | The tool never deletes the only copy of any information. | A leaver's file that exists nowhere else is never deleted. | Stated |
 | N1.2 | A smaller version keeps everything a person needs from the original: every word spoken and every slide shown. | The smaller version of Kickoff.mp4 has the full text and all 40 slides. What is left out is the sound and the moving picture. | Stated |
 | N1.3 | Two files are called duplicates only when their content is exactly the same. The tool never guesses. | Roadmap.pdf and Roadmap-v2.pdf look almost the same, but three slides differ, so they are not duplicates. | Implied |
 | N1.4 | Every deletion can be traced: what was deleted, when, who approved it and why. | "Roadmap (1).pdf deleted on 12 March. Approved by the admin. Reason: exact copy of Roadmap.pdf." | Added |

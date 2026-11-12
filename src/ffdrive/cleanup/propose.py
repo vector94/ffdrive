@@ -25,6 +25,9 @@ UNCHANGED_DAYS = 365  # 这么久没有改过的文件，看起来不再重要
 LEAVE_ALONE_FROM = 0.5  # 重要程度到这个数的大文件留着不动，低于它的提出降级
 ENOUGH_SAVED = 0.25  # 录像缩小一级至少要省下文件的这么多，不然只留文字和幻灯片
 PROCESSING_STEPS = ("speech", "slides", "package")  # 录像的包通过检查时，这几步都已完成
+# N1.1: the tool never deletes the only copy of any information. An empty file holds none, so it may go.
+ONLY_COPY = "it is the only copy of its content: ffdrive never deletes it"
+LAST_COPY = "every other copy is already marked for deletion, so it is the last one: ffdrive never deletes it"
 
 
 class MarkRefused(Exception):
@@ -143,16 +146,18 @@ def admin_proposal(catalogue: Catalogue, path: Path, action: str, level: str | N
     if row.id in open_marks:
         raise MarkRefused(f"it already has a mark that is not finished: #{open_marks[row.id].id}")
     if action == "delete":
-        return _delete(catalogue, row, open_marks, "admin")
-    proposal = _level(catalogue, row, level, target, "admin", ["marked by the admin"])
+        proposal = _delete(catalogue, row, open_marks, "admin")
+    else:
+        proposal = _level(catalogue, row, level, target, "admin", ["marked by the admin"])
     if isinstance(proposal, str):
         raise MarkRefused(proposal)
     return proposal
 
 
-def only_copy(proposal: Proposal) -> bool:
-    """删除的是不是唯一的一份：不是空文件，也没有保留的另一份。执行以后内容从此没有了。"""
-    return proposal.action == "delete" and proposal.keep_path is None and proposal.sha256 is not None
+def deletes_only_copy(mark: Proposal | Mark) -> bool:
+    """Whether a mark would delete the only copy of its content: a deletion of a file that is not empty, with no
+    other copy kept. ffdrive never carries one out (N1.1); one can only exist if made before that rule."""
+    return mark.action == "delete" and mark.keep_path is None and mark.sha256 is not None
 
 
 def mark_choices(catalogue: Catalogue, mark_id: int) -> tuple[Mark, list[Proposal]]:
@@ -167,7 +172,8 @@ def mark_choices(catalogue: Catalogue, mark_id: int) -> tuple[Mark, list[Proposa
         raise MarkRefused("its file is no longer in a scanned place")
     if row.sha256 != mark.sha256:
         raise MarkRefused("the file changed since it was marked; find proposals again")
-    found = [_delete(catalogue, row, marks.open_marks(), mark.why)]
+    delete = _delete(catalogue, row, marks.open_marks(), mark.why)
+    found = [] if isinstance(delete, str) else [delete]  # never deleting the only copy (N1.1)
     if row.state == "active":
         levels = [("A", None), ("A'", None), *(("B", step) for step in STEPS)]
         for level, target in levels:
@@ -202,8 +208,9 @@ def _copy_proposal(copy: FileRow, group: DuplicateGroup, why: str, keep: FileRow
                     f"Nothing is lost: {keep.path} stays.", copy.size_bytes, False)
 
 
-def _delete(catalogue: Catalogue, row: FileRow, open_marks: dict[int, Mark], why: str) -> Proposal:
-    """删除一个文件。空文件什么都不丢；还有别的副本没有标记删除时，那一份留着；否则这是唯一的一份，影响里说清楚。"""
+def _delete(catalogue: Catalogue, row: FileRow, open_marks: dict[int, Mark], why: str) -> Proposal | str:
+    """Deleting a file, or why it cannot be: an empty file loses nothing; a copy keeps another copy not marked for
+    deletion. The only copy of its content, or the last one not marked, is never deleted (N1.1)."""
     if row.state == "empty":
         return _empty_proposal(row, why)
     group = next((g for g in find_duplicates(catalogue) if any(c.id == row.id for c in g.copies)), None)
@@ -211,10 +218,7 @@ def _delete(catalogue: Catalogue, row: FileRow, open_marks: dict[int, Mark], why
                                        and not (c.id in open_marks and open_marks[c.id].action == "delete")]
     if others:
         return _copy_proposal(row, group, why, keep=others[0])
-    last = "Every other copy is already marked for deletion, so this is the last one" if group else "This is the only copy"
-    return Proposal(row.id, row.path, row.place_name, row.sha256, row.size_bytes, "delete", None, None, None, None, why,
-                    "marked by the admin", f"{last}: once it is deleted, its content is gone for good.",
-                    row.size_bytes, False)
+    return LAST_COPY if group else ONLY_COPY
 
 
 def _empty_proposal(row: FileRow, why: str) -> Proposal:

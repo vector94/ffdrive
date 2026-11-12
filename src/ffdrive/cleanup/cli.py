@@ -45,7 +45,8 @@ def _add_what(command) -> None:
     """要做的事：删除、缩小，或者只留文字。"""
     what = command.add_mutually_exclusive_group(required=True)
     what.add_argument("--delete", action="store_true",
-                      help="delete it; for the only copy of its content, the content is gone for good")
+                      help="delete it: a copy whose content another copy keeps, or an empty file; the only copy of "
+                           "anything is never deleted")
     what.add_argument("--shrink", type=int, choices=STEPS, nargs="?", const=0, metavar="SIZE",
                       help="make the picture of a recording or a picture smaller, or the pictures in a PDF; SIZE is "
                            f"one of {', '.join(map(str, STEPS))} (default: one size smaller)")
@@ -68,8 +69,7 @@ def _chosen(args: argparse.Namespace, path: Path) -> tuple[str, str | None, int 
 def main(catalogue, args: argparse.Namespace) -> int:
     from ffdrive.cleanup.carry import CleanupRefused, approve, cancel, decline, run_due
     from ffdrive.cleanup.marks import Marks, describe
-    from ffdrive.cleanup.propose import (MarkRefused, admin_proposal, change_mark, mark_choices, only_copy,
-                                           refresh_proposals)
+    from ffdrive.cleanup.propose import MarkRefused, admin_proposal, change_mark, mark_choices, refresh_proposals
     from ffdrive.cleanup.stats import cleanup_stats
     from ffdrive.readable import size
 
@@ -97,7 +97,7 @@ def main(catalogue, args: argparse.Namespace) -> int:
                     mark.action, mark.level, mark.target) else ""
                 freed = f"{'about ' if proposal.freed_estimated else ''}{size(proposal.freed_bytes)}"
                 print(f"  {describe(proposal.action, proposal.level, proposal.target)}{now_chosen}, frees {freed}")
-                print(f"    {'WARNING: ' if only_copy(proposal) else ''}{proposal.effects}")
+                print(f"    {proposal.effects}")
         elif command == "change":
             mark = Marks(catalogue).get(args.id)
             _print([change_mark(catalogue, args.id, *_chosen(args, mark.path), me, now)])

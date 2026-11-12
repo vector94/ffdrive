@@ -317,7 +317,7 @@ function Mark({ mark, heading: Heading = "h3", changeable = false, children }: {
         <p className="text-sm text-muted">{`${mark.place_name} · ${size(mark.size_bytes)} · ${mark.status === "approved" && mark.due_at
           ? `on ${day(mark.due_at)}` : STATES[mark.status]}${mark.changed_by ? ` · changed by ${mark.changed_by}` : ""}`}</p>
         <p className="mt-1 text-sm">{`Why: ${mark.reason}.`}</p>
-        <p className={`text-sm ${onlyCopy(mark) ? "font-medium text-bad" : ""}`}>{mark.effects}</p>
+        <p className="text-sm">{mark.effects}</p>
         {mark.outcome && <p className={`mt-1 text-sm ${mark.status === "failed" ? "text-bad" : ""}`}>{capital(mark.outcome)}.</p>}
         {changeable && mark.status === "proposed" && (changing
           ? <ChangeForm mark={mark} onClose={() => setChanging(false)} />
@@ -329,7 +329,8 @@ function Mark({ mark, heading: Heading = "h3", changeable = false, children }: {
   );
 }
 
-/** 改一个提议：列出这个文件可以改成的每一件事，省下多少空间，执行以后的影响；删除唯一的一份时用红字提醒。 */
+/** Changing a proposal: each thing the file can become, the space it frees and its effects. Deleting the only copy
+ * is never among them (N1.1). */
 function ChangeForm({ mark, onClose }: { mark: MarkReply; onClose: () => void }) {
   const [choices, setChoices] = useState<ChoiceReply[] | null>(null);
   const [picked, setPicked] = useState(-1);
@@ -379,9 +380,7 @@ function ChangeForm({ mark, onClose }: { mark: MarkReply; onClose: () => void })
                   {`${capital(choice.what)}${choice.current ? " (now)" : ""}, frees `
                     + `${choice.freed_estimated && choice.freed_bytes > 0 ? "about " : ""}${size(choice.freed_bytes)}`}
                 </span>
-                <span className={`block ${choice.only_copy ? "font-medium text-bad" : "text-muted"}`}>
-                  {choice.only_copy ? `Warning: ${choice.effects}` : choice.effects}
-                </span>
+                <span className="block text-muted">{choice.effects}</span>
               </span>
             </label>
           ))}
@@ -397,8 +396,6 @@ function ChangeForm({ mark, onClose }: { mark: MarkReply; onClose: () => void })
   );
 }
 
-/** 删除的是不是唯一的一份：不是空文件，也没有保留的另一份。 */
-const onlyCopy = (mark: MarkReply) => mark.action === "delete" && !mark.keep_path && mark.size_bytes > 0;
 const name = (mark: MarkReply) => mark.path.split(/[\\/]/).pop() || mark.path;
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });

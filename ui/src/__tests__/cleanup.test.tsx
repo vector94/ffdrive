@@ -164,7 +164,7 @@ test("finding proposals and carrying out what is due say what happened", async (
   expect(await screen.findByText("Nothing is due yet.")).toBeInTheDocument();
 });
 
-test("the admin changes a proposal: the choices show what each frees, deleting the only copy is in red, and saving sends the choice",
+test("the admin changes a proposal: the choices show what each frees, none deletes the only copy, and saving sends the choice",
   async () => {
     const shrink = mark(7, { path: "/team/Talk.mp4", action: "downgrade", level: "B", target: 720, keep_path: null,
       what: "shrink to 720p", why: "large", size_bytes: 900_000_000, freed_bytes: 500_000_000, freed_estimated: true,
@@ -173,16 +173,11 @@ test("the admin changes a proposal: the choices show what each frees, deleting t
       if (url.pathname === "/api/cleanup/stats") return { body: stats() };
       if (url.pathname === "/api/cleanup/marks") return { body: [] };
       if (url.pathname === "/api/cleanup/proposals") return { body: proposals({ downgrades: [shrink] }) };
-      if (url.pathname === "/api/cleanup/marks/7/choices") return { body: [
-        { action: "delete", level: null, target: null, what: "delete", freed_bytes: 900_000_000, freed_estimated: false,
-          effects: "This is the only copy: once it is deleted, its content is gone for good.", only_copy: true,
-          current: false },
+      if (url.pathname === "/api/cleanup/marks/7/choices") return { body: [ // the only copy: deleting is never offered
         { action: "downgrade", level: "B", target: 720, what: "shrink to 720p", freed_bytes: 500_000_000,
-          freed_estimated: true, effects: "The picture is scaled down from 1080p to 720p.", only_copy: false,
-          current: true },
+          freed_estimated: true, effects: "The picture is scaled down from 1080p to 720p.", current: true },
         { action: "downgrade", level: "B", target: 360, what: "shrink to 360p", freed_bytes: 800_000_000,
-          freed_estimated: true, effects: "The picture is scaled down from 1080p to 360p.", only_copy: false,
-          current: false },
+          freed_estimated: true, effects: "The picture is scaled down from 1080p to 360p.", current: false },
       ] };
       if (url.pathname === "/api/cleanup/marks/7/change") return { body: { ...shrink, ...JSON.parse(String(init?.body)),
         what: "shrink to 360p", changed_by: "anna" } };
@@ -194,10 +189,9 @@ test("the admin changes a proposal: the choices show what each frees, deleting t
     const form = (await screen.findByRole("group", { name: "Change what happens to Talk.mp4" }));
     expect(within(form).getByRole("radio", { name: /^Shrink to 720p \(now\), frees about 500\.0 MB/ })).toBeChecked();
     const save = within(form).getByRole("button", { name: "Save change" });
-    expect(save).toBeDisabled(); // 现在就是这一件，不用保存
-    const warning = within(form).getByText(
-      "Warning: This is the only copy: once it is deleted, its content is gone for good.");
-    expect(warning).toHaveClass("text-bad");
+    expect(save).toBeDisabled(); // already the one chosen: nothing to save
+    expect(within(form).getAllByRole("radio")).toHaveLength(2);
+    expect(within(form).queryByText(/warning/i)).toBeNull();
 
     await user.click(within(form).getByRole("radio", { name: /^Shrink to 360p, frees about 800\.0 MB/ }));
     await user.click(save);

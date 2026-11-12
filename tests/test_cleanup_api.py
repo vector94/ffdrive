@@ -112,9 +112,9 @@ def test_the_admins_own_mark_is_checked_before_it_is_made(db, folders, tmp_path)
         assert [(r.status_code, r.json()["detail"]) for r in refusals] == [
             (409, "only a recording can be changed to keep only the text and slides"),
             (409, f"{(team / 'nowhere.pdf').resolve()} is not a file found in a scanned place")]
-        last = client.post("/api/cleanup/marks", json={"path": str(team / "Roadmap.pdf"), "action": "delete"}).json()
-        assert last["effects"] == ("Every other copy is already marked for deletion, so this is the last one: once it "
-                                   "is deleted, its content is gone for good.")
+        last = client.post("/api/cleanup/marks", json={"path": str(team / "Roadmap.pdf"), "action": "delete"})
+        assert (last.status_code, last.json()["detail"]) == (
+            409, "every other copy is already marked for deletion, so it is the last one: ffdrive never deletes it")
         made = client.post("/api/cleanup/marks", json={"path": str(home / "empty.txt"), "action": "delete"})
         assert made.status_code == 409 and made.json()["detail"].startswith("it already has a mark")
 
@@ -126,7 +126,7 @@ def test_the_page_lists_what_a_proposal_can_become_and_changes_it(db, folders, s
         choices = client.get(f"/api/cleanup/marks/{copy['id']}/choices").json()
         assert choices == [{"action": "delete", "level": None, "target": None, "what": "delete",
                             "effects": copy["effects"], "freed_bytes": copy["freed_bytes"], "freed_estimated": False,
-                            "only_copy": False, "current": True}]
+                            "current": True}]
         refused = client.post(f"/api/cleanup/marks/{copy['id']}/change",
                               json={"action": "downgrade", "level": "B", "target": 720})
         assert (refused.status_code, refused.json()["detail"]) == (
