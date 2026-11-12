@@ -4,7 +4,7 @@
 
 **Goal:** A command-line tool that takes one recording (plus the PDFs already in the catalogue) and produces its level A smaller version: slides with the times they were on screen, the spoken sentences linked to them, and a savings figure.
 
-**Architecture:** A Python package `slimstore` with one module per processing step (check and take out sound, speech to text, find slides, link, package), a SQLite catalogue shared by all steps, and a thin `argparse` CLI. Speech to text runs in a separate process so its copy of ffmpeg's libraries never loads next to OpenCV's. Tests run against a small set of generated sample files whose slide timings are known exactly.
+**Architecture:** A Python package `ffdrive` with one module per processing step (check and take out sound, speech to text, find slides, link, package), a SQLite catalogue shared by all steps, and a thin `argparse` CLI. Speech to text runs in a separate process so its copy of ffmpeg's libraries never loads next to OpenCV's. Tests run against a small set of generated sample files whose slide timings are known exactly.
 
 **Tech Stack:** Python 3.12, uv, ffmpeg/ffprobe, PySceneDetect 0.7.3 (OpenCV backend), OpenCV, imagehash, PyMuPDF, Tesseract via pytesseract, faster-whisper 1.2.1, SQLite, pytest.
 
@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Python `>=3.12,<3.13`, managed with uv; package in `src/slimstore/`; tests in `tests/`. numpy 2.0 or newer, for `np.bitwise_count`.
+- Python `>=3.12,<3.13`, managed with uv; package in `src/ffdrive/`; tests in `tests/`. numpy 2.0 or newer, for `np.bitwise_count`.
 - English only: speech to text always uses `language="en"`.
 - The tool only reads the recording and the PDFs. It never changes, moves or deletes them (requirement N1.5).
 - Everything runs locally. The only network use is faster-whisper downloading its model once (requirement N2.1).
@@ -52,7 +52,7 @@
 ### Task 1: Project setup and sample files with known answers
 
 **Files:**
-- Create: `pyproject.toml`, `src/slimstore/__init__.py`, `tests/conftest.py`, `tests/samples.py`, `tests/test_samples.py`
+- Create: `pyproject.toml`, `src/ffdrive/__init__.py`, `tests/conftest.py`, `tests/samples.py`, `tests/test_samples.py`
 - Modify: `README.md` (add a "Development" section with the commands below)
 
 **Interfaces:**
@@ -70,7 +70,7 @@ Expected: a line starting `ffmpeg version`.
 
 ```toml
 [project]
-name = "slimstore"
+name = "ffdrive"
 version = "0.1.0"
 requires-python = ">=3.12,<3.13"
 dependencies = [
@@ -84,7 +84,7 @@ dependencies = [
 ]
 
 [project.scripts]
-slimstore = "slimstore.cli:main"
+ffdrive = "ffdrive.cli:main"
 
 [build-system]
 requires = ["hatchling"]
@@ -172,10 +172,10 @@ git commit -m "Add project setup and generated sample files with known slide tim
 ### Task 2: Step 1, checking a recording and taking out the sound
 
 **Files:**
-- Create: `src/slimstore/probe.py`, `tests/test_probe.py`
+- Create: `src/ffdrive/probe.py`, `tests/test_probe.py`
 
 **Interfaces:**
-- Produces, in `slimstore.probe`:
+- Produces, in `ffdrive.probe`:
   - `MediaInfo(path: Path, duration_s: float, size_bytes: int, has_video: bool, has_audio: bool, subtitle_streams: int, sha256: str)` (frozen dataclass)
   - `UnreadableMediaError(Exception)`, with attributes `path: Path` and `reason: str`
   - `probe_media(path: Path) -> MediaInfo`
@@ -224,9 +224,9 @@ def test_extract_subtitles(samples, tmp_path):
 - [ ] **Step 2: Run them to see them fail**
 
 Run: `uv run pytest tests/test_probe.py -v`
-Expected: ImportError for `slimstore.probe`.
+Expected: ImportError for `ffdrive.probe`.
 
-- [ ] **Step 3: Implement `slimstore/probe.py`**
+- [ ] **Step 3: Implement `ffdrive/probe.py`**
 
 `probe_media` runs `ffprobe -v error -show_streams -show_format -of json` and raises `UnreadableMediaError` on a non-zero exit or when there is no stream. It hashes the file in 1 MiB chunks. `extract_audio` runs `ffmpeg -y -i <in> -map 0:a:0 -vn -ac 1 -ar 16000 -c:a pcm_s16le <out>`. `extract_subtitles` returns `None` when `subtitle_streams == 0`, and otherwise runs `ffmpeg -y -i <in> -map 0:s:0 <out.srt>`. Always pass arguments as a list, never through a shell, so paths with spaces work.
 
@@ -238,7 +238,7 @@ Expected: 7 passed.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/slimstore/probe.py tests/test_probe.py
+git add src/ffdrive/probe.py tests/test_probe.py
 git commit -m "Add step 1: read a recording's details and take out its sound" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
 
@@ -247,19 +247,19 @@ git commit -m "Add step 1: read a recording's details and take out its sound" -m
 ### Task 3: Fingerprints, shared types and the catalogue
 
 **Files:**
-- Create: `src/slimstore/models.py`, `src/slimstore/fingerprint.py`, `src/slimstore/catalogue.py`, `tests/test_fingerprint.py`, `tests/test_catalogue.py`
+- Create: `src/ffdrive/models.py`, `src/ffdrive/fingerprint.py`, `src/ffdrive/catalogue.py`, `tests/test_fingerprint.py`, `tests/test_catalogue.py`
 
 **Interfaces:**
-- Produces, in `slimstore.models`:
+- Produces, in `ffdrive.models`:
   - `ScreenKind(StrEnum)` with the values `BLANK = "blank"`, `SPEAKER_ONLY = "speaker_only"` and `SLIDE = "slide"`
   - `Sentence(start_s: float, end_s: float, text: str, unsure: bool = False, speaker: str | None = None)` (frozen)
   - `SlideSpan(slide_id: int | None, kind: ScreenKind, start_s: float, end_s: float, thumbnail: Path | None = None)` (frozen)
   - `LinkedSentence(sentence: Sentence, slide_id: int | None)` (frozen)
   - `SlideRecord(id: int, origin_source_id: int, page_number: int | None, image_path: Path | None, phash: int, text: str, use_count: int)` (frozen)
-- Produces, in `slimstore.fingerprint`:
+- Produces, in `ffdrive.fingerprint`:
   - `phash_of(image_bgr: np.ndarray) -> int`, a 64-bit integer from `imagehash.phash`
   - `hamming(a: int, b: int) -> int`
-- Produces, in `slimstore.catalogue`, the class `Catalogue`:
+- Produces, in `ffdrive.catalogue`, the class `Catalogue`:
   - `Catalogue.open(db_path: Path) -> Catalogue`, which creates the folder and the schema
   - `add_source(kind: Literal["pdf", "recording"], path: Path, size_bytes: int, sha256: str) -> int`, which returns the existing id for the same path and hash
   - `find_source_by_sha256(sha256: str) -> int | None`
@@ -352,7 +352,7 @@ Expected: 6 passed.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/slimstore/models.py src/slimstore/fingerprint.py src/slimstore/catalogue.py tests/test_fingerprint.py tests/test_catalogue.py
+git add src/ffdrive/models.py src/ffdrive/fingerprint.py src/ffdrive/catalogue.py tests/test_fingerprint.py tests/test_catalogue.py
 git commit -m "Add picture fingerprints, shared types and the SQLite catalogue with an exact fingerprint scan" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
 
@@ -361,7 +361,7 @@ git commit -m "Add picture fingerprints, shared types and the SQLite catalogue w
 ### Task 4: Adding PDFs to the catalogue
 
 **Files:**
-- Create: `src/slimstore/pdfs.py`, `tests/test_pdfs.py`
+- Create: `src/ffdrive/pdfs.py`, `tests/test_pdfs.py`
 
 **Interfaces:**
 - Consumes: `Catalogue` and `phash_of` (Task 3).
@@ -403,7 +403,7 @@ Expected: 3 passed.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/slimstore/pdfs.py tests/test_pdfs.py
+git add src/ffdrive/pdfs.py tests/test_pdfs.py
 git commit -m "Add PDFs to the catalogue, one slide per page, recognising renamed copies" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
 
@@ -412,11 +412,11 @@ git commit -m "Add PDFs to the catalogue, one slide per page, recognising rename
 ### Task 5: Finding the slide area
 
 **Files:**
-- Create: `src/slimstore/faces.py`, `src/slimstore/area.py`, `tests/test_area.py`
+- Create: `src/ffdrive/faces.py`, `src/ffdrive/area.py`, `tests/test_area.py`
 
 **Interfaces:**
-- Produces, in `slimstore.faces`: `haar_faces(image_bgr: np.ndarray) -> list[tuple[int, int, int, int]]`, giving `(x, y, width, height)` boxes.
-- Produces, in `slimstore.area`:
+- Produces, in `ffdrive.faces`: `haar_faces(image_bgr: np.ndarray) -> list[tuple[int, int, int, int]]`, giving `(x, y, width, height)` boxes.
+- Produces, in `ffdrive.area`:
   - `SlideArea(box: tuple[int, int, int, int], ignore: np.ndarray | None)` (`@dataclass(eq=False)`). `box` is `(x0, y0, x1, y1)` in full-size pixels, with `x1` and `y1` exclusive. `ignore` is a boolean mask the size of the box, true where live video sits inside it, or `None` when there is none.
   - `slide_area_from_samples(samples: list[tuple[np.ndarray, np.ndarray]], *, face_boxes=haar_faces) -> SlideArea`. Each sample is the picture at a point and the picture 0.5 s later.
   - `find_slide_area(video: Path, *, points: int = 30, face_boxes=haar_faces) -> SlideArea`
@@ -497,7 +497,7 @@ Expected: 6 passed.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/slimstore/faces.py src/slimstore/area.py tests/test_area.py
+git add src/ffdrive/faces.py src/ffdrive/area.py tests/test_area.py
 git commit -m "Find the slide area of each recording and the live video to ignore" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
 
@@ -506,11 +506,11 @@ git commit -m "Find the slide area of each recording and the live video to ignor
 ### Task 6: Step 3, pass 1: finding the stretches and taking one picture each
 
 **Files:**
-- Create: `src/slimstore/stretches.py`, `tests/test_stretches.py`
+- Create: `src/ffdrive/stretches.py`, `tests/test_stretches.py`
 
 **Interfaces:**
 - Consumes: `SlideArea` and `find_slide_area` (Task 5).
-- Produces, in `slimstore.stretches`:
+- Produces, in `ffdrive.stretches`:
   - `Stretch(start_s: float, end_s: float)` (frozen)
   - `Capture(stretch: Stretch, image: np.ndarray)`, a BGR picture (`@dataclass(eq=False)`, because it holds an array)
   - `changed(a: np.ndarray, b: np.ndarray, ignore: np.ndarray | None = None) -> bool`, for grey pictures of the same size, where `ignore` is true where differences do not count
@@ -594,7 +594,7 @@ Expected: 9 passed.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/slimstore/stretches.py tests/test_stretches.py
+git add src/ffdrive/stretches.py tests/test_stretches.py
 git commit -m "Add step 3 pass 1: find the stretches with PySceneDetect and our slide change detector" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
 
@@ -603,12 +603,12 @@ git commit -m "Add step 3 pass 1: find the stretches with PySceneDetect and our 
 ### Task 7: Step 3, pass 2: blank screens, black borders and speaker-only stretches
 
 **Files:**
-- Create: `src/slimstore/text.py`, `src/slimstore/screen.py`, `tests/test_screen.py`
+- Create: `src/ffdrive/text.py`, `src/ffdrive/screen.py`, `tests/test_screen.py`
 
 **Interfaces:**
 - Consumes: `ScreenKind` (Task 3), `haar_faces` (Task 5).
-- Produces, in `slimstore.text`: `ocr_text(image_bgr: np.ndarray) -> str` (Tesseract, English) and `words_of(text: str) -> list[str]` (lowercase `[a-z0-9]+` tokens).
-- Produces, in `slimstore.screen`:
+- Produces, in `ffdrive.text`: `ocr_text(image_bgr: np.ndarray) -> str` (Tesseract, English) and `words_of(text: str) -> list[str]` (lowercase `[a-z0-9]+` tokens).
+- Produces, in `ffdrive.screen`:
   - `is_blank(image_bgr: np.ndarray) -> bool`
   - `remove_black_borders(image_bgr: np.ndarray) -> np.ndarray`
   - `save_thumbnail(image_bgr: np.ndarray, path: Path, width: int = 320) -> Path`, a WebP that keeps the picture's proportions and creates the folder
@@ -682,7 +682,7 @@ Expected: 9 passed.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/slimstore/text.py src/slimstore/screen.py tests/test_screen.py
+git add src/ffdrive/text.py src/ffdrive/screen.py tests/test_screen.py
 git commit -m "Add step 3 pass 2: drop blank screens, remove black borders, mark speaker-only stretches with a thumbnail" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
 
@@ -691,17 +691,17 @@ git commit -m "Add step 3 pass 2: drop blank screens, remove black borders, mark
 ### Task 8: Step 3, pass 3: looking for the same slide in the catalogue
 
 **Files:**
-- Create: `src/slimstore/match.py`, `tests/test_match.py`
-- Modify: `src/slimstore/text.py` (add `same_words`)
+- Create: `src/ffdrive/match.py`, `tests/test_match.py`
+- Modify: `src/ffdrive/text.py` (add `same_words`)
 
 **Interfaces:**
 - Consumes: `Catalogue` and `phash_of` (Task 3), `add_pdf` (Task 4), `capture` and `Stretch` (Task 6), `classify` and `ocr_text` (Task 7).
 - Produces:
-  - `same_words(a: str, b: str) -> bool | None`, in `slimstore.text`
-  - `SlideCandidate(stretch: Stretch, image: np.ndarray, text: str)` (`@dataclass(eq=False)`), in `slimstore.match`
-  - `merge_builds(candidates: list[SlideCandidate]) -> list[SlideCandidate]`, in `slimstore.match`
-  - `MatchResult(slide_id: int, found: bool)` (frozen), in `slimstore.match`
-  - `find_or_add_slide(catalogue: Catalogue, recording_id: int, image_bgr: np.ndarray, text: str, *, slides_dir: Path) -> MatchResult`, in `slimstore.match`. The caller reads the text once, with `ocr_text`.
+  - `same_words(a: str, b: str) -> bool | None`, in `ffdrive.text`
+  - `SlideCandidate(stretch: Stretch, image: np.ndarray, text: str)` (`@dataclass(eq=False)`), in `ffdrive.match`
+  - `merge_builds(candidates: list[SlideCandidate]) -> list[SlideCandidate]`, in `ffdrive.match`
+  - `MatchResult(slide_id: int, found: bool)` (frozen), in `ffdrive.match`
+  - `find_or_add_slide(catalogue: Catalogue, recording_id: int, image_bgr: np.ndarray, text: str, *, slides_dir: Path) -> MatchResult`, in `ffdrive.match`. The caller reads the text once, with `ocr_text`.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -783,7 +783,7 @@ Expected: 9 passed.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/slimstore/match.py src/slimstore/text.py tests/test_match.py
+git add src/ffdrive/match.py src/ffdrive/text.py tests/test_match.py
 git commit -m "Add step 3 pass 3: find the same slide in the catalogue, words must agree" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
 
@@ -792,11 +792,11 @@ git commit -m "Add step 3 pass 3: find the same slide in the catalogue, words mu
 ### Task 9: Step 2, speech to text
 
 **Files:**
-- Create: `src/slimstore/transcribe.py`, `tests/test_transcribe.py`
+- Create: `src/ffdrive/transcribe.py`, `tests/test_transcribe.py`
 
 **Interfaces:**
 - Consumes: `Sentence` (Task 3), `extract_audio` (Task 2, test only).
-- Produces, in `slimstore.transcribe`:
+- Produces, in `ffdrive.transcribe`:
   - `Word(start_s: float, end_s: float, text: str, probability: float)` (frozen)
   - `to_sentences(words: list[Word]) -> list[Sentence]`
   - `remove_repeats(sentences: list[Sentence]) -> list[Sentence]`
@@ -860,7 +860,7 @@ Expected: 6 passed. The first run downloads `tiny.en`, about 75 MB.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/slimstore/transcribe.py tests/test_transcribe.py
+git add src/ffdrive/transcribe.py tests/test_transcribe.py
 git commit -m "Add step 2: speech to text with faster-whisper, sentences and repeat removal" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
 
@@ -869,7 +869,7 @@ git commit -m "Add step 2: speech to text with faster-whisper, sentences and rep
 ### Task 10: Step 4, linking sentences to slides
 
 **Files:**
-- Create: `src/slimstore/link.py`, `tests/test_link.py`
+- Create: `src/ffdrive/link.py`, `tests/test_link.py`
 
 **Interfaces:**
 - Consumes: `Sentence`, `SlideSpan`, `ScreenKind` and `LinkedSentence` (Task 3).
@@ -920,7 +920,7 @@ Expected: 5 passed.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/slimstore/link.py tests/test_link.py
+git add src/ffdrive/link.py tests/test_link.py
 git commit -m "Add step 4: link each sentence to the slide on screen" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
 
@@ -929,13 +929,13 @@ git commit -m "Add step 4: link each sentence to the slide on screen" -m "Co-Aut
 ### Task 11: Step 5, the level A smaller version
 
 **Files:**
-- Create: `src/slimstore/package.py`, `tests/test_package.py`
+- Create: `src/ffdrive/package.py`, `tests/test_package.py`
 
 **Interfaces:**
 - Consumes: `Catalogue` and the model types (Task 3), `MediaInfo` (Task 2).
 - Produces:
   - `PackageReport(package_dir: Path, before_bytes: int, after_bytes: int)` (frozen), with the property `saved_share: float` equal to `1 - after / before`
-  - `build_level_a(catalogue: Catalogue, recording_id: int, info: MediaInfo, out_dir: Path) -> PackageReport`, which writes `out_dir/<recording stem>.slim/manifest.json` and copies the pictures of slides first seen in this recording into its `slides/` folder
+  - `build_level_a(catalogue: Catalogue, recording_id: int, info: MediaInfo, out_dir: Path) -> PackageReport`, which writes `out_dir/<recording stem>.ffdrive/manifest.json` and copies the pictures of slides first seen in this recording into its `slides/` folder
 
 Manifest keys (exact):
 
@@ -966,7 +966,7 @@ def test_manifest_points_to_pdf_pages_and_carries_new_pictures(tmp_path):
     info = MediaInfo(Path("Kick off.mp4"), 60.0, 1_000_000, True, True, 0, "r")
     rep = build_level_a(cat, rec, info, tmp_path / "out")
     m = json.loads((rep.package_dir / "manifest.json").read_text())
-    assert rep.package_dir.name == "Kick off.slim" and m["level"] == "A" and m["source"]["name"] == "Kick off.mp4"
+    assert rep.package_dir.name == "Kick off.ffdrive" and m["level"] == "A" and m["source"]["name"] == "Kick off.mp4"
     by_id = {s["slide_id"]: s for s in m["slides"]}
     assert by_id[s1]["pdf"] == {"path": "Roadmap.pdf", "page": 2} and "image" not in by_id[s1]
     assert by_id[s2]["image"] == f"slides/{s2}.webp" and (rep.package_dir / "slides" / f"{s2}.webp").exists()
@@ -999,7 +999,7 @@ Expected: 2 passed.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/slimstore/package.py tests/test_package.py
+git add src/ffdrive/package.py tests/test_package.py
 git commit -m "Add step 5: build the level A smaller version and report the savings" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
 
@@ -1008,13 +1008,13 @@ git commit -m "Add step 5: build the level A smaller version and report the savi
 ### Task 12: The whole pipeline and the command line
 
 **Files:**
-- Create: `src/slimstore/pipeline.py`, `src/slimstore/cli.py`, `tests/test_pipeline.py`, `tests/test_cli.py`
+- Create: `src/ffdrive/pipeline.py`, `src/ffdrive/cli.py`, `tests/test_pipeline.py`, `tests/test_cli.py`
 
 **Interfaces:**
 - Consumes: everything above.
 - Produces:
-  - `process_recording(recording: Path, *, catalogue: Catalogue, data_dir: Path, out_dir: Path, model_name: str = "large-v3-turbo", force: bool = False, transcriber: Callable[[Path, str], list[Sentence]] = transcribe_isolated) -> PackageReport`, in `slimstore.pipeline`
-  - `main(argv: list[str] | None = None) -> int`, in `slimstore.cli`
+  - `process_recording(recording: Path, *, catalogue: Catalogue, data_dir: Path, out_dir: Path, model_name: str = "large-v3-turbo", force: bool = False, transcriber: Callable[[Path, str], list[Sentence]] = transcribe_isolated) -> PackageReport`, in `ffdrive.pipeline`
+  - `main(argv: list[str] | None = None) -> int`, in `ffdrive.cli`
 
 Order inside `process_recording`, with step names `"speech"`, `"slides"` and `"package"` stored through `mark_step_done`:
 1. `probe_media`, which lets `UnreadableMediaError` through, then `add_source("recording", ...)`. With `force`, call `clear_recording_results` and `clear_steps`.
@@ -1022,7 +1022,7 @@ Order inside `process_recording`, with step names `"speech"`, `"slides"` and `"p
 3. Slides, unless already done, and only when there are pictures: `area = find_slide_area(recording)`, then `split_long(find_stretches(recording, area=area, stats_csv=data_dir / "work" / str(id) / "changes.csv"))`, then `capture(..., area=area)`, then `classify` each picture. Blank pictures are skipped. Speaker-only pictures get `save_thumbnail(image, data_dir / "thumbnails" / f"{id}-{round(start_s * 1000)}.webp")` and become `SlideSpan(None, SPEAKER_ONLY, start, end, thumbnail=path)`. For each slide picture, read its text once with `ocr_text` to make a `SlideCandidate`, run `merge_builds` over the candidates, and send each one to `find_or_add_slide(catalogue, recording_id, image, text, slides_dir=data_dir / "slides")`. Finally `merge_adjacent` the spans and `add_span` each one.
 4. Linking and packaging, unless already done: `link` the sentences to `spans_for`, then `save_sentences`, then `build_level_a`. When the package step was already done, still return a `PackageReport` read from the existing package folder.
 
-CLI: `slimstore [--data DIR] pdf add PATH...` prints `Roadmap.pdf: 4 slides added` or `Roadmap (1).pdf: already in the catalogue`. `slimstore [--data DIR] process PATH [--out DIR] [--model NAME] [--force]` prints `Kick off.mp4: 1.2 MB before, 45.0 KB after, 96.3% saved`, then `Package: <folder>`, using sizes in powers of 1000 with one decimal. An unreadable file prints `cannot open: <path>: <reason>` to stderr and returns 2. `--data` defaults to `data`, and `--out` defaults to `<data>/out`.
+CLI: `ffdrive [--data DIR] pdf add PATH...` prints `Roadmap.pdf: 4 slides added` or `Roadmap (1).pdf: already in the catalogue`. `ffdrive [--data DIR] process PATH [--out DIR] [--model NAME] [--force]` prints `Kick off.mp4: 1.2 MB before, 45.0 KB after, 96.3% saved`, then `Package: <folder>`, using sizes in powers of 1000 with one decimal. An unreadable file prints `cannot open: <path>: <reason>` to stderr and returns 2. `--data` defaults to `data`, and `--out` defaults to `<data>/out`.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -1097,7 +1097,7 @@ def test_process_end_to_end(samples, tmp_path, capsys):
     main(["--data", data, "pdf", "add", str(samples.pdf)])
     assert main(["--data", data, "process", str(samples.video), "--model", "tiny.en"]) == 0
     out = capsys.readouterr().out
-    assert "Kick off.mp4:" in out and "saved" in out and "Kick off.slim" in out
+    assert "Kick off.mp4:" in out and "saved" in out and "Kick off.ffdrive" in out
 ```
 
 - [ ] **Step 2: Run them to see them fail**
@@ -1117,12 +1117,12 @@ Expected: every test passes.
 - [ ] **Step 5: Try it by hand on the sample**
 
 Run, with the samples folder pytest printed or a fresh one from `make_samples`:
-`uv run slimstore --data /tmp/slim pdf add "<samples>/Roadmap.pdf" && uv run slimstore --data /tmp/slim process "<samples>/Kick off.mp4" --model tiny.en`
-Expected: a savings line, and a `Kick off.slim` folder whose `manifest.json` lists 5 slides (4 PDF pointers and 1 picture).
+`uv run ffdrive --data /tmp/ffdrive pdf add "<samples>/Roadmap.pdf" && uv run ffdrive --data /tmp/ffdrive process "<samples>/Kick off.mp4" --model tiny.en`
+Expected: a savings line, and a `Kick off.ffdrive` folder whose `manifest.json` lists 5 slides (4 PDF pointers and 1 picture).
 
 - [ ] **Step 6: Commit**
 
 ```bash
-git add src/slimstore/pipeline.py src/slimstore/cli.py tests/test_pipeline.py tests/test_cli.py
-git commit -m "Add the processing pipeline and the slimstore command" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+git add src/ffdrive/pipeline.py src/ffdrive/cli.py tests/test_pipeline.py tests/test_cli.py
+git commit -m "Add the processing pipeline and the ffdrive command" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```

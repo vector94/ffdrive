@@ -6,7 +6,7 @@ This is the short version. Everything here is explained in full, with examples, 
 
 ## What we are building
 
-Slimstore (a working name) is an app that frees up storage without losing information, and makes the content searchable and usable by AI. It is designed for any organisation, with Ericsson as the first example.
+ffdrive (a working name) is an app that frees up storage without losing information, and makes the content searchable and usable by AI. It is designed for any organisation, with Ericsson as the first example.
 
 Ericsson's own example: a 2-hour, 1 GB recording becomes about 2 MB of text and slide pictures.
 

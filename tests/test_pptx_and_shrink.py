@@ -11,17 +11,17 @@ from pptx import Presentation
 from pptx.util import Inches
 
 from decks import make_bloated_pdf, make_pdf_with_meta, make_pptx, make_signed_looking_pdf, make_signed_pdf_without_flags
-from slimstore import scan, shrink_pdf as shrinking
-from slimstore.inventory import Inventory
-from slimstore.kinds import LOCKED_OR_OLD_DECK, NOT_A_DECK
-from slimstore.library import delete_results
-from slimstore.match import find_or_add_slide
-from slimstore.pdfs import add_pdf
-from slimstore.probe import sha256_of
-from slimstore import pptx as decks
-from slimstore.pptx import UnreadableDeckError, add_pptx, find_soffice
-from slimstore.scan import doc_number_from_name_or_meta, pdf_date, resolve_doc_date, scan_place
-from slimstore.shrink_pdf import shrink_pdf
+from ffdrive import scan, shrink_pdf as shrinking
+from ffdrive.inventory import Inventory
+from ffdrive.kinds import LOCKED_OR_OLD_DECK, NOT_A_DECK
+from ffdrive.library import delete_results
+from ffdrive.match import find_or_add_slide
+from ffdrive.pdfs import add_pdf
+from ffdrive.probe import sha256_of
+from ffdrive import pptx as decks
+from ffdrive.pptx import UnreadableDeckError, add_pptx, find_soffice
+from ffdrive.scan import doc_number_from_name_or_meta, pdf_date, resolve_doc_date, scan_place
+from ffdrive.shrink_pdf import shrink_pdf
 
 NEW_YEAR = 1_767_225_600  # 2026-01-01 00:00 UTC, in seconds since 1970
 

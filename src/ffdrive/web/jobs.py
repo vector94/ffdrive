@@ -1,0 +1,143 @@
+"""The processing queue: one file at a time, in a background thread, PDFs and decks before recordings."""
+
+from __future__ import annotations
+
+import queue
+import threading
+import time
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+import psycopg
+
+from ffdrive.catalogue import Catalogue
+from ffdrive.db import DatabaseUnavailable, unreachable_message
+from ffdrive.kinds import kind_of
+from ffdrive.pdfs import UnreadablePdfError, add_pdf
+from ffdrive.pipeline import Transcriber, process_recording
+from ffdrive.pptx import UnreadableDeckError, add_pptx
+from ffdrive.shrink_pdf import shrink_pdf
+from ffdrive.probe import UnreadableMediaError
+
+
+# What a failed job says, in plain words; the technical reason goes into its detail, for those who want it.
+NOT_A_RECORDING = "this file could not be read as a recording: it may be damaged, or still being copied"
+NOT_A_PDF = "this PDF could not be read: it may be damaged or password-protected"
+NOT_A_DECK = "this PowerPoint file could not be read: it may be damaged, password-protected or saved in an older format"
+UNEXPECTED = "processing stopped because of an unexpected problem"
+
+
+def find_files(folder: Path) -> tuple[list[Path], list[Path]]:
+    """Every file in the folder and its subfolders: those we can process, and the rest. Hidden files are left out."""
+    files = sorted(p for p in folder.rglob("*") if p.is_file() and not any(part.startswith(".") for part in
+                                                                           p.relative_to(folder).parts))
+    return [p for p in files if kind_of(p)], [p for p in files if not kind_of(p)]
+
+
+@dataclass
+class Job:
+    id: int
+    name: str
+    path: str
+    kind: str
+    status: str = "waiting"  # waiting, working, done, failed
+    step: str | None = None
+    message: str = ""
+    size_before: int | None = None
+    size_after: int | None = None
+    fraction: float | None = None  # how far the current step is, from 0 to 1, when known
+    detail: str = ""  # what the current step is doing, such as "08:12 of 19:34 transcribed"
+    started: float | None = None  # seconds since 1970, for the elapsed time
+    finished: float | None = None
+    level: str = "A"  # for a recording: A, or B to keep the speech as sound
+
+
+class JobQueue:
+    def __init__(self, *, data_dir: Path, out_dir: Path, model_name: str, transcriber: Transcriber,
+                 database_url: str):
+        self.database_url = database_url
+        self.data_dir, self.out_dir = data_dir, out_dir
+        self.model_name, self.transcriber = model_name, transcriber
+        self._jobs: list[Job] = []
+        self._lock = threading.Lock()
+        self._queue: queue.Queue[Job] = queue.Queue()
+        self._worker: threading.Thread | None = None
+
+    def add(self, paths: list[Path], level: str = "A") -> list[Job]:
+        """Queue files, PDFs and decks first so recordings can match their pages and slides. Recordings get the
+        package level asked for."""
+        ordered = sorted(paths, key=lambda p: kind_of(p) == "recording")
+        with self._lock:
+            added = [Job(len(self._jobs) + n + 1, p.name, str(p), kind_of(p), level=level)
+                     for n, p in enumerate(ordered)]
+            self._jobs.extend(added)
+            for job in added:
+                self._queue.put(job)
+            if self._worker is None:
+                self._worker = threading.Thread(target=self._work, name="ffdrive-worker", daemon=True)
+                self._worker.start()
+        return added
+
+    def snapshot(self) -> list[dict]:
+        with self._lock:
+            return [asdict(job) for job in self._jobs]
+
+    def busy(self) -> bool:
+        with self._lock:
+            return any(job.status in ("waiting", "working") for job in self._jobs)
+
+    def _set(self, job: Job, **changes) -> None:
+        with self._lock:
+            for key, value in changes.items():
+                setattr(job, key, value)
+
+    def _work(self) -> None:
+        while True:
+            job = self._queue.get()
+            self._set(job, status="working", started=time.time())
+
+            def progress(step, fraction=None, detail="", job=job):
+                self._set(job, step=step, fraction=fraction, detail=detail)
+
+            try:
+                catalogue = Catalogue.connect(self.database_url)  # one connection per job: an outage fails only that job
+                try:
+                    self._run(job, catalogue, progress)
+                finally:
+                    catalogue.close()
+            except UnreadableMediaError as e:
+                self._set(job, status="failed", message=NOT_A_RECORDING, detail=e.reason, finished=time.time())
+            except UnreadablePdfError as e:
+                self._set(job, status="failed", message=NOT_A_PDF, detail=e.reason, finished=time.time())
+            except UnreadableDeckError as e:
+                self._set(job, status="failed", message=NOT_A_DECK, detail=e.reason, finished=time.time())
+            except DatabaseUnavailable as e:
+                self._set(job, status="failed", message=str(e), detail="", finished=time.time())
+            except psycopg.OperationalError:  # it stopped answering mid-way: never the driver's own words
+                self._set(job, status="failed", message=unreachable_message(self.database_url), detail="",
+                          finished=time.time())
+            except Exception as e:  # shown on the page; the queue carries on with the next file
+                self._set(job, status="failed", message=UNEXPECTED, detail=f"{type(e).__name__}: {e}",
+                          finished=time.time())
+
+    def _run(self, job: Job, catalogue: Catalogue, progress) -> None:
+        if job.kind == "pdf":
+            self._set(job, step="pages", fraction=0.0)
+            ids = add_pdf(catalogue, Path(job.path), progress=lambda f, job=job: self._set(job, fraction=f))
+            self._set(job, step="package", fraction=0.0)  # its smaller copy, kept only when it loses nothing
+            report = shrink_pdf(catalogue, catalogue.get_slide(ids[0]).origin_source_id, self.out_dir,
+                                progress=lambda f, job=job: self._set(job, fraction=f)) if ids else None
+            pages = f"{len(ids)} page{'' if len(ids) == 1 else 's'}"
+            self._set(job, status="done", message=pages if report else f"{pages}, kept as it is",
+                      size_before=Path(job.path).stat().st_size, size_after=report.after_bytes if report else None)
+        elif job.kind == "pptx":
+            self._set(job, step="slides", fraction=0.0)
+            ids = add_pptx(catalogue, Path(job.path), data_dir=self.data_dir,
+                           progress=lambda f, job=job: self._set(job, fraction=f))
+            self._set(job, status="done", message=f"{len(ids)} slides", size_before=Path(job.path).stat().st_size)
+        else:
+            report = process_recording(Path(job.path), catalogue=catalogue, data_dir=self.data_dir,
+                                       out_dir=self.out_dir, model_name=self.model_name,
+                                       transcriber=self.transcriber, progress=progress, level=job.level)
+            self._set(job, status="done", size_before=report.before_bytes, size_after=report.after_bytes)
+        self._set(job, fraction=1.0, detail="", finished=time.time())

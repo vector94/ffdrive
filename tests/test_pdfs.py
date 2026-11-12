@@ -2,8 +2,8 @@ import hashlib
 
 import pytest
 
-import slimstore.pdfs as pdfs
-from slimstore.pdfs import UnreadablePdfError, add_pdf
+import ffdrive.pdfs as pdfs
+from ffdrive.pdfs import UnreadablePdfError, add_pdf
 
 
 def test_one_slide_per_page(cat, samples, tmp_path):

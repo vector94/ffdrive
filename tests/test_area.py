@@ -2,8 +2,8 @@ import cv2
 import numpy as np
 import pytest
 
-from slimstore.area import find_slide_area, slide_area_from_samples
-from slimstore.stretches import find_stretches
+from ffdrive.area import find_slide_area, slide_area_from_samples
+from ffdrive.stretches import find_stretches
 
 FONT = cv2.FONT_HERSHEY_SIMPLEX
 TEXTS = ["Kickoff", "Launch plan", "Budget Q1", "Budget Q2", "Questions"] * 6

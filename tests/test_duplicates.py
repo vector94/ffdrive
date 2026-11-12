@@ -2,12 +2,12 @@ import os
 from datetime import UTC, datetime
 
 from conftest import place_with
-from slimstore.duplicates import KEEP_ORDER, find_duplicates
-from slimstore.inventory import Inventory
-from slimstore.models import PLACE_KINDS
-from slimstore.pdfs import add_pdf
-from slimstore.probe import sha256_of
-from slimstore.scan import scan_place
+from ffdrive.duplicates import KEEP_ORDER, find_duplicates
+from ffdrive.inventory import Inventory
+from ffdrive.models import PLACE_KINDS
+from ffdrive.pdfs import add_pdf
+from ffdrive.probe import sha256_of
+from ffdrive.scan import scan_place
 
 NOV_2023 = 1_700_000_000  # seconds since 1970, for os.utime
 

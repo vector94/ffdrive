@@ -6,13 +6,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 from conftest import place_with
-from slimstore.library import delete_results
-from slimstore.models import Sentence
-from slimstore.pdfs import add_pdf
-from slimstore.pipeline import process_recording
-from slimstore.scan import scan_place
-from slimstore.text import Reading
-from slimstore.web.app import create_app
+from ffdrive.library import delete_results
+from ffdrive.models import Sentence
+from ffdrive.pdfs import add_pdf
+from ffdrive.pipeline import process_recording
+from ffdrive.scan import scan_place
+from ffdrive.text import Reading
+from ffdrive.web.app import create_app
 
 LOCAL = "http://127.0.0.1"
 
@@ -117,15 +117,15 @@ def test_the_app_serves_the_latest_run_and_an_empty_one_for_older_recordings(db,
 
 
 def test_a_stretch_shorter_than_a_second_says_how_long():
-    from slimstore.pipeline import _when
-    from slimstore.stretches import Stretch
+    from ffdrive.pipeline import _when
+    from ffdrive.stretches import Stretch
     assert _when(Stretch(0.0, 0.7)) == "00:00 (0.7 s)"  # as the lecture's black start, not "00:00–00:00"
     assert _when(Stretch(10.0, 14.0)) == "00:10–00:14"
 
 
 def test_a_partly_read_slide_is_flagged_in_the_log_the_document_and_the_library(db, cat, samples, tmp_path,
                                                                                  monkeypatch):
-    monkeypatch.setattr("slimstore.match.read_closely", lambda image: Reading("Questions\nThank you", 0.62))
+    monkeypatch.setattr("ffdrive.match.read_closely", lambda image: Reading("Questions\nThank you", 0.62))
     add_pdf(cat, samples.pdf)
     rec = process(cat, tmp_path, samples.video)  # its only new picture is the "Questions" slide
     [flag] = [e for e in cat.last_run_log(rec) if e.event == "partly read"]

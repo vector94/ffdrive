@@ -1,6 +1,6 @@
 """Numbers as people read them: the same in the command line, the processing log and the app."""
 
-from slimstore.readable import clock, size
+from ffdrive.readable import clock, size
 
 
 def test_sizes_are_in_powers_of_1000_with_one_decimal():

@@ -7,9 +7,9 @@ from concurrent.futures.process import BrokenProcessPool
 import numpy as np
 import pytest
 
-from slimstore.models import Sentence
-from slimstore.probe import extract_audio
-from slimstore.transcribe import (Word, load_transcript, read_progress, remove_repeats, run_isolated, to_sentences,
+from ffdrive.models import Sentence
+from ffdrive.probe import extract_audio
+from ffdrive.transcribe import (Word, load_transcript, read_progress, remove_repeats, run_isolated, to_sentences,
                                   transcribe, transcribe_isolated)
 
 
@@ -62,7 +62,7 @@ def test_transcribe_refuses_a_wav_that_is_not_16khz_mono(tmp_path):
 def test_the_speech_module_never_loads_opencv():
     # transcribe_isolated's fresh process imports this module; OpenCV there would bring back the clash
     # between OpenCV's and faster-whisper's copies of ffmpeg's libraries.
-    code = "import sys, slimstore.transcribe; sys.exit('cv2' in sys.modules)"
+    code = "import sys, ffdrive.transcribe; sys.exit('cv2' in sys.modules)"
     assert subprocess.run([sys.executable, "-c", code]).returncode == 0
 
 

@@ -5,16 +5,16 @@ import pytest
 
 from conftest import place_with
 from decks import make_deck, make_pdf_with_meta, make_pptx
-from slimstore.inventory import Inventory
-from slimstore.models import ScreenKind, Sentence, SlideSpan
-from slimstore.pdfs import add_pdf
-from slimstore.pipeline import process_recording
-from slimstore.pptx import add_pptx
-from slimstore.probe import sha256_of
-from slimstore.savings import savings_report
-from slimstore.scan import scan_place
-from slimstore.catalogue import Catalogue
-from slimstore.versions import diff_versions, normalized_stem, rebuild_version_links, related_to, revision_sort_key
+from ffdrive.inventory import Inventory
+from ffdrive.models import ScreenKind, Sentence, SlideSpan
+from ffdrive.pdfs import add_pdf
+from ffdrive.pipeline import process_recording
+from ffdrive.pptx import add_pptx
+from ffdrive.probe import sha256_of
+from ffdrive.savings import savings_report
+from ffdrive.scan import scan_place
+from ffdrive.catalogue import Catalogue
+from ffdrive.versions import diff_versions, normalized_stem, rebuild_version_links, related_to, revision_sort_key
 
 
 def add_pdf_doc(cat, path):

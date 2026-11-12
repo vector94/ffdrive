@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-/* Slimstore's colours: cool paper and slate ink, one accent (cobalt) for what is kept and what to act on, and red
+/* ffdrive's colours: cool paper and slate ink, one accent (cobalt) for what is kept and what to act on, and red
    only for problems. Text on each background keeps a contrast of at least 4.5:1. */
 @theme {
   --color-paper: #f3f5f8;

@@ -1,6 +1,6 @@
 import pytest
 
-from slimstore.db import DatabaseUnavailable, connect, database_url, migrate
+from ffdrive.db import DatabaseUnavailable, connect, database_url, migrate
 
 
 def test_migrating_twice_applies_each_file_once(test_database):
@@ -12,16 +12,16 @@ def test_migrating_twice_applies_each_file_once(test_database):
 
 def test_a_missing_database_gives_a_clear_message_without_the_password():
     with pytest.raises(DatabaseUnavailable) as e:
-        connect("postgresql://slimstore:s3cret@127.0.0.1:1/slimstore")
+        connect("postgresql://ffdrive:s3cret@127.0.0.1:1/ffdrive")
     assert "docker compose up -d postgres" in str(e.value) and "s3cret" not in str(e.value)
 
 
 def test_database_url_follows_the_environment(monkeypatch):
-    monkeypatch.setenv("SLIMSTORE_DATABASE_URL", "postgresql://a@b:1/c")
+    monkeypatch.setenv("FFDRIVE_DATABASE_URL", "postgresql://a@b:1/c")
     assert database_url() == "postgresql://a@b:1/c"
 
 
-@pytest.mark.parametrize("address", ["foo", "postgresql://slimstore:s3cr%zzet@127.0.0.1:5433/slimstore"])
+@pytest.mark.parametrize("address", ["foo", "postgresql://ffdrive:s3cr%zzet@127.0.0.1:5433/ffdrive"])
 def test_a_malformed_address_is_refused_without_echoing_it(address):
     with pytest.raises(DatabaseUnavailable) as refused:
         connect(address)

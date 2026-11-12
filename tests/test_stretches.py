@@ -4,9 +4,9 @@ import sys
 
 import numpy as np
 
-from slimstore.area import SlideArea, find_slide_area
-from slimstore.stretches import SlideChangeDetector, Stretch, capture, changed, find_stretches, split_long
-from slimstore.text import ocr_text, words_of
+from ffdrive.area import SlideArea, find_slide_area
+from ffdrive.stretches import SlideChangeDetector, Stretch, capture, changed, find_stretches, split_long
+from ffdrive.text import ocr_text, words_of
 
 
 def test_stretches_follow_the_slide_changes(samples):
@@ -70,7 +70,7 @@ def test_a_slide_area_reaching_the_frame_edge_gives_no_warning(samples, caplog):
 
 def test_finding_stretches_never_loads_pyav():
     # PySceneDetect loads PyAV when it can; PyAV's copy of ffmpeg's libraries must not sit next to OpenCV's
-    code = "import sys, slimstore.stretches; sys.exit(sys.modules.get('av') is not None)"
+    code = "import sys, ffdrive.stretches; sys.exit(sys.modules.get('av') is not None)"
     assert subprocess.run([sys.executable, "-c", code]).returncode == 0
 
 

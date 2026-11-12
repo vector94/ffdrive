@@ -29,4 +29,4 @@ for (const name of names) {
   const bytes = Buffer.from(readFileSync(join(root, name)).toString("latin1").replaceAll("\r\n", "\n"), "latin1");
   hash.update(name, "utf8").update("\0").update(bytes).update("\0");
 }
-writeFileSync(join(root, "src", "slimstore", "web", "ui_build", "source-hash.txt"), `${hash.digest("hex")}\n`);
+writeFileSync(join(root, "src", "ffdrive", "web", "ui_build", "source-hash.txt"), `${hash.digest("hex")}\n`);

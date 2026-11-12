@@ -1,7 +1,7 @@
 import cv2
 import numpy as np
 
-from slimstore.fingerprint import hamming, phash_of
+from ffdrive.fingerprint import hamming, phash_of
 
 
 def test_identical_pictures_have_distance_zero():

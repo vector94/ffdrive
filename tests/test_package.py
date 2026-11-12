@@ -4,9 +4,9 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from slimstore.models import LinkedSentence, ScreenKind, Sentence, SlideSpan
-from slimstore.package import PackageReport, build_level_a
-from slimstore.probe import MediaInfo
+from ffdrive.models import LinkedSentence, ScreenKind, Sentence, SlideSpan
+from ffdrive.package import PackageReport, build_level_a
+from ffdrive.probe import MediaInfo
 
 
 def test_manifest_points_to_pdf_pages_and_carries_new_pictures(cat, tmp_path):
@@ -22,7 +22,7 @@ def test_manifest_points_to_pdf_pages_and_carries_new_pictures(cat, tmp_path):
     info = MediaInfo(Path("Kick off.mp4"), 60.0, 1_000_000, True, True, 0, "r")
     rep = build_level_a(cat, rec, info, tmp_path / "out")
     m = json.loads((rep.package_dir / "manifest.json").read_text())
-    assert rep.package_dir.name == "Kick off.slim" and m["level"] == "A" and m["source"]["name"] == "Kick off.mp4"
+    assert rep.package_dir.name == "Kick off.ffdrive" and m["level"] == "A" and m["source"]["name"] == "Kick off.mp4"
     by_id = {s["slide_id"]: s for s in m["slides"]}
     assert by_id[s1]["pdf"] == {"path": "Roadmap.pdf", "page": 2} and "image" not in by_id[s1]
     assert by_id[s2]["image"] == f"slides/{s2}.webp" and (rep.package_dir / "slides" / f"{s2}.webp").exists()

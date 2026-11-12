@@ -55,7 +55,7 @@ test("a stopped database is explained, with the command", async () => {
 test("a stopped server is explained, with the command", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch"); }));
   render(<App />);
-  expect(await screen.findByText("uv run slimstore app")).toBeInTheDocument();
+  expect(await screen.findByText("uv run ffdrive app")).toBeInTheDocument();
 });
 
 test("the savings pill shows before, after and the share", async () => {

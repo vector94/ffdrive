@@ -8,7 +8,7 @@ export type HealthState =
   | { kind: "database stopped"; message: string }
   | { kind: "server stopped" | "server problem"; message: string };
 
-/** Whether Slimstore's server and its database answer, from the health light's last look. */
+/** Whether ffdrive's server and its database answer, from the health light's last look. */
 export function healthState({ data, error }: Polled<Health>): HealthState {
   if (error) {
     const message = error instanceof Error ? error.message : String(error);

@@ -149,7 +149,7 @@ test("a delete says what it removed and what stays", async () => {
   render(<LibraryView />);
   await user.click(await screen.findByRole("button", { name: "Delete Talk 1.mp4" }));
   await user.click(screen.getByRole("button", { name: "Delete results" }));
-  const said = await screen.findByText("Deleted Slimstore's results for Talk 1.mp4. The file itself is untouched.");
+  const said = await screen.findByText("Deleted ffdrive's results for Talk 1.mp4. The file itself is untouched.");
   expect(said).toHaveFocus(); // the keyboard does not fall back to the top of the page
   expect(screen.queryByRole("button", { name: "Delete Talk 1.mp4" })).toBeNull();
 });

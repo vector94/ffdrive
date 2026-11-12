@@ -6,10 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from slimstore.catalogue import Catalogue
-from slimstore.models import Sentence
-from slimstore.pdfs import add_pdf
-from slimstore.pipeline import process_recording
+from ffdrive.catalogue import Catalogue
+from ffdrive.models import Sentence
+from ffdrive.pdfs import add_pdf
+from ffdrive.pipeline import process_recording
 
 
 def fake_transcriber(wav, model_name):
@@ -82,7 +82,7 @@ def test_a_missing_package_is_built_again(cat, samples, tmp_path):
     cat, _, first, _ = run(cat, samples, tmp_path, samples.video)
     rep = process_recording(samples.video, catalogue=cat, data_dir=tmp_path / "data", out_dir=tmp_path / "elsewhere",
                             transcriber=lambda *a: pytest.fail("speech should not run again"))
-    assert rep.package_dir == tmp_path / "elsewhere" / "Kick off.slim"
+    assert rep.package_dir == tmp_path / "elsewhere" / "Kick off.ffdrive"
     assert (rep.package_dir / "manifest.json").exists() and rep.after_bytes == first.after_bytes
 
 
@@ -162,8 +162,8 @@ def test_a_name_with_a_colon_or_a_leading_dash_can_be_processed(cat, samples, tm
 
 def test_slides_are_matched_while_the_pictures_are_still_being_taken(cat, samples, tmp_path, monkeypatch):
     # so memory holds a few pictures, not one per stretch of a long recording
-    import slimstore.pipeline as pipeline
-    import slimstore.stretches as stretches
+    import ffdrive.pipeline as pipeline
+    import ffdrive.stretches as stretches
     taken, first_match = [], []
     real_take, real_find = stretches._picture_at, pipeline.find_or_add_slide
     monkeypatch.setattr(stretches, "_picture_at", lambda *a: taken.append(1) or real_take(*a))
@@ -185,7 +185,7 @@ def test_progress_names_each_step_as_it_starts(cat, samples, tmp_path):
 
 
 def test_speech_progress_comes_from_the_speech_process(cat, samples, tmp_path):
-    from slimstore.transcribe import progress_path
+    from ffdrive.transcribe import progress_path
 
     def halfway_then_done(wav, model_name):  # stands in for the real speech process
         progress_path(wav).write_text("30.0")

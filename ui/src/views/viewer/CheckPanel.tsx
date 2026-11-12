@@ -15,7 +15,7 @@ export function CheckPanel({ log, error, section }: {
   if (!log.length) {
     return (
       <p className="text-sm">
-        This file was processed before Slimstore kept a log. Delete it and add it again to see the log.
+        This file was processed before ffdrive kept a log. Delete it and add it again to see the log.
       </p>
     );
   }

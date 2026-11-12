@@ -1,5 +1,5 @@
 [project]
-name = "slimstore"
+name = "ffdrive"
 version = "0.1.0"
 requires-python = ">=3.12,<3.13"
 dependencies = [
@@ -19,7 +19,7 @@ dependencies = [
 ]
 
 [project.scripts]
-slimstore = "slimstore.cli:main"
+ffdrive = "ffdrive.cli:main"
 
 [build-system]
 requires = ["hatchling"]

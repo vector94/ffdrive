@@ -127,10 +127,10 @@ test("the two scenarios use the report's numbers", async () => {
   expect(await screen.findByText(exactly("Only remove duplicates: frees 300.0 B (30.0%)"))).toBeInTheDocument();
   expect(screen.getByText(exactly("Also replace recordings and PDFs with their smaller versions: frees 800.0 B (80.0%)")))
     .toBeInTheDocument(); // more clean-up never frees less
-  expect(screen.getByText(/includes Slimstore's own data/)).toHaveTextContent("20.0 B");
+  expect(screen.getByText(/includes ffdrive's own data/)).toHaveTextContent("20.0 B");
 });
 
-test("when Slimstore's own data outweighs what clean-up frees, nothing is called saved", async () => {
+test("when ffdrive's own data outweighs what clean-up frees, nothing is called saved", async () => {
   serve(storage({
     "/api/savings": {
       body: {
@@ -193,5 +193,5 @@ test("repeated slides show on a line of their own, kept once and not part of the
   expect(term.nextElementSibling).toHaveTextContent("2.0 KB");
   expect(screen.getByText("Recordings and PDFs replaced by smaller versions").nextElementSibling)
     .toHaveTextContent("500.0 B");
-  expect(screen.getByText(/kept once in Slimstore's own data/)).toHaveTextContent("not part of the space saved");
+  expect(screen.getByText(/kept once in ffdrive's own data/)).toHaveTextContent("not part of the space saved");
 });

@@ -2,8 +2,8 @@ from pathlib import Path
 
 import pytest
 
-from slimstore.catalogue import APP_PLACE
-from slimstore.inventory import Inventory, PlaceNameTakenError, PlaceRefused, ReservedPlaceNameError, UnknownPlaceError
+from ffdrive.catalogue import APP_PLACE
+from ffdrive.inventory import Inventory, PlaceNameTakenError, PlaceRefused, ReservedPlaceNameError, UnknownPlaceError
 
 
 def test_a_place_name_scans_one_folder(cat, tmp_path):

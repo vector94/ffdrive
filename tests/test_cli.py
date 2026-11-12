@@ -6,8 +6,8 @@ import pytest
 
 from conftest import place_with, unreachable
 from decks import make_bloated_pdf, make_pptx
-from slimstore.cli import main
-from slimstore.readable import size as readable
+from ffdrive.cli import main
+from ffdrive.readable import size as readable
 
 
 def test_cannot_open(db, samples, tmp_path, capsys):
@@ -16,15 +16,15 @@ def test_cannot_open(db, samples, tmp_path, capsys):
 
 
 def test_process_passes_the_level_asked_for(db, samples, tmp_path, monkeypatch, capsys):
-    from slimstore.package import PackageReport
+    from ffdrive.package import PackageReport
 
     asked = {}
 
     def fake(path, **kwargs):
         asked.update(kwargs)
-        return PackageReport(tmp_path / "Kick off.slim", 1000, 10)
+        return PackageReport(tmp_path / "Kick off.ffdrive", 1000, 10)
 
-    monkeypatch.setattr("slimstore.pipeline.process_recording", fake)
+    monkeypatch.setattr("ffdrive.pipeline.process_recording", fake)
     assert main(["--data", str(tmp_path / "data"), "process", "--level", "B", str(samples.video)]) == 0
     assert asked["level"] == "B"
     assert main(["--data", str(tmp_path / "data"), "process", str(samples.video)]) == 0
@@ -54,7 +54,7 @@ def test_pdf_add_makes_a_smaller_copy_and_says_so(db, tmp_path, capsys):
     assert main(["--data", str(tmp_path / "data"), "pdf", "add", str(pdf)]) == 0
     out = capsys.readouterr().out
     assert "Bloated.pdf: 6 slides added" in out and "Rewrote the PDF more compactly" in out
-    assert f"Smaller copy: {tmp_path / 'data' / 'out' / 'Bloated.slim'}" in out
+    assert f"Smaller copy: {tmp_path / 'data' / 'out' / 'Bloated.ffdrive'}" in out
 
 
 def test_pdf_add_says_when_a_pdf_is_kept_as_it_is(db, samples, tmp_path, capsys):
@@ -80,20 +80,20 @@ def test_pptx_add_cannot_open_a_broken_file(db, tmp_path, capsys):
 
 
 def test_the_command_line_says_how_to_start_postgres(monkeypatch, capsys, tmp_path):
-    monkeypatch.setenv("SLIMSTORE_DATABASE_URL", "postgresql://slimstore:x@127.0.0.1:1/slimstore")
+    monkeypatch.setenv("FFDRIVE_DATABASE_URL", "postgresql://ffdrive:x@127.0.0.1:1/ffdrive")
     assert main(["--data", str(tmp_path), "pdf", "add", "a.pdf"]) == 2
     assert "docker compose up -d postgres" in capsys.readouterr().err
 
 
 def test_a_malformed_address_gives_a_message_and_no_traceback(capsys, tmp_path):
-    bad = "postgresql://slimstore:s3cr%zzet@127.0.0.1:5433/slimstore"
+    bad = "postgresql://ffdrive:s3cr%zzet@127.0.0.1:5433/ffdrive"
     assert main(["--db", bad, "--data", str(tmp_path), "pdf", "add", "a.pdf"]) == 2
     err = capsys.readouterr().err
     assert "not valid" in err and "Traceback" not in err and "s3cr" not in err
 
 
 def test_the_app_says_how_to_start_postgres(monkeypatch, capsys, tmp_path):
-    monkeypatch.setenv("SLIMSTORE_DATABASE_URL", "postgresql://slimstore:x@127.0.0.1:1/slimstore")
+    monkeypatch.setenv("FFDRIVE_DATABASE_URL", "postgresql://ffdrive:x@127.0.0.1:1/ffdrive")
     assert main(["--data", str(tmp_path), "app", "--no-browser"]) == 2
     assert "docker compose up -d postgres" in capsys.readouterr().err
 
@@ -102,7 +102,7 @@ def test_a_connection_lost_during_a_command_gives_the_plain_message(db, tmp_path
     def lost(*args, **kwargs):
         raise psycopg.OperationalError("consuming input failed: server closed the connection unexpectedly")
 
-    monkeypatch.setattr("slimstore.scan.scan_place", lost)  # such as the database stopping during a long scan
+    monkeypatch.setattr("ffdrive.scan.scan_place", lost)  # such as the database stopping during a long scan
     assert main(["--data", str(tmp_path / "data"), "scan", str(tmp_path), "--name", "Team site"]) == 2
     assert capsys.readouterr().err == unreachable(db) + "\n"
 
@@ -173,7 +173,7 @@ def test_scan_never_passes_an_unexpected_error_off_as_a_refusal(db, tmp_path, mo
     def fail(path):
         raise UnicodeEncodeError("utf-8", "\udc80", 0, 1, "surrogates not allowed")  # a bug, not a refusal
 
-    monkeypatch.setattr("slimstore.scan.sha256_of", fail)
+    monkeypatch.setattr("ffdrive.scan.sha256_of", fail)
     with pytest.raises(UnicodeEncodeError):
         main(["--data", str(tmp_path / "data"), "scan", str(folder), "--name", "Team site"])
 
@@ -225,8 +225,8 @@ def test_savings_prints_the_size_before_and_after_and_what_saves_it(db, cat, sam
         f"Before: {readable(before)}. After: {readable(after)}. Saved: {(before - after) / before:.1%}.",
         f"  duplicates: {readable(size)}",
         "  smaller versions: 0.0 B",
-        "Repeated slides stored once: 0.0 B, in Slimstore's own data; not part of \"saved\".",
-        f"Slimstore's own data: {readable(own)}, counted in \"after\"."]
+        "Repeated slides stored once: 0.0 B, in ffdrive's own data; not part of \"saved\".",
+        f"ffdrive's own data: {readable(own)}, counted in \"after\"."]
 
 
 def test_the_catalogue_from_before_postgres_gets_a_notice_and_stays_where_it_is(db, tmp_path, capsys):
@@ -237,14 +237,14 @@ def test_the_catalogue_from_before_postgres_gets_a_notice_and_stays_where_it_is(
     (data / "catalogue.db").write_bytes(b"SQLite format 3\x00")
     assert main(["--data", str(data), "duplicates"]) == 0
     assert capsys.readouterr().err == (
-        f"{data / 'catalogue.db'} is the catalogue from before Postgres; Slimstore no longer reads it. Move it away, "
+        f"{data / 'catalogue.db'} is the catalogue from before Postgres; ffdrive no longer reads it. Move it away, "
         "with the data folder's slides, pages and thumbnails, to start clean.\n")
     assert (data / "catalogue.db").read_bytes() == b"SQLite format 3\x00"  # never moved or changed
 
 
 def test_the_command_line_module_never_loads_opencv():
-    # The speech step's fresh process re-runs the `slimstore` script, which imports this module.
-    code = "import sys, slimstore.cli; sys.exit('cv2' in sys.modules)"
+    # The speech step's fresh process re-runs the `ffdrive` script, which imports this module.
+    code = "import sys, ffdrive.cli; sys.exit('cv2' in sys.modules)"
     assert subprocess.run([sys.executable, "-c", code]).returncode == 0
 
 
@@ -262,4 +262,4 @@ def test_process_end_to_end(db, samples, tmp_path, capsys):
     main(["--data", data, "pdf", "add", str(samples.pdf)])
     assert main(["--data", data, "process", str(samples.video), "--model", "tiny.en"]) == 0
     out = capsys.readouterr().out
-    assert "Kick off.mp4:" in out and "saved" in out and "Kick off.slim" in out
+    assert "Kick off.mp4:" in out and "saved" in out and "Kick off.ffdrive" in out

@@ -6,13 +6,13 @@ from pathlib import Path
 import pytest
 
 from conftest import place_with
-from slimstore.models import Sentence
-from slimstore.package import PackageReport
-from slimstore.pdfs import add_pdf
-from slimstore.pipeline import process_recording
-from slimstore.probe import sha256_of
-from slimstore.scan import scan_place
-from slimstore.stretches import motion_share
+from ffdrive.models import Sentence
+from ffdrive.package import PackageReport
+from ffdrive.pdfs import add_pdf
+from ffdrive.pipeline import process_recording
+from ffdrive.probe import sha256_of
+from ffdrive.scan import scan_place
+from ffdrive.stretches import motion_share
 
 
 def talk(wav, model_name):
@@ -154,7 +154,7 @@ def test_a_package_made_before_content_md_and_vtt_existed_gets_them_without_proc
 
 def test_speech_that_takes_too_long_to_encode_fails_loudly_and_leaves_no_half_package(cat, samples, tmp_path,
                                                                                     monkeypatch):
-    from slimstore import package
+    from ffdrive import package
 
     real = subprocess.run
 
@@ -184,3 +184,29 @@ def test_chapters_vtt_has_a_chapter_for_each_slide_players_can_jump_to(cat, samp
     assert chapters.startswith("WEBVTT\n")
     assert re.search(r"00:00:1[34]\.\d{3} --> 00:00:2[34]\.\d{3}\nLaunch plan\n", chapters)
     assert "NOTE" not in chapters and chapters.count(" --> ") == 6  # the six slides on screen, the blank left out
+
+
+# --- packages made before the rename end in ".slim" ---------------------------------------------------------------------
+
+def older_package(report: PackageReport) -> Path:
+    """The package as one made before the rename: its folder ends in .slim."""
+    older = report.package_dir.with_name(report.package_dir.name.removesuffix(".ffdrive") + ".slim")
+    report.package_dir.rename(older)
+    return older
+
+
+def test_a_package_made_under_the_older_ending_is_still_found_and_used(cat, samples, tmp_path):
+    older = older_package(process(cat, samples.video, tmp_path))
+
+    def never(wav, model_name):
+        raise AssertionError("speech to text ran again")
+
+    report = process(cat, samples.video, tmp_path, transcriber=never)
+    assert report.package_dir == older and not (tmp_path / "out" / "Kick off.ffdrive").exists()
+
+
+def test_building_a_package_again_moves_it_from_the_older_ending(cat, samples, tmp_path):
+    older = older_package(process(cat, samples.video, tmp_path))
+    report = process(cat, samples.video, tmp_path, level="B")  # a higher level: built again
+    assert report.package_dir == tmp_path / "out" / "Kick off.ffdrive" and (report.package_dir / "audio.opus").is_file()
+    assert not older.exists()  # never two packages of one recording

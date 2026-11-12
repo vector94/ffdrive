@@ -7,7 +7,7 @@ checks the results, and later whoever searches, knows its text is not the whole 
 import cv2
 import numpy as np
 
-from slimstore.text import UNREAD_FLAG, read_closely
+from ffdrive.text import UNREAD_FLAG, read_closely
 
 FONT = cv2.FONT_HERSHEY_SIMPLEX
 

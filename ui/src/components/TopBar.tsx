@@ -19,7 +19,7 @@ export function TopBar({ health }: { health: Polled<Health> }) {
           <span className="h-[5px] w-5 rounded-[2px] bg-ink/75" />
           <span className="h-[5px] w-2 rounded-[2px] bg-cobalt" />
         </span>
-        Slimstore
+        ffdrive
       </p>
       <SavingsPill />
       <JobsPill />
@@ -83,8 +83,8 @@ function HealthLight({ health }: { health: Polled<Health> }) {
 
 const TITLES = {
   "database stopped": "The database is stopped",
-  "server stopped": "Slimstore's server is stopped",
-  "server problem": "Slimstore's server has a problem",
+  "server stopped": "ffdrive's server is stopped",
+  "server problem": "ffdrive's server has a problem",
 };
 
 /** When the database or the server is down: what happened and the command that starts it. */

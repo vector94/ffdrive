@@ -4,7 +4,7 @@
 
 ## About this document
 
-This document describes what our tool for Ericsson's Data Storage Optimization challenge has to do. The tool's working name is Slimstore. It has four parts: who the tool is for (stakeholders), what they do with it (use cases), what the tool must do (functional requirements), and how well it must do it (non-functional requirements). After them come a first picture of the design, the proposed tools, how a recording is processed, and how search will work.
+This document describes what our tool for Ericsson's Data Storage Optimization challenge has to do. The tool's working name is ffdrive. It has four parts: who the tool is for (stakeholders), what they do with it (use cases), what the tool must do (functional requirements), and how well it must do it (non-functional requirements). After them come a first picture of the design, the proposed tools, how a recording is processed, and how search will work.
 
 We are designing a general tool that any organisation could use, with Ericsson as the first example. In short, the tool frees up storage without losing information, and makes the content searchable and usable by AI.
 

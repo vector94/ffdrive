@@ -157,7 +157,7 @@ test("Related tab lists copies, newer revisions, and jumps to the moment a recor
   expect(within(panel).getByRole("link", { name: "Compare with Architecture Rev C.pdf" }))
     .toHaveAttribute("href", "#/library/3?compare=4");
   expect(within(panel).getByRole("link", { name: "Open Architecture Rev C.pdf" })).toHaveAttribute("href", "#/library/4");
-  expect(within(panel).getByText("Architecture Rev D.pdf").closest("li")).toHaveTextContent("Not added to Slimstore");
+  expect(within(panel).getByText("Architecture Rev D.pdf").closest("li")).toHaveTextContent("Not added to ffdrive");
   expect(within(panel).queryByRole("link", { name: "Compare with Architecture Rev D.pdf" })).toBeNull();
   expect(within(panel).getByRole("link", { name: /Kickoff\.mp4/ })).toHaveAttribute("href", "#/library/7?t=754.2");
   expect(within(panel).getByRole("link", { name: /Sales deck\.pdf/ })).toHaveTextContent("1 slide in common");

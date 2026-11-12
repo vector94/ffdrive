@@ -9,13 +9,13 @@ import pymupdf
 import pytest
 
 from conftest import place_with
-from slimstore import scan
-from slimstore.db import connect
-from slimstore.inventory import Inventory, OverlappingPlaceError, PlaceRefused
-from slimstore.kinds import content_kind
-from slimstore.pdfs import add_pdf
-from slimstore.probe import sha256_of
-from slimstore.scan import revision_from_name, scan_place
+from ffdrive import scan
+from ffdrive.db import connect
+from ffdrive.inventory import Inventory, OverlappingPlaceError, PlaceRefused
+from ffdrive.kinds import content_kind
+from ffdrive.pdfs import add_pdf
+from ffdrive.probe import sha256_of
+from ffdrive.scan import revision_from_name, scan_place
 
 
 def test_a_scan_lists_every_file_with_its_details(cat, samples, tmp_path):
@@ -378,7 +378,7 @@ def test_a_scan_is_refused_at_once_while_another_one_runs(cat, db, tmp_path):
     folder = place_with(tmp_path / "team", notes="minutes")
     cat.connection.execute("SET lock_timeout = '5s'")  # a scan that waited for the other one would fail, not hang
     with connect(db) as other, other.transaction():
-        other.execute("SELECT pg_advisory_xact_lock(hashtext('slimstore-scan'))")  # a scan in another process
+        other.execute("SELECT pg_advisory_xact_lock(hashtext('ffdrive-scan'))")  # a scan in another process
         with pytest.raises(PlaceRefused, match="^a scan is already running$"):
             scan_place(cat, folder, name="Team site")
     counts = [cat.connection.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
@@ -409,7 +409,7 @@ def test_deleting_results_keeps_a_content_a_scanned_file_points_to(cat, samples,
 def test_deleting_results_forgets_the_package_of_a_content_a_scanned_file_points_to(cat, samples, tmp_path):
     scan_place(cat, place_with(tmp_path / "videos", samples.video), name="Recordings", kind="recording_platform")
     rec = cat.add_source("recording", samples.video, samples.video.stat().st_size, sha256_of(samples.video))
-    cat.set_package(rec, tmp_path / "Kick off.slim", 1000)
+    cat.set_package(rec, tmp_path / "Kick off.ffdrive", 1000)
     cat.delete_source(rec)
     [row] = Inventory(cat).files()
     assert row.content_id == rec and cat.package_of(rec) is None
@@ -423,5 +423,5 @@ def test_without_unix_user_names_as_on_windows_the_owner_is_left_unknown(cat, tm
 
 
 def test_the_scanner_never_loads_opencv():
-    code = "import sys, slimstore.scan; sys.exit('cv2' in sys.modules)"
+    code = "import sys, ffdrive.scan; sys.exit('cv2' in sys.modules)"
     assert subprocess.run([sys.executable, "-c", code]).returncode == 0

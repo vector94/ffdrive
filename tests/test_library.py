@@ -2,14 +2,14 @@ import hashlib
 
 import pytest
 
-from slimstore.catalogue import SourceInUseError
+from ffdrive.catalogue import SourceInUseError
 from decks import make_bloated_pdf, make_pptx
-from slimstore.library import deck_document, delete_results, list_items, recording_document
-from slimstore.models import ScreenKind, Sentence, SlideSpan
-from slimstore.pdfs import add_pdf
-from slimstore.pptx import add_pptx
-from slimstore.shrink_pdf import shrink_pdf
-from slimstore.pipeline import process_recording
+from ffdrive.library import deck_document, delete_results, list_items, recording_document
+from ffdrive.models import ScreenKind, Sentence, SlideSpan
+from ffdrive.pdfs import add_pdf
+from ffdrive.pptx import add_pptx
+from ffdrive.shrink_pdf import shrink_pdf
+from ffdrive.pipeline import process_recording
 
 
 def sha(path):
@@ -146,7 +146,7 @@ def test_a_scanned_copys_date_wins_over_the_app_copys_of_the_same_kind(cat, tmp_
     import os
     from datetime import UTC, datetime
 
-    from slimstore.scan import scan_place
+    from ffdrive.scan import scan_place
 
     folder = tmp_path / "team"
     folder.mkdir()

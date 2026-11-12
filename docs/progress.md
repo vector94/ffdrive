@@ -2,17 +2,17 @@
 
 *Last updated: 11 November 2026*
 
-This document sums up where Slimstore stands two days before the hackathon. It covers the documents we wrote, the first piece of working code, how we checked it, and what comes next. The [overview](overview.md) explains the plan; this document explains what exists today.
+This document sums up where ffdrive stands two days before the hackathon. It covers the documents we wrote, the first piece of working code, how we checked it, and what comes next. The [overview](overview.md) explains the plan; this document explains what exists today.
 
 ## In short
 
 - **The plan is written.** It has 4 stakeholders, 12 use cases, 56 functional and 25 non-functional requirements, a design, research on current tools, and diagrams.
-- **The first piece of the app works.** The `slimstore` command turns one recording of a talk into a small package of text and slides (level A). Each spoken sentence is linked to the slide that was on screen. A slide that is already in a PDF is stored as a pointer to that page, not as a picture.
+- **The first piece of the app works.** The `ffdrive` command turns one recording of a talk into a small package of text and slides (level A). Each spoken sentence is linked to the slide that was on screen. A slide that is already in a PDF is stored as a pointer to that page, not as a picture.
 - **Example.** On our 60-second test recording, the package keeps all 5 slides and all 6 spoken sentences in 9.9 KB. The recording itself is 231.8 KB.
 - **It is checked.** There are 114 automated tests. An independent review of all the code found 3 critical and 8 important problems, and all of them are fixed.
 - **It has not seen a real Ericsson recording yet.** Running it on their sample files is the first thing to do at kickoff.
 - **The code is on the branch `process-one-recording`** (21 commits). It is not merged into `main` yet.
-- **Since then: a simple check app** (branch `base-app`). `uv run slimstore app` opens a local page where you can:
+- **Since then: a simple check app** (branch `base-app`). `uv run ffdrive app` opens a local page where you can:
   - add a folder or upload files;
   - follow each file's progress bar;
   - read a recording in time order;
@@ -48,7 +48,7 @@ This document sums up where Slimstore stands two days before the hackathon. It c
 
 ## The first working piece: processing one recording
 
-You give it two things: a recording of a talk (for example an MP4) and the PDFs of the slides that were shown. It gives back a folder named after the recording, for example `Kick off.slim`, which holds:
+You give it two things: a recording of a talk (for example an MP4) and the PDFs of the slides that were shown. It gives back a folder named after the recording, for example `Kick off.ffdrive`, which holds:
 
 - what was said, as sentences with start and end times;
 - every slide that was shown, as a pointer to a PDF page or, when no PDF has it, as one lossless picture;
@@ -86,9 +86,9 @@ Everything the app learns goes into the **catalogue**, one SQLite file in the da
 Two commands:
 
 ```
-slimstore pdf add Roadmap.pdf
+ffdrive pdf add Roadmap.pdf
   Roadmap.pdf: 4 slides added
-slimstore process "Kick off.mp4"
+ffdrive process "Kick off.mp4"
   Kick off.mp4: 231.8 KB before, 9.9 KB after, 95.7% saved
 ```
 
@@ -141,10 +141,10 @@ These recordings are a minute or less and very simple, so the percentages say li
 brew install ffmpeg tesseract   # once
 uv sync
 uv run pytest -m "not slow"     # the quick tests; the first run also makes the sample files
-S=.pytest_cache/d/slimstore-samples-v2
-uv run slimstore --data /tmp/slim pdf add "$S/Roadmap.pdf"
-uv run slimstore --data /tmp/slim process "$S/Kick off.mp4" --model tiny.en
-open "/tmp/slim/out/Kick off.slim"
+S=.pytest_cache/d/ffdrive-samples-v2
+uv run ffdrive --data /tmp/ffdrive pdf add "$S/Roadmap.pdf"
+uv run ffdrive --data /tmp/ffdrive process "$S/Kick off.mp4" --model tiny.en
+open "/tmp/ffdrive/out/Kick off.ffdrive"
 ```
 
 `--model tiny.en` is a small, fast speech model for trying things out. Without it, the first run downloads Whisper large-v3-turbo, about 1.6 GB.
@@ -165,7 +165,7 @@ open "/tmp/slim/out/Kick off.slim"
 |------------------------------------------------------------|------------------------------------------------|
 | A slide shown for less than 3 seconds replaced the picture of the slide before it, so that slide was lost. | The picture comes from the slide's own stretch. |
 | Without a blank screen in the recording, the slide area missed every title, so no PDF page matched. | The slide area covers all the text that changes. |
-| The same file reached by another path was processed again. Two different files named `talk.mp4` overwrote one package. | A recording is known by its content, and each recording gets its own package (`talk.slim` and `talk 6cec0259.slim`). |
+| The same file reached by another path was processed again. Two different files named `talk.mp4` overwrote one package. | A recording is known by its content, and each recording gets its own package (`talk.ffdrive` and `talk 6cec0259.ffdrive`). |
 | Fades between slides were taken for live video, which hid the row with the numbers. | Only changes that keep changing count as live video. |
 | A run stopped halfway could save the time spans twice, or leave a slide without its picture. | The spans are saved all at once, and a missing picture is written the next time the slide is found. |
 | A password-protected PDF, or one that failed partway, stayed in the catalogue with missing slides. | A PDF goes in with all its pages or not at all. A locked one gives "cannot open: password-protected". |
@@ -236,18 +236,18 @@ open "/tmp/slim/out/Kick off.slim"
 | Path | What it is |
 |-----------------------------------|----------------------------------------------------------------|
 | `docs/` | All documents and diagrams |
-| `src/slimstore/cli.py` | The `slimstore` command: `pdf add` and `process` |
-| `src/slimstore/pipeline.py` | Runs the five steps in order and skips the finished ones |
-| `src/slimstore/probe.py` | Step 1: checks the file and takes out the sound |
-| `src/slimstore/transcribe.py` | Step 2: speech to text, subtitles and sentences |
-| `src/slimstore/area.py` | Step 3: finds the slide area and the live video to ignore |
-| `src/slimstore/stretches.py` | Step 3: finds where the slide stays the same and takes one picture per stretch |
-| `src/slimstore/screen.py` | Step 3: blank screens, black borders, speaker-only stretches |
-| `src/slimstore/text.py`, `match.py` | Step 3: reads slide text, joins build steps, finds the same slide in the catalogue |
-| `src/slimstore/pdfs.py` | Adds PDFs to the catalogue, one slide per page |
-| `src/slimstore/link.py` | Step 4: links sentences to slides |
-| `src/slimstore/package.py` | Step 5: builds the level A package and reports the savings |
-| `src/slimstore/catalogue.py` | The catalogue (SQLite) |
+| `src/ffdrive/cli.py` | The `ffdrive` command: `pdf add` and `process` |
+| `src/ffdrive/pipeline.py` | Runs the five steps in order and skips the finished ones |
+| `src/ffdrive/probe.py` | Step 1: checks the file and takes out the sound |
+| `src/ffdrive/transcribe.py` | Step 2: speech to text, subtitles and sentences |
+| `src/ffdrive/area.py` | Step 3: finds the slide area and the live video to ignore |
+| `src/ffdrive/stretches.py` | Step 3: finds where the slide stays the same and takes one picture per stretch |
+| `src/ffdrive/screen.py` | Step 3: blank screens, black borders, speaker-only stretches |
+| `src/ffdrive/text.py`, `match.py` | Step 3: reads slide text, joins build steps, finds the same slide in the catalogue |
+| `src/ffdrive/pdfs.py` | Adds PDFs to the catalogue, one slide per page |
+| `src/ffdrive/link.py` | Step 4: links sentences to slides |
+| `src/ffdrive/package.py` | Step 5: builds the level A package and reports the savings |
+| `src/ffdrive/catalogue.py` | The catalogue (SQLite) |
 | `tests/` | 114 tests, and `samples.py`, which makes the sample files with known slide times |
 
 The code is 1,536 lines in 17 files, with 1,203 lines of tests. It runs on one laptop: an M4 Pro with 24 GB of memory, Python 3.12, ffmpeg 9 and Tesseract 5.5.

@@ -1,4 +1,4 @@
-/** Talking to Slimstore's own server. The reply shapes come from the server's schema (schema.d.ts, generated with
+/** Talking to ffdrive's own server. The reply shapes come from the server's schema (schema.d.ts, generated with
  * `npm run types`), so a change on either side shows up as a type error. */
 import type { components } from "./schema";
 
@@ -42,7 +42,7 @@ export interface Reply<T> {
   total: number | null; // for a page of a long list, the whole list's length (X-Total-Count)
 }
 
-const UNREACHABLE = "cannot reach Slimstore's server; start it with `uv run slimstore app`";
+const UNREACHABLE = "cannot reach ffdrive's server; start it with `uv run ffdrive app`";
 
 async function call(path: string, init: RequestInit): Promise<Response> {
   let reply: Response;
@@ -98,7 +98,7 @@ export function isOutage(error: unknown): boolean {
 /** What a part of a view says when it cannot load: one short line in an outage, else the server's message. */
 export function failureText(what: string, error: unknown): string {
   return isOutage(error)
-    ? `${what} cannot be shown until Slimstore's server and database run.`
+    ? `${what} cannot be shown until ffdrive's server and database run.`
     : `${what} cannot be shown: ${messageOf(error)}`;
 }
 

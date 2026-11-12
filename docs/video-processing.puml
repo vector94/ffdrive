@@ -1,5 +1,5 @@
 @startuml video-processing
-' Slimstore: how one recording is processed (proposal)
+' ffdrive: how one recording is processed (proposal)
 skinparam dpi 150
 skinparam shadowing false
 skinparam defaultFontName Arial

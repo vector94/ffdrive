@@ -26,7 +26,7 @@ function Report({ savings }: { savings: SavingsReply }) {
   const [beforeWidth, afterWidth] = barWidths(before, after);
   const duplicates = savings.by_cause.duplicates ?? 0;
   const smaller = savings.by_cause["smaller versions"] ?? 0;
-  const repeated = savings.by_cause["repeated slides"] ?? 0; // kept once in Slimstore's own data; not part of saved
+  const repeated = savings.by_cause["repeated slides"] ?? 0; // kept once in ffdrive's own data; not part of saved
   return (
     <div className="grid gap-6">
       <div className="grid max-w-2xl gap-2">
@@ -47,15 +47,15 @@ function Report({ savings }: { savings: SavingsReply }) {
         <dd className="text-right tabular-nums">{size(repeated)}</dd>
       </dl>
       <p className="-mt-4 max-w-2xl text-sm text-muted">
-        A slide shown in more than one file is kept once in Slimstore's own data. That is not part of the space saved.
+        A slide shown in more than one file is kept once in ffdrive's own data. That is not part of the space saved.
       </p>
       <p className="max-w-2xl text-sm">
-        “After” includes Slimstore's own data: <strong className="tabular-nums">{size(savings.own_data_bytes)}</strong>{" "}
+        “After” includes ffdrive's own data: <strong className="tabular-nums">{size(savings.own_data_bytes)}</strong>{" "}
         for its slide pictures, thumbnails, page pictures and tables.
       </p>
       <div>
         <h3 className="font-medium">Two ways to clean up</h3>
-        <p className="mt-0.5 text-sm text-muted">The space each frees in the scanned places, before Slimstore's own data.</p>
+        <p className="mt-0.5 text-sm text-muted">The space each frees in the scanned places, before ffdrive's own data.</p>
         <ul className="mt-2 grid gap-1.5 text-sm tabular-nums">
           <li>
             <span className="font-medium">Only remove duplicates:</span> {frees(duplicates, before)}

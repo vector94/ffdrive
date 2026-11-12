@@ -30,7 +30,7 @@ export function RelatedPanel({ id, document, versionsOnly = false }: {
   if (versionsOnly) return <div className="text-sm">{versions}</div>;
   return (
     <div className="grid gap-5 text-sm">
-      <Group title="Stored in" empty="It is not in a scanned place: it was only added to Slimstore.">
+      <Group title="Stored in" empty="It is not in a scanned place: it was only added to ffdrive.">
         {found.copies.map((copy) => (
           <li key={`${copy.place_name} ${copy.path}`}>
             <span className="font-medium">{copy.place_name}</span>
@@ -88,7 +88,7 @@ function VersionItem({ version, current, newer }: { version: Version; current: n
             className="text-cobalt hover:underline">Compare with this version</a>
         </span>
       ) : (
-        <span className="mt-0.5 block text-muted">Not added to Slimstore, so its slides cannot be compared yet.</span>
+        <span className="mt-0.5 block text-muted">Not added to ffdrive, so its slides cannot be compared yet.</span>
       )}
     </li>
   );

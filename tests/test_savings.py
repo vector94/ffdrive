@@ -3,18 +3,18 @@ from pathlib import Path
 import pytest
 
 from conftest import place_with
-from slimstore.inventory import Inventory
-from slimstore.models import FileSaving, ScreenKind, SlideSpan
-from slimstore.pdfs import add_pdf
-from slimstore.probe import sha256_of
-from slimstore.savings import savings_report
-from slimstore.scan import BEHIND_A_FOLDER, scan_place
+from ffdrive.inventory import Inventory
+from ffdrive.models import FileSaving, ScreenKind, SlideSpan
+from ffdrive.pdfs import add_pdf
+from ffdrive.probe import sha256_of
+from ffdrive.savings import savings_report
+from ffdrive.scan import BEHIND_A_FOLDER, scan_place
 
 
 def processed(cat, recording: Path, package_bytes: int = 1000) -> int:
     """What processing a recording leaves in the catalogue: its content, added for processing, with a package."""
     content = cat.add_source("recording", recording, recording.stat().st_size, sha256_of(recording))
-    cat.set_package(content, recording.with_suffix(".slim"), package_bytes)
+    cat.set_package(content, recording.with_suffix(".ffdrive"), package_bytes)
     return content
 
 
@@ -25,7 +25,7 @@ def recording_found(cat, folder: Path, *, state: str, package_bytes: int) -> int
     content = inventory.upsert_content("ab" * 32, "recording", 5000)
     inventory.record_file(place, folder / "talk.mp4", size_bytes=5000, created_at=None, modified_at=None,
                           owner="anna", state=state, content_id=content)
-    cat.set_package(content, folder / "talk.slim", package_bytes)
+    cat.set_package(content, folder / "talk.ffdrive", package_bytes)
     return content
 
 
@@ -92,7 +92,7 @@ def test_an_empty_catalogue_saves_nothing_without_error(cat, tmp_path):
     r = savings_report(cat, tmp_path / "data")
     assert (r.before_bytes, r.saved_share, r.files) == (0, 0.0, [])
     assert r.by_cause == {"duplicates": 0, "smaller versions": 0, "repeated slides": 0}
-    assert (r.own_data_bytes, r.after_bytes) == (0, 0)  # nothing scanned, so nothing of Slimstore's to weigh
+    assert (r.own_data_bytes, r.after_bytes) == (0, 0)  # nothing scanned, so nothing of ffdrive's to weigh
 
 
 def test_files_added_through_the_app_are_not_storage(cat, samples, tmp_path):
@@ -185,7 +185,7 @@ def test_own_data_is_what_serves_the_scanned_places_with_the_tables(cat, tmp_pat
     kept(f"pages/{'ef' * 32}-1.png", 5000)  # a page of the scanned deck
     kept(f"pages/{'34' * 32}-1.png", 70)  # the added PDF's page the talk shows
     kept(f"pages/{'12' * 32}-1.png", 999)  # a page of a PDF nothing scanned shows: left out
-    for name in ("out/Kick off.slim/manifest.json", "work/3/audio.wav", "uploads/a.pdf"):
+    for name in ("out/Kick off.ffdrive/manifest.json", "work/3/audio.wav", "uploads/a.pdf"):
         kept(name, 999)  # packages count as each file's "after"; work files and uploads are not kept data
     assert savings_report(cat, data).own_data_bytes == 300 + 5 + 4000 + 5000 + 70 + cat.own_table_bytes()
 

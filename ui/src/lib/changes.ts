@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 
-const CHANGED = "slimstore:changed";
+const CHANGED = "ffdrive:changed";
 
 /** Tells every part of the page that the stored data changed: a scan, a delete, a file finished. */
 export function announceChange(): void {

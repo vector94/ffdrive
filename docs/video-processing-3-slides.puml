@@ -1,5 +1,5 @@
 @startuml video-processing-3-slides
-' Slimstore: step 3 of processing a recording, in detail (proposal)
+' ffdrive: step 3 of processing a recording, in detail (proposal)
 skinparam dpi 150
 skinparam shadowing false
 skinparam defaultFontName Arial

@@ -92,7 +92,7 @@ test("an empty log says the file came before the log, and how to get one", async
   render(<ViewerView id={7} t={null} />);
   await user.click(await screen.findByRole("tab", { name: "Check" }));
   expect(await screen.findByText(
-    "This file was processed before Slimstore kept a log. Delete it and add it again to see the log.")).toBeInTheDocument();
+    "This file was processed before ffdrive kept a log. Delete it and add it again to see the log.")).toBeInTheDocument();
 });
 
 test("an unsure sentence says 'unsure' in words, not only by its style", async () => {

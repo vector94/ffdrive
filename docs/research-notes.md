@@ -2,7 +2,7 @@
 
 *Researched on 11 November 2026*
 
-These notes list every tool and method we looked at, for each job in the app (working name: Slimstore), with a verdict and the sources. The choices we took from them are in the [main document](requirements.md), under "Technical choices (draft)".
+These notes list every tool and method we looked at, for each job in the app (working name: ffdrive), with a verdict and the sources. The choices we took from them are in the [main document](requirements.md), under "Technical choices (draft)".
 
 **How far to trust this.** Most speed and accuracy figures below come from blogs and from the makers of the tools, and public leaderboards change often. Treat the figures as leads. The trials on our own recordings decide.
 

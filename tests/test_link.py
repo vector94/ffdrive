@@ -1,5 +1,5 @@
-from slimstore.link import link, merge_adjacent
-from slimstore.models import ScreenKind, Sentence, SlideSpan
+from ffdrive.link import link, merge_adjacent
+from ffdrive.models import ScreenKind, Sentence, SlideSpan
 
 S, SP = ScreenKind.SLIDE, ScreenKind.SPEAKER_ONLY
 

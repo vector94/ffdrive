@@ -11,12 +11,12 @@ from fastapi.testclient import TestClient
 
 from conftest import place_with, unreachable
 from decks import make_bloated_pdf, make_deck, make_pdf_with_meta, make_pptx
-from slimstore.db import connect
-from slimstore.models import Sentence
-from slimstore.kinds import NOT_A_DECK
-from slimstore.pdfs import add_pdf, render_page
-from slimstore.pptx import add_pptx
-from slimstore.web.app import create_app
+from ffdrive.db import connect
+from ffdrive.models import Sentence
+from ffdrive.kinds import NOT_A_DECK
+from ffdrive.pdfs import add_pdf, render_page
+from ffdrive.pptx import add_pptx
+from ffdrive.web.app import create_app
 
 
 def talk(wav, model_name):
@@ -34,7 +34,7 @@ def client(db, tmp_path):
 
 
 def test_every_request_closes_its_catalogue(client, monkeypatch):
-    from slimstore.catalogue import Catalogue
+    from ffdrive.catalogue import Catalogue
     closed = []
     real = Catalogue.close
     monkeypatch.setattr(Catalogue, "close", lambda self: (closed.append(1), real(self))[1])
@@ -44,9 +44,9 @@ def test_every_request_closes_its_catalogue(client, monkeypatch):
 
 
 def test_a_job_fails_politely_when_the_database_cannot_be_reached(tmp_path, samples):
-    from slimstore.web.jobs import JobQueue
+    from ffdrive.web.jobs import JobQueue
     jobs = JobQueue(data_dir=tmp_path, out_dir=tmp_path / "out", model_name="x", transcriber=talk,
-                    database_url="postgresql://slimstore:x@127.0.0.1:1/slimstore")
+                    database_url="postgresql://ffdrive:x@127.0.0.1:1/ffdrive")
     jobs.add([samples.pdf])
     end = time.monotonic() + 20
     while jobs.busy() and time.monotonic() < end:
@@ -66,7 +66,7 @@ def test_a_database_that_cannot_be_reached_answers_503_with_the_plain_message(cl
 
 
 def test_a_connection_lost_during_a_request_answers_503_without_psycopgs_words(client, db, monkeypatch):
-    from slimstore.inventory import Inventory
+    from ffdrive.inventory import Inventory
 
     def lost(self, states=("active",)):
         raise psycopg.OperationalError("consuming input failed: server closed the connection unexpectedly")
@@ -178,7 +178,7 @@ def test_a_file_that_cannot_be_read_says_so_plainly_with_the_details_apart(sampl
 def test_a_job_that_loses_the_database_says_how_to_start_it(client, db, samples, monkeypatch):
     def lost(*args, **kwargs):
         raise psycopg.OperationalError('connection to server at "127.0.0.1", port 5433 failed: server closed it')
-    monkeypatch.setattr("slimstore.web.jobs.process_recording", lost)
+    monkeypatch.setattr("ffdrive.web.jobs.process_recording", lost)
     client.post("/api/add", json={"path": str(samples.video)})
     job = wait(client)[0]
     assert (job["status"], job["message"]) == ("failed", unreachable(db))
@@ -186,7 +186,7 @@ def test_a_job_that_loses_the_database_says_how_to_start_it(client, db, samples,
 
 
 def test_an_unexpected_failure_is_said_plainly_with_the_details_apart(client, samples, monkeypatch):
-    monkeypatch.setattr("slimstore.web.jobs.process_recording", lambda *a, **kw: 1 / 0)
+    monkeypatch.setattr("ffdrive.web.jobs.process_recording", lambda *a, **kw: 1 / 0)
     client.post("/api/add", json={"path": str(samples.video)})
     job = wait(client)[0]
     assert job["message"] == "processing stopped because of an unexpected problem"
@@ -247,7 +247,7 @@ def test_scan_errors(client, tmp_path):
                                                    ("other", "Added in the app", 409), ("gone", "Gone", 400)])
 def test_the_command_line_and_the_app_give_the_same_message_for_a_refused_scan(client, tmp_path, capsys, folder,
                                                                                 name, status):
-    from slimstore.cli import main
+    from ffdrive.cli import main
     (place_with(tmp_path / "team", notes="minutes") / "sub").mkdir()
     place_with(tmp_path / "other", notes="minutes")
     data = ["--data", str(tmp_path / "data")]
@@ -262,7 +262,7 @@ def test_a_scan_never_passes_an_unexpected_error_off_as_a_refusal(client, tmp_pa
     def fail(path):
         raise UnicodeEncodeError("utf-8", "\udc80", 0, 1, "surrogates not allowed")  # a bug, not a refusal
 
-    monkeypatch.setattr("slimstore.scan.sha256_of", fail)
+    monkeypatch.setattr("ffdrive.scan.sha256_of", fail)
     team = place_with(tmp_path / "team", notes="minutes")
     with pytest.raises(UnicodeEncodeError):  # the test client raises what the app answers 500 with
         client.post("/api/scan", json={"path": str(team), "name": "Team site"})
@@ -280,7 +280,7 @@ def test_scan_refuses_a_name_used_for_another_folder_and_the_apps_own_name(clien
 
 
 def test_scan_waits_until_processing_has_finished(client, tmp_path, monkeypatch):
-    from slimstore.web.jobs import JobQueue
+    from ffdrive.web.jobs import JobQueue
     monkeypatch.setattr(JobQueue, "busy", lambda self: True)  # as while a file is being processed
     team = place_with(tmp_path / "team", notes="minutes")
     refused = client.post("/api/scan", json={"path": str(team), "name": "Team site"})
@@ -379,12 +379,12 @@ def test_forgetting_a_place_forgets_its_files_but_never_touches_them(client, tmp
 
 
 def test_forgetting_needs_a_known_place_and_no_scan_or_processing_running(client, db, tmp_path, monkeypatch):
-    from slimstore.web.jobs import JobQueue
+    from ffdrive.web.jobs import JobQueue
     unknown = client.delete("/api/places/Nowhere")
     assert (unknown.status_code, unknown.json()["detail"]) == (404, "no place called 'Nowhere'")
     client.post("/api/scan", json={"path": str(place_with(tmp_path / "team", notes="minutes")), "name": "Team site"})
     with connect(db) as other, other.transaction():
-        other.execute("SELECT pg_advisory_xact_lock(hashtext('slimstore-scan'))")  # a scan in another process
+        other.execute("SELECT pg_advisory_xact_lock(hashtext('ffdrive-scan'))")  # a scan in another process
         scanning = client.delete("/api/places/Team site")
     assert (scanning.status_code, scanning.json()["detail"]) == (409, "a scan is already running")
     monkeypatch.setattr(JobQueue, "busy", lambda self: True)  # as while a file is being processed
@@ -394,8 +394,8 @@ def test_forgetting_needs_a_known_place_and_no_scan_or_processing_running(client
 
 
 def test_a_place_forgotten_while_the_places_are_read_is_left_out(client, db, tmp_path, monkeypatch):
-    from slimstore.catalogue import Catalogue
-    from slimstore.inventory import Inventory
+    from ffdrive.catalogue import Catalogue
+    from ffdrive.inventory import Inventory
     client.post("/api/scan", json={"path": str(place_with(tmp_path / "team", notes="minutes")), "name": "Team site"})
     real_places = Inventory.places
 
@@ -471,7 +471,7 @@ def test_a_path_in_an_unknown_users_home_folder_is_refused(client):
 
 
 def test_only_one_scan_runs_at_a_time(client, tmp_path, monkeypatch):
-    from slimstore import scan
+    from ffdrive import scan
     team, home = place_with(tmp_path / "team", notes="minutes"), place_with(tmp_path / "home", notes="list")
     second = {}  # the second scan, asked for while the first one runs
     real_walk = scan._walk
@@ -496,10 +496,10 @@ def test_only_one_scan_runs_at_a_time(client, tmp_path, monkeypatch):
 
 
 def test_a_scan_in_another_process_refuses_the_command_line_and_the_app(client, db, tmp_path, capsys):
-    from slimstore.cli import main
+    from ffdrive.cli import main
     team = place_with(tmp_path / "team", notes="minutes")
     with connect(db) as other, other.transaction():
-        other.execute("SELECT pg_advisory_xact_lock(hashtext('slimstore-scan'))")  # such as a scan in a terminal
+        other.execute("SELECT pg_advisory_xact_lock(hashtext('ffdrive-scan'))")  # such as a scan in a terminal
         code = main(["--data", str(tmp_path / "data"), "scan", str(team), "--name", "Team site"])
         reply = client.post("/api/scan", json={"path": str(team), "name": "Team site"})
     assert (code, capsys.readouterr().err) == (2, "a scan is already running\n")
@@ -560,7 +560,7 @@ def test_a_deck_that_cannot_be_read_says_so_plainly_with_the_details_apart(clien
 
 def test_a_deck_whose_slides_a_recording_shows_cannot_be_deleted_and_says_slides(client, cat, tmp_path,
                                                                                 no_libreoffice):
-    from slimstore.models import ScreenKind, SlideSpan
+    from ffdrive.models import ScreenKind, SlideSpan
     ids = add_pptx(cat, make_pptx(tmp_path / "Radio.pptx", DECK), data_dir=tmp_path / "data")
     talk = cat.add_source("recording", tmp_path / "talk.mp4", 1000, "0" * 64)
     cat.add_span(talk, SlideSpan(ids[0], ScreenKind.SLIDE, 0.0, 5.0))

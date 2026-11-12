@@ -3,12 +3,12 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from slimstore.fingerprint import phash_of
-from slimstore.match import MatchResult, SlideCandidate, find_or_add_slide, iter_merge_builds, merge_builds
-from slimstore.pdfs import add_pdf
-from slimstore.screen import classify
-from slimstore.stretches import Stretch, capture
-from slimstore.text import ocr_text, same_words, words_in_common
+from ffdrive.fingerprint import phash_of
+from ffdrive.match import MatchResult, SlideCandidate, find_or_add_slide, iter_merge_builds, merge_builds
+from ffdrive.pdfs import add_pdf
+from ffdrive.screen import classify
+from ffdrive.stretches import Stretch, capture
+from ffdrive.text import ocr_text, same_words, words_in_common
 
 
 def test_same_words_tolerates_an_ocr_slip():

@@ -1,14 +1,15 @@
+name: ffdrive  # the containers, network and volume are named after it, whatever the folder is called
 services:
   postgres:
     image: postgres:18
     environment:
-      POSTGRES_USER: slimstore
-      POSTGRES_PASSWORD: slimstore
-      POSTGRES_DB: slimstore
+      POSTGRES_USER: ffdrive
+      POSTGRES_PASSWORD: ffdrive
+      POSTGRES_DB: ffdrive
     ports: ["127.0.0.1:5433:5432"]
     volumes: ["pgdata:/var/lib/postgresql"]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U slimstore"]
+      test: ["CMD-SHELL", "pg_isready -U ffdrive"]
       interval: 2s
       retries: 30
 volumes:

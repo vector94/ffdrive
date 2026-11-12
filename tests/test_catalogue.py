@@ -2,8 +2,8 @@ from pathlib import Path
 
 import pytest
 
-from slimstore.catalogue import SourceInUseError
-from slimstore.models import LinkedSentence, ScreenKind, Sentence, SlideSpan
+from ffdrive.catalogue import SourceInUseError
+from ffdrive.models import LinkedSentence, ScreenKind, Sentence, SlideSpan
 
 
 def test_add_source_twice_gives_the_same_id(cat, tmp_path):
@@ -68,8 +68,8 @@ def test_the_same_content_at_two_paths_is_one_source(cat):
 
 def test_the_package_is_remembered_and_forgotten_on_delete(cat, tmp_path):
     rec = cat.add_source("recording", Path("/t/r.mp4"), 1000, "cd" * 32)
-    cat.set_package(rec, tmp_path / "r.slim", 40)
-    assert cat.package_of(rec) == (tmp_path / "r.slim", 40)
+    cat.set_package(rec, tmp_path / "r.ffdrive", 40)
+    assert cat.package_of(rec) == (tmp_path / "r.ffdrive", 40)
     cat.delete_source(rec)
     assert cat.sources() == [] and cat.find_source_by_sha256("cd" * 32) is None
 

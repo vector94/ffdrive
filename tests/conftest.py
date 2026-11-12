@@ -8,10 +8,10 @@ import pymupdf
 import pytest
 
 from samples import VERSION, SampleSet, make_samples
-from slimstore.catalogue import Catalogue
+from ffdrive.catalogue import Catalogue
 from psycopg.conninfo import conninfo_to_dict
 
-from slimstore.db import DatabaseUnavailable, connect, database_url, migrate
+from ffdrive.db import DatabaseUnavailable, connect, database_url, migrate
 
 
 @pytest.fixture(scope="session")
@@ -19,7 +19,7 @@ def samples(request) -> SampleSet:
     """The generated sample files, cached between test runs in pytest's cache folder."""
     if not shutil.which("ffmpeg") or not (shutil.which("say") or shutil.which("espeak-ng")):
         pytest.skip("the sample files need ffmpeg, and macOS 'say' or espeak-ng to speak their narration")
-    return make_samples(request.config.cache.mkdir(f"slimstore-samples-v{VERSION}"))
+    return make_samples(request.config.cache.mkdir(f"ffdrive-samples-v{VERSION}"))
 
 
 @pytest.fixture
@@ -46,8 +46,8 @@ def no_libreoffice(monkeypatch):
 @pytest.fixture(scope="session")
 def test_database():
     """A throwaway database, made and migrated once per test run and dropped at the end. Returns its address. It is
-    made on the server SLIMSTORE_DATABASE_URL names, else on the local Docker one."""
-    name = f"slimstore_test_{os.getpid()}"
+    made on the server FFDRIVE_DATABASE_URL names, else on the local Docker one."""
+    name = f"ffdrive_test_{os.getpid()}"
     base, _, _ = database_url().rpartition("/")
     try:
         admin = connect(f"{base}/postgres")
@@ -66,13 +66,13 @@ def test_database():
 
 @pytest.fixture
 def db(test_database, monkeypatch) -> str:
-    """The test database with every table emptied; SLIMSTORE_DATABASE_URL points at it. Returns the address."""
+    """The test database with every table emptied; FFDRIVE_DATABASE_URL points at it. Returns the address."""
     with connect(test_database) as conn:
         tables = [r[0] for r in conn.execute(
             "SELECT quote_ident(tablename) FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'schema_migrations'")]
         if tables:
             conn.execute(f"TRUNCATE {', '.join(tables)} RESTART IDENTITY CASCADE")
-    monkeypatch.setenv("SLIMSTORE_DATABASE_URL", test_database)
+    monkeypatch.setenv("FFDRIVE_DATABASE_URL", test_database)
     return test_database
 
 

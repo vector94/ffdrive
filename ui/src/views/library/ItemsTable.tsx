@@ -10,7 +10,7 @@ import { clock, count, folderOf, pagesText, percent, placesText, size } from "..
 import { DANGER, SECONDARY } from "../../lib/styles";
 import { usePages } from "../../lib/usePages";
 
-/** The processed files, 50 at a time: open one to read it, or delete Slimstore's results for it. When files finish
+/** The processed files, 50 at a time: open one to read it, or delete ffdrive's results for it. When files finish
  * or change, the rows shown so far are loaded again in place. */
 export function ItemsTable() {
   const { rows: items, total, busy, error, more, refresh, setRows, setTotal } =
@@ -31,7 +31,7 @@ export function ItemsTable() {
       setRows((shown) => shown.filter((other) => other.id !== item.id));
       setTotal((was) => (was === null ? was : was - 1));
       setAsking(null);
-      setDone(`Deleted Slimstore's results for ${item.name}. The file itself is untouched.`);
+      setDone(`Deleted ffdrive's results for ${item.name}. The file itself is untouched.`);
       setTimeout(() => said.current?.focus()); // the keyboard stays near the list, not at the top of the page
       announceChange();
     } catch (failure) {
@@ -159,7 +159,7 @@ function Row({ item, asking, deleting, refused, onAsk, onKeep, onDelete, deleteB
         <tr className="border-b border-line">
           <td colSpan={8} className="py-3">
             <div className="rounded-md border border-bad/40 bg-bad-soft px-4 py-3">
-              <p>{`Delete Slimstore's results for ${item.name}? The file itself stays where it is.`}</p>
+              <p>{`Delete ffdrive's results for ${item.name}? The file itself stays where it is.`}</p>
               <div className="mt-2 flex gap-2">
                 <button type="button" onClick={() => onDelete(item)} disabled={deleting} className={DANGER}>
                   Delete results

@@ -1,5 +1,5 @@
 @startuml video-processing-1-extract
-' Slimstore: step 1 of processing a recording, in detail (proposal)
+' ffdrive: step 1 of processing a recording, in detail (proposal)
 skinparam dpi 150
 skinparam shadowing false
 skinparam defaultFontName Arial

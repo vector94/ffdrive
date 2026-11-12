@@ -9,10 +9,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from conftest import place_with
-from slimstore import db as database
-from slimstore.catalogue import APP_PLACE, Catalogue
-from slimstore.pdfs import add_pdf
-from slimstore.web.app import create_app
+from ffdrive import db as database
+from ffdrive.catalogue import APP_PLACE, Catalogue
+from ffdrive.pdfs import add_pdf
+from ffdrive.web.app import create_app
 
 LOCAL = "http://127.0.0.1"
 UI_ROUTES = ["/api/items", "/api/items/{item_id}", "/api/jobs", "/api/places", "/api/duplicates", "/api/savings",
@@ -61,9 +61,9 @@ def test_the_ui_routes_declare_their_shapes(client):
 
 
 def test_the_committed_schema_matches_the_app(client):
-    assert SCHEMA.exists(), "write it with: uv run python -m slimstore.web.openapi > ui/openapi.json"
+    assert SCHEMA.exists(), "write it with: uv run python -m ffdrive.web.openapi > ui/openapi.json"
     assert json.loads(SCHEMA.read_text()) == client.get("/openapi.json").json(), (
-        "the API changed: run uv run python -m slimstore.web.openapi > ui/openapi.json, then npm --prefix ui run types")
+        "the API changed: run uv run python -m ffdrive.web.openapi > ui/openapi.json, then npm --prefix ui run types")
 
 
 def test_lists_come_in_pages_with_their_total(client, two_processed_items):
@@ -109,8 +109,8 @@ def test_a_document_carries_its_library_row(client, uploaded_item):
 
 @pytest.fixture
 def level_b_item(db, samples, tmp_path):
-    from slimstore.pipeline import process_recording
-    from slimstore.probe import sha256_of
+    from ffdrive.pipeline import process_recording
+    from ffdrive.probe import sha256_of
 
     cat = Catalogue.open(db)
     try:

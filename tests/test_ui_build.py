@@ -1,4 +1,4 @@
-"""The React app is built into src/slimstore/web/ui_build/ and committed, so the app runs without Node. These tests
+"""The React app is built into src/ffdrive/web/ui_build/ and committed, so the app runs without Node. These tests
 keep that build honest: served at /, up to date with ui/, and loading nothing from the internet."""
 
 import hashlib
@@ -8,11 +8,11 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from slimstore.web.app import create_app
+from ffdrive.web.app import create_app
 
 ROOT = Path(__file__).parent.parent
 UI = ROOT / "ui"
-BUILD = ROOT / "src" / "slimstore" / "web" / "ui_build"
+BUILD = ROOT / "src" / "ffdrive" / "web" / "ui_build"
 LOCAL = "http://127.0.0.1"
 REBUILD = "the app's page is older than ui/: run npm --prefix ui run build"
 # Addresses in the build that only name something and are never loaded: XML namespaces, the page React's own error
@@ -85,7 +85,7 @@ def test_no_text_is_ever_rendered_as_html():
 
 
 def test_a_missing_build_says_how_to_make_it(db, tmp_path, monkeypatch):
-    from slimstore.web import app as web
+    from ffdrive.web import app as web
     monkeypatch.setattr(web, "UI_BUILD", tmp_path / "nothing")  # a build that failed half-way leaves nothing
     app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "data" / "out", transcriber=lambda *a: [])
     with TestClient(app, base_url=LOCAL) as c:

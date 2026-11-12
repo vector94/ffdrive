@@ -63,7 +63,7 @@ export function AddFiles({ onQueued }: { onQueued: () => void }) {
   return (
     <Section title="Add files">
       <p className="mb-4 max-w-3xl text-sm text-muted">
-        Files stay where they are. Slimstore reads them and keeps what it makes in its own folder. PDFs and PowerPoint
+        Files stay where they are. ffdrive reads them and keeps what it makes in its own folder. PDFs and PowerPoint
         decks go first, so recordings can find their pages and slides.
       </p>
       <div className="grid gap-x-8 gap-y-5 lg:grid-cols-2">

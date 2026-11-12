@@ -22,7 +22,7 @@ export class CrashGuard extends Component<{ children: ReactNode }, State> {
     return (
       <div role="alert" className="max-w-3xl rounded-md border-l-4 border-bad bg-bad-soft px-4 py-3">
         <p className="font-semibold">Something went wrong on this page.</p>
-        <p className="mt-1 text-sm">Reloading usually helps. Your files and Slimstore's results are kept.</p>
+        <p className="mt-1 text-sm">Reloading usually helps. Your files and ffdrive's results are kept.</p>
         <button type="button" onClick={() => window.location.reload()} className={`${SECONDARY} mt-3`}>
           Reload the page
         </button>

@@ -3,7 +3,7 @@ import wave
 
 import pytest
 
-from slimstore.probe import UnreadableMediaError, extract_audio, extract_subtitles, probe_media
+from ffdrive.probe import UnreadableMediaError, extract_audio, extract_subtitles, probe_media
 
 
 def test_probe_video_with_sound(samples):
