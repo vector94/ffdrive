@@ -1,5 +1,6 @@
 import json
 import shutil
+import zipfile
 
 import pymupdf
 import pytest
@@ -205,3 +206,71 @@ def test_a_recording_finds_its_slide_in_a_picture(cat, samples, documents, tmp_p
     shown = [(round(s.start_s), round(s.end_s)) for s in cat.spans_for(recording)
              if s.kind is ScreenKind.SLIDE and s.slide_id == page]
     assert shown == [(14, 24), (44, 52)]
+
+
+# --- converted offline: a picture linked from elsewhere is never fetched ------------------------------------------------
+
+LINKED = "http://example.invalid/chart.png"  # a picture the file only links to, which LibreOffice would fetch
+CLICKED = "https://example.invalid/site"  # a hyperlink, only followed when clicked
+
+
+def rewritten(src, dest, part: str, change) -> None:
+    """A copy of a zip file with one part changed."""
+    with zipfile.ZipFile(src) as source, zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as copy:
+        for item in source.infolist():
+            data = source.read(item)
+            copy.writestr(item, change(data) if item.filename == part else data)
+
+
+def linked_docx(documents, dest):
+    rels = (f'<Relationship Id="rIdLinked" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/'
+            f'image" Target="{LINKED}" TargetMode="External"/><Relationship Id="rIdClicked" Type="http://schemas.'
+            f'openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="{CLICKED}" TargetMode="External"/>')
+    rewritten(documents.files[".docx"], dest, "word/_rels/document.xml.rels",
+              lambda xml: xml.replace(b"</Relationships>", rels.encode() + b"</Relationships>"))
+    return dest
+
+
+def linked_odt(documents, dest):
+    frame = (f'<draw:frame draw:name="linked" svg:width="2cm" svg:height="2cm"><draw:image xlink:href="{LINKED}" '
+             f'xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>'
+             f'<text:a xlink:type="simple" xlink:href="{CLICKED}">our site</text:a>')
+    rewritten(documents.files[".odt"], dest, "content.xml", lambda xml: xml.replace(b"</text:p>", frame.encode() + b"</text:p>", 1))
+    return dest
+
+
+def parts(path) -> bytes:
+    with zipfile.ZipFile(path) as archive:
+        return b"".join(archive.read(name) for name in archive.namelist() if name.endswith((".xml", ".rels")))
+
+
+@pytest.mark.parametrize("make", [linked_docx, linked_odt])
+def test_an_office_file_is_converted_from_a_copy_whose_linked_pictures_point_nowhere(documents, tmp_path, make):
+    original = make(documents, tmp_path / f"Linked{'.docx' if make is linked_docx else '.odt'}")
+    before = original.read_bytes()
+    work = tmp_path / "work"
+    work.mkdir()
+    converted = documents_module.offline_input(original, work)
+    assert converted.parent == work and original.read_bytes() == before  # the file itself is never changed (N1.5)
+    assert LINKED.encode() in parts(original) and LINKED.encode() not in parts(converted)
+    assert CLICKED.encode() in parts(converted)  # hyperlinks stay: nothing is fetched until clicked
+
+
+def test_an_office_file_that_links_to_nothing_is_converted_as_it_is(documents, tmp_path):
+    assert documents_module.offline_input(documents.files[".xlsx"], tmp_path) == documents.files[".xlsx"]
+
+
+@pytest.mark.parametrize("make", [linked_docx, linked_odt])
+def test_an_office_file_with_a_linked_picture_is_read_and_its_text_kept(cat, documents, tmp_path, make):
+    original = make(documents, tmp_path / f"Linked{'.docx' if make is linked_docx else '.odt'}")
+    [page] = add_document(cat, original, data_dir=tmp_path / "data")
+    assert "Launch plan" in cat.get_slide(page).text
+    assert [p.name for p in (tmp_path / "data" / "work").iterdir()] == []  # the converted copy is gone too
+
+
+def test_an_office_file_whose_links_cannot_be_read_is_refused_rather_than_converted_as_it_is(cat, documents, tmp_path):
+    broken = tmp_path / "Broken links.docx"
+    rewritten(documents.files[".docx"], broken, "word/_rels/document.xml.rels",
+              lambda xml: xml.replace(b"</Relationships>", b'<Relationship TargetMode="External"'))
+    with pytest.raises(UnreadableDocumentError, match="cannot be read, or damaged"):
+        add_document(cat, broken, data_dir=tmp_path)

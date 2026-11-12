@@ -8,9 +8,12 @@ from __future__ import annotations
 
 import hashlib
 import io
+import re
 import shutil
 import subprocess
 import tempfile
+import zipfile
+import zlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,6 +22,7 @@ import cv2
 import numpy as np
 import pymupdf
 from PIL import Image, UnidentifiedImageError
+from xml.etree.ElementTree import ParseError
 
 from ffdrive.catalogue import Catalogue
 from ffdrive.fingerprint import phash_of
@@ -27,7 +31,7 @@ from ffdrive.library import page_picture
 from ffdrive.models import SourceRecord
 from ffdrive.package import PackageReport, build_document_package, find_package, read_report
 from ffdrive.pdfs import render_page
-from ffdrive.pptx import find_soffice
+from ffdrive.pptx import NOWHERE, find_soffice, offline_copy
 from ffdrive.probe import sha256_of
 from ffdrive.text import ocr_text
 
@@ -40,6 +44,15 @@ LIBREOFFICE_FILTERS = {".docx": "MS Word 2007 XML", ".odt": "writer8", ".xlsx": 
 KINDS = ("document", "image")  # what this module adds; PDFs and decks have pipelines of their own
 
 _DAMAGED = {"document": "cannot be read, or damaged", "image": "not a picture, or damaged"}
+
+OPC_TYPES = {".docx", ".xlsx"}  # parts with relationships, like a deck: their outside links are in the .rels parts
+ODF_TYPES = {".odt", ".odp"}  # OpenDocument: their links are xlink:href attributes in the XML parts
+_TAG = re.compile(rb"<(?:[A-Za-z_][\w.-]*:)?([A-Za-z_][\w.-]*)\s[^<>]*>")  # a start tag with attributes, and its name
+_HREF = re.compile(rb"""(\s[A-Za-z_][\w.-]*:href\s*=\s*)(["'])(.*?)\2""", re.S)
+_OUTSIDE = re.compile(rb"\s*(?:[A-Za-z][A-Za-z0-9+.-]*:|/|\\|\.\./)")  # a scheme or drive, a root, a share, a folder up
+# Where an OpenDocument link goes instead: beside the file, where nothing is. A path not starting with ../ would name a
+# part inside the file, and LibreOffice takes a file naming a part it lacks as damaged.
+ODF_NOWHERE = f"../{NOWHERE}".encode()
 
 
 class UnreadableDocumentError(Exception):
@@ -156,17 +169,64 @@ def _converted_to_pdf(path: Path, data_dir: Path) -> bytes:
     work.mkdir(parents=True, exist_ok=True)
     folder = Path(tempfile.mkdtemp(prefix="convert-", dir=work))
     try:
+        source = offline_input(path, folder)
         result = subprocess.run(
             [soffice, f"-env:UserInstallation={(folder / 'profile').as_uri()}", "--headless",
              f"--infilter={LIBREOFFICE_FILTERS[path.suffix.lower()]}", "--convert-to", "pdf", "--outdir", str(folder),
-             str(path)],
+             str(source)],
             capture_output=True, text=True, timeout=LIBREOFFICE_TIMEOUT_S)
         if "source file could not be loaded" in result.stderr:  # 损坏，或者有密码
             raise UnreadableDocumentError(path, "LibreOffice cannot open it: it may be damaged or password-protected")
         result.check_returncode()
-        return (folder / f"{path.stem}.pdf").read_bytes()
+        return (folder / f"{source.stem}.pdf").read_bytes()
     finally:
         shutil.rmtree(folder)
+
+
+def offline_input(path: Path, folder: Path) -> Path:
+    """The file LibreOffice converts: a copy in `folder` in which every link to something outside the file that could
+    be loaded while it is drawn points nowhere, or the file itself when it links to nothing such. LibreOffice fetches
+    linked pictures while it draws, and ffdrive never touches the network (N2.1). The file itself is never changed."""
+    suffix = path.suffix.lower()
+    copy = folder / f"document{suffix}"  # a plain name: the PDF LibreOffice writes is named after it
+    try:
+        if suffix in OPC_TYPES and offline_copy(path, copy):
+            return copy
+        if suffix in ODF_TYPES and _offline_odf_copy(path, copy):
+            return copy
+    except zipfile.BadZipFile:  # not a zip at all, so it links to nothing: LibreOffice cannot open it, and says so
+        return path
+    except (zlib.error, ParseError) as error:  # its links cannot be read, so they cannot be cut: never converted
+        raise UnreadableDocumentError(path, _DAMAGED["document"]) from error
+    return path
+
+
+def _offline_odf_copy(document: Path, dest: Path) -> bool:
+    """Write a copy of an OpenDocument file to `dest` in which every link that could be loaded while it is drawn (a
+    picture, an object, a section or a table from elsewhere) points nowhere. A link counts when it names a scheme or a
+    drive, a root, a share or a folder above the file; the file's own parts are named from inside it. Hyperlinks (the
+    elements named a), followed only when clicked, stay. Everything else is kept byte for byte. False, and nothing
+    written, when it links to nothing that could be loaded."""
+    def rewrite(tag: re.Match) -> bytes:
+        if tag.group(1) == b"a":
+            return tag.group(0)
+        return _HREF.sub(lambda href: href.group(1) + href.group(2) + ODF_NOWHERE + href.group(2)
+                         if _OUTSIDE.match(href.group(3)) else href.group(0), tag.group(0))
+
+    changed: dict[str, bytes] = {}
+    with zipfile.ZipFile(document) as source:
+        for item in source.infolist():
+            if not item.filename.endswith(".xml") or item.file_size > 64 << 20:
+                continue
+            xml = source.read(item)
+            if b"href" in xml and (new := _TAG.sub(rewrite, xml)) != xml:
+                changed[item.filename] = new
+        if not changed:
+            return False
+        with zipfile.ZipFile(dest, "w") as copy:
+            for item in source.infolist():  # mimetype first and stored, as OpenDocument wants: kept as it was
+                copy.writestr(item, changed.get(item.filename) or source.read(item))
+    return True
 
 
 def _webp_as_png(path: Path) -> bytes:

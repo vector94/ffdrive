@@ -311,7 +311,7 @@ def _place_deck(deck: Path, folder: Path) -> Path:
     LibreOffice versions fetch them while drawing, and ffdrive never touches the network. Other decks get a link to
     them, or a copy where links cannot be made (Windows lets only administrators make them)."""
     placed = folder / "deck.pptx"
-    if _offline_copy(deck, placed):
+    if offline_copy(deck, placed):
         return placed
     try:
         placed.symlink_to(deck)
@@ -320,10 +320,11 @@ def _place_deck(deck: Path, folder: Path) -> Path:
     return placed
 
 
-def _offline_copy(deck: Path, dest: Path) -> bool:
-    """Write a copy of the deck to `dest` in which every link to something outside it that could be loaded while it
-    is drawn (a picture, a sound, a video, a linked object or chart data) points nowhere; hyperlinks, which are only
-    followed when clicked, stay. False, and nothing written, when the deck links to nothing that could be loaded."""
+def offline_copy(deck: Path, dest: Path) -> bool:
+    """Write a copy of the deck, or of any Office file kept as parts with relationships (.docx, .xlsx), to `dest` in
+    which every link to something outside it that could be loaded while it is drawn (a picture, a sound, a video, a
+    linked object or chart data) points nowhere; hyperlinks, which are only followed when clicked, stay. False, and
+    nothing written, when it links to nothing that could be loaded."""
     changed: dict[str, bytes] = {}
     with zipfile.ZipFile(deck) as source:
         for item in source.infolist():
