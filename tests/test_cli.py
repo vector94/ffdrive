@@ -6,6 +6,7 @@ import pytest
 
 from conftest import place_with
 from slimstore.cli import main
+from slimstore.readable import size as readable
 
 
 def test_cannot_open(db, samples, tmp_path, capsys):
@@ -169,16 +170,16 @@ def test_savings_prints_the_size_before_and_after_and_what_saves_it(db, cat, sam
     assert main(["scan", str(team), "--name", "Team site", "--kind", "shared_site"]) == 0
     assert main(["scan", str(home), "--name", "Personal drive", "--kind", "personal_drive"]) == 0
     (tmp_path / "data" / "slides").mkdir(parents=True)
-    (tmp_path / "data" / "slides" / "1.png").write_bytes(bytes(1_500_000))  # counted only from the --data folder
+    (tmp_path / "data" / "slides" / "1.png").write_bytes(bytes(1_500_000))  # nothing scanned uses it: left out
     capsys.readouterr()
     assert main(["--data", str(tmp_path / "data"), "savings"]) == 0
-    size, own = samples.pdf.stat().st_size, 1_500_000 + cat.own_table_bytes()  # the PDF is a few KB
+    size, own = samples.pdf.stat().st_size, cat.own_table_bytes()  # the PDF is a few KB
     before, after = 2 * size, size + own
     assert capsys.readouterr().out.splitlines() == [
-        f"Before: {before / 1000:.1f} KB. After: {after / 1e6:.1f} MB. Saved: {(before - after) / before:.1%}.",
-        f"  duplicates: {size / 1000:.1f} KB",
+        f"Before: {readable(before)}. After: {readable(after)}. Saved: {(before - after) / before:.1%}.",
+        f"  duplicates: {readable(size)}",
         "  smaller versions: 0.0 B",
-        f"Slimstore's own data: {own / 1e6:.1f} MB, counted in \"after\"."]
+        f"Slimstore's own data: {readable(own)}, counted in \"after\"."]
 
 
 def test_the_catalogue_from_before_postgres_gets_a_notice_and_stays_where_it_is(db, tmp_path, capsys):

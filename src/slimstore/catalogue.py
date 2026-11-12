@@ -201,6 +201,21 @@ class Catalogue:
         self._conn.execute("UPDATE contents SET package_uri = %s, package_bytes = %s WHERE id = %s",
                            (str(package_dir), package_bytes, content_id))
 
+    def kept_for(self, content_ids: list[int]) -> tuple[set[Path], set[str]]:
+        """What Slimstore keeps on disk for these contents: the pictures of the slides they show or first showed and
+        their speaker thumbnails, by path; and the SHA-256 of each PDF whose page pictures serve them, their own or
+        one whose pages they show."""
+        pictures = self._conn.execute(
+            "SELECT image_path FROM slides WHERE image_path IS NOT NULL AND (origin_content_id = ANY(%(ids)s) "
+            "OR id IN (SELECT slide_id FROM spans WHERE content_id = ANY(%(ids)s) AND slide_id IS NOT NULL)) "
+            "UNION SELECT thumbnail FROM spans WHERE thumbnail IS NOT NULL AND content_id = ANY(%(ids)s)",
+            {"ids": content_ids}).fetchall()
+        pdfs = self._conn.execute(
+            "SELECT sha256 FROM contents WHERE kind = 'pdf' AND (id = ANY(%(ids)s) OR id IN ("
+            "SELECT slides.origin_content_id FROM spans JOIN slides ON slides.id = spans.slide_id "
+            "WHERE spans.content_id = ANY(%(ids)s) AND slides.page_number IS NOT NULL))", {"ids": content_ids}).fetchall()
+        return {Path(path) for (path,) in pictures}, {sha256 for (sha256,) in pdfs}
+
     def package_sizes(self) -> dict[int, int]:
         """Every package's size, by content: one query for all of them, however many files share them."""
         return dict(self._conn.execute(

@@ -54,9 +54,10 @@ function Report({ savings }: { savings: SavingsReply }) {
           <li>
             <span className="font-medium">Only remove duplicates:</span> {frees(duplicates, before)}
           </li>
-          <li>
+          <li className={smaller ? undefined : "text-muted"}>
             <span className="font-medium">Also replace recordings with their smaller versions:</span>{" "}
             {frees(duplicates + smaller, before)}
+            {!smaller && ". No recording in these places has a smaller version yet."}
           </li>
         </ul>
       </div>

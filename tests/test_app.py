@@ -445,11 +445,14 @@ def test_savings_leave_out_the_files_unless_asked(client, samples, tmp_path):
          "after_bytes": size, "cause": "kept"}]
 
 
-def test_savings_count_the_apps_own_data_folder(client, tmp_path):
-    before = client.get("/api/savings").json()["own_data_bytes"]
+def test_savings_count_only_the_own_data_that_serves_the_scanned_places(client, samples, tmp_path):
+    assert client.get("/api/savings").json()["own_data_bytes"] == 0  # nothing scanned yet
+    client.post("/api/scan", json={"path": str(place_with(tmp_path / "team", samples.pdf)), "name": "Team site"})
+    scanned = client.get("/api/savings").json()["own_data_bytes"]
+    assert scanned > 0  # the tables, counted whole
     (tmp_path / "data" / "slides").mkdir(parents=True)
-    (tmp_path / "data" / "slides" / "1.png").write_bytes(bytes(1000))
-    assert client.get("/api/savings").json()["own_data_bytes"] == before + 1000
+    (tmp_path / "data" / "slides" / "1.png").write_bytes(bytes(1000))  # a picture nothing scanned uses
+    assert client.get("/api/savings").json()["own_data_bytes"] == scanned
 
 
 def test_a_scan_takes_a_path_in_the_home_folder(client, tmp_path, monkeypatch):

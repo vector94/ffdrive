@@ -142,8 +142,8 @@ test("when Slimstore's own data outweighs what clean-up frees, nothing is called
   render(<StorageView />);
   expect(await screen.findByText(exactly("No space saved yet: 251.3 KB more than before"))).toBeInTheDocument();
   expect(screen.getByText(exactly("Only remove duplicates: frees 2.6 KB (0.2%)"))).toBeInTheDocument();
-  expect(screen.getByText(exactly("Also replace recordings with their smaller versions: frees 2.6 KB (0.2%)")))
-    .toBeInTheDocument();
+  expect(screen.getByText(exactly("Also replace recordings with their smaller versions: frees 2.6 KB (0.2%). "
+    + "No recording in these places has a smaller version yet."))).toBeInTheDocument(); // not a copy of the line above
 });
 
 test("the places table says which folder each place is", async () => {

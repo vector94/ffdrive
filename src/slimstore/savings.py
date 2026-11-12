@@ -1,7 +1,9 @@
 """How much space Slimstore saves: what the scanned places take before and after, by cause (9.1, 9.2, 9.4).
 
-"After" also holds Slimstore's own data: its slide pictures, thumbnails, page pictures and tables. Repeated parts,
-the third cause of 9.2 (slides stored once, 8.9), come in a later step.
+"After" also holds Slimstore's own data that serves the scanned places (9.4): the slide pictures, speaker thumbnails
+and PDF page pictures it keeps for what they hold, and all its tables. Pictures kept only for files added in the app
+are left out, as those files are. Repeated parts, the third cause of 9.2 (slides stored once, 8.9), come in a later
+step.
 """
 
 from __future__ import annotations
@@ -14,11 +16,6 @@ from slimstore.duplicates import find_duplicates
 from slimstore.inventory import Inventory
 from slimstore.models import PRESENT_STATES, FileRow, FileSaving, SavingsReport
 
-# What Slimstore keeps in its data folder, besides its tables. Packages count through each file's package size;
-# working files are temporary, and files added in the app are not storage.
-_OWN_FOLDERS = ("slides", "thumbnails", "pages")
-
-
 def savings_report(catalogue: Catalogue, data_dir: Path) -> SavingsReport:
     """What the scanned places take before and after, by cause, with Slimstore's own data counted in "after".
 
@@ -28,9 +25,11 @@ def savings_report(catalogue: Catalogue, data_dir: Path) -> SavingsReport:
     """
     not_kept = {copy.id for group in find_duplicates(catalogue) for copy in group.copies[1:]}
     packages = catalogue.package_sizes()  # one query, not one for each of tens of thousands of files
-    files = [_saving(row, not_kept, packages) for row in Inventory(catalogue).files(PRESENT_STATES)]
-    own_data = sum(_bytes_under(Path(data_dir) / folder) for folder in _OWN_FOLDERS) + catalogue.own_table_bytes()
+    rows = Inventory(catalogue).files(PRESENT_STATES)
+    files = [_saving(row, not_kept, packages) for row in rows]
     before = sum(saving.before_bytes for saving in files)
+    scanned = sorted({row.content_id for row in rows if row.content_id is not None})
+    own_data = _own_data(catalogue, Path(data_dir), scanned) if before else 0  # nothing scanned: nothing to weigh
     after = sum(saving.after_bytes for saving in files) + own_data
     return SavingsReport(before_bytes=before, after_bytes=after, saved_bytes=before - after,
                          saved_share=(before - after) / before if before else 0.0,
@@ -56,9 +55,14 @@ def _saved(files: list[FileSaving], cause: str) -> int:
     return sum(saving.before_bytes - saving.after_bytes for saving in files if saving.cause == cause)
 
 
-def _bytes_under(folder: Path) -> int:
-    """The total size of the regular files in a folder and its subfolders, or 0 when the folder does not exist."""
-    return sum(_regular_size(parent / name) for parent, _, names in folder.walk() for name in names)
+def _own_data(catalogue: Catalogue, data_dir: Path, scanned: list[int]) -> int:
+    """Slimstore's own data for the scanned places: the pictures it keeps for their contents, and its tables whole.
+    Packages are not here: they count as each file's "after". Working files are temporary."""
+    pictures, pdfs = catalogue.kept_for(scanned)
+    pages = data_dir / "pages"  # named <PDF's SHA-256>-<page>.png
+    if pages.is_dir():
+        pictures |= {page for page in pages.iterdir() if page.name.rsplit("-", 1)[0] in pdfs}
+    return sum(_regular_size(picture) for picture in pictures) + catalogue.own_table_bytes()
 
 
 def _regular_size(path: Path) -> int:

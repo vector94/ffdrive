@@ -4,7 +4,7 @@ import pytest
 
 from conftest import place_with
 from slimstore.inventory import Inventory
-from slimstore.models import FileSaving
+from slimstore.models import FileSaving, ScreenKind, SlideSpan
 from slimstore.pdfs import add_pdf
 from slimstore.probe import sha256_of
 from slimstore.savings import savings_report
@@ -18,14 +18,15 @@ def processed(cat, recording: Path, package_bytes: int = 1000) -> int:
     return content
 
 
-def recording_found(cat, folder: Path, *, state: str, package_bytes: int) -> None:
-    """A 5,000-byte recording found in a place, in this state, whose content has a package of this size."""
+def recording_found(cat, folder: Path, *, state: str, package_bytes: int) -> int:
+    """A 5,000-byte recording found in a place, in this state, whose content has a package of this size; its id."""
     inventory = Inventory(cat)
     place = inventory.ensure_place("Recordings", "recording_platform", folder)
     content = inventory.upsert_content("ab" * 32, "recording", 5000)
     inventory.record_file(place, folder / "talk.mp4", size_bytes=5000, created_at=None, modified_at=None,
                           owner="anna", state=state, content_id=content)
     cat.set_package(content, folder / "talk.slim", package_bytes)
+    return content
 
 
 def test_duplicates_are_counted_and_own_data_is_added(cat, samples, tmp_path):
@@ -91,7 +92,7 @@ def test_an_empty_catalogue_saves_nothing_without_error(cat, tmp_path):
     r = savings_report(cat, tmp_path / "data")
     assert (r.before_bytes, r.saved_share, r.files) == (0, 0.0, [])
     assert r.by_cause == {"duplicates": 0, "smaller versions": 0}
-    assert r.own_data_bytes == cat.own_table_bytes() and r.after_bytes == r.own_data_bytes  # no data folder yet
+    assert (r.own_data_bytes, r.after_bytes) == (0, 0)  # nothing scanned, so nothing of Slimstore's to weigh
 
 
 def test_files_added_through_the_app_are_not_storage(cat, samples, tmp_path):
@@ -157,29 +158,42 @@ def test_a_copy_deleted_since_the_last_scan_leaves_the_savings(cat, samples, tmp
     assert [(f.place_name, f.cause) for f in r.files] == [("Team site", "kept")]
 
 
-def test_own_data_is_the_slides_thumbnails_and_pages_with_the_tables(cat, tmp_path):
+def test_own_data_is_what_serves_the_scanned_places_with_the_tables(cat, tmp_path):
     data = tmp_path / "data"
-    for name, size in (("slides/7.png", 300), ("slides/old/8.png", 20), ("thumbnails/3-1500.webp", 4000),
-                       ("pages/12.png", 5000), ("out/Kick off.slim/manifest.json", 999), ("work/3/audio.wav", 999),
-                       ("uploads/a.pdf", 999)):
+
+    def kept(name: str, size: int) -> Path:
         (data / name).parent.mkdir(parents=True, exist_ok=True)
         (data / name).write_bytes(bytes(size))
-    (data / "slides" / "9.png").symlink_to(data / "uploads" / "a.pdf")  # a link is not a file of its own
-    assert savings_report(cat, data).own_data_bytes == 9320 + cat.own_table_bytes()
+        return data / name
+
+    folder = tmp_path / "recordings"
+    talk = recording_found(cat, folder, state="active", package_bytes=1000)  # in a scanned place
+    inventory = Inventory(cat)
+    deck = inventory.upsert_content("ef" * 32, "pdf", 2639)
+    inventory.record_file(inventory.ensure_place("Recordings", "recording_platform", folder), folder / "deck.pdf",
+                          size_bytes=2639, created_at=None, modified_at=None, owner="anna", state="active",
+                          content_id=deck)
+    upload = cat.add_source("recording", tmp_path / "upload.mp4", 10, "cd" * 32)  # added in the app only
+    quick_pdf = cat.add_source("pdf", tmp_path / "quick.pdf", 10, "34" * 32)
+    cat.add_slide(talk, 1, "Agenda", image_path=kept("slides/1.webp", 300))  # first shown by the scanned talk
+    cat.add_slide(upload, 2, "Other", image_path=kept("slides/2.webp", 20))  # only the upload's: left out
+    shared = cat.add_slide(upload, 3, "Shared", image_path=kept("slides/3.webp", 5))  # the talk shows it too
+    page = cat.add_slide(quick_pdf, 4, "Roadmap", page_number=1)  # a page of an added PDF that the talk shows
+    cat.add_span(talk, SlideSpan(None, ScreenKind.SPEAKER_ONLY, 0, 5, thumbnail=kept("thumbnails/9-0.webp", 4000)))
+    cat.add_span(talk, SlideSpan(shared, ScreenKind.SLIDE, 5, 10))
+    cat.add_span(talk, SlideSpan(page, ScreenKind.SLIDE, 10, 15))
+    kept(f"pages/{'ef' * 32}-1.png", 5000)  # a page of the scanned deck
+    kept(f"pages/{'34' * 32}-1.png", 70)  # the added PDF's page the talk shows
+    kept(f"pages/{'12' * 32}-1.png", 999)  # a page of a PDF nothing scanned shows: left out
+    for name in ("out/Kick off.slim/manifest.json", "work/3/audio.wav", "uploads/a.pdf"):
+        kept(name, 999)  # packages count as each file's "after"; work files and uploads are not kept data
+    assert savings_report(cat, data).own_data_bytes == 300 + 5 + 4000 + 5000 + 70 + cat.own_table_bytes()
 
 
-def test_a_picture_deleted_during_the_count_counts_nothing(cat, tmp_path, monkeypatch):
-    slides = tmp_path / "data" / "slides"
-    slides.mkdir(parents=True)
-    (slides / "7.png").write_bytes(bytes(300))
-    real_walk = Path.walk
-
-    def walk_listing_a_picture_deleted_since(self, *args, **kwargs):
-        for parent, folders, names in real_walk(self, *args, **kwargs):
-            yield parent, folders, [*names, "8.png"]  # listed, then deleted before it was looked at
-
-    monkeypatch.setattr(Path, "walk", walk_listing_a_picture_deleted_since)
-    assert savings_report(cat, tmp_path / "data").own_data_bytes == 300 + cat.own_table_bytes()
+def test_a_picture_the_catalogue_names_but_which_is_gone_counts_nothing(cat, tmp_path):
+    talk = recording_found(cat, tmp_path / "recordings", state="active", package_bytes=1000)
+    cat.add_slide(talk, 1, "Agenda", image_path=tmp_path / "data" / "slides" / "1.webp")  # deleted since
+    assert savings_report(cat, tmp_path / "data").own_data_bytes == cat.own_table_bytes()
 
 
 def test_package_sizes_are_read_once_not_for_each_file(cat, tmp_path, monkeypatch):  # 38,000 files took 8 s
