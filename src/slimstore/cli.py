@@ -76,6 +76,9 @@ def _parser() -> argparse.ArgumentParser:
     process.add_argument("--out", type=Path, help="folder for the packages (default: <data>/out)")
     process.add_argument("--model", default=DEFAULT_MODEL, help=f"speech-to-text model (default: {DEFAULT_MODEL})")
     process.add_argument("--force", action="store_true", help="process again from the start")
+    process.add_argument("--level", choices=("A", "B"), default="A",
+                         help="A keeps the text, slides and timings; B also keeps the speech as sound, about 9 MB an "
+                              "hour (default: A)")
     scan = commands.add_parser("scan", help="list every file in a folder and its subfolders as one place")
     scan.add_argument("path", type=Path, metavar="PATH")
     scan.add_argument("--name", required=True, help="the place's name, such as \"Team site\"")
@@ -147,7 +150,8 @@ def _process(catalogue: Catalogue, args: argparse.Namespace) -> int:
 
     try:
         report = process_recording(args.path, catalogue=catalogue, data_dir=args.data,
-                                   out_dir=args.out or args.data / "out", model_name=args.model, force=args.force)
+                                   out_dir=args.out or args.data / "out", model_name=args.model, force=args.force,
+                                   level=args.level)
     except UnreadableMediaError as e:
         print(f"cannot open: {e.path}: {e.reason}", file=sys.stderr)
         return 2

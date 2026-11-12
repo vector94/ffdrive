@@ -206,6 +206,14 @@ class Catalogue:
                            "motion_warning = %s WHERE id = %s",
                            (str(package_dir), package_bytes, level, motion_warning, content_id))
 
+    def set_motion_warning(self, content_id: int, warning: bool) -> None:
+        """Remember whether a recording shows continuous motion that still slides may miss."""
+        self._conn.execute("UPDATE contents SET motion_warning = %s WHERE id = %s", (warning, content_id))
+
+    def motion_warning(self, content_id: int) -> bool:
+        row = self._conn.execute("SELECT motion_warning FROM contents WHERE id = %s", (content_id,)).fetchone()
+        return bool(row and row[0])
+
     def package_meta(self, content_id: int) -> PackageMeta | None:
         """A content's smaller version, or None when it has none."""
         row = self._conn.execute("SELECT package_uri, package_bytes, package_level, motion_warning FROM contents "

@@ -1,15 +1,34 @@
-"""Step 5: the level A smaller version of a recording: text, slides and a manifest that ties them together."""
+"""Step 5: the smaller version of a recording, in a folder of its own, <name>.slim.
+
+Level A keeps what the recording said and showed: every sentence with its time, each slide with when it was on
+screen (its picture, or a pointer to its PDF page or deck slide) and the speaker's pictures, all tied together in
+manifest.json; content.md reads it in order, and transcript.vtt plays it alongside. Level B adds the speech itself as
+sound, audio.opus: one channel at 20 kbit/s, made for speech. The video is never kept.
+
+manifest.json also says what the recording was made from: its name, path, size and date, and every place it is
+stored in, with where each date came from.
+"""
 
 from __future__ import annotations
 
 import json
 import shutil
+import subprocess
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 from slimstore.catalogue import Catalogue
-from slimstore.models import ScreenKind
+from slimstore.models import FileRow, ScreenKind
 from slimstore.probe import MediaInfo
+from slimstore.readable import clock, size
+
+PackageLevel = Literal["A", "B"]
+AUDIO = "audio.opus"
+# One channel, 16 kHz, Opus at 20 kbit/s tuned for voice: about 9 MB an hour, and speech stays clear.
+SPEECH_AS_OPUS = ["-vn", "-ac", "1", "-ar", "16000", "-c:a", "libopus", "-b:a", "20k", "-vbr", "on",
+                  "-application", "voip"]
 
 
 @dataclass(frozen=True)
@@ -34,13 +53,15 @@ def _copy(src: Path, package_dir: Path, name: str) -> str:
 def _slide_entry(catalogue: Catalogue, slide_id: int, times: list[list[float]], package_dir: Path) -> dict:
     slide = catalogue.get_slide(slide_id)
     entry: dict = {"slide_id": slide_id}
-    if slide.page_number is not None:
-        entry["pdf"] = {"path": str(catalogue.source_path(slide.origin_source_id)), "page": slide.page_number}
-    elif slide.image_path is not None:
-        # The picture travels with every package that shows it, even when an earlier recording showed it
-        # first: clean-up may delete that recording.
+    origin = catalogue.source(slide.origin_source_id) if slide.page_number is not None else None
+    if origin is not None:  # a PDF's page, or a deck's slide
+        entry["deck" if origin.kind == "pptx" else "pdf"] = {"path": str(origin.path), "page": slide.page_number}
+    if slide.image_path is not None and (origin is None or origin.kind == "pptx"):
+        # The picture travels with every package that shows it, even when an earlier recording or a deck showed it
+        # first: clean-up may delete that file. A PDF's page is drawn from the PDF, which is kept.
         entry["image"] = _copy(slide.image_path, package_dir, f"slides/{slide_id}{slide.image_path.suffix}")
     entry["text"] = slide.text
+    entry["notes"] = slide.notes
     entry["spans"] = times
     return entry
 
@@ -76,6 +97,14 @@ def package_sha256(package_dir: Path) -> str | None:
         return None
 
 
+def package_level(package_dir: Path) -> str | None:
+    """The level a package folder was built at, or None if it holds no readable package."""
+    try:
+        return json.loads((package_dir / "manifest.json").read_text(encoding="utf-8"))["level"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def read_report(package_dir: Path, before_bytes: int) -> PackageReport:
     """The report for a package that was built earlier."""
     return PackageReport(package_dir, before_bytes, size_of(package_dir))
@@ -87,11 +116,21 @@ def size_of(folder: Path) -> int:
 
 
 def build_level_a(catalogue: Catalogue, recording_id: int, info: MediaInfo, out_dir: Path) -> PackageReport:
-    """Write the package folder with manifest.json, the slide pictures and the speaker thumbnails.
+    """The level A package: see build_package."""
+    return build_package(catalogue, recording_id, info, out_dir, level="A")
+
+
+def build_package(catalogue: Catalogue, recording_id: int, info: MediaInfo, out_dir: Path, *,
+                  level: PackageLevel = "A", motion_warning: bool = False) -> PackageReport:
+    """Write the package folder: manifest.json, content.md, transcript.vtt, the slide pictures, the speaker's
+    pictures, and at level B the speech as audio.opus, when the recording has sound.
 
     It is built in a hidden folder next to it and then put in place, so a stopped run leaves no half
     package, and only a package of this same recording is ever replaced.
     """
+    from slimstore.inventory import Inventory
+    from slimstore.library import recording_document  # it reads the recording in order, as the viewer shows it
+
     package_dir = package_dir_for(info, out_dir)
     building = out_dir / f".{package_dir.name}.building"
     if building.exists():
@@ -105,9 +144,11 @@ def build_level_a(catalogue: Catalogue, recording_id: int, info: MediaInfo, out_
             times.setdefault(span.slide_id, []).append([float(span.start_s), float(span.end_s)])
 
     manifest = {
-        "level": "A",
-        "source": {"name": info.path.name, "size_bytes": info.size_bytes, "sha256": info.sha256,
-                   "duration_s": float(info.duration_s)},
+        "level": level,
+        "motion_warning": motion_warning,
+        "source": {"name": info.path.name, "path": str(info.path), "size_bytes": info.size_bytes,
+                   "sha256": info.sha256, "duration_s": float(info.duration_s), "modified_at": _modified(info.path)},
+        "origins": [_origin(row) for row in Inventory(catalogue).copies_of(recording_id)],
         "slides": [_slide_entry(catalogue, slide_id, slide_times, building) for slide_id, slide_times in times.items()],
         "speaker_only": [
             {"start": float(span.start_s), "end": float(span.end_s),
@@ -119,8 +160,120 @@ def build_level_a(catalogue: Catalogue, recording_id: int, info: MediaInfo, out_
              "slide_id": ls.slide_id, "unsure": bool(ls.sentence.unsure), "speaker": ls.sentence.speaker}
             for ls in catalogue.sentences_for(recording_id)],
     }
+    if level == "B" and info.has_audio:
+        _speech_as_sound(info.path, building / AUDIO)
+        manifest["audio"] = AUDIO
+    sections = recording_document(catalogue, recording_id)["sections"]
     (building / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    (building / "content.md").write_text(_content_md(info, manifest, sections), encoding="utf-8")
+    (building / "transcript.vtt").write_text(_transcript_vtt(sections), encoding="utf-8")
     if package_dir.exists():  # package_dir_for only gives a folder that holds this recording's package
         shutil.rmtree(package_dir)
     building.rename(package_dir)
     return read_report(package_dir, info.size_bytes)
+
+
+def _speech_as_sound(recording: Path, dest: Path) -> None:
+    """Keep the main sound track as Opus, made for speech. Raises CalledProcessError when ffmpeg cannot."""
+    subprocess.run(["ffmpeg", "-nostdin", "-y", "-loglevel", "error", "-i", str(recording), "-map", "0:a:0",
+                    *SPEECH_AS_OPUS, str(dest)], check=True, capture_output=True)
+
+
+def _modified(path: Path) -> str | None:
+    try:
+        return datetime.fromtimestamp(path.stat().st_mtime, UTC).isoformat()
+    except OSError:  # moved or deleted since it was read
+        return None
+
+
+def _origin(row: FileRow) -> dict:
+    """Where a copy of the recording is stored, with its dates and where they came from."""
+    def iso(moment: datetime | None) -> str | None:
+        return moment.isoformat() if moment else None
+
+    return {"place_name": row.place_name, "path": str(row.path), "owner": row.owner, "doc_number": row.doc_number,
+            "revision": row.revision, "doc_date": iso(row.doc_date), "date_source": row.date_source,
+            "modified_at": iso(row.modified_at)}
+
+
+# --- content.md: the recording to read, in order ----------------------------------------------------------------------
+
+def _content_md(info: MediaInfo, manifest: dict, sections: list[dict]) -> str:
+    level, audio = manifest["level"], manifest.get("audio")
+    lines = [f"# {info.path.name}", "", f"- Length: {clock(info.duration_s)}",
+             f"- Original: {info.path} ({size(info.size_bytes)})"
+             + (f", last changed {manifest['source']['modified_at'][:10]}" if manifest["source"]["modified_at"] else "")]
+    lines += [f"- Stored in {origin['place_name']}: {origin['path']}" for origin in manifest["origins"]]
+    kept = ["every sentence said", "each slide with when it was on screen", "the speaker's pictures"]
+    kept += [f"the speech as sound in {audio}"] if audio else []
+    lines.append(f"- This smaller version (level {level}) keeps {', '.join(kept[:-1])}, and {kept[-1]}. "
+                 + ("The video is not kept." if audio else "The video and its sound are not kept."))
+    if manifest["motion_warning"]:
+        lines.append("- Warning: much of the video shows continuous motion, such as a screen demo; the slides kept "
+                     "may miss what moved.")
+    for section in sections:
+        lines += ["", f"## [{clock(section['start'])}–{clock(section['end'])}] {_title(section)}", ""]
+        slide = section["slide"]
+        if slide is not None:
+            source = slide["source"]
+            lines.append(f"*From {source['pdf']}, {'slide' if source['kind'] == 'pptx' else 'page'} {source['page']}.*"
+                         if "pdf" in source else "*A picture taken from the recording.*")
+            text = [line.strip() for line in slide["text"].splitlines() if line.strip()]
+            if text:
+                lines += [""] + "\n>\n".join(f"> {_plain(line)}" for line in text).split("\n")
+            if slide["notes"].strip():
+                lines += ["", f"**Speaker notes:** {' '.join(slide['notes'].split())}"]
+        elif section["kind"] == "speaker_only":
+            lines.append("*The speaker, with no slide.*")
+        else:
+            lines.append("*No slide on screen.*")
+        if section["sentences"]:
+            lines.append("")
+            for said in section["sentences"]:
+                who = f"{said['speaker']}: " if said["speaker"] else ""
+                lines.append(f"- {clock(said['start'])} {who}{'[unsure] ' if said['unsure'] else ''}"
+                             f"{' '.join(said['text'].split())}")
+    return "\n".join(lines) + "\n"
+
+
+def _title(section: dict) -> str:
+    """A section's heading: the first line of its slide's text, or what was on screen."""
+    if section["slide"] is not None:
+        first = next((line.strip() for line in section["slide"]["text"].splitlines() if line.strip()), "")
+        return first.lstrip("#").strip() or "Slide"
+    return "Speaker only" if section["kind"] == "speaker_only" else "No slide"
+
+
+def _plain(line: str) -> str:
+    """A line of slide text that Markdown shows as written, not as a heading."""
+    return "\\" + line if line.startswith("#") else line
+
+
+# --- transcript.vtt: the words with their times, for any player ------------------------------------------------------
+
+def _transcript_vtt(sections: list[dict]) -> str:
+    """WebVTT: a NOTE where each slide or speaker shot begins, and a cue for each sentence, in time order."""
+    events: list[tuple[float, int, str]] = []
+    for section in sections:
+        if section["kind"] != "none":
+            what = "Slide" if section["kind"] == "slide" else "Speaker only"
+            events.append((section["start"], 0, f"NOTE {what} at {_vtt_time(section['start'])}: "
+                                                f"{_cue_text(_title(section))}"))
+        for said in section["sentences"]:
+            voice = f"<v {_cue_text(said['speaker'])}>" if said["speaker"] else ""
+            events.append((said["start"], 1, f"{_vtt_time(said['start'])} --> {_vtt_time(max(said['end'], said['start']))}"
+                                             f"\n{voice}{_cue_text(said['text'])}"))
+    return "WEBVTT\n\n" + "".join(block + "\n\n" for _, _, block in sorted(events, key=lambda e: (e[0], e[1])))
+
+
+def _vtt_time(seconds: float) -> str:
+    ms = max(0, round(seconds * 1000))
+    hours, ms = divmod(ms, 3_600_000)
+    minutes, ms = divmod(ms, 60_000)
+    return f"{hours:02d}:{minutes:02d}:{ms // 1000:02d}.{ms % 1000:03d}"
+
+
+def _cue_text(text: str) -> str:
+    """Text a cue or a note may hold: on one line, with no arrow, and with WebVTT's own marks written as text."""
+    flat = " ".join(text.replace("-->", "→").split())
+    return flat.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")

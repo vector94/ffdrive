@@ -15,6 +15,22 @@ def test_cannot_open(db, samples, tmp_path, capsys):
     assert "cannot open" in capsys.readouterr().err
 
 
+def test_process_passes_the_level_asked_for(db, samples, tmp_path, monkeypatch, capsys):
+    from slimstore.package import PackageReport
+
+    asked = {}
+
+    def fake(path, **kwargs):
+        asked.update(kwargs)
+        return PackageReport(tmp_path / "Kick off.slim", 1000, 10)
+
+    monkeypatch.setattr("slimstore.pipeline.process_recording", fake)
+    assert main(["--data", str(tmp_path / "data"), "process", "--level", "B", str(samples.video)]) == 0
+    assert asked["level"] == "B"
+    assert main(["--data", str(tmp_path / "data"), "process", str(samples.video)]) == 0
+    assert asked["level"] == "A"
+
+
 def test_pdf_add_reports_copies(db, samples, tmp_path, capsys):
     main(["--data", str(tmp_path / "data"), "pdf", "add", str(samples.pdf), str(samples.pdf_copy)])
     out = capsys.readouterr().out

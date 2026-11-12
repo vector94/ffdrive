@@ -21,11 +21,12 @@ from slimstore.catalogue import Catalogue
 from slimstore.link import link, merge_adjacent
 from slimstore.match import MatchResult, SlideCandidate, find_or_add_slide, iter_merge_builds
 from slimstore.models import ScreenKind, Sentence, SlideSpan
-from slimstore.package import PackageReport, build_level_a, package_dir_for, package_sha256, read_report
+from slimstore.package import (PackageLevel, PackageReport, build_package, package_dir_for, package_level,
+                               package_sha256, read_report)
 from slimstore.probe import MediaInfo, extract_audio, extract_subtitles, probe_media
 from slimstore.readable import clock, size
 from slimstore.screen import classify, save_thumbnail
-from slimstore.stretches import Stretch, find_stretches, iter_capture, split_long
+from slimstore.stretches import MOTION_WARNING_SHARE, Stretch, find_stretches, iter_capture, motion_share, split_long
 from slimstore.text import UNREAD_FLAG, ocr_text
 from slimstore.transcribe import DEFAULT_MODEL, load_transcript, progress_path, read_progress, transcribe_isolated
 
@@ -39,8 +40,10 @@ LOGGED_AS = {"speech": ["speech"], "slides": ["slides"], "package": ["link", "pa
 def process_recording(recording: Path, *, catalogue: Catalogue, data_dir: Path, out_dir: Path,
                       model_name: str = DEFAULT_MODEL, force: bool = False,
                       transcriber: Transcriber = transcribe_isolated,
-                      progress: Progress | None = None) -> PackageReport:
-    """Make the level A smaller version of a recording. Raises UnreadableMediaError for a file we cannot read.
+                      progress: Progress | None = None, level: PackageLevel = "A") -> PackageReport:
+    """Make the smaller version of a recording: level A, or level B with the speech kept as sound. Raises
+    UnreadableMediaError for a file we cannot read. A recording processed before at another level only has its
+    package built again.
 
     `progress(step, fraction=None, detail="")` is told each step as it starts (check, speech, slides, link,
     package) and, for speech and slides, how far it has got: a fraction from 0 to 1 and a short text.
@@ -89,15 +92,20 @@ def process_recording(recording: Path, *, catalogue: Catalogue, data_dir: Path, 
     if not catalogue.step_done(recording_id, "slides"):
         report("slides")
         if info.has_video:
-            _slides(recording, recording_id, catalogue, data_dir, work, report, log)
+            _slides(recording, recording_id, catalogue, data_dir, work, report, log, info.duration_s)
         catalogue.mark_step_done(recording_id, "slides")
 
+    motion = catalogue.motion_warning(recording_id)
     if catalogue.step_done(recording_id, "package"):
         package_dir = package_dir_for(info, out_dir)
-        if package_sha256(package_dir) == info.sha256:
-            return _remember(catalogue, recording_id, read_report(package_dir, info.size_bytes))
-        # e.g. another --out: build it there
-        return _remember(catalogue, recording_id, _package(catalogue, recording_id, info, out_dir, log))
+        if package_sha256(package_dir) == info.sha256 and package_level(package_dir) == level:
+            return _remember(catalogue, recording_id, read_report(package_dir, info.size_bytes), level, motion)
+        # another level, or another --out: build it again from the results kept, and tell it again in the log
+        report("package")
+        if resumed is not None:
+            catalogue.clear_log(recording_id, run_id=resumed, steps=["package"])
+        package = _package(catalogue, recording_id, info, out_dir, log, level, motion)
+        return _remember(catalogue, recording_id, package, level, motion)
     report("link")
     sentences = [Sentence(**s) for s in json.loads(sentences_json.read_text(encoding="utf-8"))]
     linked = link(sentences, catalogue.spans_for(recording_id))
@@ -106,24 +114,27 @@ def process_recording(recording: Path, *, catalogue: Catalogue, data_dir: Path, 
     log("link", "linked", _link_line(on_slide, len(linked)),
         {"sentences": len(linked), "linked": on_slide, "unlinked": len(linked) - on_slide})
     report("package")
-    package = _package(catalogue, recording_id, info, out_dir, log)
+    package = _package(catalogue, recording_id, info, out_dir, log, level, motion)
     catalogue.mark_step_done(recording_id, "package")
-    return _remember(catalogue, recording_id, package)
+    return _remember(catalogue, recording_id, package, level, motion)
 
 
-def _package(catalogue: Catalogue, recording_id: int, info: MediaInfo, out_dir: Path, log: Log) -> PackageReport:
-    """Build the level A package, and log its size before and after."""
-    package = build_level_a(catalogue, recording_id, info, out_dir)
+def _package(catalogue: Catalogue, recording_id: int, info: MediaInfo, out_dir: Path, log: Log, level: PackageLevel,
+             motion: bool) -> PackageReport:
+    """Build the package at its level, and log its size before and after."""
+    package = build_package(catalogue, recording_id, info, out_dir, level=level, motion_warning=motion)
+    sound = ", with the speech kept as sound" if level == "B" and info.has_audio else ""
     log("package", "package", f"{size(package.before_bytes)} → {size(package.after_bytes)}, "
-        f"{package.saved_share:.1%} saved",
+        f"{package.saved_share:.1%} saved{sound}",
         {"before_bytes": package.before_bytes, "after_bytes": package.after_bytes,
-         "saved_share": package.saved_share, "package": package.package_dir.name})
+         "saved_share": package.saved_share, "package": package.package_dir.name, "level": level})
     return package
 
 
-def _remember(catalogue: Catalogue, recording_id: int, report: PackageReport) -> PackageReport:
-    """Record where the package is and how big, then hand the report back."""
-    catalogue.set_package(recording_id, report.package_dir, report.after_bytes)
+def _remember(catalogue: Catalogue, recording_id: int, report: PackageReport, level: PackageLevel,
+              motion: bool) -> PackageReport:
+    """Record where the package is, how big, its level and whether it warns of motion; then hand the report back."""
+    catalogue.set_package(recording_id, report.package_dir, report.after_bytes, level=level, motion_warning=motion)
     return report
 
 
@@ -175,7 +186,7 @@ def _watch_speech(wav: Path, duration_s: float, report: Progress) -> Iterator[No
 
 
 def _slides(recording: Path, recording_id: int, catalogue: Catalogue, data_dir: Path, work: Path,
-            report: Progress, log: Log) -> None:
+            report: Progress, log: Log, duration_s: float) -> None:
     """Find the stretches, sort each picture, match the slides and store the time spans.
 
     Pictures go through one at a time, so memory holds a few of them, however long the recording is.
@@ -188,6 +199,11 @@ def _slides(recording: Path, recording_id: int, catalogue: Catalogue, data_dir: 
         recording, area=area, stats_csv=work / "changes.csv",
         progress=lambda f: report("slides", 0.05 + 0.55 * f, "finding where the slides change")))
     log("slides", "stretches", f"{len(stretches)} stretches of unchanging picture", {"stretches": len(stretches)})
+    moving = motion_share(work / "changes.csv", duration_s)
+    if moving >= MOTION_WARNING_SHARE:  # a screen demo, a scrolling terminal or a turning model: no slide talk
+        log("slides", "motion_warning", f"{moving:.0%} of the video shows continuous motion; static slides alone "
+            "may miss screen activity", {"motion_share": round(moving, 3)})
+    catalogue.set_motion_warning(recording_id, moving >= MOTION_WARNING_SHARE)
     spans: list[SlideSpan] = []
 
     def slide_candidates():

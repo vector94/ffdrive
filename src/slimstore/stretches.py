@@ -36,6 +36,9 @@ from slimstore.area import SlideArea
 ANALYSIS_WIDTH = 640
 PIXEL_DELTA = 40  # grey levels: a pixel has changed when it differs by more than this
 MIN_CHANGED_PIXELS = 20  # the picture has changed when at least this many pixels changed
+MOTION_PIXELS = 3 * MIN_CHANGED_PIXELS  # a second moves when every picture in it differs this much from the slide
+MOTION_RUN_S = 5  # only a run of this many moving seconds is continuous motion; a slide change takes about 3
+MOTION_WARNING_SHARE = 0.40  # from this share of the video in continuous motion, the slides alone may miss it
 
 
 @dataclass(frozen=True)
@@ -191,6 +194,31 @@ def find_stretches(video: Path, *, area: SlideArea | None = None, min_stretch_s:
     return [Stretch(start.seconds, end.seconds,
                     detector.last_seen_s if i == last else detector.seen_before_cut.get(end.frame_num))
             for i, (start, end) in enumerate(scenes)]
+
+
+def motion_share(changes_csv: Path, duration_s: float) -> float:
+    """The share of a recording in continuous motion, such as a screen demo, a scrolling terminal or a turning model.
+
+    Reads the change record find_stretches writes: for each picture, how many pixels differ from the slide on
+    screen. A second moves when every picture in it differs by at least MOTION_PIXELS; only runs of at least
+    MOTION_RUN_S moving seconds count. 0.0 when the record is missing or the length unknown.
+    """
+    if duration_s <= 0 or not changes_csv.is_file():
+        return 0.0
+    least: dict[int, int] = {}  # each second: the smallest change of the pictures in it
+    with changes_csv.open(newline="") as f:
+        for row in csv.DictReader(f):
+            second = int(float(row["time_s"]))
+            least[second] = min(least.get(second, int(row["changed_pixels"])), int(row["changed_pixels"]))
+    moving = sorted(second for second, count in least.items() if count >= MOTION_PIXELS)
+    in_runs, run = 0, []
+    for second in moving + [None]:
+        if run and (second is None or second != run[-1] + 1):
+            in_runs += len(run) if len(run) >= MOTION_RUN_S else 0
+            run = []
+        if second is not None:
+            run.append(second)
+    return min(1.0, in_runs / duration_s)
 
 
 def split_long(stretches: list[Stretch], every_s: float = 120.0) -> list[Stretch]:

@@ -57,4 +57,6 @@ def test_building_again_replaces_the_package(cat, tmp_path):
     stale = build_level_a(cat, rec, info, tmp_path / "out").package_dir / "slides" / "99.webp"
     stale.parent.mkdir(); stale.write_bytes(b"old picture")
     rep = build_level_a(cat, rec, info, tmp_path / "out")
-    assert not stale.exists() and rep.after_bytes == (rep.package_dir / "manifest.json").stat().st_size
+    assert not stale.exists() and sorted(f.name for f in rep.package_dir.iterdir()) == [
+        "content.md", "manifest.json", "transcript.vtt"]
+    assert rep.after_bytes == sum(f.stat().st_size for f in rep.package_dir.iterdir())
