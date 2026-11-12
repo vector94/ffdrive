@@ -181,6 +181,19 @@ def test_savings_prints_the_size_before_and_after_and_what_saves_it(db, cat, sam
         f"Slimstore's own data: {own / 1e6:.1f} MB, counted in \"after\"."]
 
 
+def test_the_catalogue_from_before_postgres_gets_a_notice_and_stays_where_it_is(db, tmp_path, capsys):
+    data = tmp_path / "data"
+    data.mkdir()
+    assert main(["--data", str(data), "duplicates"]) == 0
+    assert capsys.readouterr().err == ""  # no notice without it
+    (data / "catalogue.db").write_bytes(b"SQLite format 3\x00")
+    assert main(["--data", str(data), "duplicates"]) == 0
+    assert capsys.readouterr().err == (
+        f"{data / 'catalogue.db'} is the catalogue from before Postgres; Slimstore no longer reads it. Move it away, "
+        "with the data folder's slides, pages and thumbnails, to start clean.\n")
+    assert (data / "catalogue.db").read_bytes() == b"SQLite format 3\x00"  # never moved or changed
+
+
 def test_the_command_line_module_never_loads_opencv():
     # The speech step's fresh process re-runs the `slimstore` script, which imports this module.
     code = "import sys, slimstore.cli; sys.exit('cv2' in sys.modules)"

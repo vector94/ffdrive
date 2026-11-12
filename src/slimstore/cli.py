@@ -23,6 +23,10 @@ from slimstore.transcribe import DEFAULT_MODEL
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    old_catalogue = args.data / "catalogue.db"
+    if old_catalogue.exists():  # the first version's SQLite file; moving it is the admin's call, never ours
+        print(f"{old_catalogue} is the catalogue from before Postgres; Slimstore no longer reads it. Move it away, "
+              "with the data folder's slides, pages and thumbnails, to start clean.", file=sys.stderr)
     try:
         if args.command == "app":
             return _app(args)
