@@ -299,3 +299,34 @@ def test_the_command_line_lists_the_bin_restores_and_sets_how_long_it_keeps_file
     assert main(["--data", data, "cleanup", "restore", str(mark.id)]) == 0
     assert capsys.readouterr().out.startswith(f"#{mark.id} restored: delete")
     assert copy.exists()
+
+
+# --- scanning again ----------------------------------------------------------------------------------------------
+
+def test_scanning_again_leaves_a_binned_file_in_the_bin_and_its_pointer_unscanned(cat, copies, tmp_path):
+    kept, copy, done = binned(cat, copies, tmp_path)
+    report = scan_place(cat, copy.parent, name="Personal drive")
+    assert (report.files, report.removed) == (0, 0)  # the pointer is ffdrive's, not a file of the place
+    assert [r.path for r in Inventory(cat).files(("binned",))] == [copy.resolve()]
+    restore(cat, [done.id], "anna", DAY_7)
+    assert scan_place(cat, copy.parent, name="Personal drive").files == 1
+
+
+def test_a_smaller_version_placed_in_storage_is_not_scanned_as_files_and_counts_as_ffdrives_own_data(cat, samples,
+                                                                                                      tmp_path):
+    team = place_with(tmp_path / "team", samples.video_no_audio, samples.pdf)
+    aged(team / "no audio.mp4")
+    scan_place(cat, team, name="Team site", kind="shared_site")
+    process_recording(team / "no audio.mp4", catalogue=cat, data_dir=tmp_path / "data", out_dir=tmp_path / "out")
+    refresh_proposals(cat, NOW)
+    [mark] = [m for m in Marks(cat).all(("proposed",)) if m.path.name == "no audio.mp4"]
+    change_mark(cat, mark.id, "downgrade", "A", None, "anna", NOW)
+    approve(cat, [mark.id], "anna", NOW)
+    run_due(cat, tmp_path / "data", DAY_30, "anna")
+    report = scan_place(cat, team, name="Team site")
+    assert (report.files, report.new) == (1, 0)  # Roadmap.pdf only: no.ffdrive's files are ffdrive's own
+    placed = sum(f.stat().st_size for f in (team / "no audio.ffdrive").rglob("*") if f.is_file())
+    own = savings_report(cat, tmp_path / "data")
+    assert own.own_data_bytes >= placed + held_bytes(cat)
+    restore(cat, [mark.id], "anna", DAY_30)
+    assert savings_report(cat, tmp_path / "data").own_data_bytes <= own.own_data_bytes - placed

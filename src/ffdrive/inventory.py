@@ -178,12 +178,13 @@ class Inventory:
              revision, doc_number, doc_date, date_source)).fetchone()[0]
 
     def mark_missing(self, place_id: int, seen: set[Path]) -> int:
-        """End a scan: every file of the place not in `seen` becomes removed, and the place notes the time.
+        """End a scan: every file of the place not in `seen` becomes removed, and the place notes the time. A file
+        clean-up moved to the bin stays binned: it is not gone, and can be restored.
 
         Returns how many files became removed. A file removed at an earlier scan is not counted again.
         """
         removed = self._conn.execute(
-            "UPDATE files SET state = 'removed' WHERE place_id = %s AND state <> 'removed' "
+            "UPDATE files SET state = 'removed' WHERE place_id = %s AND state NOT IN ('removed', 'binned') "
             "AND path <> ALL(%s::text[])", (place_id, [str(path) for path in seen])).rowcount
         self._conn.execute("UPDATE places SET scanned_at = now() WHERE id = %s", (place_id,))
         return removed

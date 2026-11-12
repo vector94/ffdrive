@@ -89,6 +89,15 @@ def held_bytes(catalogue: Catalogue) -> int:
         "SELECT COALESCE(sum(size_bytes), 0)::bigint FROM cleanup_bin b" + _HELD).fetchone()[0]
 
 
+def placed_bytes(catalogue: Catalogue) -> int:
+    """The space the smaller versions clean-up put in storage take, in the places of recordings it replaced: ffdrive's
+    own data, which the scanner leaves out of the places' files."""
+    rows = catalogue.connection.execute(
+        "SELECT placed_path FROM cleanup_bin WHERE placed_path IS NOT NULL AND placed_sha256 IS NULL "
+        "AND restored_at IS NULL").fetchall()
+    return sum(f.stat().st_size for (placed,) in rows for f in Path(placed).rglob("*") if f.is_file())
+
+
 def bin_file(data_dir: Path, mark: Mark) -> Path:
     """Where a mark's file waits in the bin."""
     return Path(data_dir).resolve() / "bin" / str(mark.id) / mark.path.name

@@ -19,11 +19,13 @@ from xml.etree import ElementTree
 import pymupdf
 
 from ffdrive.catalogue import Catalogue
+from ffdrive.cleanup.bin import POINTER_SUFFIX
 from ffdrive.content import CURRENT_METHODS, content_fingerprint
 from ffdrive.inventory import Inventory, PlaceRefused
 from ffdrive.kinds import LOCKED_OR_OLD_DECK, NOT_A_DECK, OLD_OFFICE, content_kind
 from ffdrive.large import MEDIA_INFO_VERSION, inspect_media
 from ffdrive.models import PRESENT_STATES, FileRow, PlaceKind, ScanReport
+from ffdrive.package import SUFFIX as PACKAGE_SUFFIX
 from ffdrive.probe import sha256_of
 
 try:
@@ -153,7 +155,8 @@ def scan_place(catalogue: Catalogue, root: Path, *, name: str, kind: PlaceKind |
                 files.append((row.path, row, details))
         seen = {path for path, _, _ in files}
         gone = {row[0] for row in catalogue.connection.execute(  # the contents whose copy here is about to go
-            "SELECT content_id FROM files WHERE place_id = %s AND state <> 'removed' AND content_id IS NOT NULL "
+            "SELECT content_id FROM files WHERE place_id = %s AND state NOT IN ('removed', 'binned') "
+            "AND content_id IS NOT NULL "
             "AND path <> ALL(%s::text[])", (place_id, [str(path) for path in seen]))}
         removed = inventory.mark_missing(place_id, seen)
         from ffdrive.outbox import queue_contents  # here: outbox's modules use this one
@@ -188,7 +191,8 @@ def _walk(root: Path, unopened: list[tuple[Path, str]]) -> Iterator[tuple[Path, 
     """
     errors: list[OSError] = []
     for folder, subfolders, names in os.walk(root, onerror=errors.append, followlinks=False):
-        subfolders[:] = sorted(sub for sub in subfolders if not sub.startswith("."))
+        subfolders[:] = sorted(sub for sub in subfolders if not sub.startswith(".")
+                               and not _placed_by_cleanup(Path(folder) / sub))
         try:
             entries = _entries(Path(folder), names)
         except OSError as error:
@@ -212,13 +216,19 @@ def _entries(folder: Path, names: list[str]) -> list[tuple[Path, os.stat_result]
     """The details of each entry of a listed folder, hidden ones left out. Raises OSError if one cannot be looked at."""
     entries = []
     for name in sorted(names):
-        if name.startswith("."):
+        if name.startswith(".") or name.endswith(POINTER_SUFFIX):  # a pointer clean-up left is ffdrive's, not the place's
             continue
         try:
             entries.append((folder / name, (folder / name).lstat()))
         except FileNotFoundError:  # gone since the folder was listed
             continue
     return entries
+
+
+def _placed_by_cleanup(folder: Path) -> bool:
+    """Whether a folder is a smaller version clean-up put in a recording's place: ffdrive's own data, which is never
+    scanned as files of the place, so none of them is ever proposed for clean-up itself."""
+    return folder.name.endswith(PACKAGE_SUFFIX) and (folder / "manifest.json").is_file()
 
 
 @dataclass(frozen=True)
