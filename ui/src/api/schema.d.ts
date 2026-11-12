@@ -21,6 +21,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ask": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask Route
+         * @description An answer built only from passages, with its sources; or nothing found; or, without the models, the
+         *     passages and how to start them.
+         */
+        post: operations["ask_route_api_ask_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/duplicates": {
         parameters: {
             query?: never;
@@ -222,6 +243,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/questions/{trace_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Question Route
+         * @description How a search or an answer was found, step by step; never one that showed a file the caller may not
+         *     open.
+         */
+        get: operations["question_route_api_questions__trace_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/savings": {
         parameters: {
             query?: never;
@@ -353,6 +395,42 @@ export interface components {
             /** Path */
             path: string;
         };
+        /** AskReply */
+        AskReply: {
+            /** Citations */
+            citations: components["schemas"]["CitationReply"][];
+            /** Hits */
+            hits: components["schemas"]["SearchHitReply"][];
+            /** Message */
+            message: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "answered" | "nothing_found" | "passages";
+            /** Text */
+            text: string | null;
+            /** Trace Id */
+            trace_id: string;
+        };
+        /** AskRequest */
+        AskRequest: {
+            /** After */
+            after?: string | null;
+            /** Before */
+            before?: string | null;
+            /**
+             * Include Older Versions
+             * @default false
+             */
+            include_older_versions: boolean;
+            /** Kinds */
+            kinds?: ("recording" | "pdf" | "pptx")[] | null;
+            /** Places */
+            places?: string[] | null;
+            /** Question */
+            question: string;
+        };
         /** Body_upload_api_upload_post */
         Body_upload_api_upload_post: {
             /** Files */
@@ -365,6 +443,21 @@ export interface components {
             level: "A" | "B";
             /** Modified */
             modified?: number[] | null;
+        };
+        /** CitationReply */
+        CitationReply: {
+            /** Date Label */
+            date_label: string;
+            /** Link */
+            link: string;
+            /** N */
+            n: number;
+            /** Name */
+            name: string;
+            /** Piece Id */
+            piece_id: number;
+            /** Where */
+            where: string;
         };
         /**
          * CopyReply
@@ -674,6 +767,39 @@ export interface components {
             root: string;
             /** Unreadable */
             unreadable: number;
+        };
+        /** QuestionTrace */
+        QuestionTrace: {
+            /** Actor */
+            actor: string;
+            /** Answer */
+            answer: string | null;
+            /**
+             * Asked At
+             * Format: date-time
+             */
+            asked_at: string;
+            /** Cited Piece Ids */
+            cited_piece_ids: number[];
+            /** Duration Ms */
+            duration_ms: number;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "search" | "ask";
+            /** Query */
+            query: string;
+            /** Shown Piece Ids */
+            shown_piece_ids: number[];
+            /** Status */
+            status: string;
+            /** Steps */
+            steps: {
+                [key: string]: unknown;
+            }[];
+            /** Trace Id */
+            trace_id: string;
         };
         /** RecordingDocument */
         RecordingDocument: {
@@ -1084,6 +1210,39 @@ export interface operations {
             };
         };
     };
+    ask_route_api_ask_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AskRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AskReply"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     duplicates_api_duplicates_get: {
         parameters: {
             query?: {
@@ -1413,6 +1572,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ForgetReply"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    question_route_api_questions__trace_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                trace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuestionTrace"];
                 };
             };
             /** @description Validation Error */

@@ -47,6 +47,144 @@
         "title": "AddRequest",
         "type": "object"
       },
+      "AskReply": {
+        "properties": {
+          "citations": {
+            "items": {
+              "$ref": "#/components/schemas/CitationReply"
+            },
+            "title": "Citations",
+            "type": "array"
+          },
+          "hits": {
+            "items": {
+              "$ref": "#/components/schemas/SearchHitReply"
+            },
+            "title": "Hits",
+            "type": "array"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "status": {
+            "enum": [
+              "answered",
+              "nothing_found",
+              "passages"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          },
+          "trace_id": {
+            "title": "Trace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "text",
+          "citations",
+          "hits",
+          "trace_id",
+          "message"
+        ],
+        "title": "AskReply",
+        "type": "object"
+      },
+      "AskRequest": {
+        "properties": {
+          "after": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before"
+          },
+          "include_older_versions": {
+            "default": false,
+            "title": "Include Older Versions",
+            "type": "boolean"
+          },
+          "kinds": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "recording",
+                    "pdf",
+                    "pptx"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kinds"
+          },
+          "places": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Places"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question"
+        ],
+        "title": "AskRequest",
+        "type": "object"
+      },
       "Body_upload_api_upload_post": {
         "properties": {
           "files": {
@@ -85,6 +223,44 @@
           "files"
         ],
         "title": "Body_upload_api_upload_post",
+        "type": "object"
+      },
+      "CitationReply": {
+        "properties": {
+          "date_label": {
+            "title": "Date Label",
+            "type": "string"
+          },
+          "link": {
+            "title": "Link",
+            "type": "string"
+          },
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "piece_id": {
+            "title": "Piece Id",
+            "type": "integer"
+          },
+          "where": {
+            "title": "Where",
+            "type": "string"
+          }
+        },
+        "required": [
+          "n",
+          "piece_id",
+          "name",
+          "link",
+          "where",
+          "date_label"
+        ],
+        "title": "CitationReply",
         "type": "object"
       },
       "CopyReply": {
@@ -858,6 +1034,91 @@
           "flagged"
         ],
         "title": "PlaceTotals",
+        "type": "object"
+      },
+      "QuestionTrace": {
+        "properties": {
+          "actor": {
+            "title": "Actor",
+            "type": "string"
+          },
+          "answer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer"
+          },
+          "asked_at": {
+            "format": "date-time",
+            "title": "Asked At",
+            "type": "string"
+          },
+          "cited_piece_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Cited Piece Ids",
+            "type": "array"
+          },
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "mode": {
+            "enum": [
+              "search",
+              "ask"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "query": {
+            "title": "Query",
+            "type": "string"
+          },
+          "shown_piece_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Shown Piece Ids",
+            "type": "array"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "steps": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
+          "trace_id": {
+            "title": "Trace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trace_id",
+          "asked_at",
+          "actor",
+          "query",
+          "mode",
+          "steps",
+          "status",
+          "answer",
+          "shown_piece_ids",
+          "cited_piece_ids",
+          "duration_ms"
+        ],
+        "title": "QuestionTrace",
         "type": "object"
       },
       "RecordingDocument": {
@@ -2040,6 +2301,45 @@
         "summary": "Add"
       }
     },
+    "/api/ask": {
+      "post": {
+        "description": "An answer built only from passages, with its sources; or nothing found; or, without the models, the\npassages and how to start them.",
+        "operationId": "ask_route_api_ask_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AskRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AskReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ask Route"
+      }
+    },
     "/api/duplicates": {
       "get": {
         "operationId": "duplicates_api_duplicates_get",
@@ -2541,6 +2841,46 @@
           }
         },
         "summary": "Forget"
+      }
+    },
+    "/api/questions/{trace_id}": {
+      "get": {
+        "description": "How a search or an answer was found, step by step; never one that showed a file the caller may not\nopen.",
+        "operationId": "question_route_api_questions__trace_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trace_id",
+            "required": true,
+            "schema": {
+              "title": "Trace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionTrace"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Question Route"
       }
     },
     "/api/savings": {

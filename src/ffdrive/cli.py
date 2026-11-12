@@ -40,6 +40,10 @@ def main(argv: list[str] | None = None) -> int:
             return _reindex(catalogue)
         if args.command == "search":
             return _search(catalogue, args)
+        if args.command == "ask":
+            return _ask(catalogue, args)
+        if args.command == "benchmark":
+            return _benchmark(catalogue, args)
         if args.command == "pdf":
             status = _pdf_add(catalogue, args.paths, args.out or args.data / "out")
         elif args.command == "pptx":
@@ -113,6 +117,12 @@ def _parser() -> argparse.ArgumentParser:
     search.add_argument("--principal", action="append", default=[],
                         help="search as someone allowed where this principal is; repeat for more (default: only what "
                              "is open to everyone)")
+    ask = commands.add_parser("ask", help="answer a question from the processed files, with the passages it came from")
+    ask.add_argument("words", nargs="+", metavar="WORD")
+    ask.add_argument("--principal", action="append", default=[], help="ask as someone allowed where this principal is")
+    bench = commands.add_parser("benchmark", help="score search and answers on test questions (JSON lines)")
+    bench.add_argument("path", type=Path, metavar="FILE")
+    bench.add_argument("--principal", action="append", default=[], help="ask as someone allowed where this principal is")
     commands.add_parser("index", help="give files processed before search their search pieces, and add search vectors "
                                       "to every piece without them (downloads the search model the first time)")
     app = commands.add_parser("app", help="open the app in your browser: add files, follow them, read the results")
@@ -275,6 +285,51 @@ def _search(catalogue: Catalogue, args: argparse.Namespace) -> int:
     return 0
 
 
+def _ask(catalogue: Catalogue, args: argparse.Namespace) -> int:
+    from ffdrive import embed
+    from ffdrive.ask import answer_question
+    from ffdrive.ollama_client import OllamaDecision, OllamaWriter
+    from ffdrive.opensearch_index import IndexTarget
+    from ffdrive.outbox import drain_now
+    from ffdrive.search import SearchUnavailable, where_of
+
+    drain_now(catalogue)
+    try:
+        answer = answer_question(catalogue, IndexTarget.connect(), embed.default_embedder(), " ".join(args.words),
+                                 principals=frozenset(args.principal), decision=OllamaDecision(),
+                                 writer=OllamaWriter())
+    except SearchUnavailable as e:
+        print(e, file=sys.stderr)
+        return 2
+    if answer.status == "answered":
+        print(answer.text, "", *(f"[{c.n}] {c.name}, {c.where} ({c.date_label})" for c in answer.citations), sep="\n")
+        return 0
+    print("Nothing in the files you can open answers this." if answer.status == "nothing_found" else answer.message)
+    for n, hit in enumerate(answer.hits[:5], start=1):
+        print(f"  {n}. {hit.name}, {where_of(hit)}")
+    return 0
+
+
+def _benchmark(catalogue: Catalogue, args: argparse.Namespace) -> int:
+    from ffdrive import embed
+    from ffdrive.benchmark import format_report, run_benchmark
+    from ffdrive.ollama_client import OllamaDecision, OllamaWriter
+    from ffdrive.opensearch_index import IndexTarget
+    from ffdrive.outbox import drain_now
+    from ffdrive.search import SearchUnavailable
+
+    drain_now(catalogue)
+    try:
+        report = run_benchmark(catalogue, IndexTarget.connect(), embed.default_embedder(), args.path,
+                               decision=OllamaDecision(), writer=OllamaWriter(),
+                               principals=frozenset(args.principal) | {"*"})
+    except SearchUnavailable as e:
+        print(e, file=sys.stderr)
+        return 2
+    print(format_report(report))
+    return 0
+
+
 def _reindex(catalogue: Catalogue) -> int:
     from opensearchpy.exceptions import ConnectionError as SearchUnreachable
 
@@ -334,11 +389,12 @@ def _app(args: argparse.Namespace) -> int:
     from ffdrive import embed
 
     url = f"http://127.0.0.1:{args.port}"
+    from ffdrive.ollama_client import OllamaDecision, OllamaWriter
     from ffdrive.opensearch_index import IndexTarget
 
     web = create_app(data_dir=args.data, out_dir=args.out or args.data / "out", model_name=args.model,
                      database_url=args.db, embedder=embed.default_embedder(), index_target=IndexTarget.connect(),
-                     principals=frozenset(args.principal))
+                     principals=frozenset(args.principal), decision=OllamaDecision(), writer=OllamaWriter())
     if not args.no_browser:
         threading.Timer(1.5, webbrowser.open, (url,)).start()
     print(f"ffdrive is running at {url} (press Ctrl+C to stop)")

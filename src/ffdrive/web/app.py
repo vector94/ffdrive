@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import time
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from dataclasses import asdict
@@ -20,7 +21,9 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from ffdrive import db, services
 from ffdrive.catalogue import Catalogue, SourceInUseError
+from ffdrive.ask import answer_question, log_search, question_trace
 from ffdrive.embed import Embedder
+from ffdrive.ollama_client import AnswersUnavailable, DecisionModel, Writer
 from ffdrive.search import SearchFilters, SearchUnavailable, search_pieces, where_of
 from ffdrive.opensearch_index import IndexTarget
 from ffdrive.outbox import IndexWorker
@@ -39,7 +42,8 @@ from ffdrive.versions import diff_versions, related_to, version_order
 from ffdrive.web.jobs import JobQueue, find_files
 from ffdrive.web.schemas import (AddReply, DeleteReply, Document, DuplicateGroupReply, ForgetReply, Health, JobReply,
                                    LibraryItem, LogEntry, PlaceTotals, RelatedReply, SavingsReply, ScanReply,
-                                   SearchHitReply, SearchReply, SearchRequest, UploadReply, VersionDiffReply)
+                                   SearchHitReply, SearchReply, SearchRequest, UploadReply, VersionDiffReply,
+                                   AskReply, AskRequest, QuestionTrace)
 
 UI_BUILD = Path(__file__).parent / "ui_build"  # the React app, built from ui/ and committed
 LOCAL_NAMES = ["127.0.0.1", "localhost"]  # this laptop's own names, the only ones the app answers to
@@ -59,11 +63,14 @@ class ScanRequest(BaseModel):
 def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL,
                transcriber: Transcriber = transcribe_isolated, database_url: str | None = None,
                embedder: Embedder | None = None, index_target: IndexTarget | None = None,
-               principals: frozenset[str] = frozenset({"*"})) -> FastAPI:
+               principals: frozenset[str] = frozenset({"*"}), decision: DecisionModel | None = None,
+               writer: Writer | None = None) -> FastAPI:
     """The app. Each search part is off unless given: without an `embedder`, processing has no index step; without
     an `index_target`, nothing keeps the search index in step and search answers 503. Whoever uses the app searches
     as `principals`, set when it starts; never from a request. "*" (open to everyone) is always among them."""
     principals = frozenset(principals) | {"*"}
+    decision = decision or _NotSetUp()  # without the models, questions get the passages found, and why no answer
+    writer = writer or _NotSetUp()
     data_dir, out_dir = Path(data_dir).resolve(), Path(out_dir).resolve()
     url = database_url or db.database_url()
     Catalogue.open(url).close()  # create the tables before any request reads them
@@ -272,12 +279,42 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
             raise HTTPException(503, f"Search is not running: {services.START_OPENSEARCH}.")
         filters = SearchFilters(places=request.places, kinds=request.kinds, after=request.after,
                                 before=request.before, include_older_versions=request.include_older_versions)
+        started = time.monotonic()
         try:
             result = search_pieces(cat, index_target, embedder, request.query, principals=principals,
                                    filters=filters, limit=request.limit)
         except SearchUnavailable as e:
             raise HTTPException(503, str(e)) from None
-        return SearchReply(hits=[hit_reply(hit) for hit in result.hits], steps=result.steps)
+        trace_id = log_search(cat, request.query, principals, result, started)
+        return SearchReply(hits=[hit_reply(hit) for hit in result.hits], steps=result.steps, trace_id=trace_id)
+
+    @app.post("/api/ask", response_model=AskReply)
+    def ask_route(request: AskRequest, cat: Catalogue = Depends(catalogue)):
+        """An answer built only from passages, with its sources; or nothing found; or, without the models, the
+        passages and how to start them."""
+        if not request.question.strip():
+            raise HTTPException(400, "type a question")
+        if index_target is None:
+            raise HTTPException(503, f"Search is not running: {services.START_OPENSEARCH}.")
+        filters = SearchFilters(places=request.places, kinds=request.kinds, after=request.after,
+                                before=request.before, include_older_versions=request.include_older_versions)
+        try:
+            answer = answer_question(cat, index_target, embedder, request.question, principals=principals,
+                                     decision=decision, writer=writer, filters=filters)
+        except SearchUnavailable as e:
+            raise HTTPException(503, str(e)) from None
+        return AskReply(status=answer.status, text=answer.text, citations=[asdict(c) for c in answer.citations],
+                        hits=[hit_reply(hit) for hit in answer.hits], trace_id=answer.trace_id,
+                        message=answer.message)
+
+    @app.get("/api/questions/{trace_id}", response_model=QuestionTrace)
+    def question_route(trace_id: str, cat: Catalogue = Depends(catalogue)):
+        """How a search or an answer was found, step by step; never one that showed a file the caller may not
+        open."""
+        trace = question_trace(cat, trace_id, principals=principals)
+        if trace is None:
+            raise HTTPException(404, "no such question")
+        return trace
 
     @app.get("/api/slides/{slide_id}/image")
     def slide_image(slide_id: int, cat: Catalogue = Depends(catalogue)):
@@ -413,3 +450,14 @@ def _savings_reply(report: SavingsReport, *, with_files: bool) -> dict:
 def hit_reply(hit) -> SearchHitReply:
     """A search hit as the page gets it, with where it is in words."""
     return SearchHitReply(**asdict(hit), where=where_of(hit))
+
+
+class _NotSetUp:
+    """Stands in for the answer models when the app runs without them."""
+
+    model = "none"
+
+    def decide(self, state: str, questions: dict) -> dict:
+        raise AnswersUnavailable("Answers are not set up in this app; it shows the passages found.")
+
+    write = decide

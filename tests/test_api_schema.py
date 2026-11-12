@@ -16,7 +16,8 @@ from ffdrive.web.app import create_app
 
 LOCAL = "http://127.0.0.1"
 UI_ROUTES = ["/api/items", "/api/items/{item_id}", "/api/jobs", "/api/places", "/api/duplicates", "/api/savings",
-             "/api/health", "/api/items/{item_id}/related", "/api/items/{item_id}/diff/{other_id}"]
+             "/api/health", "/api/items/{item_id}/related", "/api/items/{item_id}/diff/{other_id}",
+             "/api/questions/{trace_id}"]
 SCHEMA = Path(__file__).parent.parent / "ui" / "openapi.json"
 
 

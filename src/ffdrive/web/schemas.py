@@ -368,3 +368,44 @@ class SearchReply(BaseModel):
     hits: list[SearchHitReply]
     steps: list[dict[str, Any]]  # how it was found, for the fold-out
     trace_id: str | None = None
+
+
+class AskRequest(BaseModel):
+    question: str
+    places: list[str] | None = None
+    kinds: list[Literal["recording", "pdf", "pptx"]] | None = None
+    after: date | None = None
+    before: date | None = None
+    include_older_versions: bool = False
+
+
+class CitationReply(BaseModel):
+    n: int  # the [n] in the answer's text
+    piece_id: int
+    name: str
+    link: str
+    where: str
+    date_label: str  # "10 Mar 2026", with ", dated by file time" when the date is only the file's time
+
+
+class AskReply(BaseModel):
+    status: Literal["answered", "nothing_found", "passages"]  # passages: the answer models are not available
+    text: str | None
+    citations: list[CitationReply]
+    hits: list[SearchHitReply]  # the passages it came from; for nothing found, the closest ones
+    trace_id: str
+    message: str | None  # what to start when answers are not available
+
+
+class QuestionTrace(BaseModel):
+    trace_id: str
+    asked_at: datetime
+    actor: str
+    query: str
+    mode: Literal["search", "ask"]
+    steps: list[dict[str, Any]]
+    status: str
+    answer: str | None
+    shown_piece_ids: list[int]
+    cited_piece_ids: list[int]
+    duration_ms: int

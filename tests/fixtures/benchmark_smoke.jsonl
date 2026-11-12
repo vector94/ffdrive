@@ -1,0 +1,8 @@
+{"id": "s1", "category": "single_file", "question": "When does the launch move?", "gold": ["Roadmap.pdf"], "expect_nothing_found": false}
+{"id": "s2", "category": "single_file", "question": "What is the budget for quarter 1?", "gold": ["Roadmap.pdf"], "expect_nothing_found": false}
+{"id": "n1", "category": "number_trap", "question": "What is the quarter 2 budget?", "gold": ["Roadmap.pdf"], "expect_nothing_found": false}
+{"id": "n2", "category": "number_trap", "question": "Which chip does Radio 4490 use, X9 or X10?", "gold": ["Architecture Rev C.pdf"], "expect_nothing_found": false}
+{"id": "v1", "category": "superseded_trap", "question": "Which chip does the Radio 4490 baseband use?", "gold": ["Architecture Rev C.pdf"], "expect_nothing_found": false}
+{"id": "v2", "category": "superseded_trap", "question": "How much power does the Radio 4490 baseband draw?", "gold": ["Architecture Rev C.pdf"], "expect_nothing_found": false}
+{"id": "u1", "category": "unanswerable", "question": "What is the office address?", "gold": [], "expect_nothing_found": true}
+{"id": "u2", "category": "unanswerable", "question": "Who won the football match?", "gold": [], "expect_nothing_found": true}

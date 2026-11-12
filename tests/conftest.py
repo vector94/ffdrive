@@ -111,6 +111,7 @@ def _no_real_search(monkeypatch):
     """No test reaches the real search index: commands that bring it up to date find nothing listening, unless the
     test asks for os_target."""
     monkeypatch.setenv("FFDRIVE_OPENSEARCH_URL", NOWHERE)
+    monkeypatch.setenv("FFDRIVE_OLLAMA_URL", NOWHERE)  # nor the real language models
 
 
 @pytest.fixture(scope="session")
@@ -144,3 +145,41 @@ def os_target(_opensearch, monkeypatch):
     monkeypatch.setenv("FFDRIVE_OPENSEARCH_INDEX", _opensearch.index)
     monkeypatch.setenv("FFDRIVE_OPENSEARCH_PIPELINE", _opensearch.pipeline)
     return _opensearch
+
+
+class FakeDecision:
+    """The decision model, answering as told and remembering what it was shown."""
+
+    def __init__(self, supports: float = 0.9, extra: str = "none"):
+        self.supports, self.extra, self.states = supports, extra, []
+
+    def decide(self, state: str, questions: dict) -> dict:
+        self.states.append(state)
+        answers = {}
+        if "supports_answer" in questions:
+            answers["supports_answer"] = {"type": "noul", "noul": self.supports}
+        if "needs_another_search" in questions:
+            answers["needs_another_search"] = {"type": "choice", "choice": self.extra, "confidence": 1.0,
+                                               "probabilities": {"none": 0.0, "one": 0.0, "two": 0.0} | {self.extra: 1.0}}
+        return answers
+
+
+class FakeWriter:
+    """The writing model: always the same reply, and every call remembered."""
+
+    def __init__(self, reply: str):
+        self.reply, self.calls = reply, []
+
+    def write(self, system: str, user: str) -> str:
+        self.calls.append((system, user))
+        return self.reply
+
+
+@pytest.fixture
+def fake_decision():
+    return FakeDecision
+
+
+@pytest.fixture
+def fake_writer():
+    return FakeWriter
