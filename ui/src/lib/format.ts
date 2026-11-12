@@ -11,6 +11,15 @@ export function size(bytes: number): string {
   return `${n.toFixed(1)} ${units[unit]}`;
 }
 
+/** The app's own place: files added in the app, by upload or path, which are not part of scanned storage. */
+export const APP_PLACE = "Added in the app";
+
+/** Where a file is, in plain words: its scanned places, then "Quick upload" for a file added in the app. */
+export function placesText(places: string[]): string {
+  const scanned = places.filter((place) => place !== APP_PLACE);
+  return [...scanned, ...(places.includes(APP_PLACE) ? ["Quick upload"] : [])].join(", ");
+}
+
 /** A time as mm:ss, or h:mm:ss from one hour. */
 export function clock(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));

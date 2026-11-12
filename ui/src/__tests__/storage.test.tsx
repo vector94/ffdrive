@@ -1,21 +1,8 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, test, vi } from "vitest";
+import { expect, test } from "vitest";
 import { StorageView } from "../views/StorageView";
-
-type Reply = { status?: number; body: unknown; total?: number };
-type Route = (url: URL, init?: RequestInit) => Reply | undefined;
-
-function serve(route: Route) {
-  const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const reply = route(new URL(String(input), "http://127.0.0.1"), init) ?? { status: 404, body: { detail: "Not Found" } };
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (reply.total !== undefined) headers["X-Total-Count"] = String(reply.total);
-    return new Response(JSON.stringify(reply.body), { status: reply.status ?? 200, headers });
-  });
-  vi.stubGlobal("fetch", fetch);
-  return fetch;
-}
+import { exactly, serve, type Reply, type Route } from "./serve";
 
 const NOTHING_SCANNED = {
   before_bytes: 0, after_bytes: 0, saved_bytes: 0, saved_share: 0, by_cause: { duplicates: 0, "smaller versions": 0 },
@@ -31,10 +18,6 @@ function storage(replies: Record<string, Reply> = {}): Route {
   };
   return (url) => replies[url.pathname] ?? base[url.pathname];
 }
-
-/** The innermost element whose whole text is `text`, wherever the markup splits it. */
-const exactly = (text: string) => (_: string, element: Element | null) =>
-  element?.textContent === text && Array.from(element.children).every((child) => child.textContent !== text);
 
 const TEAM = {
   name: "Team site", kind: "shared_site", files: 1204, bytes: 3_400_000_000,

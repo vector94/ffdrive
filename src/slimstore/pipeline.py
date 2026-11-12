@@ -247,7 +247,9 @@ def _area_line(area: SlideArea) -> str:
 
 
 def _when(stretch: Stretch) -> str:
-    return f"{clock(stretch.start_s)}–{clock(stretch.end_s)}"
+    start, end = clock(stretch.start_s), clock(stretch.end_s)
+    # under a second shows as one time and how long, not "00:00–00:00"
+    return f"{start}–{end}" if start != end else f"{start} ({stretch.end_s - stretch.start_s:.1f} s)"
 
 
 def _times(stretch: Stretch) -> dict:

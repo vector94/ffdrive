@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { getJson, sendJson } from "../api/client";
+import { getJson, sendForm, sendJson } from "../api/client";
 
 const json = (body: unknown, init: ResponseInit = {}) =>
   new Response(JSON.stringify(body), { ...init, headers: { "Content-Type": "application/json", ...init.headers } });
@@ -31,4 +31,13 @@ test("sending JSON posts the body and returns the reply", async () => {
   expect(fetch).toHaveBeenCalledWith("/api/add", expect.objectContaining({
     method: "POST", body: JSON.stringify({ path: "/talks" }), headers: { "Content-Type": "application/json" },
   }));
+});
+
+test("sending a form posts the files as they are", async () => {
+  const fetch = vi.fn(async () => json({ queued: ["Talk.mp4"] }));
+  vi.stubGlobal("fetch", fetch);
+  const form = new FormData();
+  form.append("files", new Blob(["x"]), "Talk.mp4");
+  expect(await sendForm("/api/upload", form)).toEqual({ queued: ["Talk.mp4"] });
+  expect(fetch).toHaveBeenCalledWith("/api/upload", expect.objectContaining({ method: "POST", body: form }));
 });

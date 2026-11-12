@@ -1,0 +1,144 @@
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { expect, test } from "vitest";
+import { ViewerView } from "../views/viewer/ViewerView";
+import { serve, type Route } from "./serve";
+
+const slide = (id: number, page: number | null, text: string) => ({
+  id, text, image: `/api/slides/${id}/image`, source: page ? { pdf: "Roadmap.pdf", page } : { picture: true },
+});
+const said = (start: number, text: string, unsure = false) => ({ start, end: start + 4, text, unsure, speaker: null });
+const section = (start: number, end: number, kind: string, shown: object | null, sentences: object[] = []) => ({
+  start, end, kind, slide: shown, thumbnail: kind === "speaker_only" ? "/api/thumbnails/7-0.webp" : null, sentences,
+});
+const LECTURE = {
+  kind: "recording", id: 7, name: "Lecture.mp4",
+  item: {
+    kind: "recording", id: 7, name: "Lecture.mp4", path: "/talks/Lecture.mp4", size_before: 114_800_000,
+    places: ["Team site"], duration_s: 1215, size_after: 346_000,
+  },
+  sections: [
+    section(0, 95, "speaker_only", null),
+    section(95, 600, "slide", slide(2, 2, "Launch plan\nThe launch moves to the second quarter"),
+      [said(100, "Welcome to the course.")]),
+    section(600, 960, "slide", slide(5, null, "Ethernet IEEE 802.3"), [said(610, "Ethernet was drafted on a napkin.", true)]),
+    section(960, 1100, "slide", slide(2, 2, "Launch plan\nThe launch moves to the second quarter"),
+      [said(990, "Back to the launch plan.")]),
+    section(1100, 1215, "none", null, [said(1150, "Any questions?")]),
+  ],
+};
+const entry = (step: string, event: string, message: string, data: object = {}) => ({
+  run_id: "r1", at: "2026-11-12T10:00:00Z", step, event, message, data,
+});
+const LOG = [
+  entry("check", "file", "114.8 MB, 20:15 long, picture and sound"),
+  entry("slides", "area", "slide area 224, 78 to 733, 461: a framed rectangle holding 83% of the changes", { how: "framed" }),
+  entry("slides", "matched", '01:35–10:00 → slide 2 "Launch plan": PDF page, words agree', { start_s: 95, end_s: 600 }),
+  entry("slides", "matched", '10:00–16:00 → new slide 5 "Ethernet IEEE 802.3"', { start_s: 600, end_s: 960 }),
+  entry("slides", "matched", '16:00–18:20 → slide 2 "Launch plan": PDF page, words agree', { start_s: 960, end_s: 1100 }),
+];
+
+function lecture(log: object[] = LOG): Route {
+  return (url) =>
+    url.pathname === "/api/items/7" ? { body: LECTURE } : url.pathname === "/api/items/7/log" ? { body: log } : undefined;
+}
+
+const filmstrip = () => screen.findByRole("list", { name: "Sections" });
+
+test("?t=1000 opens the section that contains 16:40", async () => {
+  serve(lecture());
+  render(<ViewerView id={7} t={1000} />);
+  expect(within(await filmstrip()).getByRole("button", { current: true })).toHaveTextContent("16:00–18:20");
+});
+
+test("clicking a sentence selects its slide", async () => {
+  serve(lecture());
+  const user = userEvent.setup();
+  render(<ViewerView id={7} t={null} />);
+  await user.click(await screen.findByRole("button", { name: /Ethernet was drafted on a napkin/ }));
+  expect(within(await filmstrip()).getByRole("button", { current: true })).toHaveTextContent("10:00–16:00");
+  expect(screen.getByRole("img", { name: "Slide: Ethernet IEEE 802.3" })).toBeInTheDocument();
+});
+
+test("a slide shown twice appears twice in the filmstrip", async () => {
+  serve(lecture());
+  render(<ViewerView id={7} t={null} />);
+  const strip = await filmstrip();
+  expect(within(strip).getAllByText("PDF: Roadmap.pdf, page 2")).toHaveLength(2);
+  expect(within(strip).getByText("New picture")).toBeInTheDocument();
+  expect(within(strip).getByText("Speaker only")).toBeInTheDocument();
+});
+
+test("the Check panel shows the log and highlights the selected section", async () => {
+  serve(lecture());
+  const user = userEvent.setup();
+  render(<ViewerView id={7} t={700} />);
+  await user.click(await screen.findByRole("tab", { name: "Check" }));
+  const panel = screen.getByRole("tabpanel", { name: "Check" });
+  expect(await within(panel).findByText(/slide area 224, 78 to 733, 461: a framed rectangle/)).toBeInTheDocument();
+  const mine = within(panel).getAllByRole("listitem").filter((item) => item.getAttribute("aria-current") === "true");
+  expect(mine).toHaveLength(1);
+  expect(mine[0]).toHaveTextContent("new slide 5");
+  expect(mine[0]).toHaveTextContent("This section");
+});
+
+test("an empty log says the file came before the log, and how to get one", async () => {
+  serve(lecture([]));
+  const user = userEvent.setup();
+  render(<ViewerView id={7} t={null} />);
+  await user.click(await screen.findByRole("tab", { name: "Check" }));
+  expect(await screen.findByText(
+    "This file was processed before Slimstore kept a log. Delete it and add it again to see the log.")).toBeInTheDocument();
+});
+
+test("an unsure sentence says 'unsure' in words, not only by its style", async () => {
+  serve(lecture());
+  render(<ViewerView id={7} t={null} />);
+  expect(await screen.findByRole("button", { name: /Ethernet was drafted on a napkin/ })).toHaveTextContent("unsure");
+  expect(screen.getByRole("button", { name: /Welcome to the course/ })).not.toHaveTextContent("unsure");
+});
+
+test("the arrow keys move between sections", async () => {
+  serve(lecture());
+  const user = userEvent.setup();
+  render(<ViewerView id={7} t={0} />);
+  const strip = await filmstrip();
+  await user.keyboard("{ArrowRight}");
+  expect(within(strip).getByRole("button", { current: true })).toHaveTextContent("01:35–10:00");
+  await user.keyboard("{ArrowLeft}");
+  expect(within(strip).getByRole("button", { current: true })).toHaveTextContent("00:00–01:35");
+});
+
+test("the header says where the recording came from, its length and its sizes", async () => {
+  serve(lecture());
+  render(<ViewerView id={7} t={null} />);
+  const header = (await screen.findByRole("heading", { level: 1, name: "Lecture.mp4" })).closest("header")!;
+  expect(header).toHaveTextContent("Team site");
+  expect(header).toHaveTextContent("20:15");
+  expect(header).toHaveTextContent("114.8 MB → 346.0 KB");
+});
+
+test("a PDF shows its pages in order with their text", async () => {
+  const doc = {
+    kind: "pdf", id: 3, name: "Roadmap.pdf", pages: [
+      { page: 1, slide_id: 1, text: "Kickoff", image: "/api/slides/1/image" },
+      { page: 2, slide_id: 2, text: "Launch plan", image: "/api/slides/2/image" },
+    ],
+    item: { kind: "pdf", id: 3, name: "Roadmap.pdf", path: "/decks/Roadmap.pdf", size_before: 2639, places: [], pages: 2 },
+  };
+  serve((url) => (url.pathname === "/api/items/3" ? { body: doc } : undefined));
+  render(<ViewerView id={3} t={null} />);
+  const pages = await screen.findAllByRole("article");
+  expect(pages.map((page) => within(page).getByRole("heading").textContent)).toEqual(["Page 1", "Page 2"]);
+  expect(pages[1]).toHaveTextContent("Launch plan");
+});
+
+test("a quick upload's header says so plainly", async () => {
+  serve((url) => url.pathname === "/api/items/7"
+    ? { body: { ...LECTURE, item: { ...LECTURE.item, places: ["Added in the app"] } } }
+    : url.pathname === "/api/items/7/log" ? { body: LOG } : undefined);
+  render(<ViewerView id={7} t={null} />);
+  const header = (await screen.findByRole("heading", { level: 1, name: "Lecture.mp4" })).closest("header")!;
+  expect(header).toHaveTextContent("Quick upload");
+  expect(header).not.toHaveTextContent("From");
+});

@@ -440,6 +440,7 @@ export interface components {
         PdfDocument: {
             /** Id */
             id: number;
+            item: components["schemas"]["PdfItem"];
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
@@ -524,6 +525,7 @@ export interface components {
         RecordingDocument: {
             /** Id */
             id: number;
+            item: components["schemas"]["RecordingItem"];
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}

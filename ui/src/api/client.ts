@@ -12,6 +12,16 @@ export type PlaceKind = PlaceTotals["kind"];
 export type FlaggedFile = Shapes["FlaggedFile"];
 export type ScanReply = Shapes["ScanReply"];
 export type DuplicateGroupReply = Shapes["DuplicateGroupReply"];
+export type RecordingItem = Shapes["RecordingItem"];
+export type PdfItem = Shapes["PdfItem"];
+export type RecordingDocument = Shapes["RecordingDocument"];
+export type PdfDocument = Shapes["PdfDocument"];
+export type Document = RecordingDocument | PdfDocument;
+export type Section = Shapes["Section"];
+export type LogEntry = Shapes["LogEntry"];
+export type AddReply = Shapes["AddReply"];
+export type UploadReply = Shapes["UploadReply"];
+export type DeleteReply = Shapes["DeleteReply"];
 
 /** A failed call: the HTTP status (0 when the server cannot be reached) and the server's own message. */
 export class ApiError extends Error {
@@ -69,6 +79,24 @@ export async function sendJson<T>(
   const json = body === undefined ? {} : { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } };
   const reply = await call(path, { method, signal, ...json });
   return (await reply.json()) as T;
+}
+
+/** Posts a form, such as files to upload, as it is. */
+export async function sendForm<T>(path: string, form: FormData, { signal }: { signal?: AbortSignal } = {}): Promise<T> {
+  const reply = await call(path, { method: "POST", body: form, signal });
+  return (await reply.json()) as T;
+}
+
+/** A failure because the server or its database is down. The health notice already says how to start them. */
+export function isOutage(error: unknown): boolean {
+  return error instanceof ApiError && (error.status === 0 || error.status === 503);
+}
+
+/** What a part of a view says when it cannot load: one short line in an outage, else the server's message. */
+export function failureText(what: string, error: unknown): string {
+  return isOutage(error)
+    ? `${what} cannot be shown until Slimstore's server and database run.`
+    : `${what} cannot be shown: ${messageOf(error)}`;
 }
 
 /** What to show for a failure: the server's own message, or the error's. */

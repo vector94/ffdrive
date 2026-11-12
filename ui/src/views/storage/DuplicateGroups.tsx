@@ -1,47 +1,17 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { getJson, messageOf, type DuplicateGroupReply } from "../../api/client";
+import { type DuplicateGroupReply, failureText } from "../../api/client";
 import { Path } from "../../components/Path";
 import { Section } from "../../components/Section";
 import { count, size } from "../../lib/format";
-
-const PAGE = 25;
+import { SECONDARY } from "../../lib/styles";
+import { usePages } from "../../lib/usePages";
 
 /** Identical files across the scanned places, 25 groups at a time. In each group the kept copy comes first. */
 export function DuplicateGroups() {
-  const [groups, setGroups] = useState<DuplicateGroupReply[]>([]);
-  const [total, setTotal] = useState<number | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<unknown>(null);
-  const inFlight = useRef<AbortController | null>(null);
-
-  const load = useCallback(async (offset: number) => {
-    inFlight.current?.abort();
-    const call = new AbortController();
-    inFlight.current = call;
-    setBusy(true);
-    try {
-      const page = await getJson<DuplicateGroupReply[]>(`/api/duplicates?limit=${PAGE}&offset=${offset}`, {
-        signal: call.signal,
-      });
-      setGroups((shown) => (offset === 0 ? page.data : [...shown, ...page.data]));
-      setTotal(page.total ?? page.data.length);
-      setError(null);
-    } catch (failure) {
-      if (!call.signal.aborted) setError(failure);
-    } finally {
-      if (!call.signal.aborted) setBusy(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void load(0);
-    return () => inFlight.current?.abort();
-  }, [load]);
-
+  const { rows: groups, total, busy, error, more } = usePages<DuplicateGroupReply>("/api/duplicates", 25);
   const groupsOf = (n: number) => (n === 1 ? "group" : "groups");
   return (
     <Section title="Duplicates">
-      {error ? <p className="mb-3 text-bad">{`The duplicates cannot be shown: ${messageOf(error)}`}</p> : null}
+      {error ? <p className="mb-3 text-bad">{failureText("The duplicates", error)}</p> : null}
       {total === 0 && <p className="text-muted">No identical files across the scanned places.</p>}
       <ul className="grid gap-3">
         {groups.map((group) => (
@@ -56,12 +26,7 @@ export function DuplicateGroups() {
               : `${count(total)} ${groupsOf(total)}`}
           </p>
           {groups.length < total && (
-            <button
-              type="button"
-              onClick={() => void load(groups.length)}
-              disabled={busy}
-              className="rounded-md border border-line bg-surface px-4 py-1.5 text-sm font-medium hover:border-cobalt/60 disabled:opacity-60"
-            >
+            <button type="button" onClick={more} disabled={busy} className={SECONDARY}>
               Show more
             </button>
           )}

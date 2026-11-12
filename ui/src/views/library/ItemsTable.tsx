@@ -1,0 +1,138 @@
+import { useState } from "react";
+import { failureText, messageOf, sendJson, type DeleteReply, type LibraryItem } from "../../api/client";
+import { Message } from "../../components/Notice";
+import { Path } from "../../components/Path";
+import { Section } from "../../components/Section";
+import { clock, count, percent, placesText, size } from "../../lib/format";
+import { DANGER, SECONDARY } from "../../lib/styles";
+import { usePages } from "../../lib/usePages";
+
+/** The processed files, 50 at a time: open one to read it, or delete Slimstore's results for it. */
+export function ItemsTable() {
+  const { rows: items, total, busy, error, more, setRows, setTotal } = usePages<LibraryItem>("/api/items", 50);
+  const [asking, setAsking] = useState<number | null>(null); // the file whose delete is being confirmed
+  const [deleting, setDeleting] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
+
+  async function remove(item: LibraryItem) {
+    setDeleting(true);
+    setRefused(null);
+    try {
+      await sendJson<DeleteReply>("DELETE", `/api/items/${item.id}`);
+      setRows((shown) => shown.filter((other) => other.id !== item.id));
+      setTotal((was) => (was === null ? was : was - 1));
+      setAsking(null);
+    } catch (failure) {
+      setRefused(messageOf(failure));
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  function ask(id: number | null) {
+    setAsking(id);
+    setRefused(null);
+  }
+
+  const files = (n: number) => (n === 1 ? "file" : "files");
+  return (
+    <Section title="Files">
+      {error ? <p className="mb-3 text-bad">{failureText("The library", error)}</p> : null}
+      {total === 0 && (
+        <p className="text-muted">Nothing here yet. Recordings and PDFs appear here once they are processed.</p>
+      )}
+      {!!total && (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[860px] text-left text-sm">
+            <thead className="text-muted">
+              <tr className="border-b border-line">
+                <th scope="col" className="py-2 pr-4 font-medium">Name</th>
+                <th scope="col" className="py-2 pr-4 font-medium">From</th>
+                <th scope="col" className="py-2 pr-4 font-medium">Type</th>
+                <th scope="col" className="py-2 pr-4 font-medium">Length</th>
+                <th scope="col" className="py-2 pr-4 text-right font-medium">Before</th>
+                <th scope="col" className="py-2 pr-4 text-right font-medium">After</th>
+                <th scope="col" className="py-2 pr-4 text-right font-medium">Saved</th>
+                <th scope="col" className="py-2 font-medium"><span className="sr-only">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((item) => (
+                <Row key={item.id} item={item} asking={asking === item.id} deleting={deleting} refused={refused}
+                  onAsk={ask} onDelete={remove} />
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {!!total && (
+        <div className="mt-4 flex flex-wrap items-center gap-4">
+          <p className="text-sm text-muted tabular-nums">
+            {items.length < total
+              ? `${count(items.length)} of ${count(total)} ${files(total)}`
+              : `${count(total)} ${files(total)}`}
+          </p>
+          {items.length < total && (
+            <button type="button" onClick={more} disabled={busy} className={SECONDARY}>Show more</button>
+          )}
+        </div>
+      )}
+    </Section>
+  );
+}
+
+function Row({ item, asking, deleting, refused, onAsk, onDelete }: {
+  item: LibraryItem;
+  asking: boolean;
+  deleting: boolean;
+  refused: string | null;
+  onAsk: (id: number | null) => void;
+  onDelete: (item: LibraryItem) => void;
+}) {
+  const recording = item.kind === "recording";
+  const length = recording
+    ? (item.duration_s === null ? "–" : clock(item.duration_s))
+    : `${count(item.pages)} ${item.pages === 1 ? "page" : "pages"}`;
+  const after = recording ? (item.size_after === null ? "–" : size(item.size_after)) : "Kept";
+  const saved = recording && item.size_after !== null ? percent(1 - item.size_after / item.size_before) : "–";
+  return (
+    <>
+      <tr className="border-b border-line align-top">
+        <td className="py-3 pr-4">
+          <a href={`#/library/${item.id}`} className="font-medium hover:text-cobalt hover:underline">{item.name}</a>
+          <div className="mt-0.5 text-xs"><Path path={item.path} className="text-muted" /></div>
+        </td>
+        <td className="py-3 pr-4">{placesText(item.places) || "–"}</td>
+        <td className="py-3 pr-4 whitespace-nowrap">{recording ? "Recording" : "PDF"}</td>
+        <td className="py-3 pr-4 whitespace-nowrap tabular-nums">{length}</td>
+        <td className="py-3 pr-4 text-right whitespace-nowrap tabular-nums">{size(item.size_before)}</td>
+        <td className="py-3 pr-4 text-right whitespace-nowrap tabular-nums">{after}</td>
+        <td className="py-3 pr-4 text-right whitespace-nowrap tabular-nums">{saved}</td>
+        <td className="py-2.5 text-right whitespace-nowrap">
+          <a href={`#/library/${item.id}`} aria-label={`Open ${item.name}`} className={SECONDARY}>Open</a>{" "}
+          <button type="button" onClick={() => onAsk(item.id)} aria-label={`Delete ${item.name}`} className={SECONDARY}>
+            Delete
+          </button>
+        </td>
+      </tr>
+      {asking && (
+        <tr className="border-b border-line">
+          <td colSpan={8} className="py-3">
+            <div className="rounded-md border border-bad/40 bg-bad-soft px-4 py-3">
+              <p>{`Delete Slimstore's results for ${item.name}? The file itself stays where it is.`}</p>
+              <div className="mt-2 flex gap-2">
+                <button type="button" onClick={() => onDelete(item)} disabled={deleting} className={DANGER}>
+                  Delete results
+                </button>
+                <button type="button" onClick={() => onAsk(null)} className={SECONDARY} autoFocus>Keep</button>
+              </div>
+              {refused && (
+                <p role="alert" className="mt-2 text-bad"><Message text={refused} /></p>
+              )}
+            </div>
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}

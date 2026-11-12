@@ -1,4 +1,4 @@
-import { messageOf, type SavingsReply } from "../../api/client";
+import { failureText, type SavingsReply } from "../../api/client";
 import { Section } from "../../components/Section";
 import { barWidths } from "../../lib/bars";
 import { percent, size } from "../../lib/format";
@@ -8,7 +8,7 @@ export function SavingsPanel({ savings, error }: { savings: SavingsReply | undef
   return (
     <Section title="Savings">
       {error ? (
-        <p className="text-bad">{`The savings cannot be shown: ${messageOf(error)}`}</p>
+        <p className="text-bad">{failureText("The savings", error)}</p>
       ) : !savings ? (
         <p className="text-muted">Loading…</p>
       ) : !savings.before_bytes ? (

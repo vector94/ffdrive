@@ -7,26 +7,33 @@ import shutil
 from pathlib import Path
 
 from slimstore.catalogue import Catalogue
-from slimstore.models import ScreenKind
+from slimstore.models import ScreenKind, SourceRecord
 from slimstore.package import find_package, read_report
 
 
 def list_items(catalogue: Catalogue, out_dir: Path) -> list[dict]:
     """Every file in the catalogue, newest first, with what the library shows about it."""
-    items = []
     places = catalogue.place_names_by_content()
-    for src in reversed(catalogue.sources()):
-        item = {"id": src.id, "name": src.path.name, "kind": src.kind, "path": str(src.path),
-                "size_before": src.size_bytes, "places": places.get(src.id, [])}
-        if src.kind == "pdf":
-            item["pages"] = len(catalogue.slides_of_source(src.id))
-        else:
-            package = find_package(out_dir, src.path, src.sha256)
-            manifest = json.loads((package / "manifest.json").read_text(encoding="utf-8")) if package else None
-            item["duration_s"] = manifest["source"]["duration_s"] if manifest else None
-            item["size_after"] = read_report(package, src.size_bytes).after_bytes if package else None
-        items.append(item)
-    return items
+    return [_row(catalogue, src, places.get(src.id, []), out_dir) for src in reversed(catalogue.sources())]
+
+
+def item_row(catalogue: Catalogue, source_id: int, out_dir: Path) -> dict:
+    """One file's row in the library, the same as list_items gives it. Raises KeyError for a file not in it."""
+    src = catalogue.source(source_id)
+    return _row(catalogue, src, catalogue.place_names_by_content(source_id).get(source_id, []), out_dir)
+
+
+def _row(catalogue: Catalogue, src: SourceRecord, places: list[str], out_dir: Path) -> dict:
+    item = {"id": src.id, "name": src.path.name, "kind": src.kind, "path": str(src.path),
+            "size_before": src.size_bytes, "places": places}
+    if src.kind == "pdf":
+        item["pages"] = len(catalogue.slides_of_source(src.id))
+    else:
+        package = find_package(out_dir, src.path, src.sha256)
+        manifest = json.loads((package / "manifest.json").read_text(encoding="utf-8")) if package else None
+        item["duration_s"] = manifest["source"]["duration_s"] if manifest else None
+        item["size_after"] = read_report(package, src.size_bytes).after_bytes if package else None
+    return item
 
 
 def _overlap(start: float, end: float, section: dict) -> float:

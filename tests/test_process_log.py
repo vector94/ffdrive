@@ -98,3 +98,10 @@ def test_the_app_serves_the_latest_run_and_an_empty_one_for_older_recordings(db,
     assert set(entries[0]) == {"run_id", "at", "step", "event", "message", "data"}
     assert missing.status_code == 404
     assert older == []
+
+
+def test_a_stretch_shorter_than_a_second_says_how_long():
+    from slimstore.pipeline import _when
+    from slimstore.stretches import Stretch
+    assert _when(Stretch(0.0, 0.7)) == "00:00 (0.7 s)"  # as the lecture's black start, not "00:00–00:00"
+    assert _when(Stretch(10.0, 14.0)) == "00:10–00:14"

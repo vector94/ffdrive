@@ -1,10 +1,12 @@
 import { FileLock, FileX, FolderLock, LoaderCircle, type LucideIcon } from "lucide-react";
-import { useId, useState, type FormEvent, type ReactNode } from "react";
+import { useId, useState, type FormEvent } from "react";
 import { messageOf, sendJson, type FlaggedFile, type PlaceKind, type ScanReply } from "../../api/client";
+import { Field } from "../../components/Field";
 import { Message } from "../../components/Notice";
 import { Path } from "../../components/Path";
 import { Section } from "../../components/Section";
 import { count, size } from "../../lib/format";
+import { PRIMARY } from "../../lib/styles";
 
 const KINDS: { value: PlaceKind | ""; label: string }[] = [
   { value: "", label: "Same as before, or Folder" },
@@ -64,7 +66,7 @@ export function ScanForm({ onScanned }: { onScanned: (reply: ScanReply) => void 
         <button
           type="submit"
           disabled={busy}
-          className="inline-flex items-center justify-center gap-2 rounded-md bg-cobalt px-5 py-2 text-[15px] font-semibold text-white hover:bg-cobalt/90 disabled:opacity-70"
+          className={PRIMARY}
         >
           {busy && <LoaderCircle aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />}
           {busy ? "Scanning…" : "Scan"}
@@ -76,17 +78,6 @@ export function ScanForm({ onScanned }: { onScanned: (reply: ScanReply) => void 
         )}
       </form>
     </Section>
-  );
-}
-
-function Field({ id, label, children }: { id: string; label: string; children: ReactNode }) {
-  return (
-    <div className="flex flex-col gap-1.5">
-      <label htmlFor={id} className="text-sm font-medium">
-        {label}
-      </label>
-      {children}
-    </div>
   );
 }
 

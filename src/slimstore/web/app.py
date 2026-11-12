@@ -21,7 +21,8 @@ from slimstore.catalogue import Catalogue, SourceInUseError
 from slimstore.duplicates import find_duplicates
 from slimstore.inventory import Inventory, PlaceRefused, ScanRunningError, UnknownPlaceError
 from slimstore.kinds import content_kind, kind_of
-from slimstore.library import delete_results, list_items, page_picture, pdf_document, recording_document
+from slimstore.library import (delete_results, item_row, list_items, page_picture, pdf_document,
+                               recording_document)
 from slimstore.models import PRESENT_STATES, DuplicateGroup, FileRow, PlaceKind, SavingsReport, ScanReport
 from slimstore.pdfs import render_page
 from slimstore.pipeline import Transcriber
@@ -147,7 +148,8 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
             kind = cat.source(item_id).kind
         except KeyError:
             raise HTTPException(404, "not in the library") from None
-        return pdf_document(cat, item_id) if kind == "pdf" else recording_document(cat, item_id)
+        document = pdf_document(cat, item_id) if kind == "pdf" else recording_document(cat, item_id)
+        return document | {"item": item_row(cat, item_id, out_dir)}  # for the viewer's header
 
     @app.get("/api/items/{item_id}/log", response_model=list[LogEntry])
     def processing_log(item_id: int, cat: Catalogue = Depends(catalogue)):

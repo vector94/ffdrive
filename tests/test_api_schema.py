@@ -100,3 +100,8 @@ def test_health_says_how_to_start_the_database_when_it_is_down(client, monkeypat
     reply = client.get("/api/health")
     assert reply.status_code == 200 and reply.json()["postgres"] == "down"
     assert "docker compose up -d postgres" in reply.json()["message"]  # the same plain message as everywhere else
+
+
+def test_a_document_carries_its_library_row(client, uploaded_item):
+    row = client.get("/api/items").json()[0]
+    assert client.get(f"/api/items/{row['id']}").json()["item"] == row  # the viewer's header: where from, sizes

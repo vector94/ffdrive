@@ -133,12 +133,13 @@ class Catalogue:
         rows = self._conn.execute(_SOURCE + " ORDER BY c.id").fetchall()
         return [SourceRecord(r[0], r[1], Path(r[2]), r[3], r[4]) for r in rows]
 
-    def place_names_by_content(self) -> dict[int, list[str]]:
-        """For each content, the names of the places holding a present copy of it, by name. A file added in the app
-        is in the app's own place."""
+    def place_names_by_content(self, content_id: int | None = None) -> dict[int, list[str]]:
+        """For each content, or the one given, the names of the places holding a present copy of it, by name. A file
+        added in the app is in the app's own place."""
         rows = self._conn.execute(
             "SELECT DISTINCT f.content_id, p.name FROM files f JOIN places p ON p.id = f.place_id "
-            "WHERE f.content_id IS NOT NULL AND f.state = ANY(%s) ORDER BY p.name", (list(PRESENT_STATES),)).fetchall()
+            "WHERE f.content_id IS NOT NULL AND f.state = ANY(%s) AND (%s::bigint IS NULL OR f.content_id = %s) "
+            "ORDER BY p.name", (list(PRESENT_STATES), content_id, content_id)).fetchall()
         names: dict[int, list[str]] = {}
         for content_id, name in rows:
             names.setdefault(content_id, []).append(name)

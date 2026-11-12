@@ -1,4 +1,4 @@
-import { messageOf, type PlaceKind, type PlaceTotals } from "../../api/client";
+import { failureText, type PlaceKind, type PlaceTotals } from "../../api/client";
 import { Section } from "../../components/Section";
 import { count, size } from "../../lib/format";
 
@@ -20,7 +20,7 @@ export function PlacesTable({ places, error }: { places: PlaceTotals[] | undefin
   return (
     <Section title="Places">
       {error ? (
-        <p className="text-bad">{`The places cannot be shown: ${messageOf(error)}`}</p>
+        <p className="text-bad">{failureText("The places", error)}</p>
       ) : !places ? (
         <p className="text-muted">Loading…</p>
       ) : !places.length ? (

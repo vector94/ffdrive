@@ -488,6 +488,9 @@
             "title": "Id",
             "type": "integer"
           },
+          "item": {
+            "$ref": "#/components/schemas/PdfItem"
+          },
           "kind": {
             "const": "pdf",
             "title": "Kind",
@@ -509,7 +512,8 @@
           "kind",
           "id",
           "name",
-          "pages"
+          "pages",
+          "item"
         ],
         "title": "PdfDocument",
         "type": "object"
@@ -687,6 +691,9 @@
             "title": "Id",
             "type": "integer"
           },
+          "item": {
+            "$ref": "#/components/schemas/RecordingItem"
+          },
           "kind": {
             "const": "recording",
             "title": "Kind",
@@ -708,7 +715,8 @@
           "kind",
           "id",
           "name",
-          "sections"
+          "sections",
+          "item"
         ],
         "title": "RecordingDocument",
         "type": "object"

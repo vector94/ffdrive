@@ -169,6 +169,7 @@ class RecordingDocument(BaseModel):
     id: int
     name: str
     sections: list[Section]
+    item: RecordingItem  # its row in the library: where it is, its places, length and sizes
 
 
 class PdfPage(BaseModel):
@@ -183,6 +184,7 @@ class PdfDocument(BaseModel):
     id: int
     name: str
     pages: list[PdfPage]
+    item: PdfItem
 
 
 Document = Annotated[RecordingDocument | PdfDocument, Field(discriminator="kind")]
