@@ -49,6 +49,14 @@ def test_a_document_gets_one_piece_per_page_without_its_footer(cat, tmp_path):
     assert [p.slide_text for p in pieces] == ["Radio overview", "Power budget", "Cooling plan"]
 
 
+
+def test_a_line_on_two_of_three_slides_is_content_not_a_footer(cat, tmp_path):
+    content = doc(cat, make_deck(tmp_path / "Radios.pdf", ["Radio overview", "Radio 4480 power figures",
+                                                            "Radio 4490 power figures"]))
+    pieces = cat.pieces_of(content)
+    assert [p.slide_text for p in pieces] == ["Radio overview", "Radio 4480 power figures", "Radio 4490 power figures"]
+    assert "4480" in pieces[1].exact_codes and "4490" in pieces[2].exact_codes
+
 def test_a_deck_slides_piece_carries_its_speaker_notes(cat, tmp_path, no_libreoffice):
     deck = make_pptx(tmp_path / "Review.pptx", [("Radio 4490", ["Chip X9"], "Mention the thermal test"),
                                                   ("Thermal", ["Fan speed 40%"], "")])

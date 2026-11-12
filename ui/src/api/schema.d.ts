@@ -256,6 +256,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Search Route
+         * @description Passages for anything typed, with where each one is; only from files the app's users may open.
+         */
+        post: operations["search_route_api_search_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/slides/{slide_id}/image": {
         parameters: {
             query?: never;
@@ -771,6 +791,79 @@ export interface components {
             name: string;
             /** Path */
             path: string;
+        };
+        /** SearchHitReply */
+        SearchHitReply: {
+            /** Content Id */
+            content_id: number;
+            /** Content Kind */
+            content_kind: string;
+            /** Date Source */
+            date_source: string;
+            /** End S */
+            end_s: number | null;
+            /** Link */
+            link: string;
+            /** Name */
+            name: string;
+            /** Older Version */
+            older_version: string | null;
+            /** Page Number */
+            page_number: number | null;
+            /** Piece Id */
+            piece_id: number;
+            /** Places */
+            places: string[];
+            /** Revision */
+            revision: string | null;
+            /** Score */
+            score: number;
+            /** Slide Id */
+            slide_id: number | null;
+            /** Slide Text */
+            slide_text: string;
+            /** Source Date */
+            source_date: string | null;
+            /** Spoken Text */
+            spoken_text: string;
+            /** Start S */
+            start_s: number | null;
+            /** Where */
+            where: string;
+        };
+        /** SearchReply */
+        SearchReply: {
+            /** Hits */
+            hits: components["schemas"]["SearchHitReply"][];
+            /** Steps */
+            steps: {
+                [key: string]: unknown;
+            }[];
+            /** Trace Id */
+            trace_id?: string | null;
+        };
+        /** SearchRequest */
+        SearchRequest: {
+            /** After */
+            after?: string | null;
+            /** Before */
+            before?: string | null;
+            /**
+             * Include Older Versions
+             * @default false
+             */
+            include_older_versions: boolean;
+            /** Kinds */
+            kinds?: ("recording" | "pdf" | "pptx")[] | null;
+            /**
+             * Limit
+             * @default 10
+             */
+            limit: number;
+            /** Places */
+            places?: string[] | null;
+            /** Query */
+            query: string;
         };
         /** Section */
         Section: {
@@ -1384,6 +1477,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ScanReply"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_route_api_search_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SearchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchReply"];
                 };
             };
             /** @description Validation Error */

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import shutil
 from dataclasses import dataclass
 from datetime import datetime
@@ -147,6 +148,13 @@ def _slide(catalogue: Catalogue, slide_id: int) -> dict:
     text = slide.read_text if slide.read_text is not None else slide.text  # the closer reading, where there is one
     return {"id": slide_id, "text": text, "image": f"/api/slides/{slide_id}/image", "source": source,
             "partly_read": partly, "notes": slide.notes}
+
+
+def time_param(seconds: float) -> str:
+    """A moment in a viewer link, written as the viewer's timeParam writes it: rounded up to a tenth of a second, so
+    the link opens the section that starts there and never the one before it."""
+    tenths = math.ceil(seconds * 10 - 1e-6)
+    return str(tenths // 10) if tenths % 10 == 0 else f"{tenths // 10}.{tenths % 10}"
 
 
 def slide_picture(catalogue: Catalogue, slide_id: int, data_dir: Path) -> Path | None:

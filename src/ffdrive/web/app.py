@@ -21,6 +21,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from ffdrive import db, services
 from ffdrive.catalogue import Catalogue, SourceInUseError
 from ffdrive.embed import Embedder
+from ffdrive.search import SearchFilters, SearchUnavailable, search_pieces, where_of
 from ffdrive.opensearch_index import IndexTarget
 from ffdrive.outbox import IndexWorker
 from ffdrive.duplicates import find_duplicates
@@ -37,8 +38,8 @@ from ffdrive.transcribe import DEFAULT_MODEL, transcribe_isolated
 from ffdrive.versions import diff_versions, related_to, version_order
 from ffdrive.web.jobs import JobQueue, find_files
 from ffdrive.web.schemas import (AddReply, DeleteReply, Document, DuplicateGroupReply, ForgetReply, Health, JobReply,
-                                   LibraryItem, LogEntry, PlaceTotals, RelatedReply, SavingsReply, ScanReply, UploadReply,
-                                   VersionDiffReply)
+                                   LibraryItem, LogEntry, PlaceTotals, RelatedReply, SavingsReply, ScanReply,
+                                   SearchHitReply, SearchReply, SearchRequest, UploadReply, VersionDiffReply)
 
 UI_BUILD = Path(__file__).parent / "ui_build"  # the React app, built from ui/ and committed
 LOCAL_NAMES = ["127.0.0.1", "localhost"]  # this laptop's own names, the only ones the app answers to
@@ -57,9 +58,12 @@ class ScanRequest(BaseModel):
 
 def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL,
                transcriber: Transcriber = transcribe_isolated, database_url: str | None = None,
-               embedder: Embedder | None = None, index_target: IndexTarget | None = None) -> FastAPI:
+               embedder: Embedder | None = None, index_target: IndexTarget | None = None,
+               principals: frozenset[str] = frozenset({"*"})) -> FastAPI:
     """The app. Each search part is off unless given: without an `embedder`, processing has no index step; without
-    an `index_target`, nothing keeps the search index in step."""
+    an `index_target`, nothing keeps the search index in step and search answers 503. Whoever uses the app searches
+    as `principals`, set when it starts; never from a request. "*" (open to everyone) is always among them."""
+    principals = frozenset(principals) | {"*"}
     data_dir, out_dir = Path(data_dir).resolve(), Path(out_dir).resolve()
     url = database_url or db.database_url()
     Catalogue.open(url).close()  # create the tables before any request reads them
@@ -259,6 +263,22 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
                 from None
         return {"deleted": item_id}
 
+    @app.post("/api/search", response_model=SearchReply)
+    def search_route(request: SearchRequest, cat: Catalogue = Depends(catalogue)):
+        """Passages for anything typed, with where each one is; only from files the app's users may open."""
+        if not request.query.strip():
+            raise HTTPException(400, "type something to search for")
+        if index_target is None:
+            raise HTTPException(503, f"Search is not running: {services.START_OPENSEARCH}.")
+        filters = SearchFilters(places=request.places, kinds=request.kinds, after=request.after,
+                                before=request.before, include_older_versions=request.include_older_versions)
+        try:
+            result = search_pieces(cat, index_target, embedder, request.query, principals=principals,
+                                   filters=filters, limit=request.limit)
+        except SearchUnavailable as e:
+            raise HTTPException(503, str(e)) from None
+        return SearchReply(hits=[hit_reply(hit) for hit in result.hits], steps=result.steps)
+
     @app.get("/api/slides/{slide_id}/image")
     def slide_image(slide_id: int, cat: Catalogue = Depends(catalogue)):
         try:
@@ -388,3 +408,8 @@ def _savings_reply(report: SavingsReport, *, with_files: bool) -> dict:
     if with_files:
         reply["files"] = [saving | {"path": str(saving["path"])} for saving in files]
     return reply
+
+
+def hit_reply(hit) -> SearchHitReply:
+    """A search hit as the page gets it, with where it is in words."""
+    return SearchHitReply(**asdict(hit), where=where_of(hit))

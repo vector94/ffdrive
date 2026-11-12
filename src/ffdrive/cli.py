@@ -38,6 +38,8 @@ def main(argv: list[str] | None = None) -> int:
             return _savings(catalogue, args.data)
         if args.command == "reindex":
             return _reindex(catalogue)
+        if args.command == "search":
+            return _search(catalogue, args)
         if args.command == "pdf":
             status = _pdf_add(catalogue, args.paths, args.out or args.data / "out")
         elif args.command == "pptx":
@@ -106,6 +108,11 @@ def _parser() -> argparse.ArgumentParser:
     access = commands.add_parser("place-access", help="say who may open the files in a place, in search and answers")
     access.add_argument("name", metavar="NAME", help="the place's name; \"Added in the app\" for files added in the app")
     access.add_argument("principals", nargs="+", metavar="PRINCIPAL", help="who may open them; * for everyone")
+    search = commands.add_parser("search", help="find passages in the processed files by their words and meaning")
+    search.add_argument("words", nargs="+", metavar="WORD")
+    search.add_argument("--principal", action="append", default=[],
+                        help="search as someone allowed where this principal is; repeat for more (default: only what "
+                             "is open to everyone)")
     commands.add_parser("index", help="give files processed before search their search pieces, and add search vectors "
                                       "to every piece without them (downloads the search model the first time)")
     app = commands.add_parser("app", help="open the app in your browser: add files, follow them, read the results")
@@ -113,6 +120,9 @@ def _parser() -> argparse.ArgumentParser:
     app.add_argument("--port", type=int, default=8000)
     app.add_argument("--model", default=DEFAULT_MODEL, help=f"speech-to-text model (default: {DEFAULT_MODEL})")
     app.add_argument("--no-browser", action="store_true", help="do not open the browser")
+    app.add_argument("--principal", action="append", default=[],
+                     help="who uses this app, for search and answers: they see what is open to everyone and to each "
+                          "principal given; repeat for more (default: only what is open to everyone)")
     return parser
 
 
@@ -243,6 +253,28 @@ def _savings(catalogue: Catalogue, data_dir: Path) -> int:
     return 0
 
 
+def _search(catalogue: Catalogue, args: argparse.Namespace) -> int:
+    from ffdrive import embed
+    from ffdrive.opensearch_index import IndexTarget
+    from ffdrive.outbox import drain_now
+    from ffdrive.search import SearchUnavailable, search_pieces, where_of
+
+    drain_now(catalogue)  # what was added a moment ago is found too
+    try:
+        result = search_pieces(catalogue, IndexTarget.connect(), embed.default_embedder(), " ".join(args.words),
+                               principals=frozenset(args.principal))
+    except SearchUnavailable as e:
+        print(e, file=sys.stderr)
+        return 2
+    if not result.hits:
+        print("Nothing found in the files you can open.")
+    for n, hit in enumerate(result.hits, start=1):
+        text = hit.spoken_text if hit.content_kind == "recording" and hit.spoken_text else hit.slide_text
+        passage = next((line.strip() for line in text.splitlines() if line.strip()), "")
+        print(f"{n}. {hit.name}, {where_of(hit)}: {passage[:160]}")
+    return 0
+
+
 def _reindex(catalogue: Catalogue) -> int:
     from opensearchpy.exceptions import ConnectionError as SearchUnreachable
 
@@ -305,7 +337,8 @@ def _app(args: argparse.Namespace) -> int:
     from ffdrive.opensearch_index import IndexTarget
 
     web = create_app(data_dir=args.data, out_dir=args.out or args.data / "out", model_name=args.model,
-                     database_url=args.db, embedder=embed.default_embedder(), index_target=IndexTarget.connect())
+                     database_url=args.db, embedder=embed.default_embedder(), index_target=IndexTarget.connect(),
+                     principals=frozenset(args.principal))
     if not args.no_browser:
         threading.Timer(1.5, webbrowser.open, (url,)).start()
     print(f"ffdrive is running at {url} (press Ctrl+C to stop)")

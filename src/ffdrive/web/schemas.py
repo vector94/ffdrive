@@ -3,7 +3,7 @@ OpenAPI schema, from which the React app's TypeScript types are generated (ui/op
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field
@@ -331,3 +331,40 @@ class Health(BaseModel):
     answers: Literal["ok", "down"]  # the models that decide and write answers
     answers_message: str
     index_waiting: int  # changes not yet in the search index
+
+
+class SearchRequest(BaseModel):
+    query: str
+    places: list[str] | None = None
+    kinds: list[Literal["recording", "pdf", "pptx"]] | None = None
+    after: date | None = None
+    before: date | None = None
+    include_older_versions: bool = False
+    limit: int = Field(default=10, ge=1, le=50)
+
+
+class SearchHitReply(BaseModel):
+    piece_id: int
+    content_id: int
+    content_kind: str
+    name: str
+    places: list[str]
+    page_number: int | None
+    start_s: float | None
+    end_s: float | None
+    slide_id: int | None
+    slide_text: str
+    spoken_text: str
+    revision: str | None
+    source_date: datetime | None
+    date_source: str
+    older_version: str | None  # "Older version: Rev B" when shown next to its newer version
+    score: float
+    link: str  # where the viewer opens it: the moment of a recording, or the page of a document
+    where: str  # the same in words: "00:00:14, slide 2", "page 3"
+
+
+class SearchReply(BaseModel):
+    hits: list[SearchHitReply]
+    steps: list[dict[str, Any]]  # how it was found, for the fold-out
+    trace_id: str | None = None

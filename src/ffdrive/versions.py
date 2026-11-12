@@ -328,13 +328,15 @@ def _line_shape(line: str) -> str:
 
 def without_template(slides: list[SlideRecord]) -> dict[int, str]:
     """Each slide's text, by slide id, without the lines its file repeats on most slides (a footer, a header, a
-    classification, a page number), compared once their numbers are set aside. A file of fewer than
-    MIN_TEMPLATE_SLIDES slides keeps every line: no line can be told apart as template."""
+    classification, a page number), compared once their numbers are set aside. A template line is on at least
+    MIN_TEMPLATE_SLIDES slides, so in a short file two slides that differ only by a number ("Radio 4480 power",
+    "Radio 4490 power") keep their lines; a file of fewer slides keeps every line."""
     lines = {slide.id: [line.strip() for line in _shown(slide).splitlines() if line.strip()] for slide in slides}
     template: set[str] = set()
     if len(slides) >= MIN_TEMPLATE_SLIDES:
         seen = Counter(shape for kept in lines.values() for shape in {_line_shape(line) for line in kept})
-        template = {shape for shape, count in seen.items() if count >= TEMPLATE_SHARE * len(slides)}
+        least = max(TEMPLATE_SHARE * len(slides), MIN_TEMPLATE_SLIDES)  # a footer is on three slides at least
+        template = {shape for shape, count in seen.items() if count >= least}
     return {slide_id: "\n".join(line for line in kept if _line_shape(line) not in template)
             for slide_id, kept in lines.items()}
 
