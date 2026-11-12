@@ -216,13 +216,14 @@ class Catalogue:
 
     def document_dates(self, content_id: int | None = None) -> dict[int, tuple[str | None, datetime | None, str]]:
         """For each content, or the one given: the revision, own date and that date's source of its best-dated file,
-        a date from inside the file first, then from a name, then a modified time."""
+        a date from inside the file first, then from a name, then a modified time; between two as good, a copy in a
+        scanned place before one added in the app, whose copy may be newer than the file."""
         rows = self._conn.execute(
             "SELECT DISTINCT ON (f.content_id) f.content_id, f.revision, f.doc_date, f.date_source FROM files f "
             "JOIN places p ON p.id = f.place_id WHERE f.content_id IS NOT NULL AND f.state = ANY(%s) "
             "AND (%s::bigint IS NULL OR f.content_id = %s) ORDER BY f.content_id, "
             "CASE f.date_source WHEN 'metadata' THEN 0 WHEN 'filename' THEN 1 WHEN 'file_mtime' THEN 2 ELSE 3 END, "
-            "p.kind = 'app' DESC, f.path", (list(PRESENT_STATES), content_id, content_id)).fetchall()
+            "p.kind = 'app', f.path", (list(PRESENT_STATES), content_id, content_id)).fetchall()
         return {row[0]: (row[1], row[2], row[3]) for row in rows}
 
     def motion_warnings(self, content_id: int | None = None) -> set[int]:
@@ -266,12 +267,14 @@ class Catalogue:
         return {Path(path) for (path,) in pictures}, {sha256 for (sha256,) in pdfs}
 
     def repeated_pictures(self, content_ids: list[int]) -> list[tuple[Path, int]]:
-        """The pictures of slides shown more than once that are kept for these contents, as kept_for counts them, each
-        with how many files show it."""
+        """The pictures of slides that more than one of these contents shows or first showed, each with how many of
+        them do. Files that are not among them, such as files only added in the app, are not counted."""
         return [(Path(path), uses) for path, uses in self._conn.execute(
-            "SELECT image_path, use_count FROM slides WHERE image_path IS NOT NULL AND use_count > 1 "
-            "AND (origin_content_id = ANY(%(ids)s) OR id IN (SELECT slide_id FROM spans "
-            "WHERE content_id = ANY(%(ids)s) AND slide_id IS NOT NULL))", {"ids": content_ids}).fetchall()]
+            "SELECT s.image_path, count(DISTINCT holder) FROM slides s "
+            "CROSS JOIN LATERAL (SELECT s.origin_content_id AS holder UNION "
+            "SELECT sp.content_id FROM spans sp WHERE sp.slide_id = s.id) holders "
+            "WHERE s.image_path IS NOT NULL AND holder = ANY(%(ids)s) "
+            "GROUP BY s.id, s.image_path HAVING count(DISTINCT holder) > 1", {"ids": content_ids}).fetchall()]
 
     def package_sizes(self) -> dict[int, int]:
         """Every package's size, by content: one query for all of them, however many files share them."""

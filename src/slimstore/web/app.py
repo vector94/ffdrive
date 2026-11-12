@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 from collections.abc import Iterator
 from dataclasses import asdict
@@ -126,11 +127,15 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
         return {"queued": [job.name for job in queued], "skipped": [p.name for p in skipped]}
 
     @app.post("/api/upload", response_model=UploadReply)
-    def upload(files: list[UploadFile], level: Annotated[Literal["A", "B"], Form()] = "A"):
+    def upload(files: list[UploadFile], level: Annotated[Literal["A", "B"], Form()] = "A",
+               modified: Annotated[list[int] | None, Form()] = None):
+        """Save the files sent and queue them. `modified` gives each file's own modified time, in milliseconds as
+        browsers give it, in the same order: the saved copy keeps it, so its date is the file's, not the upload's."""
+        modified = modified or []
         uploads = data_dir / "uploads"
         uploads.mkdir(parents=True, exist_ok=True)
         saved = []
-        for file in files:
+        for index, file in enumerate(files):
             name = Path(file.filename or "upload").name
             if not kind_of(Path(name)):
                 continue
@@ -141,6 +146,8 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
                 n += 1
             with target.open("wb") as out:
                 shutil.copyfileobj(file.file, out)
+            if index < len(modified) and modified[index] > 0:
+                os.utime(target, (modified[index] / 1000, modified[index] / 1000))
             saved.append(target)
         return {"queued": [job.name for job in jobs.add(saved, level=level)]}
 

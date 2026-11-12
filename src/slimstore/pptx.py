@@ -17,10 +17,12 @@ import signal
 import subprocess
 import tempfile
 import uuid
+import zipfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from xml.etree import ElementTree
 
 import numpy as np
 import pymupdf
@@ -49,6 +51,8 @@ WIDESCREEN = (960.0, 540.0)  # points; for a deck that does not give its slide s
 TITLE_POINTS, BODY_POINTS, SMALLEST_POINTS = 36.0, 20.0, 6.0
 _TITLES = {PP_PLACEHOLDER.TITLE, PP_PLACEHOLDER.CENTER_TITLE, PP_PLACEHOLDER.VERTICAL_TITLE}
 _HIDDEN_TOO = 'pdf:impress_pdf_Export:{"ExportHiddenSlides":{"type":"boolean","value":"true"}}'
+_RELATIONSHIPS = "http://schemas.openxmlformats.org/package/2006/relationships"
+NOWHERE = "slimstore-offline-link-removed"  # a link's new target: a file that is not there, so nothing is fetched
 
 Rect = tuple[float, float, float, float]  # x0, y0, x1, y1 in points from the slide's top left corner
 _Transform = tuple[float, float, float, float]  # x scale, y scale, x shift, y shift: from a group's inside to the slide
@@ -301,13 +305,44 @@ def _to_pdf(deck: Path, folder: Path) -> tuple[Path | None, str | None]:
 
 def _place_deck(deck: Path, folder: Path) -> Path:
     """The deck under a plain name in the folder, so the PDF LibreOffice writes has a known name, whatever the deck is
-    called: a link to it, or a copy where links cannot be made (Windows lets only administrators make them)."""
+    called. A deck that links pictures, media or objects from outside gets a copy whose links point nowhere: some
+    LibreOffice versions fetch them while drawing, and Slimstore never touches the network. Other decks get a link to
+    them, or a copy where links cannot be made (Windows lets only administrators make them)."""
     placed = folder / "deck.pptx"
+    if _offline_copy(deck, placed):
+        return placed
     try:
         placed.symlink_to(deck)
     except OSError:
         shutil.copyfile(deck, placed)
     return placed
+
+
+def _offline_copy(deck: Path, dest: Path) -> bool:
+    """Write a copy of the deck to `dest` in which every link to something outside it that could be loaded while it
+    is drawn (a picture, a sound, a video, a linked object or chart data) points nowhere; hyperlinks, which are only
+    followed when clicked, stay. False, and nothing written, when the deck links to nothing that could be loaded."""
+    changed: dict[str, bytes] = {}
+    with zipfile.ZipFile(deck) as source:
+        for item in source.infolist():
+            if not item.filename.endswith(".rels") or item.file_size > 1 << 20:
+                continue
+            xml = source.read(item)
+            if b'TargetMode="External"' not in xml:
+                continue
+            root = ElementTree.fromstring(xml)
+            loads = [r for r in root if r.get("TargetMode") == "External" and not r.get("Type", "").endswith("/hyperlink")]
+            for relationship in loads:
+                relationship.set("Target", NOWHERE)
+            if loads:
+                ElementTree.register_namespace("", _RELATIONSHIPS)
+                changed[item.filename] = ElementTree.tostring(root, encoding="utf-8", xml_declaration=True)
+        if not changed:
+            return False
+        with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as copy:
+            for item in source.infolist():
+                copy.writestr(item, changed.get(item.filename) or source.read(item))
+    return True
 
 
 def _stop(process: subprocess.Popen) -> None:

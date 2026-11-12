@@ -1,4 +1,4 @@
-import { Activity, ArrowLeft } from "lucide-react";
+import { Activity, ArrowLeft, ScanText } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ApiError, getJson, type Document, type LogEntry, type PdfDocument, type RecordingDocument } from "../../api/client";
 import { Failure } from "../../components/Failure";
@@ -86,6 +86,14 @@ function Header({ doc }: { doc: Document }) {
         )}
         {item.kind === "recording" && item.has_audio && <span>Speech kept as sound</span>}
       </p>
+      {item.kind === "pptx" && item.drawn_from_text && (
+        <p className="mt-3 flex max-w-3xl items-start gap-2 rounded-md border border-warn/40 bg-surface px-3 py-2 text-sm">
+          <ScanText aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warn" />
+          These slides' pictures were drawn from their text, because LibreOffice was not installed when the deck was
+          added: its pictures, charts and diagrams are missing from them. Install LibreOffice, then delete the deck
+          and add it again.
+        </p>
+      )}
       {item.kind === "recording" && item.motion_warning && (
         <p className="mt-3 flex max-w-3xl items-start gap-2 rounded-md border border-warn/40 bg-surface px-3 py-2 text-sm">
           <Activity aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warn" />

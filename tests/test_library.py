@@ -140,3 +140,29 @@ def test_a_recording_with_continuous_motion_says_so_in_the_library(cat, tmp_path
     cat.set_motion_warning(talk, True)
     [row] = list_items(cat, tmp_path / "out")
     assert (row["motion_warning"], row["package_level"], row["has_audio"]) == (True, None, False)
+
+
+def test_a_scanned_copys_date_wins_over_the_app_copys_of_the_same_kind(cat, tmp_path):
+    import os
+    from datetime import UTC, datetime
+
+    from slimstore.scan import scan_place
+
+    folder = tmp_path / "team"
+    folder.mkdir()
+    pdf = make_bloated_pdf(folder / "Notes.pdf", pages=1)
+    os.utime(pdf, (1_767_225_600, 1_767_225_600))  # 2026-01-01: when it was really last changed
+    scan_place(cat, folder, name="Team site")
+    copy = tmp_path / "upload" / "Notes.pdf"
+    copy.parent.mkdir()
+    copy.write_bytes(pdf.read_bytes())  # the same file, uploaded today
+    add_pdf(cat, copy)
+    [row] = list_items(cat, tmp_path / "out")
+    assert (row["doc_date"], row["date_source"]) == (datetime(2026, 1, 1, tzinfo=UTC), "file_mtime")
+
+
+def test_a_deck_drawn_from_its_text_says_so_in_the_library(cat, tmp_path, no_libreoffice):
+    add_pptx(cat, make_pptx(tmp_path / "Radio.pptx", DECK), data_dir=tmp_path / "data")
+    add_pdf(cat, make_bloated_pdf(tmp_path / "Report.pdf", pages=1))
+    rows = {row["kind"]: row for row in list_items(cat, tmp_path / "out")}
+    assert (rows["pptx"]["drawn_from_text"], rows["pdf"]["drawn_from_text"]) == (True, False)

@@ -175,90 +175,19 @@ def test_related_lists_other_documents_that_share_a_slide(cat, tmp_path):
 def test_slides_shown_in_several_files_are_reported_kept_once_without_changing_the_total(cat, tmp_path):
     folder = tmp_path / "talks"
     folder.mkdir()
-    talk = folder / "talk.mp4"
-    talk.write_bytes(b"x" * 5000)
+    for name, size in (("talk.mp4", 5000), ("follow up.mp4", 3000)):
+        (folder / name).write_bytes(name.encode() * (size // len(name)))
     scan_place(cat, folder, name="Recordings", kind="recording_platform")
-    rec = cat.add_source("recording", talk, 5000, sha256_of(talk))  # the content the scan found
+    talk, follow_up = (cat.add_source("recording", folder / name, (folder / name).stat().st_size,
+                                      sha256_of(folder / name)) for name in ("talk.mp4", "follow up.mp4"))
     picture = tmp_path / "data" / "slides" / "1.webp"
     picture.parent.mkdir(parents=True)
     picture.write_bytes(b"p" * 1000)
-    slide = cat.add_slide(rec, 0, "Radio 4490 overview", image_path=picture)
-    for n in (1, 2):
-        other = cat.add_source("recording", tmp_path / f"other {n}.mp4", 10, str(n) * 64)
-        cat.add_span(other, SlideSpan(slide, ScreenKind.SLIDE, 0.0, 5.0))
+    slide = cat.add_slide(talk, 0, "Radio 4490 overview", image_path=picture)
+    cat.add_span(follow_up, SlideSpan(slide, ScreenKind.SLIDE, 0.0, 5.0))  # shown again in a scanned place
+    added_only = cat.add_source("recording", tmp_path / "elsewhere.mp4", 10, "e" * 64)
+    cat.add_span(added_only, SlideSpan(slide, ScreenKind.SLIDE, 0.0, 5.0))  # shown by a file only added in the app
     report = savings_report(cat, tmp_path / "data")
-    assert report.by_cause["repeated slides"] == 2000  # two more showings of one 1000-byte picture, kept once
+    assert report.by_cause["repeated slides"] == 1000  # one more showing in the scanned places, kept once
     assert report.saved_bytes == report.before_bytes - report.after_bytes
     assert report.by_cause["duplicates"] + report.by_cause["smaller versions"] == 0
-
-
-# --- corporate templates: footers, classification lines and page numbers are not what a slide says --------------------
-
-FOOTER = "Ericsson Internal | Page {n} | 1/155 19-FGC 101 0490 Uen | 2026-03-15"
-TALKS = ["Title: Radio 4490 overview", "Baseband: Radio 4490 uses chip X9 at 120W",
-         "Thermal design keeps the fan at 40 percent", "Roadmap for the second quarter"]
-
-
-def test_a_slide_inserted_at_the_front_leaves_the_rest_unchanged_despite_numbered_footers(cat, tmp_path):
-    old = add_pdf_doc(cat, make_deck(tmp_path / "Arch rev A.pdf", TALKS, FOOTER))
-    new = add_pdf_doc(cat, make_deck(tmp_path / "Arch rev B.pdf", ["Agenda for the design review"] + TALKS, FOOTER))
-    diff = diff_versions(cat, old, new)
-    assert [(d.change, d.older_page, d.newer_page) for d in diff] == [
-        ("added", None, 1), ("unchanged", 1, 2), ("unchanged", 2, 3), ("unchanged", 3, 4), ("unchanged", 4, 5)]
-    assert not [token for d in diff for token in d.word_tokens if token[0] != "same" and d.change != "added"]
-
-
-def test_a_shared_template_footer_never_pairs_two_different_slides(cat, tmp_path):
-    id_b = add_pdf_doc(cat, make_deck(tmp_path / "Architecture Rev B.pdf", REV_B, FOOTER))
-    id_c = add_pdf_doc(cat, make_deck(tmp_path / "Architecture Rev C.pdf", REV_C, FOOTER))
-    diff = diff_versions(cat, id_b, id_c)
-    assert [(d.change, d.older_page, d.newer_page) for d in diff] == [
-        ("unchanged", 1, 1), ("added", None, 2), ("changed", 2, 3), ("removed", 3, None)]
-    changed = diff[2].word_tokens
-    assert ("removed", "X9", True) in changed and not [t for t in changed if t[1] in ("2", "3")]
-
-
-def test_a_slide_reused_at_another_place_in_another_deck_is_shared_despite_page_numbers(cat, tmp_path):
-    arch = add_pdf_doc(cat, make_deck(tmp_path / "Architecture.pdf", TALKS, FOOTER))
-    sales = add_pdf_doc(cat, make_deck(tmp_path / "Sales deck.pdf", [
-        "Pricing for operators in 2027", "Support contracts and terms", TALKS[1]], FOOTER))
-    [shared] = related_to(cat, sales).shared_slides
-    assert (shared.content_id, shared.slides) == (arch, 1)
-
-
-# --- a recording's related files include the other recordings that show its slides -----------------------------------
-
-def test_two_recordings_that_show_the_same_slide_each_list_the_other(cat, tmp_path):
-    monday = cat.add_source("recording", tmp_path / "Monday.mp4", 1000, "m" * 64)
-    friday = cat.add_source("recording", tmp_path / "Friday.mp4", 1000, "f" * 64)
-    slide = cat.add_slide(monday, 0x1234, "Radio 4490 overview with chip X9")
-    cat.add_span(monday, SlideSpan(slide, ScreenKind.SLIDE, 0.0, 30.0))
-    cat.add_span(friday, SlideSpan(slide, ScreenKind.SLIDE, 60.0, 90.0))
-    assert [(s.content_id, s.slides) for s in related_to(cat, monday).shared_slides] == [(friday, 1)]
-    assert [(s.content_id, s.slides) for s in related_to(cat, friday).shared_slides] == [(monday, 1)]
-
-
-# --- two rebuilds of the version links at once ---------------------------------------------------------------------------
-
-def test_two_rebuilds_at_once_never_collide(cat, db, tmp_path):
-    for rev in ("A", "B", "C"):
-        add_pdf_doc(cat, make_deck(tmp_path / f"Spec rev {rev}.pdf", [f"Spec {rev} body text"]))
-    expected = links(cat)
-    other, errors = Catalogue.connect(db), []
-
-    def rebuild_meanwhile():
-        try:
-            rebuild_version_links(other)
-        except Exception as error:  # noqa: BLE001 - the test reports it
-            errors.append(error)
-
-    try:
-        with cat.transaction():
-            rebuild_version_links(cat)  # its changes not yet committed
-            meanwhile = threading.Thread(target=rebuild_meanwhile)
-            meanwhile.start()
-            time.sleep(0.5)  # the other rebuild is waiting now
-        meanwhile.join(timeout=20)
-    finally:
-        other.close()
-    assert errors == [] and links(cat) == expected

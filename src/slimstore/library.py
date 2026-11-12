@@ -49,6 +49,9 @@ def _row(catalogue: Catalogue, src: SourceRecord, known: _Known, out_dir: Path) 
         item["pages"] = len(catalogue.slides_of_source(src.id))  # a deck's slides
         package = find_package(out_dir, src.path, src.sha256) if src.kind == "pdf" else None
         item["size_after"] = read_report(package, src.size_bytes).after_bytes if package else None  # a smaller copy
+        # without LibreOffice, a deck's slide pictures were drawn from their text: say so where the deck is shown
+        item["drawn_from_text"] = src.kind == "pptx" and any(
+            entry.event == "text-only fallback" for entry in catalogue.last_run_log(src.id))
         revision, doc_date, date_source = known.dated.get(src.id, (None, None, "unknown"))
         item["revision"] = revision or revision_from_name(src.path.name)
         item["doc_date"], item["date_source"] = doc_date, date_source

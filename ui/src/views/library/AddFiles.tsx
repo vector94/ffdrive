@@ -50,7 +50,10 @@ export function AddFiles({ onQueued }: { onQueued: () => void }) {
       return;
     }
     const form = new FormData();
-    for (const file of Array.from(chosen)) form.append("files", file);
+    for (const file of Array.from(chosen)) {
+      form.append("files", file);
+      form.append("modified", String(file.lastModified)); // the file's own date, not the upload's
+    }
     form.append("level", withSound ? "B" : "A");
     void queue(() => sendForm<UploadReply>("/api/upload", form), setUploadNote, () => {
       if (chooser.current) chooser.current.value = "";

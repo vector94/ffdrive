@@ -126,6 +126,7 @@ class DocumentItem(BaseModel):
     revision: str | None  # its revision, from its name, such as B for "Roadmap rev B.pdf"
     doc_date: datetime | None  # its own date
     date_source: DateSource  # where that date came from: inside the file, its name, or when it was last changed
+    drawn_from_text: bool  # a deck whose slide pictures were drawn from its text, without LibreOffice
 
 
 class RecordingItem(BaseModel):

@@ -83,3 +83,17 @@ def make_signed_looking_pdf(path: Path) -> Path:
         doc.xref_set_key(doc.pdf_catalog(), "AcroForm", "<< /Fields [] /SigFlags 3 >>")
         doc.save(path, deflate=False)
     return path
+
+
+def make_signed_pdf_without_flags(path: Path) -> Path:
+    """A PDF with a signature field holding a signature, whose form leaves out the flag that says so."""
+    with pymupdf.open() as doc:
+        doc.new_page().insert_text((72, 72), "Contract", fontsize=24)
+        signature = doc.get_new_xref()
+        doc.update_object(signature, "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached "
+                                     "/ByteRange [0 100 200 300] /Contents <00> >>")
+        field = doc.get_new_xref()
+        doc.update_object(field, f"<< /FT /Sig /T (Signature1) /V {signature} 0 R >>")
+        doc.xref_set_key(doc.pdf_catalog(), "AcroForm", f"<< /Fields [{field} 0 R] >>")
+        doc.save(path, deflate=False)
+    return path

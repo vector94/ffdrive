@@ -19,6 +19,7 @@ export function AudioBar({ audio, src, duration, follow, onFollowChange, onTime 
   const [time, setTime] = useState(0);
   const [length, setLength] = useState(duration);
   const [speed, setSpeed] = useState(1);
+  const [failed, setFailed] = useState(false); // the sound could not be loaded or played
 
   function toggle() {
     const element = audio.current;
@@ -27,7 +28,11 @@ export function AudioBar({ audio, src, duration, follow, onFollowChange, onTime 
       element.pause();
       setPlaying(false);
     } else {
-      void Promise.resolve(element.play()).then(() => setPlaying(true), () => setPlaying(false));
+      void Promise.resolve(element.play()).then(() => setPlaying(true), (error: unknown) => {
+        setPlaying(false);
+        // a play cut short by a pause, such as a quick second click, is no failure
+        if (!(error instanceof DOMException && error.name === "AbortError")) setFailed(true);
+      });
     }
   }
 
@@ -46,6 +51,10 @@ export function AudioBar({ audio, src, duration, follow, onFollowChange, onTime 
       className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md border border-line bg-surface px-3 py-2">
       <audio ref={audio} src={src} preload="metadata"
         onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)}
+        onError={() => {
+          setPlaying(false);
+          setFailed(true);
+        }}
         onLoadedMetadata={(event) => {
           const own = event.currentTarget.duration;
           if (Number.isFinite(own) && own > 0) setLength(own);
@@ -55,7 +64,8 @@ export function AudioBar({ audio, src, duration, follow, onFollowChange, onTime 
           setTime(now);
           onTime(now);
         }} />
-      <button type="button" onClick={toggle} aria-label={playing ? "Pause" : "Play"} className={`${SECONDARY} px-2.5`}>
+      <button type="button" onClick={toggle} aria-label={playing ? "Pause" : "Play"} disabled={failed}
+        className={`${SECONDARY} px-2.5`}>
         {playing ? <Pause aria-hidden="true" className="size-4" /> : <Play aria-hidden="true" className="size-4" />}
       </button>
       <div className="flex min-w-48 flex-1 items-center gap-2 text-sm tabular-nums">
@@ -77,6 +87,12 @@ export function AudioBar({ audio, src, duration, follow, onFollowChange, onTime 
           className="accent-cobalt" />
         Follow slides
       </label>
+      {failed && (
+        <p role="alert" className="w-full text-sm text-bad">
+          The sound could not be played. Reload the page; if it still fails, add the recording again with its speech
+          kept as sound.
+        </p>
+      )}
     </section>
   );
 }

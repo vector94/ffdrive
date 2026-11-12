@@ -32,8 +32,9 @@ def shrink_pdf(catalogue: Catalogue, content_id: int, out_dir: Path,
                progress: Callable[[float], None] | None = None) -> PackageReport | None:
     """Make the PDF's smaller copy in out_dir/<stem>.slim and return its report, or None when it is kept as it is.
 
-    It is kept as it is when it is signed, when the rewritten copy differs from it on any page, or when the package
-    would not be smaller; the processing log says which, and no folder is left behind. A copy made before is kept.
+    It is kept as it is when it is signed, when the copy cannot be made or differs from it on any page, or when the
+    package would not be smaller; the processing log says which, and no folder is left behind. A copy made before is
+    kept.
     """
     src = catalogue.source(content_id)
     made = find_package(out_dir, src.path, src.sha256)
@@ -43,7 +44,7 @@ def shrink_pdf(catalogue: Catalogue, content_id: int, out_dir: Path,
         return report
     log = partial(catalogue.log, content_id, uuid.uuid4().hex, "package")
     with pymupdf.open(src.path) as doc:
-        if doc.get_sigflags() > 0 and doc.get_sigflags() & _SIGNATURES_EXIST:
+        if _signed(doc):
             log("kept as it is", "Kept as it is: the PDF is signed, and rewriting it would break its signatures",
                 {"reason": "signed"})
             return None
@@ -54,8 +55,13 @@ def shrink_pdf(catalogue: Catalogue, content_id: int, out_dir: Path,
     building.mkdir(parents=True)
     try:
         copy = building / src.path.name
-        tool = _rewrite(src.path, copy)
-        difference, texts = _compare(src.path, copy, progress)
+        try:
+            tool = _rewrite(src.path, copy)
+            difference, texts = _compare(src.path, copy, progress)
+        except Exception as error:  # a PDF the tools cannot rewrite or draw: its pages are read, it stays as it is
+            log("kept as it is", "Kept as it is: its smaller copy could not be made",
+                {"reason": "could not be made", "error": f"{type(error).__name__}: {error}"})
+            return None
         if difference is not None:
             log("kept as it is", f"Kept as it is: the rewritten copy did not match the PDF ({difference})",
                 {"reason": "differs", "difference": difference, "tool": tool})
@@ -83,6 +89,21 @@ def shrink_pdf(catalogue: Catalogue, content_id: int, out_dir: Path,
     finally:
         if building.exists():
             shutil.rmtree(building)
+
+
+def _signed(doc: pymupdf.Document) -> bool:
+    """Whether the PDF holds a signature: its form says so, or a signature's /ByteRange is in it, which every
+    signature has, whatever the form says."""
+    flags = doc.get_sigflags()
+    if flags > 0 and flags & _SIGNATURES_EXIST:
+        return True
+    for xref in range(1, doc.xref_length()):
+        try:
+            if doc.xref_get_key(xref, "ByteRange")[0] != "null":
+                return True
+        except (RuntimeError, ValueError):  # a free or damaged object: no signature there
+            continue
+    return False
 
 
 def _rewrite(source: Path, dest: Path) -> str:

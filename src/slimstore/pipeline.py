@@ -21,8 +21,8 @@ from slimstore.catalogue import Catalogue
 from slimstore.link import link, merge_adjacent
 from slimstore.match import MatchResult, SlideCandidate, find_or_add_slide, iter_merge_builds
 from slimstore.models import ScreenKind, Sentence, SlideSpan
-from slimstore.package import (PackageLevel, PackageReport, build_package, package_dir_for, package_level,
-                               package_sha256, read_report)
+from slimstore.package import (PackageLevel, PackageReport, build_package, package_complete, package_dir_for,
+                               package_level, package_sha256, read_report)
 from slimstore.probe import MediaInfo, extract_audio, extract_subtitles, probe_media
 from slimstore.readable import clock, size
 from slimstore.scan import document_details
@@ -105,9 +105,11 @@ def process_recording(recording: Path, *, catalogue: Catalogue, data_dir: Path, 
     if catalogue.step_done(recording_id, "package"):
         package_dir = package_dir_for(info, out_dir)
         built = package_level(package_dir) if package_sha256(package_dir) == info.sha256 else None
-        if built is not None and LEVEL_RANK.get(built, 0) >= LEVEL_RANK[level]:  # never a step down
+        if built is not None and LEVEL_RANK.get(built, 0) >= LEVEL_RANK[level] and package_complete(package_dir):
             return _remember(catalogue, recording_id, read_report(package_dir, info.size_bytes), built, motion)
-        # a higher level, or another --out: build it again from the results kept, and tell it again in the log
+        if built is not None and LEVEL_RANK.get(built, 0) > LEVEL_RANK[level]:
+            level = built  # made before content.md existed: built again at its own level, never a step down
+        # a higher level, an older package, or another --out: build it again from the results kept, and log it again
         report("package")
         if resumed is not None:
             catalogue.clear_log(recording_id, run_id=resumed, steps=["package"])

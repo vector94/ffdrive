@@ -138,3 +138,49 @@ def test_continuous_motion_video_logs_a_warning_and_marks_content(cat, motion_cl
     [entry] = [e for e in cat.last_run_log(rec_id) if e.event == "motion_warning"]
     assert entry.step == "slides" and re.match(r"\d+% of the video shows continuous motion", entry.message)
     assert "continuous motion" in (report.package_dir / "content.md").read_text(encoding="utf-8")
+
+
+def test_a_package_made_before_content_md_and_vtt_existed_gets_them_without_processing_again(cat, samples, tmp_path):
+    report = process(cat, samples.video, tmp_path)
+    for name in ("content.md", "transcript.vtt"):
+        (report.package_dir / name).unlink()
+
+    def never(wav, model_name):
+        raise AssertionError("speech to text ran again")
+
+    again = process(cat, samples.video, tmp_path, transcriber=never)
+    assert (again.package_dir / "content.md").is_file() and (again.package_dir / "transcript.vtt").is_file()
+
+
+def test_speech_that_takes_too_long_to_encode_fails_loudly_and_leaves_no_half_package(cat, samples, tmp_path,
+                                                                                    monkeypatch):
+    from slimstore import package
+
+    real = subprocess.run
+
+    def too_slow(command, **kwargs):  # only the speech kept as sound gets stuck
+        if "libopus" in command:
+            raise subprocess.TimeoutExpired(command, kwargs.get("timeout"))
+        return real(command, **kwargs)
+
+    monkeypatch.setattr(package.subprocess, "run", too_slow)
+    with pytest.raises(subprocess.TimeoutExpired) as stopped:
+        process(cat, samples.video, tmp_path, level="B")
+    assert stopped.value.timeout and stopped.value.timeout > 0  # it was given a time limit
+    assert not any((tmp_path / "out").glob(".*.building"))
+
+
+def test_a_sentence_with_no_length_gets_a_cue_that_lasts(cat, samples, tmp_path):
+    def instant(wav, model_name):
+        return [Sentence(15.0, 15.0, "Hm.")]
+
+    vtt = (process(cat, samples.video, tmp_path, transcriber=instant).package_dir / "transcript.vtt").read_text()
+    assert "00:00:15.000 --> 00:00:15.500\nHm." in vtt
+
+
+def test_chapters_vtt_has_a_chapter_for_each_slide_players_can_jump_to(cat, samples, tmp_path):
+    add_pdf(cat, samples.pdf)
+    chapters = (process(cat, samples.video, tmp_path).package_dir / "chapters.vtt").read_text(encoding="utf-8")
+    assert chapters.startswith("WEBVTT\n")
+    assert re.search(r"00:00:1[34]\.\d{3} --> 00:00:2[34]\.\d{3}\nLaunch plan\n", chapters)
+    assert "NOTE" not in chapters and chapters.count(" --> ") == 6  # the six slides on screen, the blank left out

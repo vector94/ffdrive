@@ -298,7 +298,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Upload */
+        /**
+         * Upload
+         * @description Save the files sent and queue them. `modified` gives each file's own modified time, in milliseconds as
+         *     browsers give it, in the same order: the saved copy keeps it, so its date is the file's, not the upload's.
+         */
         post: operations["upload_api_upload_post"];
         delete?: never;
         options?: never;
@@ -338,6 +342,8 @@ export interface components {
              * @enum {string}
              */
             level: "A" | "B";
+            /** Modified */
+            modified?: number[] | null;
         };
         /**
          * CopyReply
@@ -382,6 +388,8 @@ export interface components {
             date_source: "metadata" | "filename" | "file_mtime" | "unknown";
             /** Doc Date */
             doc_date: string | null;
+            /** Drawn From Text */
+            drawn_from_text: boolean;
             /** Id */
             id: number;
             /**

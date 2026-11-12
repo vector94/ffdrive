@@ -187,7 +187,9 @@ def test_the_content_kind_comes_from_the_extension(name, kind):
     ("Roadmap rev B.pdf", "B"), ("spec_v2.pdf", "2"), ("LZT R1A.pdf", "R1A"), ("Roadmap.pdf", None),
     ("Design Review.pdf", None), ("Revenue plan.pdf", None), ("revB.pdf", "B"), ("Roadmap rev PA1.pdf", "PA1"),
     ("Revision 12.pdf", "12"), ("Roadmap rev.pdf", None), ("Roadmap_rev_B.pdf", "B"), ("LZT_R1A.pdf", "R1A"),
-    ("LZT1234_R1A.pdf", "R1A"), ("Roadmap rev B_final.pdf", "B"), ("spec_v2_draft.pdf", "2"), ("Prev 2.pdf", None)])
+    ("LZT1234_R1A.pdf", "R1A"), ("Roadmap rev B_final.pdf", "B"), ("spec_v2_draft.pdf", "2"), ("Prev 2.pdf", None),
+    ("Spec Rev 1.1.pdf", "1.1"), ("Spec_Rev_1.2.3.pdf", "1.2.3"), ("Plan rev. 2.pdf", "2"), ("Plan rev.3.pdf", "3"),
+    ("Revenue 2.1.pdf", None)])
 def test_revision_from_name(name, rev):
     assert revision_from_name(name) == rev
 

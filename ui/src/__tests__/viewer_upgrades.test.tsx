@@ -225,3 +225,29 @@ test("a recording with continuous motion warns in its header", async () => {
   render(<ViewerView id={7} t={null} />);
   expect(await screen.findByText(/continuous motion/)).toHaveTextContent("the slides kept may miss what moved");
 });
+
+test("when the sound cannot be loaded the player says so and stops offering to play", async () => {
+  serve(talk());
+  render(<ViewerView id={7} t={null} />);
+  const bar = await screen.findByRole("region", { name: "Watch with sound" });
+  fireEvent.error(bar.querySelector("audio")!);
+  expect(await within(bar).findByRole("alert")).toHaveTextContent("The sound could not be played");
+  expect(within(bar).getByRole("button", { name: "Play" })).toBeDisabled();
+});
+
+test("a deck whose pictures were drawn from its text says so", async () => {
+  serve(deck({ kind: "pptx", name: "Radio review.pptx", drawn_from_text: true }));
+  render(<ViewerView id={3} t={null} />);
+  expect(await screen.findByText(/drawn from their text/)).toHaveTextContent("LibreOffice");
+});
+
+test("a play interrupted by a pause is no failure", async () => {
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockRejectedValue(new DOMException("interrupted by pause()", "AbortError"));
+  serve(talk());
+  const user = userEvent.setup();
+  render(<ViewerView id={7} t={null} />);
+  const bar = await screen.findByRole("region", { name: "Watch with sound" });
+  await user.click(within(bar).getByRole("button", { name: "Play" }));
+  expect(within(bar).queryByRole("alert")).toBeNull();
+  expect(within(bar).getByRole("button", { name: "Play" })).toBeEnabled();
+});

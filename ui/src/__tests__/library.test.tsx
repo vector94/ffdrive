@@ -272,3 +272,14 @@ test("keeping the speech as sound asks for level B, for files added by path and 
   const [, init] = fetch.mock.calls.find(([url]) => String(url).endsWith("/api/add"))!;
   expect(JSON.parse(String(init?.body))).toEqual({ path: "/talks/Lecture.mp4", level: "B" });
 });
+
+test("an upload sends each file's own modified time, so its date is the file's", async () => {
+  const fetch = serve(library({ "/api/upload": { body: { queued: ["Lecture.mp4"] } } }));
+  const user = userEvent.setup();
+  render(<LibraryView />);
+  const file = new File(["x"], "Lecture.mp4", { type: "video/mp4", lastModified: 1767225600000 });
+  await user.upload(await screen.findByLabelText("Or upload files"), file);
+  await user.click(screen.getByRole("button", { name: "Upload" }));
+  const [, init] = fetch.mock.calls.find(([url]) => String(url).endsWith("/api/upload"))!;
+  expect((init?.body as FormData).getAll("modified")).toEqual(["1767225600000"]);
+});

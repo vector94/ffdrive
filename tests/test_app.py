@@ -680,3 +680,13 @@ def test_a_documents_item_says_its_revision_and_where_its_date_came_from(client,
     wait(client)
     [item] = items(client, "pdf")
     assert (item["revision"], item["doc_date"], item["date_source"]) == ("B", "2026-03-15T10:00:00Z", "metadata")
+
+
+def test_an_upload_keeps_the_files_own_modified_time(client, tmp_path):
+    pdf = make_pdf_with_meta(tmp_path / "Notes.pdf")  # no date inside it, none in its name
+    with pdf.open("rb") as f:
+        client.post("/api/upload", files=[("files", ("Notes.pdf", f, "application/pdf"))],
+                    data={"modified": "1767225600000"})  # 2026-01-01 00:00 UTC, in milliseconds, as browsers give it
+    wait(client)
+    [item] = items(client, "pdf")
+    assert (item["doc_date"], item["date_source"]) == ("2026-01-01T00:00:00Z", "file_mtime")

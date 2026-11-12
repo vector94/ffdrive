@@ -65,6 +65,20 @@
             ],
             "title": "Level",
             "type": "string"
+          },
+          "modified": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modified"
           }
         },
         "required": [
@@ -169,6 +183,10 @@
             ],
             "title": "Doc Date"
           },
+          "drawn_from_text": {
+            "title": "Drawn From Text",
+            "type": "boolean"
+          },
           "id": {
             "title": "Id",
             "type": "integer"
@@ -238,7 +256,8 @@
           "size_after",
           "revision",
           "doc_date",
-          "date_source"
+          "date_source",
+          "drawn_from_text"
         ],
         "title": "DocumentItem",
         "type": "object"
@@ -2376,6 +2395,7 @@
     },
     "/api/upload": {
       "post": {
+        "description": "Save the files sent and queue them. `modified` gives each file's own modified time, in milliseconds as\nbrowsers give it, in the same order: the saved copy keeps it, so its date is the file's, not the upload's.",
         "operationId": "upload_api_upload_post",
         "requestBody": {
           "content": {

@@ -14,6 +14,7 @@ def test_manifest_points_to_pdf_pages_and_carries_new_pictures(cat, tmp_path):
     rec = cat.add_source("recording", Path("Kick off.mp4"), 1_000_000, "r" * 64)
     store = tmp_path / "store"; store.mkdir(); Image.new("RGB", (8, 8)).save(store / "x.webp", lossless=True)
     s2 = cat.add_slide(rec, 2, "Questions", image_path=store / "x.webp")
+    cat.set_reading(s2, "Questions\nAny questions?", 0.1)  # the closer reading of a slide first seen in a recording
     Image.new("RGB", (8, 8)).save(store / "t.webp")
     cat.add_span(rec, SlideSpan(None, ScreenKind.SPEAKER_ONLY, 0, 10, thumbnail=store / "t.webp"))
     cat.add_span(rec, SlideSpan(s1, ScreenKind.SLIDE, 14, 24)); cat.add_span(rec, SlideSpan(s2, ScreenKind.SLIDE, 52, 60))
@@ -25,6 +26,8 @@ def test_manifest_points_to_pdf_pages_and_carries_new_pictures(cat, tmp_path):
     by_id = {s["slide_id"]: s for s in m["slides"]}
     assert by_id[s1]["pdf"] == {"path": "Roadmap.pdf", "page": 2} and "image" not in by_id[s1]
     assert by_id[s2]["image"] == f"slides/{s2}.webp" and (rep.package_dir / "slides" / f"{s2}.webp").exists()
+    assert (by_id[s2]["text"], by_id[s2]["read_text"]) == ("Questions", "Questions\nAny questions?")
+    assert "read_text" not in by_id[s1]  # a PDF page has only its text layer
     assert by_id[s1]["spans"] == [[14.0, 24.0]]
     assert m["speaker_only"] == [{"start": 0.0, "end": 10.0, "thumbnail": "thumbnails/t.webp"}]
     assert (rep.package_dir / "thumbnails" / "t.webp").exists()
@@ -58,5 +61,5 @@ def test_building_again_replaces_the_package(cat, tmp_path):
     stale.parent.mkdir(); stale.write_bytes(b"old picture")
     rep = build_level_a(cat, rec, info, tmp_path / "out")
     assert not stale.exists() and sorted(f.name for f in rep.package_dir.iterdir()) == [
-        "content.md", "manifest.json", "transcript.vtt"]
+        "chapters.vtt", "content.md", "manifest.json", "transcript.vtt"]
     assert rep.after_bytes == sum(f.stat().st_size for f in rep.package_dir.iterdir())

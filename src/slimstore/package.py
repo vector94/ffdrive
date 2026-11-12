@@ -2,7 +2,8 @@
 
 Level A keeps what the recording said and showed: every sentence with its time, each slide with when it was on
 screen (its picture, or a pointer to its PDF page or deck slide) and the speaker's pictures, all tied together in
-manifest.json; content.md reads it in order, and transcript.vtt plays it alongside. Level B adds the speech itself as
+manifest.json; content.md reads it in order, transcript.vtt plays it alongside, and chapters.vtt lets a player jump
+from slide to slide. Level B adds the speech itself as
 sound, audio.opus: one channel at 20 kbit/s, made for speech. The video is never kept.
 
 manifest.json also says what the recording was made from: its name, path, size and date, and every place it is
@@ -26,6 +27,7 @@ from slimstore.readable import clock, size
 
 PackageLevel = Literal["A", "B"]
 AUDIO = "audio.opus"
+MIN_CUE_S = 0.5  # a sentence with no length still shows this long: WebVTT wants each cue to end after it starts
 # One channel, 16 kHz, Opus at 20 kbit/s tuned for voice: about 9 MB an hour, and speech stays clear.
 SPEECH_AS_OPUS = ["-vn", "-ac", "1", "-ar", "16000", "-c:a", "libopus", "-b:a", "20k", "-vbr", "on",
                   "-application", "voip"]
@@ -60,7 +62,9 @@ def _slide_entry(catalogue: Catalogue, slide_id: int, times: list[list[float]], 
         # The picture travels with every package that shows it, even when an earlier recording or a deck showed it
         # first: clean-up may delete that file. A PDF's page is drawn from the PDF, which is kept.
         entry["image"] = _copy(slide.image_path, package_dir, f"slides/{slide_id}{slide.image_path.suffix}")
-    entry["text"] = slide.text
+    entry["text"] = slide.text  # the plain reading, which matching compares
+    if slide.read_text is not None:
+        entry["read_text"] = slide.read_text  # the closer reading of a slide first seen in a recording, as shown
     entry["notes"] = slide.notes
     entry["spans"] = times
     return entry
@@ -95,6 +99,13 @@ def package_sha256(package_dir: Path) -> str | None:
         return json.loads((package_dir / "manifest.json").read_text(encoding="utf-8"))["source"]["sha256"]
     except (OSError, ValueError, KeyError, TypeError):
         return None
+
+
+def package_complete(package_dir: Path) -> bool:
+    """Whether a package folder holds every file a package has now; one made before content.md and transcript.vtt
+    existed does not."""
+    return all((package_dir / name).is_file()
+               for name in ("manifest.json", "content.md", "transcript.vtt", "chapters.vtt"))
 
 
 def package_level(package_dir: Path) -> str | None:
@@ -160,23 +171,30 @@ def build_package(catalogue: Catalogue, recording_id: int, info: MediaInfo, out_
              "slide_id": ls.slide_id, "unsure": bool(ls.sentence.unsure), "speaker": ls.sentence.speaker}
             for ls in catalogue.sentences_for(recording_id)],
     }
-    if level == "B" and info.has_audio:
-        _speech_as_sound(info.path, building / AUDIO)
-        manifest["audio"] = AUDIO
-    sections = recording_document(catalogue, recording_id)["sections"]
-    (building / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
-    (building / "content.md").write_text(_content_md(info, manifest, sections), encoding="utf-8")
-    (building / "transcript.vtt").write_text(_transcript_vtt(sections), encoding="utf-8")
+    try:
+        if level == "B" and info.has_audio:
+            _speech_as_sound(info.path, building / AUDIO, timeout_s=max(600.0, float(info.duration_s)))
+            manifest["audio"] = AUDIO
+        sections = recording_document(catalogue, recording_id)["sections"]
+        (building / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+        (building / "content.md").write_text(_content_md(info, manifest, sections), encoding="utf-8")
+        (building / "transcript.vtt").write_text(_transcript_vtt(sections), encoding="utf-8")
+        (building / "chapters.vtt").write_text(_chapters_vtt(sections), encoding="utf-8")
+    except BaseException:
+        shutil.rmtree(building, ignore_errors=True)  # no half package left behind
+        raise
     if package_dir.exists():  # package_dir_for only gives a folder that holds this recording's package
         shutil.rmtree(package_dir)
     building.rename(package_dir)
     return read_report(package_dir, info.size_bytes)
 
 
-def _speech_as_sound(recording: Path, dest: Path) -> None:
-    """Keep the main sound track as Opus, made for speech. Raises CalledProcessError when ffmpeg cannot."""
+def _speech_as_sound(recording: Path, dest: Path, *, timeout_s: float) -> None:
+    """Keep the main sound track as Opus, made for speech. Raises CalledProcessError when ffmpeg cannot, and
+    TimeoutExpired when it takes longer than `timeout_s` (ffmpeg does it many times faster than the recording lasts,
+    so that means it is stuck)."""
     subprocess.run(["ffmpeg", "-nostdin", "-y", "-loglevel", "error", "-i", str(recording), "-map", "0:a:0",
-                    *SPEECH_AS_OPUS, str(dest)], check=True, capture_output=True)
+                    *SPEECH_AS_OPUS, str(dest)], check=True, capture_output=True, timeout=timeout_s)
 
 
 def _modified(path: Path) -> str | None:
@@ -261,9 +279,18 @@ def _transcript_vtt(sections: list[dict]) -> str:
                                                 f"{_cue_text(_title(section))}"))
         for said in section["sentences"]:
             voice = f"<v {_cue_text(said['speaker'])}>" if said["speaker"] else ""
-            events.append((said["start"], 1, f"{_vtt_time(said['start'])} --> {_vtt_time(max(said['end'], said['start']))}"
+            end = max(said["end"], said["start"] + MIN_CUE_S)
+            events.append((said["start"], 1, f"{_vtt_time(said['start'])} --> {_vtt_time(end)}"
                                              f"\n{voice}{_cue_text(said['text'])}"))
     return "WEBVTT\n\n" + "".join(block + "\n\n" for _, _, block in sorted(events, key=lambda e: (e[0], e[1])))
+
+
+def _chapters_vtt(sections: list[dict]) -> str:
+    """WebVTT chapters: one for each slide or speaker shot on screen, named by it, for players that jump between
+    chapters. The stretches with nothing on screen are left out."""
+    cues = [f"{_vtt_time(section['start'])} --> {_vtt_time(max(section['end'], section['start'] + MIN_CUE_S))}\n"
+            f"{_cue_text(_title(section))}" for section in sections if section["kind"] != "none"]
+    return "WEBVTT\n\n" + "".join(cue + "\n\n" for cue in cues)
 
 
 def _vtt_time(seconds: float) -> str:

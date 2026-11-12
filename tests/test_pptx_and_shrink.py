@@ -10,7 +10,7 @@ import pytest
 from pptx import Presentation
 from pptx.util import Inches
 
-from decks import make_bloated_pdf, make_pdf_with_meta, make_pptx, make_signed_looking_pdf
+from decks import make_bloated_pdf, make_pdf_with_meta, make_pptx, make_signed_looking_pdf, make_signed_pdf_without_flags
 from slimstore import scan, shrink_pdf as shrinking
 from slimstore.inventory import Inventory
 from slimstore.kinds import LOCKED_OR_OLD_DECK, NOT_A_DECK
@@ -404,3 +404,101 @@ def test_libreoffice_is_stopped_with_everything_it_started_on_windows_too(monkey
     monkeypatch.setattr(decks.subprocess, "run", lambda command, **kwargs: calls.append(command))
     decks._stop(Running())
     assert calls == [["taskkill", "/F", "/T", "/PID", "4242"], "waited"]
+
+
+def test_a_copy_that_cannot_be_made_keeps_the_pdf_as_it_is_and_says_why(cat, tmp_path, monkeypatch):
+    big_id = add_pdf_content(cat, make_bloated_pdf(tmp_path / "Bloated.pdf"))
+
+    def broken(source, dest):
+        raise RuntimeError("cannot save: object 12 is damaged")
+
+    monkeypatch.setattr(shrinking, "_rewrite", broken)
+    assert shrink_pdf(cat, big_id, tmp_path / "out") is None
+    assert list((tmp_path / "out").iterdir()) == [] and cat.package_of(big_id) is None
+    [entry] = package_log(cat, big_id)
+    assert entry.event == "kept as it is" and "could not be made" in entry.message
+    assert "object 12 is damaged" in entry.data["error"]
+
+
+# --- dates and revisions of files scanned before -----------------------------------------------------------------------
+
+def test_files_scanned_before_dates_were_kept_get_them_without_being_hashed_again(cat, tmp_path, monkeypatch):
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    make_pdf_with_meta(folder / "Roadmap.pdf", mod_date="D:20260315100000Z")
+    (folder / "talk.mp4").write_bytes(b"x" * 1000)
+    scan_place(cat, folder, name="Docs")
+    cat.connection.execute("UPDATE files SET doc_date = NULL, date_source = 'unknown'")  # as an older scan left it
+    monkeypatch.setattr(scan, "sha256_of", lambda path: pytest.fail(f"{path.name} was hashed again"))
+    scan_place(cat, folder, name="Docs")
+    rows = {f.path.name: f for f in Inventory(cat).files()}
+    assert (rows["Roadmap.pdf"].date_source, rows["talk.mp4"].date_source) == ("metadata", "file_mtime")
+    assert rows["Roadmap.pdf"].doc_date == datetime(2026, 3, 15, 10, tzinfo=UTC)
+
+
+
+def linked_deck(path, url):
+    """A deck whose one picture is linked from `url` instead of being kept in the deck, with a hyperlink too."""
+    from PIL import Image
+    from pptx.opc.constants import RELATIONSHIP_TYPE
+    from pptx.oxml.ns import qn
+
+    Image.new("RGB", (32, 32), (200, 30, 30)).save(path.with_suffix(".png"))
+    deck = Presentation()
+    slide = deck.slides.add_slide(deck.slide_layouts[5])
+    slide.shapes.title.text = "Linked picture"
+    slide.shapes.title.text_frame.paragraphs[0].runs[0].hyperlink.address = "https://example.com/roadmap"
+    picture = slide.shapes.add_picture(str(path.with_suffix(".png")), Inches(1), Inches(2), Inches(3), Inches(3))
+    link = slide.part.relate_to(url, RELATIONSHIP_TYPE.IMAGE, is_external=True)
+    blip = picture._element.find(".//" + qn("a:blip"))
+    del blip.attrib[qn("r:embed")]
+    blip.set(qn("r:link"), link)
+    deck.save(path)
+    return path
+
+
+def test_libreoffice_gets_a_copy_whose_links_to_load_point_nowhere(tmp_path):
+    import zipfile
+
+    deck = linked_deck(tmp_path / "linked.pptx", "http://127.0.0.1:9/pic.png")
+    (tmp_path / "work").mkdir()
+    placed = decks._place_deck(deck, tmp_path / "work")
+    with zipfile.ZipFile(placed) as copy:
+        relations = copy.read("ppt/slides/_rels/slide1.xml.rels").decode()
+        assert "127.0.0.1" not in relations  # the picture is not fetched
+        assert "https://example.com/roadmap" in relations  # a hyperlink is never fetched while drawing: kept
+        assert copy.read("ppt/slides/slide1.xml") == zipfile.ZipFile(deck).read("ppt/slides/slide1.xml")
+    with zipfile.ZipFile(deck) as original:  # the deck itself is never changed
+        assert "127.0.0.1" in original.read("ppt/slides/_rels/slide1.xml.rels").decode()
+
+
+@pytest.mark.skipif(not shutil.which("soffice"), reason="needs LibreOffice")
+def test_libreoffice_never_reaches_out_for_a_picture_linked_from_the_web(cat, tmp_path):
+    import http.server
+    import threading
+
+    asked = []
+
+    class Watch(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802 - http.server's name
+            asked.append(self.path)
+            self.send_response(404)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Watch)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        deck = linked_deck(tmp_path / "linked.pptx", f"http://127.0.0.1:{server.server_port}/pic.png")
+        add_pptx(cat, deck, data_dir=tmp_path / "data")
+    finally:
+        server.shutdown()
+    assert asked == []  # offline: drawing a deck never touches the network, whatever LibreOffice's version
+
+
+def test_a_pdf_holding_a_signature_is_never_rewritten_even_without_the_forms_flag(cat, tmp_path, monkeypatch):
+    signed_id = add_pdf_content(cat, make_signed_pdf_without_flags(tmp_path / "Contract.pdf"))
+    monkeypatch.setattr(shrinking, "_rewrite", lambda source, dest: pytest.fail("a signed PDF was rewritten"))
+    assert shrink_pdf(cat, signed_id, tmp_path / "out") is None

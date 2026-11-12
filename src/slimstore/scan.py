@@ -30,7 +30,7 @@ except ImportError:  # Windows has none to look a file's owner up in
     pwd = None
 
 _REVISION = re.compile(
-    r"(?<![a-z0-9])rev(?:ision)?(?:[ ._-]([a-z0-9]{1,3})|([a-z]|\d{1,3}))(?![a-z0-9])"
+    r"(?<![a-z0-9])rev(?:ision)?\.?(?:[ ._-]+(\d{1,3}(?:\.\d{1,3})+|[a-z0-9]{1,3})|([a-z]|\d{1,3}))(?![a-z0-9])"
     r"|[ _-]v(\d+(?:\.\d+)?)(?![a-z0-9])|(?<![a-z0-9])(r\d+[a-z])(?![a-z0-9])",
     re.IGNORECASE)
 
@@ -222,13 +222,20 @@ def _look_at(path: Path, st: os.stat_result, known: FileRow | None, inventory: I
     details = _common_details(st) | {"revision": revision_from_name(path.name)}
     if st.st_size == 0:
         return details | _dated(path, _Inside(), details) | {"state": "empty"}
-    if (known is not None and known.state != "removed" and known.note != BEHIND_A_FOLDER
-            and known.content_id is not None and known.date_source != "unknown"  # unknown: scanned before dates were
-            and (known.size_bytes, known.modified_at) == (st.st_size, details["modified_at"])):
-        return details | {"state": known.state, "note": known.note, "content_id": known.content_id,
-                          "author": known.author, "title": known.title, "doc_number": known.doc_number,
-                          "doc_date": known.doc_date, "date_source": known.date_source}  # unchanged: not read
     kind = content_kind(path)
+    if (known is not None and known.state != "removed" and known.note != BEHIND_A_FOLDER
+            and known.content_id is not None
+            and (known.size_bytes, known.modified_at) == (st.st_size, details["modified_at"])):
+        kept = {"state": known.state, "note": known.note, "content_id": known.content_id, "author": known.author,
+                "title": known.title}  # unchanged since the last scan: not hashed again
+        if known.date_source != "unknown":
+            return details | kept | {"doc_number": known.doc_number, "doc_date": known.doc_date,
+                                     "date_source": known.date_source}
+        try:  # scanned before dates were kept: read only its properties now
+            inside = _read_pdf(path) if kind == "pdf" else _read_pptx(path) if kind == "pptx" else _Inside()
+        except OSError:
+            inside = _Inside()
+        return details | kept | _dated(path, inside, details)
     try:
         sha256 = sha256_of(path)
         inside = _read_pdf(path) if kind == "pdf" else _read_pptx(path) if kind == "pptx" else _Inside()
