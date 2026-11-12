@@ -12,5 +12,19 @@ services:
       test: ["CMD-SHELL", "pg_isready -U ffdrive"]
       interval: 2s
       retries: 30
+  opensearch:  # the search copy of the pieces; Postgres stays the truth, so its data can always be rebuilt
+    image: opensearchproject/opensearch:3.9.0
+    environment:
+      discovery.type: single-node
+      DISABLE_SECURITY_PLUGIN: "true"     # it listens on 127.0.0.1 only
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      OPENSEARCH_JAVA_OPTS: "-Xms768m -Xmx768m"
+    ports: ["127.0.0.1:9200:9200"]
+    volumes: ["osdata:/usr/share/opensearch/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9200/_cluster/health >/dev/null"]
+      interval: 3s
+      retries: 60
 volumes:
   pgdata: {}
+  osdata: {}

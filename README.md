@@ -67,12 +67,26 @@ winget install --id QPDF.QPDF -e                           # optional
 
 Then open a new terminal, so it finds the new programs. If `tesseract --version` says it cannot be found, add `C:\Program Files\Tesseract-OCR` to your PATH. ffdrive finds LibreOffice in the folder its installer uses.
 
+### Search and answers
+
+Search runs in OpenSearch, which Docker starts next to the database. Answers are written by two models that run on your laptop in [Ollama](https://ollama.com):
+
+```bash
+brew install ollama && brew services start ollama   # macOS
+curl -fsSL https://ollama.com/install.sh | sh       # Linux
+winget install --id Ollama.Ollama -e                # Windows
+ollama pull nimble:9b-q4_K_M                        # decides whether the passages found answer a question
+ollama pull gemma4:e4b-it-qat                       # writes the answer from them
+```
+
+Without Ollama, search still shows the passages it finds, without a written answer. On Linux, if OpenSearch stops at start with a message about `vm.max_map_count`, raise it with `sudo sysctl -w vm.max_map_count=262144`.
+
 ### Start it
 
 On every system, in the folder you cloned:
 
 ```bash
-docker compose up -d --wait postgres   # the catalogue's database, on 127.0.0.1:5433
+docker compose up -d --wait postgres opensearch   # the database on 127.0.0.1:5433, search on 127.0.0.1:9200
 uv sync                                # installs Python 3.12 and the packages
 uv run ffdrive app                   # opens http://127.0.0.1:8000 in your browser
 ```

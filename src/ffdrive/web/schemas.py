@@ -326,3 +326,8 @@ class LogEntry(BaseModel):
 class Health(BaseModel):
     postgres: Literal["ok", "down"]
     message: str
+    search: Literal["ok", "down"]  # the search engine
+    search_message: str  # how to start it when it is down
+    answers: Literal["ok", "down"]  # the models that decide and write answers
+    answers_message: str
+    index_waiting: int  # changes not yet in the search index

@@ -442,6 +442,22 @@
       },
       "Health": {
         "properties": {
+          "answers": {
+            "enum": [
+              "ok",
+              "down"
+            ],
+            "title": "Answers",
+            "type": "string"
+          },
+          "answers_message": {
+            "title": "Answers Message",
+            "type": "string"
+          },
+          "index_waiting": {
+            "title": "Index Waiting",
+            "type": "integer"
+          },
           "message": {
             "title": "Message",
             "type": "string"
@@ -453,11 +469,28 @@
             ],
             "title": "Postgres",
             "type": "string"
+          },
+          "search": {
+            "enum": [
+              "ok",
+              "down"
+            ],
+            "title": "Search",
+            "type": "string"
+          },
+          "search_message": {
+            "title": "Search Message",
+            "type": "string"
           }
         },
         "required": [
           "postgres",
-          "message"
+          "message",
+          "search",
+          "search_message",
+          "answers",
+          "answers_message",
+          "index_waiting"
         ],
         "title": "Health",
         "type": "object"
@@ -1802,7 +1835,7 @@
     },
     "/api/health": {
       "get": {
-        "description": "Whether the database answers; 200 either way, so the page can say how to start it.",
+        "description": "Whether the database, search and the answer models answer; 200 either way, so the page can say how to\nstart what is not running.",
         "operationId": "health_api_health_get",
         "responses": {
           "200": {

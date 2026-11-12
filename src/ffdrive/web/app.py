@@ -19,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from ffdrive import db
+from ffdrive import db, services
 from ffdrive.catalogue import Catalogue, SourceInUseError
 from ffdrive.duplicates import find_duplicates
 from ffdrive.inventory import Inventory, PlaceRefused, ScanRunningError, UnknownPlaceError
@@ -102,14 +102,20 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
 
     @app.get("/api/health", response_model=Health)
     def health():
-        """Whether the database answers; 200 either way, so the page can say how to start it."""
+        """Whether the database, search and the answer models answer; 200 either way, so the page can say how to
+        start what is not running."""
+        search_ok, search_message = services.opensearch_status()
+        answers_ok, answers_message = services.ollama_status((services.DECISION_MODEL, services.ANSWER_MODEL))
+        services_part = {"search": "ok" if search_ok else "down", "search_message": search_message,
+                         "answers": "ok" if answers_ok else "down", "answers_message": answers_message}
         try:
-            db.connect(url).close()
+            with db.connect(url) as conn:
+                waiting = conn.execute("SELECT count(*) FROM outbox WHERE processed_at IS NULL").fetchone()[0]
         except db.DatabaseUnavailable as error:
-            return Health(postgres="down", message=str(error))  # the plain message db.py builds
+            return Health(postgres="down", message=str(error), index_waiting=0, **services_part)  # db.py's words
         except (psycopg.Error, OSError):
-            return Health(postgres="down", message=db.unreachable_message(url))
-        return Health(postgres="ok", message="The database is running.")
+            return Health(postgres="down", message=db.unreachable_message(url), index_waiting=0, **services_part)
+        return Health(postgres="ok", message="The database is running.", index_waiting=waiting, **services_part)
 
     @app.post("/api/add", response_model=AddReply)
     def add(request: AddRequest):

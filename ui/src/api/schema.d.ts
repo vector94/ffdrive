@@ -47,7 +47,8 @@ export interface paths {
         };
         /**
          * Health
-         * @description Whether the database answers; 200 either way, so the page can say how to start it.
+         * @description Whether the database, search and the answer models answer; 200 either way, so the page can say how to
+         *     start what is not running.
          */
         get: operations["health_api_health_get"];
         put?: never;
@@ -485,6 +486,15 @@ export interface components {
         };
         /** Health */
         Health: {
+            /**
+             * Answers
+             * @enum {string}
+             */
+            answers: "ok" | "down";
+            /** Answers Message */
+            answers_message: string;
+            /** Index Waiting */
+            index_waiting: number;
             /** Message */
             message: string;
             /**
@@ -492,6 +502,13 @@ export interface components {
              * @enum {string}
              */
             postgres: "ok" | "down";
+            /**
+             * Search
+             * @enum {string}
+             */
+            search: "ok" | "down";
+            /** Search Message */
+            search_message: string;
         };
         /** JobReply */
         JobReply: {

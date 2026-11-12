@@ -20,7 +20,8 @@ from ffdrive.models import (PRESENT_STATES, LinkedSentence, LogEntry, PackageMet
 
 APP_PLACE = "Added in the app"  # where files added through the app or `ffdrive process` live; not storage
 
-TABLES = ("places", "contents", "files", "content_versions", "slides", "spans", "sentences", "steps", "process_log")
+TABLES = ("places", "contents", "files", "content_versions", "slides", "spans", "sentences", "steps", "process_log",
+          "pieces", "piece_vectors", "outbox", "question_log")
 
 # A "source" is a content (one row per SHA-256) that was added for processing; its path is the one it was first added under.
 _SOURCE = "SELECT c.id, c.kind, c.added_path, c.size_bytes, c.sha256 FROM contents c WHERE c.added_for_processing"
