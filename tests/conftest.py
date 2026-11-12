@@ -7,7 +7,7 @@ import psycopg.sql
 import pymupdf
 import pytest
 
-from samples import DOCUMENTS_VERSION, VERSION, DocumentSet, SampleSet, make_documents, make_samples
+from samples import DOCUMENTS_VERSION, VERSION, XPS_FONT, DocumentSet, SampleSet, make_documents, make_samples
 from ffdrive.catalogue import Catalogue
 from psycopg.conninfo import conninfo_to_dict
 
@@ -30,6 +30,8 @@ def documents(request, samples) -> DocumentSet:
 
     if find_soffice() is None:
         pytest.skip("the document samples need LibreOffice")
+    if XPS_FONT is None:
+        pytest.skip("the XPS sample needs a font file: Arial (macOS) or DejaVu Sans (Linux)")
     return make_documents(request.config.cache.mkdir(f"ffdrive-documents-v{DOCUMENTS_VERSION}"), samples.pdf)
 
 

@@ -328,7 +328,9 @@ DOCUMENTS_VERSION = "1"  # 改了下面的样例以后加一，缓存的样例�
 TITLE = "Launch plan"
 BODY = "The launch moves to the second quarter."
 CHART_SIZE = (320, 200)  # 嵌在 Report 各个版本里的那张图，像素
-XPS_FONT = Path("/System/Library/Fonts/Supplemental/Arial.ttf")  # XPS 的文字要带字体文件
+# An XPS file carries the font of its text: Arial on macOS, else DejaVu Sans, which LibreOffice brings on Linux
+XPS_FONTS = (Path("/System/Library/Fonts/Supplemental/Arial.ttf"), Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"))
+XPS_FONT = next((font for font in XPS_FONTS if font.exists()), None)
 
 
 @dataclass(frozen=True)
