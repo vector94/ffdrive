@@ -12,6 +12,7 @@ import psycopg
 
 from ffdrive.catalogue import Catalogue
 from ffdrive.db import DatabaseUnavailable, unreachable_message
+from ffdrive.embed import Embedder, EmbedderUnavailable, embed_pending
 from ffdrive.kinds import kind_of
 from ffdrive.pdfs import UnreadablePdfError, add_pdf
 from ffdrive.pipeline import Transcriber, process_recording
@@ -25,6 +26,7 @@ NOT_A_RECORDING = "this file could not be read as a recording: it may be damaged
 NOT_A_PDF = "this PDF could not be read: it may be damaged or password-protected"
 NOT_A_DECK = "this PowerPoint file could not be read: it may be damaged, password-protected or saved in an older format"
 UNEXPECTED = "processing stopped because of an unexpected problem"
+WORDS_ONLY = "searchable by words until the search model is installed"
 
 
 def find_files(folder: Path) -> tuple[list[Path], list[Path]]:
@@ -54,8 +56,9 @@ class Job:
 
 class JobQueue:
     def __init__(self, *, data_dir: Path, out_dir: Path, model_name: str, transcriber: Transcriber,
-                 database_url: str):
+                 database_url: str, embedder: Embedder | None = None):
         self.database_url = database_url
+        self.embedder = embedder  # None: no index step
         self.data_dir, self.out_dir = data_dir, out_dir
         self.model_name, self.transcriber = model_name, transcriber
         self._jobs: list[Job] = []
@@ -121,23 +124,43 @@ class JobQueue:
                           finished=time.time())
 
     def _run(self, job: Job, catalogue: Catalogue, progress) -> None:
+        path = Path(job.path)
         if job.kind == "pdf":
             self._set(job, step="pages", fraction=0.0)
-            ids = add_pdf(catalogue, Path(job.path), progress=lambda f, job=job: self._set(job, fraction=f))
+            ids = add_pdf(catalogue, path, progress=lambda f, job=job: self._set(job, fraction=f))
             self._set(job, step="package", fraction=0.0)  # its smaller copy, kept only when it loses nothing
-            report = shrink_pdf(catalogue, catalogue.get_slide(ids[0]).origin_source_id, self.out_dir,
+            content_id = catalogue.get_slide(ids[0]).origin_source_id if ids else None
+            report = shrink_pdf(catalogue, content_id, self.out_dir,
                                 progress=lambda f, job=job: self._set(job, fraction=f)) if ids else None
             pages = f"{len(ids)} page{'' if len(ids) == 1 else 's'}"
-            self._set(job, status="done", message=pages if report else f"{pages}, kept as it is",
-                      size_before=Path(job.path).stat().st_size, size_after=report.after_bytes if report else None)
+            done = {"message": pages if report else f"{pages}, kept as it is", "size_before": path.stat().st_size,
+                    "size_after": report.after_bytes if report else None}
         elif job.kind == "pptx":
             self._set(job, step="slides", fraction=0.0)
-            ids = add_pptx(catalogue, Path(job.path), data_dir=self.data_dir,
+            ids = add_pptx(catalogue, path, data_dir=self.data_dir,
                            progress=lambda f, job=job: self._set(job, fraction=f))
-            self._set(job, status="done", message=f"{len(ids)} slides", size_before=Path(job.path).stat().st_size)
+            content_id = catalogue.get_slide(ids[0]).origin_source_id if ids else None
+            done = {"message": f"{len(ids)} slides", "size_before": path.stat().st_size}
         else:
-            report = process_recording(Path(job.path), catalogue=catalogue, data_dir=self.data_dir,
+            report = process_recording(path, catalogue=catalogue, data_dir=self.data_dir,
                                        out_dir=self.out_dir, model_name=self.model_name,
                                        transcriber=self.transcriber, progress=progress, level=job.level)
-            self._set(job, status="done", size_before=report.before_bytes, size_after=report.after_bytes)
+            content_id = _added_as(catalogue, path)
+            done = {"size_before": report.before_bytes, "size_after": report.after_bytes}
+        if self.embedder is not None and content_id is not None:
+            self._set(job, step="index", fraction=0.0, detail="")  # vectors, so it is found by meaning too
+            try:
+                embed_pending(catalogue, self.embedder, self.data_dir, content_id=content_id,
+                              progress=lambda f, job=job: self._set(job, fraction=f))
+            except EmbedderUnavailable:  # never a failure: its pieces are already searchable by their words
+                done["message"] = f"{done['message']}; {WORDS_ONLY}" if done.get("message") else WORDS_ONLY
+        self._set(job, status="done", **done)
         self._set(job, fraction=1.0, detail="", finished=time.time())
+
+
+def _added_as(catalogue: Catalogue, path: Path) -> int | None:
+    """The content a file was added for processing as: its row in the app's place."""
+    row = catalogue.connection.execute(
+        "SELECT f.content_id FROM files f JOIN places p ON p.id = f.place_id WHERE p.kind = 'app' AND f.path = %s",
+        (str(path.resolve()),)).fetchone()
+    return row[0] if row else None

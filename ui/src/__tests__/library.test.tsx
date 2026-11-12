@@ -219,7 +219,7 @@ test("a deck being read shows its one step, and says how many slides when done",
   }));
   render(<LibraryView />);
   const steps = await screen.findByRole("list", { name: "Steps" });
-  expect(within(steps).getAllByRole("listitem").map((step) => step.textContent)).toEqual(["Slides"]);
+  expect(within(steps).getAllByRole("listitem").map((step) => step.textContent)).toEqual(["Slides", "Index"]);
   expect(await screen.findByText("Done: 12 slides")).toBeInTheDocument();
 });
 
@@ -250,9 +250,27 @@ test("a PDF being read shows its two steps, and its sizes when done", async () =
   }));
   render(<LibraryView />);
   const steps = await screen.findByRole("list", { name: "Steps" });
-  expect(within(steps).getAllByRole("listitem").map((step) => step.textContent)).toEqual(["Pages(done)", "Package"]);
+  expect(within(steps).getAllByRole("listitem").map((step) => step.textContent))
+    .toEqual(["Pages(done)", "Package", "Index"]);
   expect(await screen.findByText("Done: 6 pages, 1.1 MB → 29.0 KB (97.4% saved)")).toBeInTheDocument();
   expect(screen.getByText("Done: 1 page, kept as it is")).toBeInTheDocument();
+});
+
+test("the jobs panel lists Index as the last step", async () => {
+  serve(library({ "/api/jobs": { body: [job(1, "Kick off.mp4", "working", { step: "index", fraction: 0.5 })] } }));
+  render(<LibraryView />);
+  const steps = await screen.findByRole("list", { name: "Steps" });
+  expect(within(steps).getAllByRole("listitem").map((step) => step.textContent))
+    .toEqual(["Check(done)", "Speech to text(done)", "Slides(done)", "Link(done)", "Package(done)", "Index"]);
+});
+
+test("a finished recording shows its message", async () => {
+  serve(library({ "/api/jobs": { body: [job(1, "Kick off.mp4", "done", {
+    step: "index", message: "searchable by words until the search model is installed", size_before: 10_000_000,
+    size_after: 1_000_000 })] } }));
+  render(<LibraryView />);
+  expect(await screen.findByText(
+    "Done: searchable by words until the search model is installed, 10.0 MB → 1.0 MB (90.0% saved)")).toBeInTheDocument();
 });
 
 test("a recording with continuous motion says so in the library", async () => {

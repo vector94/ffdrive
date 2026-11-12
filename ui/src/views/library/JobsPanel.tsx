@@ -3,9 +3,13 @@ import type { JobReply } from "../../api/client";
 import { Section } from "../../components/Section";
 import { clock, percent, size } from "../../lib/format";
 
-const RECORDING_STEPS = ["check", "speech", "slides", "link", "package"];
+// Every kind ends with the index step, which gives its pieces their search vectors.
+const RECORDING_STEPS = ["check", "speech", "slides", "link", "package", "index"];
+const PDF_STEPS = ["pages", "package", "index"];
+const DECK_STEPS = ["slides", "index"];
 export const STEP_NAMES: Record<string, string> = {
   check: "Check", speech: "Speech to text", slides: "Slides", link: "Link", package: "Package", pages: "Pages",
+  index: "Index",
 };
 const ORDER: Record<JobReply["status"], number> = { working: 0, waiting: 1, failed: 2, done: 3 };
 
@@ -39,7 +43,7 @@ function Done({ job }: { job: JobReply }) {
 }
 
 function Job({ job }: { job: JobReply }) {
-  const steps = job.kind === "pdf" ? ["pages", "package"] : job.kind === "pptx" ? ["slides"] : RECORDING_STEPS;
+  const steps = job.kind === "pdf" ? PDF_STEPS : job.kind === "pptx" ? DECK_STEPS : RECORDING_STEPS;
   const current = job.step ? steps.indexOf(job.step) : -1;
   const failed = job.status === "failed";
   const share = job.fraction === null ? null : Math.floor(job.fraction * 100);
@@ -99,8 +103,9 @@ function stateText(job: JobReply): string {
   if (job.status === "failed") return job.message.charAt(0).toUpperCase() + job.message.slice(1);
   const sizes = job.size_before === null || job.size_after === null ? null
     : `${size(job.size_before)} → ${size(job.size_after)} (${percent(1 - job.size_after / job.size_before)} saved)`;
-  if (job.kind !== "recording") return `Done: ${job.message}${sizes ? `, ${sizes}` : ""}`; // so many pages, or slides
-  return sizes ? `Done: ${sizes}` : "Done";
+  // So many pages or slides, a recording's sizes, and what the index step says when the search model is missing.
+  const parts = [job.message, sizes].filter(Boolean);
+  return parts.length ? `Done: ${parts.join(", ")}` : "Done";
 }
 
 function progressParts(job: JobReply, share: number | null): string[] {

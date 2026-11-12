@@ -149,6 +149,31 @@ def _slide(catalogue: Catalogue, slide_id: int) -> dict:
             "partly_read": partly, "notes": slide.notes}
 
 
+def slide_picture(catalogue: Catalogue, slide_id: int, data_dir: Path) -> Path | None:
+    """A slide's picture: its own, or its PDF page drawn once into the data folder. None when it has none, or its
+    PDF is gone."""
+    slide = catalogue.get_slide(slide_id)
+    if slide.image_path is not None and slide.image_path.exists():
+        return slide.image_path
+    if slide.page_number is None:
+        return None
+    pdf = catalogue.source(slide.origin_source_id)
+    cached = page_picture(data_dir, pdf.sha256, slide.page_number)
+    if not cached.exists():
+        if pdf.kind != "pdf" or not pdf.path.exists():
+            return None
+        import cv2
+        import pymupdf
+
+        from ffdrive.pdfs import render_page  # here: pdfs uses the modules that use this one
+
+        with pymupdf.open(pdf.path) as doc:
+            picture = render_page(doc[slide.page_number - 1], 960)
+        cached.parent.mkdir(parents=True, exist_ok=True)
+        cached.write_bytes(cv2.imencode(".png", picture)[1].tobytes())
+    return cached
+
+
 def page_picture(data_dir: Path, sha256: str, page_number: int) -> Path:
     """Where the app keeps the picture of a PDF page once shown. Named after the PDF's content and the page, never
     the slide id: ids start again at 1 in a new catalogue, while the pictures stay."""

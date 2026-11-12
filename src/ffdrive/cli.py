@@ -44,6 +44,8 @@ def main(argv: list[str] | None = None) -> int:
             return _duplicates(catalogue)
         if args.command == "savings":
             return _savings(catalogue, args.data)
+        if args.command == "index":
+            return _index(catalogue, args.data)
         return _process(catalogue, args)
     except DatabaseUnavailable as e:
         print(e, file=sys.stderr)
@@ -90,6 +92,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="list the files stored more than once in the scanned places, and the copy to keep")
     commands.add_parser("savings",
                         help="show what the scanned places take before and after, and what saves the space")
+    commands.add_parser("index", help="give files processed before search their search pieces, and add search vectors "
+                                      "to every piece without them (downloads the search model the first time)")
     app = commands.add_parser("app", help="open the app in your browser: add files, follow them, read the results")
     app.add_argument("--out", type=Path, help="folder for the packages (default: <data>/out)")
     app.add_argument("--port", type=int, default=8000)
@@ -225,6 +229,25 @@ def _savings(catalogue: Catalogue, data_dir: Path) -> int:
     return 0
 
 
+def _index(catalogue: Catalogue, data_dir: Path) -> int:
+    from ffdrive import embed
+    from ffdrive.pieces import rebuild_pieces
+
+    built = 0
+    for source in catalogue.sources():
+        if not catalogue.pieces_of(source.id):  # processed before search existed
+            rebuild_pieces(catalogue, source.id)
+            built += 1
+    print(f"{built} file{'' if built == 1 else 's'} given {'its' if built == 1 else 'their'} pieces")
+    try:
+        embedded = embed.embed_pending(catalogue, embed.default_embedder(), data_dir)
+    except embed.EmbedderUnavailable as e:
+        print(f"No search vectors: {e}. Search still works by words.", file=sys.stderr)
+        return 1
+    print(f"{embedded} piece{'' if embedded == 1 else 's'} embedded")
+    return 0
+
+
 def _app(args: argparse.Namespace) -> int:
     import threading
     import webbrowser
@@ -233,9 +256,11 @@ def _app(args: argparse.Namespace) -> int:
 
     from ffdrive.web.app import create_app
 
+    from ffdrive import embed
+
     url = f"http://127.0.0.1:{args.port}"
     web = create_app(data_dir=args.data, out_dir=args.out or args.data / "out", model_name=args.model,
-                     database_url=args.db)
+                     database_url=args.db, embedder=embed.default_embedder())
     if not args.no_browser:
         threading.Timer(1.5, webbrowser.open, (url,)).start()
     print(f"ffdrive is running at {url} (press Ctrl+C to stop)")

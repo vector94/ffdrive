@@ -10,9 +10,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
-import cv2
 import psycopg
-import pymupdf
 from fastapi import Depends, FastAPI, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
@@ -21,14 +19,14 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from ffdrive import db, services
 from ffdrive.catalogue import Catalogue, SourceInUseError
+from ffdrive.embed import Embedder
 from ffdrive.duplicates import find_duplicates
 from ffdrive.inventory import Inventory, PlaceRefused, ScanRunningError, UnknownPlaceError
 from ffdrive.kinds import content_kind, kind_of
-from ffdrive.library import (deck_document, delete_results, diff_reply, item_row, list_items, page_picture,
+from ffdrive.library import (deck_document, delete_results, diff_reply, item_row, list_items, slide_picture,
                                recording_document, version_info)
 from ffdrive.models import PRESENT_STATES, DuplicateGroup, FileRow, PlaceKind, SavingsReport, ScanReport, SourceRecord
 from ffdrive.package import AUDIO, find_package
-from ffdrive.pdfs import render_page
 from ffdrive.pipeline import Transcriber
 from ffdrive.savings import savings_report
 from ffdrive.scan import scan_place, why_not_scanned
@@ -55,12 +53,14 @@ class ScanRequest(BaseModel):
 
 
 def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL,
-               transcriber: Transcriber = transcribe_isolated, database_url: str | None = None) -> FastAPI:
+               transcriber: Transcriber = transcribe_isolated, database_url: str | None = None,
+               embedder: Embedder | None = None) -> FastAPI:
+    """The app. Each search part is off unless given: without an `embedder`, processing has no index step."""
     data_dir, out_dir = Path(data_dir).resolve(), Path(out_dir).resolve()
     url = database_url or db.database_url()
     Catalogue.open(url).close()  # create the tables before any request reads them
     jobs = JobQueue(data_dir=data_dir, out_dir=out_dir, model_name=model_name, transcriber=transcriber,
-                    database_url=url)
+                    database_url=url, embedder=embedder)
     app = FastAPI(title="ffdrive", docs_url=None, redoc_url=None)
     # Only this laptop's own names: a web page elsewhere could otherwise point its name at 127.0.0.1 (DNS rebinding).
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=LOCAL_NAMES)
@@ -249,20 +249,12 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
             slide = cat.get_slide(slide_id)
         except KeyError:
             raise HTTPException(404, "no such slide") from None
-        if slide.image_path is not None and slide.image_path.exists():
-            return FileResponse(slide.image_path, media_type="image/webp")
-        if slide.page_number is None:
-            raise HTTPException(404, "no picture for this slide")
-        pdf = cat.source(slide.origin_source_id)
-        cached = page_picture(data_dir, pdf.sha256, slide.page_number)
-        if not cached.exists():
-            if not pdf.path.exists():
-                raise HTTPException(404, f"the PDF is gone: {pdf.path}")
-            with pymupdf.open(pdf.path) as doc:
-                picture = render_page(doc[slide.page_number - 1], 960)
-            cached.parent.mkdir(parents=True, exist_ok=True)
-            cached.write_bytes(cv2.imencode(".png", picture)[1].tobytes())
-        return FileResponse(cached, media_type="image/png")
+        picture = slide_picture(cat, slide_id, data_dir)
+        if picture is None:
+            if slide.page_number is None:
+                raise HTTPException(404, "no picture for this slide")
+            raise HTTPException(404, f"the PDF is gone: {cat.source(slide.origin_source_id).path}")
+        return FileResponse(picture, media_type="image/png" if picture.suffix == ".png" else "image/webp")
 
     @app.get("/api/thumbnails/{name}")
     def thumbnail(name: str):

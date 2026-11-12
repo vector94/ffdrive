@@ -79,7 +79,7 @@ ollama pull nimble:9b-q4_K_M                        # decides whether the passag
 ollama pull gemma4:e4b-it-qat                       # writes the answer from them
 ```
 
-Without Ollama, search still shows the passages it finds, without a written answer. On Linux, if OpenSearch stops at start with a message about `vm.max_map_count`, raise it with `sudo sysctl -w vm.max_map_count=262144`.
+Search by meaning uses EmbeddingGemma 2, which runs inside ffdrive. It is downloaded once, 1.5 GB into the Hugging Face cache, the first time files are indexed; after that it works offline. To fetch it before going offline, and to make files processed before search existed searchable, run `uv run ffdrive index`. Without it, search still finds passages by their words. Without Ollama, search still shows the passages it finds, without a written answer. On Linux, if OpenSearch stops at start with a message about `vm.max_map_count`, raise it with `sudo sysctl -w vm.max_map_count=262144`.
 
 ### Start it
 
