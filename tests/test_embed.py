@@ -135,3 +135,31 @@ def test_gemma_embedder_gives_768_finite_unit_numbers_for_text_and_a_picture(tmp
                          embedder.embed_query("which chip does radio 4490 use")[None, :]])
     assert vectors.shape == (3, 768) and vectors.dtype == np.float32 and np.isfinite(vectors).all()
     assert np.allclose(np.linalg.norm(vectors, axis=1), 1.0, atol=1e-3)
+
+
+class Broken(HashEmbedder):
+    """An embedder that fails in a way nobody planned for."""
+
+    def embed_texts(self, texts):
+        raise RuntimeError("out of memory")
+
+
+def test_an_index_step_that_breaks_never_fails_a_processed_file(db, cat, tmp_path):
+    pdf = make_deck(tmp_path / "Radio.pdf", ["Radio 4490", "Power budget"])
+    with app_with(Broken(), tmp_path) as client:
+        client.post("/api/add", json={"path": str(pdf)})
+        [job] = finished_jobs(client)
+    assert job["status"] == "done" and "search vectors could not be made" in job["message"]
+    assert "out of memory" in job["message"]
+
+
+def test_a_piece_deleted_while_embedding_is_skipped(cat, tmp_path):
+    pieces = cat.pieces_of(doc(cat, make_deck(tmp_path / "Radio.pdf", ["Radio 4490", "Power budget", "Cooling"])))
+
+    class Deleting(HashEmbedder):  # the file is processed again meanwhile, and its old pieces go
+        def embed_texts(self, texts):
+            cat.connection.execute("DELETE FROM pieces WHERE id = %s", (pieces[0].id,))
+            return super().embed_texts(texts)
+
+    assert embed_pending(cat, Deleting(), tmp_path / "data") == 2
+    assert cat.connection.execute("SELECT count(*) FROM piece_vectors").fetchone()[0] == 2

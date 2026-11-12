@@ -6,6 +6,7 @@ from ffdrive.cli import main
 from ffdrive.embed import HashEmbedder, embed_pending
 from ffdrive.inventory import Inventory
 from ffdrive.library import delete_results
+from ffdrive.opensearch_index import ensure_index
 from ffdrive.outbox import drain_outbox, reindex_all
 from ffdrive.pdfs import add_pdf
 from ffdrive.scan import scan_place
@@ -158,3 +159,81 @@ def test_commands_bring_the_index_up_to_date(cat, tmp_path, os_target):
     drain_outbox(cat, os_target)
     assert main(["--data", str(tmp_path / "data"), "place-access", "hr", "hr-leads", "hr"]) == 0
     assert access_in_index(os_target, cat, content) == {("hr", "hr-leads")}
+
+
+def test_two_drainers_at_once_leave_the_index_as_the_catalogue_is(cat, db, tmp_path, os_target, monkeypatch):
+    import threading
+
+    from ffdrive import opensearch_index
+    from ffdrive.catalogue import Catalogue
+
+    _, content = in_hr(cat, tmp_path)
+    drain_outbox(cat, os_target)
+    Inventory(cat).set_place_access("hr", ["staff"])
+    first_read, second_done = threading.Event(), threading.Event()
+    real = opensearch_index.document_for
+
+    def slow(catalogue, piece_id):  # the first drainer reads a piece, then waits a little before writing
+        document = real(catalogue, piece_id)
+        if threading.current_thread().name == "first" and not first_read.is_set():
+            first_read.set()
+            second_done.wait(timeout=3)
+        return document
+
+    monkeypatch.setattr(opensearch_index, "document_for", slow)
+
+    def drainer(done=None):
+        own = Catalogue.connect(db)
+        try:
+            drain_outbox(own, os_target)
+        finally:
+            own.close()
+            if done is not None:
+                done.set()
+
+    first = threading.Thread(target=drainer, name="first")
+    first.start()
+    assert first_read.wait(timeout=10)
+    Inventory(cat).set_place_access("hr", ["*"])  # opened while the first drainer still holds the old state
+    second = threading.Thread(target=drainer, args=(second_done,), name="second")
+    second.start()
+    first.join(timeout=30)
+    second.join(timeout=30)
+    assert access_in_index(os_target, cat, content) == {("*",)}
+
+
+def test_commands_stay_quiet_when_the_search_engine_refuses(cat, tmp_path, os_target, monkeypatch):
+    from ffdrive.outbox import drain_now
+
+    doc(cat, make_deck(tmp_path / "Radio.pdf", ["Radio 4490", "Power budget"]))
+    monkeypatch.setenv("FFDRIVE_OPENSEARCH_INDEX", "Not_A_Valid_Name")  # OpenSearch refuses capital letters
+    assert drain_now(cat) is None
+    assert cat.connection.execute("SELECT count(*) FROM outbox WHERE processed_at IS NULL").fetchone()[0] > 0
+
+
+def test_a_document_the_index_refuses_does_not_hold_up_the_others(cat, tmp_path, os_target):
+    content = doc(cat, make_deck(tmp_path / "Radio.pdf", ["Radio 4490", "Power budget"]))
+    bad, good = cat.pieces_of(content)
+    cat.connection.execute("INSERT INTO piece_vectors (piece_id, model, text_vec) VALUES (%s, 'test', '{0.5,0.5,0.5}')",
+                           (bad.id,))  # 3 numbers where the index wants 768
+    drain_outbox(cat, os_target)
+    docs = indexed(os_target)
+    assert f"piece_{good.id}" in docs and f"piece_{bad.id}" not in docs
+    assert cat.connection.execute("SELECT count(*) FROM outbox WHERE processed_at IS NULL").fetchone()[0] == 0
+    payload = cat.connection.execute("SELECT payload FROM outbox WHERE piece_id = %s ORDER BY id DESC LIMIT 1",
+                                     (bad.id,)).fetchone()[0]
+    assert "error" in payload
+
+
+def test_a_drain_after_the_index_was_deleted_makes_it_again_properly(cat, tmp_path, os_target):
+    doc(cat, make_deck(tmp_path / "Radio.pdf", ["Radio 4490", "Power budget"]))
+    drain_outbox(cat, os_target)
+    os_target.client.indices.delete(index=os_target.index)  # as `ffdrive reindex` does, while the app runs
+    cat.connection.execute("UPDATE outbox SET processed_at = NULL")
+    try:
+        drain_outbox(cat, os_target)
+        fields = os_target.client.indices.get_mapping(index=os_target.index)[os_target.index]["mappings"]["properties"]
+        assert fields["text_vec"]["type"] == "knn_vector"
+    finally:  # the index is shared by every test in the run: put it back as it should be, whatever happened
+        os_target.client.indices.delete(index=os_target.index, ignore=[404])
+        ensure_index(os_target)

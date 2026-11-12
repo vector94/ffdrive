@@ -168,18 +168,21 @@ def embed_pending(catalogue: Catalogue, embedder: Embedder, data_dir: Path, *, c
                     for slide_id in {slide_id for _, slide_id, _ in batch if slide_id is not None}}
         drawn = sorted({path for path in pictures.values() if path is not None})
         by_path = dict(zip(drawn, embedder.embed_images(drawn))) if drawn else {}
+        written = []
         with catalogue.transaction():
             for (piece_id, slide_id, _), text_vec in zip(batch, texts):
                 picture = pictures.get(slide_id) if slide_id is not None else None
                 image_vec = by_path.get(picture) if picture is not None else None
-                conn.execute("INSERT INTO piece_vectors (piece_id, model, text_vec, image_vec) VALUES (%s, %s, %s, %s) "
-                             "ON CONFLICT (piece_id) DO NOTHING",
-                             (piece_id, embedder.model_name, text_vec.tolist(),
-                              image_vec.tolist() if image_vec is not None else None))
+                if conn.execute(  # a piece deleted meanwhile, by processing its file again, is skipped
+                        "INSERT INTO piece_vectors (piece_id, model, text_vec, image_vec) SELECT %s, %s, %s, %s "
+                        "WHERE EXISTS (SELECT 1 FROM pieces WHERE id = %s) ON CONFLICT (piece_id) DO NOTHING",
+                        (piece_id, embedder.model_name, text_vec.tolist(),
+                         image_vec.tolist() if image_vec is not None else None, piece_id)).rowcount:
+                    written.append(piece_id)
             with conn.cursor() as cursor:
                 cursor.executemany("INSERT INTO outbox (op, piece_id) VALUES ('upsert_piece', %s)",
-                                   [(piece_id,) for piece_id, _, _ in batch])
-        done += len(batch)
+                                   [(piece_id,) for piece_id in written])
+        done += len(written)
         if progress is not None:
-            progress(done / len(rows))
+            progress(min(1.0, (start + len(batch)) / len(rows)))
     return done

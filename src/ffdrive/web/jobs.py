@@ -154,6 +154,9 @@ class JobQueue:
                               progress=lambda f, job=job: self._set(job, fraction=f))
             except EmbedderUnavailable:  # never a failure: its pieces are already searchable by their words
                 done["message"] = f"{done['message']}; {WORDS_ONLY}" if done.get("message") else WORDS_ONLY
+            except Exception as error:  # the file is processed and searchable by its words: say what went wrong
+                note = f"search vectors could not be made ({type(error).__name__}: {error}); searchable by words"
+                done["message"] = f"{done['message']}; {note}" if done.get("message") else note
         self._set(job, status="done", **done)
         self._set(job, fraction=1.0, detail="", finished=time.time())
 

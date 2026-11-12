@@ -1,4 +1,5 @@
 """Search: words, meaning and pictures, permissions inside every list, versions, and the final check."""
+import pytest
 from fastapi.testclient import TestClient
 
 from conftest import NOWHERE, place_with
@@ -222,3 +223,12 @@ def test_the_permission_filter_sits_inside_every_list_never_after(cat, tmp_path,
     assert allowed in hybrid["filter"]["bool"]["filter"]
     knn = [q["knn"] for q in hybrid["queries"] if "knn" in q]
     assert len(knn) == 2 and all(allowed in list(clause.values())[0]["filter"]["bool"]["filter"] for clause in knn)
+
+
+def test_a_search_engine_that_answers_with_an_error_is_explained(cat, tmp_path, os_target):
+    from ffdrive.search import SearchUnavailable
+
+    doc(cat, make_deck(tmp_path / "Plan.pdf", PLAN))
+    missing = IndexTarget(os_target.client, f"{os_target.index}_missing", os_target.pipeline)
+    with pytest.raises(SearchUnavailable, match="reindex"):
+        search_pieces(cat, missing, HashEmbedder(), "budget", principals=GUEST)

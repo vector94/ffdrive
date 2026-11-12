@@ -12,6 +12,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 
 from opensearchpy.exceptions import ConnectionError as SearchUnreachable
+from opensearchpy.exceptions import TransportError
 
 from ffdrive.catalogue import Catalogue
 from ffdrive.embed import Embedder, EmbedderUnavailable
@@ -150,6 +151,9 @@ def _query_index(target: IndexTarget, embedder: Embedder | None, query: str, all
                 "query": {"bool": {"filter": [permitted], "must": [words]}}})
     except SearchUnreachable:
         raise SearchUnavailable(f"Search is not running: {START_OPENSEARCH}.") from None
+    except TransportError as error:  # starting up, or its index or pipeline missing
+        raise SearchUnavailable(f"Search could not answer ({error.error}); wait a moment, or {START_OPENSEARCH} and "
+                                "run uv run ffdrive reindex.") from None
     hits = reply["hits"]["hits"]
     steps.append({"step": "search", "lists": ["words and codes"] + (["text", "pictures"] if vector else []),
                   "codes": codes, "found": len(hits), "ms": round((time.monotonic() - started) * 1000),

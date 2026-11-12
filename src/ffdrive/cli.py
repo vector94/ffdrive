@@ -332,6 +332,7 @@ def _benchmark(catalogue: Catalogue, args: argparse.Namespace) -> int:
 
 def _reindex(catalogue: Catalogue) -> int:
     from opensearchpy.exceptions import ConnectionError as SearchUnreachable
+    from opensearchpy.exceptions import TransportError
 
     from ffdrive.opensearch_index import IndexTarget
     from ffdrive.outbox import reindex_all
@@ -341,6 +342,9 @@ def _reindex(catalogue: Catalogue) -> int:
         pieces = reindex_all(catalogue, IndexTarget.connect())
     except SearchUnreachable:
         print(f"Search is not running: {START_OPENSEARCH}.", file=sys.stderr)
+        return 2
+    except TransportError as e:
+        print(f"Search could not rebuild its index ({e.error}); wait a moment and try again.", file=sys.stderr)
         return 2
     print(f"The search index holds {pieces} piece{'' if pieces == 1 else 's'} again.")
     return 0

@@ -10,6 +10,8 @@ from __future__ import annotations
 import threading
 from collections.abc import Iterable
 
+from psycopg.types.json import Jsonb
+
 from ffdrive.catalogue import Catalogue
 
 
@@ -51,26 +53,38 @@ def drain_outbox(catalogue: Catalogue, target, *, batch_size: int = 100) -> int:
     index took it. Returns how many rows were applied."""
     from opensearchpy import helpers
 
-    from ffdrive.opensearch_index import document_for
+    from ffdrive import opensearch_index
 
     conn, applied = catalogue.connection, 0
     while True:
+        opensearch_index.ensure_index(target)  # deleted meanwhile (`ffdrive reindex`): made again with its mapping
         with catalogue.transaction():
+            # One drainer at a time, in any process: two that read a piece's state at different moments could
+            # otherwise write in the wrong order and leave the index stale for good.
+            conn.execute("SELECT pg_advisory_xact_lock(hashtext('ffdrive-outbox'))")
             rows = conn.execute("SELECT id, piece_id FROM outbox WHERE processed_at IS NULL ORDER BY id LIMIT %s "
                                 "FOR UPDATE SKIP LOCKED", (batch_size,)).fetchall()
             if not rows:
                 break
             actions = []
             for piece_id in sorted({piece_id for _, piece_id in rows}):
-                document = document_for(catalogue, piece_id)
+                document = opensearch_index.document_for(catalogue, piece_id)
                 actions.append({"_op_type": "index", "_index": target.index, "_id": f"piece_{piece_id}",
                                 "_source": document} if document is not None
                                else {"_op_type": "delete", "_index": target.index, "_id": f"piece_{piece_id}"})
             _, errors = helpers.bulk(target.client, actions, raise_on_error=False, raise_on_exception=True)
-            failed = [e for e in errors if not ("delete" in e and e["delete"].get("status") == 404)]
-            if failed:  # nothing is marked done, so the rows are applied again later
-                raise RuntimeError(f"the search index refused {len(failed)} change(s): {failed[0]}")
+            refused: dict[int, str] = {}  # a document the index will never take must not hold up the others
+            for error in errors:
+                op, item = next(iter(error.items()))
+                if not (op == "delete" and item.get("status") == 404):
+                    reason = item.get("error", {})
+                    refused[int(str(item["_id"]).removeprefix("piece_"))] = (
+                        f"{reason.get('type', 'error')}: {reason.get('reason', '')}" if isinstance(reason, dict)
+                        else str(reason))[:500]
             conn.execute("UPDATE outbox SET processed_at = now() WHERE id = ANY(%s)", ([row_id for row_id, _ in rows],))
+            for piece_id, reason in refused.items():  # kept with the row, for `ffdrive reindex` and for whoever looks
+                conn.execute("UPDATE outbox SET payload = payload || %s WHERE id = ANY(%s) AND piece_id = %s",
+                             (Jsonb({"error": reason}), [row_id for row_id, _ in rows], piece_id))
             applied += len(rows)
     if applied:
         target.client.indices.refresh(index=target.index)
@@ -80,7 +94,7 @@ def drain_outbox(catalogue: Catalogue, target, *, batch_size: int = 100) -> int:
 def drain_now(catalogue: Catalogue) -> int | None:
     """Bring the search index up to date now, as the commands do; None, quietly, when the search engine is not
     running: the rows wait for the next time."""
-    from opensearchpy.exceptions import ConnectionError as SearchUnreachable
+    from opensearchpy.exceptions import TransportError  # not running, starting, refusing: all the same here
 
     from ffdrive.opensearch_index import IndexTarget, ensure_index, ensure_pipeline
 
@@ -89,7 +103,7 @@ def drain_now(catalogue: Catalogue) -> int | None:
         ensure_index(target)
         ensure_pipeline(target)
         return drain_outbox(catalogue, target)
-    except SearchUnreachable:
+    except TransportError:
         return None
 
 
@@ -154,7 +168,7 @@ class IndexWorker:
                 drain_outbox(catalogue, self.target)
                 self.last_error = None
             except Exception as error:  # either service may be down for a while; never stop the app for it
-                self.last_error, wait = f"{type(error).__name__}: {error}", 10.0
+                self.last_error, wait, ready = f"{type(error).__name__}: {error}", 10.0, False
                 if catalogue is not None:
                     catalogue.close()
                     catalogue = None

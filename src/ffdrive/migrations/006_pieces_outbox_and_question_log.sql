@@ -23,6 +23,9 @@ CREATE TABLE pieces (
     UNIQUE (content_id, ordinal)
 );
 
+CREATE INDEX pieces_superseded_in ON pieces (superseded_in) WHERE superseded_in IS NOT NULL;
+CREATE INDEX pieces_successor ON pieces (successor_id) WHERE successor_id IS NOT NULL;
+
 CREATE TABLE piece_vectors (
     piece_id  BIGINT PRIMARY KEY REFERENCES pieces(id) ON DELETE CASCADE,
     model     TEXT NOT NULL,
