@@ -16,9 +16,13 @@ def talk(wav, model_name):
     return [Sentence(15.0, 18.0, "The launch moves to the second quarter.")]
 
 
+LOCAL = "http://127.0.0.1"  # the app answers only its own names, so its test client uses one
+
+
 @pytest.fixture
 def client(db, tmp_path):
-    with TestClient(create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "data" / "out", transcriber=talk)) as c:
+    app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "data" / "out", transcriber=talk)
+    with TestClient(app, base_url=LOCAL) as c:
         yield c
 
 
@@ -130,8 +134,16 @@ def test_the_page_loads_and_fetches_nothing_from_the_internet(client):
     assert "Slimstore" in client.get("/").text
 
 
-def test_thumbnails_come_only_from_their_own_folder(client):
-    assert client.get("/api/thumbnails/..%2Fcatalogue.db").status_code == 404
+def test_thumbnails_come_only_from_their_own_folder(client, tmp_path):
+    (tmp_path / "data" / "thumbnails").mkdir(parents=True)
+    (tmp_path / "data" / "secret.txt").write_text("not a thumbnail")  # a file that exists, beside the folder
+    reply = client.get("/api/thumbnails/..%2Fsecret.txt")
+    assert reply.status_code == 404 and "not a thumbnail" not in reply.text
+
+
+@pytest.mark.parametrize("host, status", [("evil.example", 400), ("127.0.0.1:8000", 200), ("localhost:8000", 200)])
+def test_only_this_laptops_own_names_are_answered(client, host, status):  # so a web page cannot rebind its name to it
+    assert client.get("/api/places", headers={"host": host}).status_code == status
 
 
 def test_scan_then_savings_and_duplicates(client, samples, tmp_path):
