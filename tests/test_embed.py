@@ -110,8 +110,35 @@ def test_the_model_is_looked_for_on_the_laptop_before_the_internet(monkeypatch):
             self.prompts = {}
 
     monkeypatch.setattr(embed, "_sentence_transformer", lambda: FakeSentenceTransformer)
+    monkeypatch.setattr(embed, "_DOWNLOADS_ALLOWED", True)  # as `ffdrive index` allows
     GemmaEmbedder().load()
     assert calls == [True, False]
+
+
+def test_a_search_never_downloads_the_model(monkeypatch):
+    calls = []
+
+    class FakeSentenceTransformer:
+        def __init__(self, name, *, local_files_only, **kwargs):
+            calls.append(local_files_only)
+            raise OSError("not in the cache")
+
+    monkeypatch.setattr(embed, "_sentence_transformer", lambda: FakeSentenceTransformer)
+    with pytest.raises(EmbedderUnavailable, match="ffdrive index"):
+        GemmaEmbedder().load()
+    assert calls == [True]  # never online: a search must not wait on the network or start a 1.5 GB download
+
+
+def test_health_says_how_to_get_the_search_model_when_it_is_missing(db, tmp_path, monkeypatch):
+    monkeypatch.setattr(embed, "try_to_load_from_cache", lambda *args, **kwargs: None)  # not on this laptop
+    with app_with(GemmaEmbedder(), tmp_path) as client:
+        health = client.get("/api/health").json()
+    assert health["meaning"] == "off" and "uv run ffdrive index" in health["meaning_message"]
+
+
+def test_health_says_search_by_meaning_is_on_when_the_model_is_there(db, tmp_path):
+    with app_with(HashEmbedder(), tmp_path) as client:
+        assert client.get("/api/health").json()["meaning"] == "ok"
 
 
 def test_a_model_that_cannot_be_fetched_is_unavailable(monkeypatch):

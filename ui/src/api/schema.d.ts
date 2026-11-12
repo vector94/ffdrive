@@ -608,6 +608,13 @@ export interface components {
             answers_message: string;
             /** Index Waiting */
             index_waiting: number;
+            /**
+             * Meaning
+             * @enum {string}
+             */
+            meaning: "ok" | "off";
+            /** Meaning Message */
+            meaning_message: string;
             /** Message */
             message: string;
             /**

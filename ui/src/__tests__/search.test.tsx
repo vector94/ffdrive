@@ -8,7 +8,8 @@ import { serve } from "./serve";
 
 const HEALTHY: Health = {
   postgres: "ok", message: "The database is running.", search: "ok", search_message: "Search is running.",
-  answers: "ok", answers_message: "Answers are available.", index_waiting: 0,
+  answers: "ok", answers_message: "Answers are available.", index_waiting: 0, meaning: "ok",
+  meaning_message: "Search by meaning is on.",
 };
 const TECHNICAL = /OpenSearch|BM25|RRF|EmbeddingGemma|nimble|gemma4/;
 const SAVINGS = {
@@ -119,4 +120,21 @@ test("#/search?q= runs the search when the page opens", async () => {
   await screen.findByRole("region", { name: "Passages" });
   const call = fetch.mock.calls.find(([url]) => String(url).includes("/api/search"));
   expect(JSON.parse(String(call?.[1]?.body)).query).toBe("launch");
+});
+
+test("when search by meaning is off the page says how to get the model", async () => {
+  const off: Health = { ...HEALTHY, meaning: "off",
+    meaning_message: "Search by meaning is off: connect to the internet once and run `uv run ffdrive index`." };
+  server({ "GET /api/places": [] });
+  render(<SearchView q={null} health={off} />);
+  expect(await screen.findByText("uv run ffdrive index")).toBeInTheDocument();
+});
+
+test("a search that fails says the server's own reason, not that the database is down", async () => {
+  serve((url, init) => url.pathname === "/api/search" && init?.method === "POST"
+    ? { status: 503, body: { detail: "Search is not running: start it with `docker compose up -d --wait opensearch`." } }
+    : url.pathname === "/api/places" ? { body: [] } : undefined);
+  render(<SearchView q="launch" health={HEALTHY} />);
+  expect(await screen.findByText(/Search is not running/)).toBeInTheDocument();
+  expect(screen.queryByText(/database/)).toBeNull();
 });

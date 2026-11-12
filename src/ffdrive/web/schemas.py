@@ -331,6 +331,8 @@ class Health(BaseModel):
     answers: Literal["ok", "down"]  # the models that decide and write answers
     answers_message: str
     index_waiting: int  # changes not yet in the search index
+    meaning: Literal["ok", "off"]  # search by meaning: off when the search model is not on this laptop
+    meaning_message: str
 
 
 class SearchRequest(BaseModel):

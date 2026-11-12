@@ -232,3 +232,12 @@ def test_a_search_engine_that_answers_with_an_error_is_explained(cat, tmp_path, 
     missing = IndexTarget(os_target.client, f"{os_target.index}_missing", os_target.pipeline)
     with pytest.raises(SearchUnavailable, match="reindex"):
         search_pieces(cat, missing, HashEmbedder(), "budget", principals=GUEST)
+
+
+def test_ffdrive_search_says_when_it_searched_by_words_only(cat, tmp_path, os_target, monkeypatch, capsys):
+    monkeypatch.setattr(embed, "default_embedder", Unavailable)
+    data = str(tmp_path / "data")
+    assert main(["--data", data, "pdf", "add", str(make_deck(tmp_path / "Plan.pdf", PLAN))]) == 0
+    capsys.readouterr()
+    assert main(["--data", data, "search", "budget"]) == 0
+    assert "uv run ffdrive index" in capsys.readouterr().err

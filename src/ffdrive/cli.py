@@ -263,6 +263,13 @@ def _savings(catalogue: Catalogue, data_dir: Path) -> int:
     return 0
 
 
+def _say_if_words_only(steps: list[dict]) -> None:
+    from ffdrive.embed import MISSING
+
+    if any(step.get("note") == "words only" for step in steps):
+        print(f"Searched by words only: {MISSING}.", file=sys.stderr)
+
+
 def _search(catalogue: Catalogue, args: argparse.Namespace) -> int:
     from ffdrive import embed
     from ffdrive.opensearch_index import IndexTarget
@@ -276,6 +283,7 @@ def _search(catalogue: Catalogue, args: argparse.Namespace) -> int:
     except SearchUnavailable as e:
         print(e, file=sys.stderr)
         return 2
+    _say_if_words_only(result.steps)
     if not result.hits:
         print("Nothing found in the files you can open.")
     for n, hit in enumerate(result.hits, start=1):
@@ -301,6 +309,7 @@ def _ask(catalogue: Catalogue, args: argparse.Namespace) -> int:
     except SearchUnavailable as e:
         print(e, file=sys.stderr)
         return 2
+    _say_if_words_only(answer.steps)
     if answer.status == "answered":
         print(answer.text, "", *(f"[{c.n}] {c.name}, {c.where} ({c.date_label})" for c in answer.citations), sep="\n")
         return 0
@@ -374,7 +383,8 @@ def _index(catalogue: Catalogue, data_dir: Path) -> int:
             built += 1
     print(f"{built} file{'' if built == 1 else 's'} given {'its' if built == 1 else 'their'} pieces")
     try:
-        embedded = embed.embed_pending(catalogue, embed.default_embedder(), data_dir)
+        with embed.downloads_allowed():  # the one command that may fetch the search model
+            embedded = embed.embed_pending(catalogue, embed.default_embedder(), data_dir)
     except embed.EmbedderUnavailable as e:
         print(f"No search vectors: {e}. Search still works by words.", file=sys.stderr)
         return 1

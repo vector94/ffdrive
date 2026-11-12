@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  type AskReply, failureText, getJson, type Health, type PlaceTotals, type SearchReply, sendJson,
+  ApiError, type AskReply, failureText, getJson, type Health, messageOf, type PlaceTotals, type SearchReply, sendJson,
 } from "../api/client";
 import { Message, Notice } from "../components/Notice";
 import { usePolling } from "../lib/usePolling";
@@ -16,6 +16,11 @@ const ASKING = new Set(["what", "when", "where", "who", "why", "how", "which", "
 export function isQuestion(text: string): boolean {
   const trimmed = text.trim();
   return trimmed.endsWith("?") || ASKING.has(trimmed.split(/\s+/)[0]?.toLowerCase() ?? "");
+}
+
+/** Why a search or an answer failed: search's own reason when it is search that is down (503), not the database. */
+function reason(what: string, error: unknown): string {
+  return error instanceof ApiError && error.status === 503 ? messageOf(error) : failureText(what, error);
 }
 
 type Load<T> = { state: "idle" } | { state: "loading" } | { state: "done"; reply: T } | { state: "failed"; error: string };
@@ -42,7 +47,7 @@ export function SearchView({ q, health }: { q: string | null; health: Health | u
       const reply = await sendJson<AskReply>("POST", "/api/ask", body(query, "question"));
       if (run === latest.current) setAnswer({ state: "done", reply });
     } catch (error) {
-      if (run === latest.current) setAnswer({ state: "failed", error: failureText("The answer", error) });
+      if (run === latest.current) setAnswer({ state: "failed", error: reason("The answer", error) });
     }
   }
 
@@ -56,7 +61,7 @@ export function SearchView({ q, health }: { q: string | null; health: Health | u
       const reply = await sendJson<SearchReply>("POST", "/api/search", body(query, "query"));
       if (run === latest.current) setSearch({ state: "done", reply });
     } catch (error) {
-      if (run === latest.current) setSearch({ state: "failed", error: failureText("Passages", error) });
+      if (run === latest.current) setSearch({ state: "failed", error: reason("Passages", error) });
     }
   }
 
@@ -85,12 +90,15 @@ export function SearchView({ q, health }: { q: string | null; health: Health | u
       {health?.answers === "down" && (
         <Notice title="Written answers are not available"><Message text={health.answers_message} /></Notice>
       )}
+      {health?.meaning === "off" && (
+        <Notice title="Search by meaning is off"><Message text={health.meaning_message} /></Notice>
+      )}
       <SearchBox text={text} onText={setText} choices={choices} onChoices={setChoices} onSubmit={submit}
         places={(places.data ?? []).map((place) => place.name)} busy={search.state === "loading"} />
       {answer.state === "loading" && <p className="mt-6 text-muted" role="status">Writing an answer from the passages…</p>}
-      {answer.state === "failed" && <p className="mt-6 text-bad" role="alert">{answer.error}</p>}
+      {answer.state === "failed" && <p className="mt-6 text-bad" role="alert"><Message text={answer.error} /></p>}
       {answerReply && <AnswerCard reply={answerReply} />}
-      {search.state === "failed" && <p className="mt-6 text-bad" role="alert">{search.error}</p>}
+      {search.state === "failed" && <p className="mt-6 text-bad" role="alert"><Message text={search.error} /></p>}
       {search.state === "done" && (
         <>
           {answer.state === "idle" && search.reply.hits.length > 0 && (

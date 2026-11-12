@@ -8,18 +8,42 @@ from __future__ import annotations
 
 import hashlib
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Protocol
 
 import numpy as np
+from huggingface_hub import try_to_load_from_cache
 
 from ffdrive.catalogue import Catalogue
 from ffdrive.text import words_of
 
 DIMENSIONS = 768
 GEMMA = "google/embeddinggemma-2"
-MISSING = ("the search model is not on this laptop yet: connect to the internet once and run uv run ffdrive index")
+MISSING = "the search model is not on this laptop yet: connect to the internet once and run `uv run ffdrive index`"
+_DOWNLOADS_ALLOWED = False  # only `ffdrive index` fetches the model: a search never waits on the network
+
+
+@contextmanager
+def downloads_allowed() -> Iterator[None]:
+    """Inside, the model may be fetched when it is not on the laptop: for `ffdrive index`, never for a search."""
+    global _DOWNLOADS_ALLOWED
+    before, _DOWNLOADS_ALLOWED = _DOWNLOADS_ALLOWED, True
+    try:
+        yield
+    finally:
+        _DOWNLOADS_ALLOWED = before
+
+
+def meaning_status(embedder: "Embedder | None") -> tuple[bool, str]:
+    """Whether search by meaning works in this process, and what to say about it."""
+    if embedder is None:
+        return False, "Search by meaning is not set up in this app; it searches by words."
+    available = getattr(embedder, "available", None)
+    if available is None or available():
+        return True, "Search by meaning is on."
+    return False, f"Search by meaning is off: {MISSING}."
 
 
 class EmbedderUnavailable(Exception):
@@ -63,12 +87,20 @@ class GemmaEmbedder:
                 options = {"model_kwargs": {"dtype": "bfloat16"}, "config_kwargs": {"audio_config": None}}
                 try:
                     self._loaded = cls(self.model, local_files_only=True, **options)
-                except OSError:
+                except OSError as missing:
+                    if not _DOWNLOADS_ALLOWED:  # a search: answer by words at once, never wait on the network
+                        raise EmbedderUnavailable(MISSING) from missing
                     try:
                         self._loaded = cls(self.model, local_files_only=False, **options)
                     except Exception as error:  # no network, a gated download, a broken cache
                         raise EmbedderUnavailable(MISSING) from error
             return self._loaded
+
+    def available(self) -> bool:
+        """Loaded, or its weights are on this laptop: a file check, with no network and no loading."""
+        if self._loaded is not None:
+            return True
+        return isinstance(try_to_load_from_cache(self.model, "model.safetensors"), str)
 
     def embed_texts(self, texts: list[str]) -> np.ndarray:
         if not texts:

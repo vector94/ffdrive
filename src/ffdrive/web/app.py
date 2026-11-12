@@ -22,7 +22,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from ffdrive import db, services
 from ffdrive.catalogue import Catalogue, SourceInUseError
 from ffdrive.ask import answer_question, log_search, question_trace
-from ffdrive.embed import Embedder
+from ffdrive.embed import Embedder, meaning_status
 from ffdrive.ollama_client import AnswersUnavailable, DecisionModel, Writer
 from ffdrive.search import SearchFilters, SearchUnavailable, search_pieces, where_of
 from ffdrive.opensearch_index import IndexTarget
@@ -133,8 +133,10 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
         start what is not running."""
         search_ok, search_message = services.opensearch_status()
         answers_ok, answers_message = services.ollama_status((services.DECISION_MODEL, services.ANSWER_MODEL))
+        meaning_ok, meaning_message = meaning_status(embedder)
         services_part = {"search": "ok" if search_ok else "down", "search_message": search_message,
-                         "answers": "ok" if answers_ok else "down", "answers_message": answers_message}
+                         "answers": "ok" if answers_ok else "down", "answers_message": answers_message,
+                         "meaning": "ok" if meaning_ok else "off", "meaning_message": meaning_message}
         try:
             with db.connect(url) as conn:
                 waiting = conn.execute("SELECT count(*) FROM outbox WHERE processed_at IS NULL").fetchone()[0]

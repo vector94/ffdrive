@@ -634,6 +634,18 @@
             "title": "Index Waiting",
             "type": "integer"
           },
+          "meaning": {
+            "enum": [
+              "ok",
+              "off"
+            ],
+            "title": "Meaning",
+            "type": "string"
+          },
+          "meaning_message": {
+            "title": "Meaning Message",
+            "type": "string"
+          },
           "message": {
             "title": "Message",
             "type": "string"
@@ -666,7 +678,9 @@
           "search_message",
           "answers",
           "answers_message",
-          "index_waiting"
+          "index_waiting",
+          "meaning",
+          "meaning_message"
         ],
         "title": "Health",
         "type": "object"
