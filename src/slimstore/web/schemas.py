@@ -1,0 +1,210 @@
+"""The shapes of the API's replies. Declared so FastAPI checks every reply against them and publishes them in its
+OpenAPI schema, from which the React app's TypeScript types are generated (ui/openapi.json)."""
+
+from __future__ import annotations
+
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, Field
+
+from slimstore.models import PlaceKind
+
+
+class KindTotals(BaseModel):
+    files: int
+    bytes: int
+
+
+class UnopenedFolder(BaseModel):
+    path: str
+    reason: str
+
+
+class ScanReply(BaseModel):
+    place_id: int
+    place_name: str
+    files: int
+    new: int
+    changed: int
+    removed: int
+    empty: int
+    unreadable: int
+    total_bytes: int
+    by_kind: dict[str, KindTotals]
+    unopened_folders: list[UnopenedFolder]
+
+
+class FlaggedFile(BaseModel):
+    """An empty file, or one that cannot be read, with why."""
+    path: str
+    state: Literal["empty", "unreadable"]
+    note: str | None
+
+
+class PlaceTotals(BaseModel):
+    name: str
+    kind: PlaceKind
+    files: int
+    bytes: int
+    by_kind: dict[str, KindTotals]
+    empty: int
+    unreadable: int
+    flagged: list[FlaggedFile]
+
+
+class CopyReply(BaseModel):
+    """Where one copy of a file is."""
+    place_name: str
+    place_kind: PlaceKind
+    path: str
+
+
+class GroupCopy(CopyReply):
+    keep: bool
+
+
+class DuplicateGroupReply(BaseModel):
+    content_id: int
+    sha256: str
+    size_bytes: int
+    extra_bytes: int
+    keep: CopyReply
+    copies: list[GroupCopy]  # in keep order, the kept copy first
+
+
+class FileSavingReply(BaseModel):
+    path: str
+    place_name: str
+    before_bytes: int
+    after_bytes: int
+    cause: Literal["duplicate", "smaller version", "kept"]
+
+
+class SavingsReply(BaseModel):
+    before_bytes: int
+    after_bytes: int
+    saved_bytes: int
+    saved_share: float
+    by_cause: dict[str, int]
+    own_data_bytes: int
+    files: list[FileSavingReply] | None = None  # only when asked for, with ?files=1
+
+
+class JobReply(BaseModel):
+    id: int
+    name: str
+    path: str
+    kind: Literal["pdf", "recording"]
+    status: Literal["waiting", "working", "done", "failed"]
+    step: str | None
+    message: str
+    size_before: int | None
+    size_after: int | None
+    fraction: float | None
+    detail: str
+    started: float | None
+    finished: float | None
+
+
+class PdfItem(BaseModel):
+    kind: Literal["pdf"]
+    id: int
+    name: str
+    path: str
+    size_before: int
+    places: list[str]  # the places holding its files; "Added in the app" for files added in the app
+    pages: int
+
+
+class RecordingItem(BaseModel):
+    kind: Literal["recording"]
+    id: int
+    name: str
+    path: str
+    size_before: int
+    places: list[str]
+    duration_s: float | None  # None until its package exists
+    size_after: int | None
+
+
+LibraryItem = Annotated[PdfItem | RecordingItem, Field(discriminator="kind")]
+
+
+class PdfSource(BaseModel):
+    pdf: str
+    page: int
+
+
+class PictureSource(BaseModel):
+    picture: Literal[True]
+
+
+class SlideInfo(BaseModel):
+    id: int
+    text: str
+    image: str
+    source: PdfSource | PictureSource
+
+
+class SentenceReply(BaseModel):
+    start: float
+    end: float
+    text: str
+    unsure: bool
+    speaker: str | None
+
+
+class Section(BaseModel):
+    start: float
+    end: float
+    kind: Literal["slide", "speaker_only", "none"]
+    slide: SlideInfo | None
+    thumbnail: str | None
+    sentences: list[SentenceReply]
+
+
+class RecordingDocument(BaseModel):
+    kind: Literal["recording"]
+    id: int
+    name: str
+    sections: list[Section]
+
+
+class PdfPage(BaseModel):
+    page: int
+    slide_id: int
+    text: str
+    image: str
+
+
+class PdfDocument(BaseModel):
+    kind: Literal["pdf"]
+    id: int
+    name: str
+    pages: list[PdfPage]
+
+
+Document = Annotated[RecordingDocument | PdfDocument, Field(discriminator="kind")]
+
+
+class AddReply(BaseModel):
+    queued: list[str]
+    skipped: list[str]
+
+
+class UploadReply(BaseModel):
+    queued: list[str]
+
+
+class DeleteReply(BaseModel):
+    deleted: int
+
+
+class ForgetReply(BaseModel):
+    forgotten: str
+    files: int
+
+
+class Health(BaseModel):
+    postgres: Literal["ok", "down"]
+    message: str

@@ -14,9 +14,10 @@ from slimstore.package import find_package, read_report
 def list_items(catalogue: Catalogue, out_dir: Path) -> list[dict]:
     """Every file in the catalogue, newest first, with what the library shows about it."""
     items = []
+    places = catalogue.place_names_by_content()
     for src in reversed(catalogue.sources()):
         item = {"id": src.id, "name": src.path.name, "kind": src.kind, "path": str(src.path),
-                "size_before": src.size_bytes}
+                "size_before": src.size_bytes, "places": places.get(src.id, [])}
         if src.kind == "pdf":
             item["pages"] = len(catalogue.slides_of_source(src.id))
         else:

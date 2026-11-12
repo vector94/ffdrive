@@ -10,7 +10,7 @@ from pathlib import Path
 import cv2
 import psycopg
 import pymupdf
-from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -29,6 +29,8 @@ from slimstore.savings import savings_report
 from slimstore.scan import scan_place, why_not_scanned
 from slimstore.transcribe import DEFAULT_MODEL, transcribe_isolated
 from slimstore.web.jobs import JobQueue, find_files
+from slimstore.web.schemas import (AddReply, DeleteReply, Document, DuplicateGroupReply, ForgetReply, Health, JobReply,
+                                   LibraryItem, PlaceTotals, SavingsReply, ScanReply, UploadReply)
 
 STATIC = Path(__file__).parent / "static"
 
@@ -75,7 +77,18 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
     def page():
         return FileResponse(STATIC / "index.html")
 
-    @app.post("/api/add")
+    @app.get("/api/health", response_model=Health)
+    def health():
+        """Whether the database answers; 200 either way, so the page can say how to start it."""
+        try:
+            db.connect(url).close()
+        except db.DatabaseUnavailable as error:
+            return Health(postgres="down", message=str(error))  # the plain message db.py builds
+        except (psycopg.Error, OSError):
+            return Health(postgres="down", message=db.unreachable_message(url))
+        return Health(postgres="ok", message="The database is running.")
+
+    @app.post("/api/add", response_model=AddReply)
     def add(request: AddRequest):
         try:
             path = Path(request.path).expanduser()
@@ -90,7 +103,7 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
         queued = jobs.add([p.resolve() for p in found])
         return {"queued": [job.name for job in queued], "skipped": [p.name for p in skipped]}
 
-    @app.post("/api/upload")
+    @app.post("/api/upload", response_model=UploadReply)
     def upload(files: list[UploadFile]):
         uploads = data_dir / "uploads"
         uploads.mkdir(parents=True, exist_ok=True)
@@ -109,15 +122,16 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
             saved.append(target)
         return {"queued": [job.name for job in jobs.add(saved)]}
 
-    @app.get("/api/jobs")
+    @app.get("/api/jobs", response_model=list[JobReply])
     def job_list():
         return jobs.snapshot()
 
-    @app.get("/api/items")
-    def library(cat: Catalogue = Depends(catalogue)):
-        return list_items(cat, out_dir)
+    @app.get("/api/items", response_model=list[LibraryItem])
+    def library(response: Response, limit: int | None = Query(None, ge=1), offset: int = Query(0, ge=0),
+                cat: Catalogue = Depends(catalogue)):
+        return _page(list_items(cat, out_dir), response, limit, offset)
 
-    @app.get("/api/items/{item_id}")
+    @app.get("/api/items/{item_id}", response_model=Document)
     def document(item_id: int, cat: Catalogue = Depends(catalogue)):
         try:
             kind = cat.source(item_id).kind
@@ -125,7 +139,7 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
             raise HTTPException(404, "not in the library") from None
         return pdf_document(cat, item_id) if kind == "pdf" else recording_document(cat, item_id)
 
-    @app.delete("/api/items/{item_id}")
+    @app.delete("/api/items/{item_id}", response_model=DeleteReply)
     def delete(item_id: int, cat: Catalogue = Depends(catalogue)):
         if jobs.busy():
             raise HTTPException(409, "wait until processing has finished")
@@ -165,7 +179,7 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
             raise HTTPException(404, "no such thumbnail")
         return FileResponse(path, media_type="image/webp")
 
-    @app.post("/api/scan")
+    @app.post("/api/scan", response_model=ScanReply)
     def scan(request: ScanRequest, cat: Catalogue = Depends(catalogue)):
         if not request.path.strip():  # an empty path would scan the folder the app runs in
             raise HTTPException(400, "give the folder to scan")
@@ -186,13 +200,13 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
             raise HTTPException(400, why_not_scanned(e)) from None
         return _scan_reply(report)
 
-    @app.get("/api/places")
+    @app.get("/api/places", response_model=list[PlaceTotals])
     def places(cat: Catalogue = Depends(catalogue)):
         inventory = Inventory(cat)
         files = inventory.files(PRESENT_STATES)
         return _place_totals(inventory.places(), files)  # a place forgotten between the two reads is left out
 
-    @app.delete("/api/places/{name:path}")  # :path, so a name holding "/" can be forgotten too
+    @app.delete("/api/places/{name:path}", response_model=ForgetReply)  # :path: a name may hold "/"
     def forget(name: str, cat: Catalogue = Depends(catalogue)):
         if jobs.busy():
             raise HTTPException(409, "wait until processing has finished")
@@ -204,15 +218,23 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
             raise HTTPException(409, str(e)) from None
         return {"forgotten": name, "files": removed}
 
-    @app.get("/api/duplicates")
-    def duplicates(cat: Catalogue = Depends(catalogue)):
-        return [_group_reply(group) for group in find_duplicates(cat)]
+    @app.get("/api/duplicates", response_model=list[DuplicateGroupReply])
+    def duplicates(response: Response, limit: int | None = Query(None, ge=1), offset: int = Query(0, ge=0),
+                   cat: Catalogue = Depends(catalogue)):
+        return _page([_group_reply(group) for group in find_duplicates(cat)], response, limit, offset)
 
-    @app.get("/api/savings")
+    @app.get("/api/savings", response_model=SavingsReply, response_model_exclude_none=True)
     def savings(files: bool = False, cat: Catalogue = Depends(catalogue)):
         return _savings_reply(savings_report(cat, data_dir), with_files=files)
 
     return app
+
+
+def _page(rows: list, response: Response, limit: int | None, offset: int) -> list:
+    """One page of a long list, with the whole list's length in X-Total-Count. Without a limit, the rest of the list,
+    so a caller that asks for no page gets the whole list as before."""
+    response.headers["X-Total-Count"] = str(len(rows))
+    return rows[offset:] if limit is None else rows[offset:offset + limit]
 
 
 def _scan_reply(report: ScanReport) -> dict:

@@ -1,0 +1,1676 @@
+{
+  "components": {
+    "schemas": {
+      "AddReply": {
+        "properties": {
+          "queued": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Queued",
+            "type": "array"
+          },
+          "skipped": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Skipped",
+            "type": "array"
+          }
+        },
+        "required": [
+          "queued",
+          "skipped"
+        ],
+        "title": "AddReply",
+        "type": "object"
+      },
+      "AddRequest": {
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "title": "AddRequest",
+        "type": "object"
+      },
+      "Body_upload_api_upload_post": {
+        "properties": {
+          "files": {
+            "items": {
+              "contentMediaType": "application/octet-stream",
+              "type": "string"
+            },
+            "title": "Files",
+            "type": "array"
+          }
+        },
+        "required": [
+          "files"
+        ],
+        "title": "Body_upload_api_upload_post",
+        "type": "object"
+      },
+      "CopyReply": {
+        "description": "Where one copy of a file is.",
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "place_kind": {
+            "enum": [
+              "shared_site",
+              "personal_drive",
+              "recording_platform",
+              "folder"
+            ],
+            "title": "Place Kind",
+            "type": "string"
+          },
+          "place_name": {
+            "title": "Place Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "place_name",
+          "place_kind",
+          "path"
+        ],
+        "title": "CopyReply",
+        "type": "object"
+      },
+      "DeleteReply": {
+        "properties": {
+          "deleted": {
+            "title": "Deleted",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deleted"
+        ],
+        "title": "DeleteReply",
+        "type": "object"
+      },
+      "DuplicateGroupReply": {
+        "properties": {
+          "content_id": {
+            "title": "Content Id",
+            "type": "integer"
+          },
+          "copies": {
+            "items": {
+              "$ref": "#/components/schemas/GroupCopy"
+            },
+            "title": "Copies",
+            "type": "array"
+          },
+          "extra_bytes": {
+            "title": "Extra Bytes",
+            "type": "integer"
+          },
+          "keep": {
+            "$ref": "#/components/schemas/CopyReply"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "content_id",
+          "sha256",
+          "size_bytes",
+          "extra_bytes",
+          "keep",
+          "copies"
+        ],
+        "title": "DuplicateGroupReply",
+        "type": "object"
+      },
+      "FileSavingReply": {
+        "properties": {
+          "after_bytes": {
+            "title": "After Bytes",
+            "type": "integer"
+          },
+          "before_bytes": {
+            "title": "Before Bytes",
+            "type": "integer"
+          },
+          "cause": {
+            "enum": [
+              "duplicate",
+              "smaller version",
+              "kept"
+            ],
+            "title": "Cause",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "place_name": {
+            "title": "Place Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "place_name",
+          "before_bytes",
+          "after_bytes",
+          "cause"
+        ],
+        "title": "FileSavingReply",
+        "type": "object"
+      },
+      "FlaggedFile": {
+        "description": "An empty file, or one that cannot be read, with why.",
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "empty",
+              "unreadable"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "state",
+          "note"
+        ],
+        "title": "FlaggedFile",
+        "type": "object"
+      },
+      "ForgetReply": {
+        "properties": {
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "forgotten": {
+            "title": "Forgotten",
+            "type": "string"
+          }
+        },
+        "required": [
+          "forgotten",
+          "files"
+        ],
+        "title": "ForgetReply",
+        "type": "object"
+      },
+      "GroupCopy": {
+        "properties": {
+          "keep": {
+            "title": "Keep",
+            "type": "boolean"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "place_kind": {
+            "enum": [
+              "shared_site",
+              "personal_drive",
+              "recording_platform",
+              "folder"
+            ],
+            "title": "Place Kind",
+            "type": "string"
+          },
+          "place_name": {
+            "title": "Place Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "place_name",
+          "place_kind",
+          "path",
+          "keep"
+        ],
+        "title": "GroupCopy",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "Health": {
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "postgres": {
+            "enum": [
+              "ok",
+              "down"
+            ],
+            "title": "Postgres",
+            "type": "string"
+          }
+        },
+        "required": [
+          "postgres",
+          "message"
+        ],
+        "title": "Health",
+        "type": "object"
+      },
+      "JobReply": {
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "finished": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished"
+          },
+          "fraction": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fraction"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "pdf",
+              "recording"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "size_after": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size After"
+          },
+          "size_before": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Before"
+          },
+          "started": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started"
+          },
+          "status": {
+            "enum": [
+              "waiting",
+              "working",
+              "done",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "path",
+          "kind",
+          "status",
+          "step",
+          "message",
+          "size_before",
+          "size_after",
+          "fraction",
+          "detail",
+          "started",
+          "finished"
+        ],
+        "title": "JobReply",
+        "type": "object"
+      },
+      "KindTotals": {
+        "properties": {
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "files",
+          "bytes"
+        ],
+        "title": "KindTotals",
+        "type": "object"
+      },
+      "PdfDocument": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "const": "pdf",
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/PdfPage"
+            },
+            "title": "Pages",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "name",
+          "pages"
+        ],
+        "title": "PdfDocument",
+        "type": "object"
+      },
+      "PdfItem": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "const": "pdf",
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "pages": {
+            "title": "Pages",
+            "type": "integer"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "places": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Places",
+            "type": "array"
+          },
+          "size_before": {
+            "title": "Size Before",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "name",
+          "path",
+          "size_before",
+          "places",
+          "pages"
+        ],
+        "title": "PdfItem",
+        "type": "object"
+      },
+      "PdfPage": {
+        "properties": {
+          "image": {
+            "title": "Image",
+            "type": "string"
+          },
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          },
+          "slide_id": {
+            "title": "Slide Id",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "page",
+          "slide_id",
+          "text",
+          "image"
+        ],
+        "title": "PdfPage",
+        "type": "object"
+      },
+      "PdfSource": {
+        "properties": {
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          },
+          "pdf": {
+            "title": "Pdf",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pdf",
+          "page"
+        ],
+        "title": "PdfSource",
+        "type": "object"
+      },
+      "PictureSource": {
+        "properties": {
+          "picture": {
+            "const": true,
+            "title": "Picture",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "picture"
+        ],
+        "title": "PictureSource",
+        "type": "object"
+      },
+      "PlaceTotals": {
+        "properties": {
+          "by_kind": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/KindTotals"
+            },
+            "title": "By Kind",
+            "type": "object"
+          },
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "empty": {
+            "title": "Empty",
+            "type": "integer"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "flagged": {
+            "items": {
+              "$ref": "#/components/schemas/FlaggedFile"
+            },
+            "title": "Flagged",
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "shared_site",
+              "personal_drive",
+              "recording_platform",
+              "folder"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "unreadable": {
+            "title": "Unreadable",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "files",
+          "bytes",
+          "by_kind",
+          "empty",
+          "unreadable",
+          "flagged"
+        ],
+        "title": "PlaceTotals",
+        "type": "object"
+      },
+      "RecordingDocument": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "const": "recording",
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/Section"
+            },
+            "title": "Sections",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "name",
+          "sections"
+        ],
+        "title": "RecordingDocument",
+        "type": "object"
+      },
+      "RecordingItem": {
+        "properties": {
+          "duration_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration S"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "const": "recording",
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "places": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Places",
+            "type": "array"
+          },
+          "size_after": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size After"
+          },
+          "size_before": {
+            "title": "Size Before",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "name",
+          "path",
+          "size_before",
+          "places",
+          "duration_s",
+          "size_after"
+        ],
+        "title": "RecordingItem",
+        "type": "object"
+      },
+      "SavingsReply": {
+        "properties": {
+          "after_bytes": {
+            "title": "After Bytes",
+            "type": "integer"
+          },
+          "before_bytes": {
+            "title": "Before Bytes",
+            "type": "integer"
+          },
+          "by_cause": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Cause",
+            "type": "object"
+          },
+          "files": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/FileSavingReply"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Files"
+          },
+          "own_data_bytes": {
+            "title": "Own Data Bytes",
+            "type": "integer"
+          },
+          "saved_bytes": {
+            "title": "Saved Bytes",
+            "type": "integer"
+          },
+          "saved_share": {
+            "title": "Saved Share",
+            "type": "number"
+          }
+        },
+        "required": [
+          "before_bytes",
+          "after_bytes",
+          "saved_bytes",
+          "saved_share",
+          "by_cause",
+          "own_data_bytes"
+        ],
+        "title": "SavingsReply",
+        "type": "object"
+      },
+      "ScanReply": {
+        "properties": {
+          "by_kind": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/KindTotals"
+            },
+            "title": "By Kind",
+            "type": "object"
+          },
+          "changed": {
+            "title": "Changed",
+            "type": "integer"
+          },
+          "empty": {
+            "title": "Empty",
+            "type": "integer"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "new": {
+            "title": "New",
+            "type": "integer"
+          },
+          "place_id": {
+            "title": "Place Id",
+            "type": "integer"
+          },
+          "place_name": {
+            "title": "Place Name",
+            "type": "string"
+          },
+          "removed": {
+            "title": "Removed",
+            "type": "integer"
+          },
+          "total_bytes": {
+            "title": "Total Bytes",
+            "type": "integer"
+          },
+          "unopened_folders": {
+            "items": {
+              "$ref": "#/components/schemas/UnopenedFolder"
+            },
+            "title": "Unopened Folders",
+            "type": "array"
+          },
+          "unreadable": {
+            "title": "Unreadable",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "place_id",
+          "place_name",
+          "files",
+          "new",
+          "changed",
+          "removed",
+          "empty",
+          "unreadable",
+          "total_bytes",
+          "by_kind",
+          "unopened_folders"
+        ],
+        "title": "ScanReply",
+        "type": "object"
+      },
+      "ScanRequest": {
+        "properties": {
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "shared_site",
+                  "personal_drive",
+                  "recording_platform",
+                  "folder"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "name"
+        ],
+        "title": "ScanRequest",
+        "type": "object"
+      },
+      "Section": {
+        "properties": {
+          "end": {
+            "title": "End",
+            "type": "number"
+          },
+          "kind": {
+            "enum": [
+              "slide",
+              "speaker_only",
+              "none"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "sentences": {
+            "items": {
+              "$ref": "#/components/schemas/SentenceReply"
+            },
+            "title": "Sentences",
+            "type": "array"
+          },
+          "slide": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlideInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "start": {
+            "title": "Start",
+            "type": "number"
+          },
+          "thumbnail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thumbnail"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "kind",
+          "slide",
+          "thumbnail",
+          "sentences"
+        ],
+        "title": "Section",
+        "type": "object"
+      },
+      "SentenceReply": {
+        "properties": {
+          "end": {
+            "title": "End",
+            "type": "number"
+          },
+          "speaker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Speaker"
+          },
+          "start": {
+            "title": "Start",
+            "type": "number"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "unsure": {
+            "title": "Unsure",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "text",
+          "unsure",
+          "speaker"
+        ],
+        "title": "SentenceReply",
+        "type": "object"
+      },
+      "SlideInfo": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "image": {
+            "title": "Image",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PdfSource"
+              },
+              {
+                "$ref": "#/components/schemas/PictureSource"
+              }
+            ],
+            "title": "Source"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "text",
+          "image",
+          "source"
+        ],
+        "title": "SlideInfo",
+        "type": "object"
+      },
+      "UnopenedFolder": {
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "reason"
+        ],
+        "title": "UnopenedFolder",
+        "type": "object"
+      },
+      "UploadReply": {
+        "properties": {
+          "queued": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Queued",
+            "type": "array"
+          }
+        },
+        "required": [
+          "queued"
+        ],
+        "title": "UploadReply",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "title": "Slimstore",
+    "version": "0.1.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/add": {
+      "post": {
+        "operationId": "add_api_add_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add"
+      }
+    },
+    "/api/duplicates": {
+      "get": {
+        "operationId": "duplicates_api_duplicates_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DuplicateGroupReply"
+                  },
+                  "title": "Response Duplicates Api Duplicates Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Duplicates"
+      }
+    },
+    "/api/health": {
+      "get": {
+        "description": "Whether the database answers; 200 either way, so the page can say how to start it.",
+        "operationId": "health_api_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Health"
+      }
+    },
+    "/api/items": {
+      "get": {
+        "operationId": "library_api_items_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "discriminator": {
+                      "mapping": {
+                        "pdf": "#/components/schemas/PdfItem",
+                        "recording": "#/components/schemas/RecordingItem"
+                      },
+                      "propertyName": "kind"
+                    },
+                    "oneOf": [
+                      {
+                        "$ref": "#/components/schemas/PdfItem"
+                      },
+                      {
+                        "$ref": "#/components/schemas/RecordingItem"
+                      }
+                    ]
+                  },
+                  "title": "Response Library Api Items Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Library"
+      }
+    },
+    "/api/items/{item_id}": {
+      "delete": {
+        "operationId": "delete_api_items__item_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete"
+      },
+      "get": {
+        "operationId": "document_api_items__item_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "discriminator": {
+                    "mapping": {
+                      "pdf": "#/components/schemas/PdfDocument",
+                      "recording": "#/components/schemas/RecordingDocument"
+                    },
+                    "propertyName": "kind"
+                  },
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/RecordingDocument"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PdfDocument"
+                    }
+                  ],
+                  "title": "Response Document Api Items  Item Id  Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Document"
+      }
+    },
+    "/api/jobs": {
+      "get": {
+        "operationId": "job_list_api_jobs_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/JobReply"
+                  },
+                  "title": "Response Job List Api Jobs Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Job List"
+      }
+    },
+    "/api/places": {
+      "get": {
+        "operationId": "places_api_places_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PlaceTotals"
+                  },
+                  "title": "Response Places Api Places Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Places"
+      }
+    },
+    "/api/places/{name}": {
+      "delete": {
+        "operationId": "forget_api_places__name__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForgetReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Forget"
+      }
+    },
+    "/api/savings": {
+      "get": {
+        "operationId": "savings_api_savings_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "files",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Files",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavingsReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Savings"
+      }
+    },
+    "/api/scan": {
+      "post": {
+        "operationId": "scan_api_scan_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScanRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScanReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Scan"
+      }
+    },
+    "/api/slides/{slide_id}/image": {
+      "get": {
+        "operationId": "slide_image_api_slides__slide_id__image_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slide_id",
+            "required": true,
+            "schema": {
+              "title": "Slide Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Slide Image"
+      }
+    },
+    "/api/thumbnails/{name}": {
+      "get": {
+        "operationId": "thumbnail_api_thumbnails__name__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Thumbnail"
+      }
+    },
+    "/api/upload": {
+      "post": {
+        "operationId": "upload_api_upload_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_api_upload_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upload"
+      }
+    }
+  }
+}

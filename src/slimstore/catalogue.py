@@ -11,7 +11,8 @@ import numpy as np
 import psycopg
 
 from slimstore import db
-from slimstore.models import LinkedSentence, ScreenKind, Sentence, SlideRecord, SlideSpan, SourceRecord
+from slimstore.models import (PRESENT_STATES, LinkedSentence, ScreenKind, Sentence, SlideRecord, SlideSpan,
+                              SourceRecord)
 
 APP_PLACE = "Added in the app"  # where files added through the app or `slimstore process` live; not storage
 
@@ -116,6 +117,17 @@ class Catalogue:
         """Every file added for processing, oldest first."""
         rows = self._conn.execute(_SOURCE + " ORDER BY c.id").fetchall()
         return [SourceRecord(r[0], r[1], Path(r[2]), r[3], r[4]) for r in rows]
+
+    def place_names_by_content(self) -> dict[int, list[str]]:
+        """For each content, the names of the places holding a present copy of it, by name. A file added in the app
+        is in the app's own place."""
+        rows = self._conn.execute(
+            "SELECT DISTINCT f.content_id, p.name FROM files f JOIN places p ON p.id = f.place_id "
+            "WHERE f.content_id IS NOT NULL AND f.state = ANY(%s) ORDER BY p.name", (list(PRESENT_STATES),)).fetchall()
+        names: dict[int, list[str]] = {}
+        for content_id, name in rows:
+            names.setdefault(content_id, []).append(name)
+        return names
 
     def source(self, source_id: int) -> SourceRecord:
         row = self._conn.execute(_SOURCE + " AND c.id = %s", (source_id,)).fetchone()
