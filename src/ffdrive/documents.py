@@ -32,7 +32,9 @@ from ffdrive.models import SourceRecord
 from ffdrive.package import PackageReport, build_document_package, find_package, read_report
 from ffdrive.pdfs import render_page
 from ffdrive.pptx import NOWHERE, find_soffice, offline_copy
+from ffdrive.pieces import rebuild_pieces
 from ffdrive.probe import sha256_of
+from ffdrive.scan import document_details
 from ffdrive.text import ocr_text
 
 RENDER_WIDTH = 960  # 页面图片的宽度：指纹、查看，以及和录像截图比较，都用这个尺寸
@@ -109,7 +111,7 @@ def _add(catalogue: Catalogue, path: Path, sha256: str, data_dir: Path,
         raise ValueError(f"{path.name} is not a document or picture")
     suffix = path.suffix.lower()
     with open_document(path, data_dir=data_dir) as doc, catalogue.transaction():  # 所有页一起加入，或者一页都不加
-        source_id = catalogue.add_source(kind, path, path.stat().st_size, sha256)
+        source_id = catalogue.add_source(kind, path, path.stat().st_size, sha256, document_details(path, kind))
         for number in range(1, doc.page_count + 1):
             page = _load_page(doc, number, path)
             picture = render_page(page, RENDER_WIDTH)
@@ -123,6 +125,7 @@ def _add(catalogue: Catalogue, path: Path, sha256: str, data_dir: Path,
                                          block["width"], block["height"], tuple(block["bbox"]))
             if progress is not None:
                 progress(number / doc.page_count)
+        rebuild_pieces(catalogue, source_id)  # searchable by its words at once, dated by its name or its file's time
     return source_id
 
 

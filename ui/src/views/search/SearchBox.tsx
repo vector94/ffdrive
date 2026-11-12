@@ -1,6 +1,6 @@
 import { Search } from "lucide-react";
 
-export type Choices = { kind: "all" | "recordings" | "documents"; place: string; older: boolean };
+export type Choices = { kind: "all" | "recordings" | "documents" | "pictures"; place: string; older: boolean };
 
 /** The one box: a keyword, a subject, a question or a request; with the kind of file, the place and older versions. */
 export function SearchBox({ text, onText, choices, onChoices, onSubmit, places, busy }: {
@@ -40,6 +40,7 @@ export function SearchBox({ text, onText, choices, onChoices, onSubmit, places, 
             <option value="all">All</option>
             <option value="recordings">Recordings</option>
             <option value="documents">Documents</option>
+            <option value="pictures">Pictures</option>
           </select>
         </label>
         {places.length > 0 && (

@@ -23,6 +23,11 @@ function reason(what: string, error: unknown): string {
   return error instanceof ApiError && error.status === 503 ? messageOf(error) : failureText(what, error);
 }
 
+/** The kinds of file each Files choice searches; all of them when none. Decks and PDFs are documents too. */
+const KINDS: Record<Choices["kind"], string[] | null> = {
+  all: null, recordings: ["recording"], documents: ["pdf", "pptx", "document"], pictures: ["image"],
+};
+
 type Load<T> = { state: "idle" } | { state: "loading" } | { state: "done"; reply: T } | { state: "failed"; error: string };
 
 /** One box for anything: passages with where each one is, and for a question an answer built only from them. */
@@ -36,7 +41,7 @@ export function SearchView({ q, health }: { q: string | null; health: Health | u
   const latest = useRef(0);
 
   function body(query: string, field: "query" | "question") {
-    const kinds = choices.kind === "recordings" ? ["recording"] : choices.kind === "documents" ? ["pdf", "pptx"] : null;
+    const kinds = KINDS[choices.kind];
     return { [field]: query, ...(kinds ? { kinds } : {}), ...(choices.place ? { places: [choices.place] } : {}),
       include_older_versions: choices.older };
   }

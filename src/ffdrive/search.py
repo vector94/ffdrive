@@ -33,7 +33,7 @@ class SearchUnavailable(Exception):
 @dataclass(frozen=True)
 class SearchFilters:
     places: list[str] | None = None
-    kinds: list[str] | None = None  # recording, pdf, pptx
+    kinds: list[str] | None = None  # recording, pdf, pptx, document or image
     after: date | None = None
     before: date | None = None
     include_older_versions: bool = False

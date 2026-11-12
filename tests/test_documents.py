@@ -274,3 +274,19 @@ def test_an_office_file_whose_links_cannot_be_read_is_refused_rather_than_conver
               lambda xml: xml.replace(b"</Relationships>", b'<Relationship TargetMode="External"'))
     with pytest.raises(UnreadableDocumentError, match="cannot be read, or damaged"):
         add_document(cat, broken, data_dir=tmp_path)
+
+
+# --- searchable at once (Stage 2) ---------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("suffix, words", [(".docx", "launch plan"), (".tiff", "budget review")])
+def test_a_document_or_a_picture_is_searchable_by_its_words_at_once_with_its_date(cat, documents, tmp_path, suffix,
+                                                                                   words):
+    ids = add_document(cat, documents.files[suffix], data_dir=tmp_path)
+    content = cat.get_slide(ids[0]).origin_source_id
+    pieces = cat.pieces_of(content)
+    assert [p.page_number for p in pieces] == list(range(1, PAGES.get(suffix, 1) + 1))
+    assert words in " ".join(p.resolved_text.lower() for p in pieces)
+    assert all(p.source_date is not None and p.date_source != "unknown" for p in pieces)  # the date filters work
+    queued = cat.connection.execute("SELECT count(DISTINCT o.piece_id) FROM outbox o JOIN pieces p ON p.id = o.piece_id "
+                                    "WHERE p.content_id = %s AND o.op = 'upsert_piece'", (content,)).fetchone()[0]
+    assert queued == len(pieces)

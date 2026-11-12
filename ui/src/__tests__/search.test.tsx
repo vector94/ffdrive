@@ -139,3 +139,19 @@ test("a search that fails says the server's own reason, not that the database is
   expect(await screen.findByText(/Search is not running/)).toBeInTheDocument();
   expect(screen.queryByText(/database/)).toBeNull();
 });
+
+test("the Files choice asks for documents, decks and PDFs together, or for pictures", async () => {
+  const fetch = server({ "POST /api/search": searched(), "GET /api/places": [] });
+  const user = userEvent.setup();
+  window.location.hash = "#/search?q=launch"; // searching again for the same words runs at once
+  render(<SearchView q="launch" health={HEALTHY} />);
+  const sent = () => fetch.mock.calls.filter(([url]) => String(url).endsWith("/api/search"))
+    .map(([, init]) => JSON.parse(String(init?.body)).kinds);
+  await waitFor(() => expect(sent()).toEqual([undefined])); // all files
+  await user.selectOptions(screen.getByRole("combobox", { name: "Files" }), "documents");
+  await user.click(screen.getByRole("button", { name: "Search" }));
+  await waitFor(() => expect(sent()).toEqual([undefined, ["pdf", "pptx", "document"]]));
+  await user.selectOptions(screen.getByRole("combobox", { name: "Files" }), "pictures");
+  await user.click(screen.getByRole("button", { name: "Search" }));
+  await waitFor(() => expect(sent()).toEqual([undefined, ["pdf", "pptx", "document"], ["image"]]));
+});

@@ -241,3 +241,24 @@ def test_ffdrive_search_says_when_it_searched_by_words_only(cat, tmp_path, os_ta
     capsys.readouterr()
     assert main(["--data", data, "search", "budget"]) == 0
     assert "uv run ffdrive index" in capsys.readouterr().err
+
+
+def test_documents_and_pictures_are_found_and_the_kind_filter_tells_them_apart(cat, documents, tmp_path, os_target):
+    from ffdrive.documents import add_document
+
+    report = cat.get_slide(add_document(cat, documents.files[".docx"], data_dir=tmp_path / "data")[0]).origin_source_id
+    poster = cat.get_slide(add_document(cat, documents.files[".png"], data_dir=tmp_path / "data")[0]).origin_source_id
+    doc(cat, make_deck(tmp_path / "Plan.pdf", PLAN))
+    ready(cat, os_target, tmp_path)
+    assert {report, poster} <= {hit.content_id for hit in search(cat, os_target, "launch plan").hits}
+    found = {kind: {hit.content_id for hit in search(cat, os_target, "launch plan",
+                                                     filters=SearchFilters(kinds=[kind])).hits}
+             for kind in ("document", "image")}
+    assert found == {"document": {report}, "image": {poster}}
+
+
+def test_the_search_page_may_ask_for_documents_and_pictures(db, tmp_path):
+    with TestClient(create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "out", transcriber=lambda *a: []),
+                    base_url="http://127.0.0.1") as client:
+        reply = client.post("/api/search", json={"query": "launch", "kinds": ["pdf", "pptx", "document", "image"]})
+    assert reply.status_code == 503  # understood; search is off in this app, as no index was given

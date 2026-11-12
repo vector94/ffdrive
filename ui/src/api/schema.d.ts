@@ -708,7 +708,7 @@ export interface components {
              */
             include_older_versions: boolean;
             /** Kinds */
-            kinds?: ("recording" | "pdf" | "pptx")[] | null;
+            kinds?: ("recording" | "pdf" | "pptx" | "document" | "image")[] | null;
             /** Places */
             places?: string[] | null;
             /** Question */
@@ -1591,7 +1591,7 @@ export interface components {
              */
             include_older_versions: boolean;
             /** Kinds */
-            kinds?: ("recording" | "pdf" | "pptx")[] | null;
+            kinds?: ("recording" | "pdf" | "pptx" | "document" | "image")[] | null;
             /**
              * Limit
              * @default 10

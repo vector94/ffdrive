@@ -176,7 +176,9 @@
                   "enum": [
                     "recording",
                     "pdf",
-                    "pptx"
+                    "pptx",
+                    "document",
+                    "image"
                   ],
                   "type": "string"
                 },
@@ -2662,7 +2664,9 @@
                   "enum": [
                     "recording",
                     "pdf",
-                    "pptx"
+                    "pptx",
+                    "document",
+                    "image"
                   ],
                   "type": "string"
                 },

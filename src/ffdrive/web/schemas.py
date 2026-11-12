@@ -372,7 +372,7 @@ class Health(BaseModel):
 class SearchRequest(BaseModel):
     query: str
     places: list[str] | None = None
-    kinds: list[Literal["recording", "pdf", "pptx"]] | None = None
+    kinds: list[Literal["recording", "pdf", "pptx", "document", "image"]] | None = None
     after: date | None = None
     before: date | None = None
     include_older_versions: bool = False
@@ -409,7 +409,7 @@ class SearchReply(BaseModel):
 class AskRequest(BaseModel):
     question: str
     places: list[str] | None = None
-    kinds: list[Literal["recording", "pdf", "pptx"]] | None = None
+    kinds: list[Literal["recording", "pdf", "pptx", "document", "image"]] | None = None
     after: date | None = None
     before: date | None = None
     include_older_versions: bool = False
