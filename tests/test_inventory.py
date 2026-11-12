@@ -3,7 +3,8 @@ from pathlib import Path
 import pytest
 
 from slimstore.catalogue import APP_PLACE
-from slimstore.inventory import Inventory, PlaceNameTakenError, PlaceRefused, ReservedPlaceNameError
+from slimstore.inventory import (Inventory, PlaceNameTakenError, PlaceRefused, ReservedPlaceNameError,
+                                 UnknownPlaceError)
 
 
 def test_a_place_name_scans_one_folder(cat, tmp_path):
@@ -73,6 +74,23 @@ def test_the_end_of_a_scan_counts_each_missing_file_once(cat, tmp_path):
     assert (inventory.known_file(place, tmp_path / "a.txt").state,
             inventory.known_file(place, tmp_path / "b.txt").state) == ("active", "removed")
     assert cat.connection.execute("SELECT scanned_at FROM places WHERE id = %s", (place,)).fetchone()[0] is not None
+
+
+def test_forgetting_a_place_removes_its_rows_and_nothing_else(cat, tmp_path):
+    cat.add_source("pdf", Path("/t/x.pdf"), 10, "ab" * 32)  # makes the app's place
+    inventory = Inventory(cat)
+    place = inventory.ensure_place("Team", "folder", tmp_path)
+    content = inventory.upsert_content("cd" * 32, "other", 5)
+    for name, state in (("a.txt", "active"), ("b.txt", "removed")):
+        inventory.record_file(place, tmp_path / name, size_bytes=5, created_at=None, modified_at=None, owner="anna",
+                              state=state, content_id=content)
+    assert inventory.forget_place("Team") == 2
+    assert (inventory.places(), inventory.files(("active", "removed"))) == ([], [])
+    assert cat.connection.execute("SELECT count(*) FROM contents").fetchone()[0] == 2  # left behind, harmless
+    for name in ("Team", APP_PLACE):  # the app's place is not a scanned place
+        with pytest.raises(UnknownPlaceError, match=f"^no place called '{name}'$"):
+            inventory.forget_place(name)
+    assert cat.connection.execute("SELECT count(*) FROM places WHERE kind = 'app'").fetchone()[0] == 1
 
 
 def test_a_content_found_again_keeps_its_id_and_kind(cat):

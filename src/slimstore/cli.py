@@ -29,6 +29,8 @@ def main(argv: list[str] | None = None) -> int:
             return _pdf_add(catalogue, args.paths)
         if args.command == "scan":
             return _scan(catalogue, args)
+        if args.command == "forget":
+            return _forget(catalogue, args.name)
         if args.command == "duplicates":
             return _duplicates(catalogue)
         if args.command == "savings":
@@ -60,6 +62,8 @@ def _parser() -> argparse.ArgumentParser:
     scan.add_argument("--name", required=True, help="the place's name, such as \"Team site\"")
     scan.add_argument("--kind", choices=PLACE_KINDS,
                       help="what kind of place it is; a new one is a folder unless you say, a known one keeps its kind")
+    forget = commands.add_parser("forget", help="forget a scanned place and what was found in it; its files stay")
+    forget.add_argument("name", metavar="NAME", help="the place's name, as given when it was scanned")
     commands.add_parser("duplicates",
                         help="list the files stored more than once in the scanned places, and the copy to keep")
     commands.add_parser("savings",
@@ -119,6 +123,18 @@ def _scan(catalogue: Catalogue, args: argparse.Namespace) -> int:
         print(f"  cannot open folder: {folder} ({reason})")
     for kind, (count, size) in sorted(report.by_kind.items(), key=lambda item: (-item[1][1], item[0])):
         print(f"  {kind}: {_files(count)}, {_size(size)}")
+    return 0
+
+
+def _forget(catalogue: Catalogue, name: str) -> int:
+    from slimstore.inventory import Inventory, ScanRunningError, UnknownPlaceError
+
+    try:
+        removed = Inventory(catalogue).forget_place(name)
+    except (UnknownPlaceError, ScanRunningError) as e:
+        print(e, file=sys.stderr)
+        return 2
+    print(f"Forgot the place '{name}' and its {_files(removed)}. The files on disk are untouched.")
     return 0
 
 

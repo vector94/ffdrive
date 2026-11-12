@@ -17,7 +17,7 @@ from pydantic import BaseModel
 from slimstore import db
 from slimstore.catalogue import Catalogue, SourceInUseError
 from slimstore.duplicates import find_duplicates
-from slimstore.inventory import Inventory, PlaceRefused
+from slimstore.inventory import Inventory, PlaceRefused, ScanRunningError, UnknownPlaceError
 from slimstore.kinds import content_kind, kind_of
 from slimstore.library import delete_results, list_items, pdf_document, recording_document
 from slimstore.models import PRESENT_STATES, DuplicateGroup, FileRow, PlaceKind, SavingsReport, ScanReport
@@ -176,8 +176,20 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
     @app.get("/api/places")
     def places(cat: Catalogue = Depends(catalogue)):
         inventory = Inventory(cat)
-        files = inventory.files(PRESENT_STATES)  # first: places are never deleted, so each file's place is then listed
-        return _place_totals(inventory.places(), files)
+        files = inventory.files(PRESENT_STATES)
+        return _place_totals(inventory.places(), files)  # a place forgotten between the two reads is left out
+
+    @app.delete("/api/places/{name:path}")  # :path, so a name holding "/" can be forgotten too
+    def forget(name: str, cat: Catalogue = Depends(catalogue)):
+        if jobs.busy():
+            raise HTTPException(409, "wait until processing has finished")
+        try:
+            removed = Inventory(cat).forget_place(name)  # the catalogue's rows only, never a file on disk
+        except UnknownPlaceError as e:
+            raise HTTPException(404, str(e)) from None
+        except ScanRunningError as e:
+            raise HTTPException(409, str(e)) from None
+        return {"forgotten": name, "files": removed}
 
     @app.get("/api/duplicates")
     def duplicates(cat: Catalogue = Depends(catalogue)):
@@ -199,11 +211,14 @@ def _scan_reply(report: ScanReport) -> dict:
 
 def _place_totals(places: list[tuple[str, PlaceKind]], files: list[FileRow]) -> list[dict]:
     """Each scanned place, by name: its files and bytes, its totals by kind, and how many files are empty or cannot be
-    read; all 0 for a place with no files present. Counted the way a scan counts, so the numbers match its report."""
+    read; all 0 for a place with no files present. Counted the way a scan counts, so the numbers match its report.
+    A file whose place is not listed, because the place was forgotten after the files were read, is left out."""
     totals = {name: {"name": name, "kind": kind, "files": 0, "bytes": 0, "by_kind": {}, "empty": 0, "unreadable": 0}
               for name, kind in places}
     for row in files:
-        place = totals[row.place_name]
+        place = totals.get(row.place_name)
+        if place is None:
+            continue
         of_kind = place["by_kind"].setdefault(content_kind(row.path), {"files": 0, "bytes": 0})
         place["files"] += 1
         place["bytes"] += row.size_bytes

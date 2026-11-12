@@ -246,8 +246,21 @@ function renderPlaces(places) {
       el("td", {}, PLACE_KINDS[place.kind] || place.kind),
       el("td", { class: "num" }, place.files, flags.length ? el("div", { class: "flags" }, flags.join(", ")) : null),
       el("td", { class: "num" }, size(place.bytes)),
-      el("td", { class: "kinds" }, kindTotals(place.by_kind)));
+      el("td", { class: "kinds" }, kindTotals(place.by_kind)),
+      el("td", { class: "actions" },
+        el("button", { class: "danger", onclick: () => forgetPlace(place) }, "Forget")));
   }));
+}
+
+async function forgetPlace(place) {
+  if (!confirm(`Forget the place ${place.name}?\n\nSlimstore forgets what it found there. ` +
+    "The files themselves stay where they are.")) return;
+  try {
+    const reply = await api("DELETE", `/api/places/${encodeURIComponent(place.name)}`);
+    scanNote(`Forgot the place '${reply.forgotten}' and its ${fileCount(reply.files)}. ` +
+      "The files on disk are untouched.");
+    loadStorage();
+  } catch (e) { scanNote(e.message, true); }
 }
 
 function renderDuplicates(groups) {

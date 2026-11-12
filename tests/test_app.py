@@ -275,6 +275,54 @@ def test_places_list_a_scanned_place_with_no_files_but_never_the_apps(client, ca
         {"name": "Empty share", "kind": "folder", "files": 0, "bytes": 0, "by_kind": {}, "empty": 0, "unreadable": 0}]
 
 
+def test_forgetting_a_place_forgets_its_files_but_never_touches_them(client, tmp_path):
+    team, home = place_with(tmp_path / "team", notes="minutes"), place_with(tmp_path / "home", notes="minutes")
+    client.post("/api/scan", json={"path": str(team), "name": "Team site", "kind": "shared_site"})
+    client.post("/api/scan", json={"path": str(home), "name": "Personal drive", "kind": "personal_drive"})
+    assert len(client.get("/api/duplicates").json()) == 1
+    reply = client.delete("/api/places/Personal drive")
+    assert (reply.status_code, reply.json()) == (200, {"forgotten": "Personal drive", "files": 1})
+    assert [place["name"] for place in client.get("/api/places").json()] == ["Team site"]
+    assert client.get("/api/duplicates").json() == []
+    savings = client.get("/api/savings?files=1").json()
+    assert ([f["place_name"] for f in savings["files"]], savings["by_cause"]["duplicates"]) == (["Team site"], 0)
+    assert (home / "notes.txt").read_text() == "minutes" and (team / "notes.txt").read_text() == "minutes"
+    assert client.post("/api/scan", json={"path": str(home), "name": "Home"}).status_code == 200  # free again
+
+
+def test_forgetting_needs_a_known_place_and_no_scan_or_processing_running(client, db, tmp_path, monkeypatch):
+    from slimstore.web.jobs import JobQueue
+    unknown = client.delete("/api/places/Nowhere")
+    assert (unknown.status_code, unknown.json()["detail"]) == (404, "no place called 'Nowhere'")
+    client.post("/api/scan", json={"path": str(place_with(tmp_path / "team", notes="minutes")), "name": "Team site"})
+    with connect(db) as other, other.transaction():
+        other.execute("SELECT pg_advisory_xact_lock(hashtext('slimstore-scan'))")  # a scan in another process
+        scanning = client.delete("/api/places/Team site")
+    assert (scanning.status_code, scanning.json()["detail"]) == (409, "a scan is already running")
+    monkeypatch.setattr(JobQueue, "busy", lambda self: True)  # as while a file is being processed
+    processing = client.delete("/api/places/Team site")
+    assert (processing.status_code, processing.json()["detail"]) == (409, "wait until processing has finished")
+    assert [place["name"] for place in client.get("/api/places").json()] == ["Team site"]
+
+
+def test_a_place_forgotten_while_the_places_are_read_is_left_out(client, db, tmp_path, monkeypatch):
+    from slimstore.catalogue import Catalogue
+    from slimstore.inventory import Inventory
+    client.post("/api/scan", json={"path": str(place_with(tmp_path / "team", notes="minutes")), "name": "Team site"})
+    real_places = Inventory.places
+
+    def places_read_after_a_forget(self):  # another request forgets the place after this one read its files
+        other = Catalogue.connect(db)
+        try:
+            Inventory(other).forget_place("Team site")
+        finally:
+            other.close()
+        return real_places(self)
+
+    monkeypatch.setattr(Inventory, "places", places_read_after_a_forget)
+    assert client.get("/api/places").json() == []
+
+
 def test_duplicates_give_each_copy_with_its_place_and_path_the_kept_one_first(client, samples, tmp_path):
     assert client.get("/api/duplicates").json() == []
     for folder, name, kind, pdf in (("home", "Personal drive", "personal_drive", samples.pdf_copy),

@@ -105,6 +105,19 @@ def test_scan_never_passes_an_unexpected_error_off_as_a_refusal(db, tmp_path, mo
         main(["--data", str(tmp_path / "data"), "scan", str(folder), "--name", "Team site"])
 
 
+def test_forget_forgets_a_place_but_never_touches_its_files(db, tmp_path, capsys):
+    team = place_with(tmp_path / "team", notes="minutes")
+    (team / "empty.txt").touch()
+    data = ["--data", str(tmp_path / "data")]
+    assert main([*data, "scan", str(team), "--name", "Team site"]) == 0
+    capsys.readouterr()
+    assert main([*data, "forget", "Team site"]) == 0
+    assert capsys.readouterr().out == "Forgot the place 'Team site' and its 2 files. The files on disk are untouched.\n"
+    assert (team / "notes.txt").exists() and (team / "empty.txt").exists()
+    assert main([*data, "forget", "Team site"]) == 2
+    assert capsys.readouterr().err == "no place called 'Team site'\n"
+
+
 def test_duplicates_lists_each_group_with_the_copy_to_keep_first(db, samples, tmp_path, capsys):
     team = place_with(tmp_path / "team", samples.pdf)
     home = place_with(tmp_path / "home", samples.pdf_copy)

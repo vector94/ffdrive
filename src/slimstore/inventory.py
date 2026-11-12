@@ -35,6 +35,10 @@ class ScanRunningError(PlaceRefused):
     """Another scan is changing the places, in this process or another. It is refused rather than waited for."""
 
 
+class UnknownPlaceError(LookupError):
+    """No scanned place has that name."""
+
+
 class Inventory:
     """Places and their files, kept in the catalogue's database."""
 
@@ -126,6 +130,22 @@ class Inventory:
             "UPDATE files SET state = 'removed' WHERE place_id = %s AND state <> 'removed' "
             "AND path <> ALL(%s::text[])", (place_id, [str(path) for path in seen])).rowcount
         self._conn.execute("UPDATE places SET scanned_at = now() WHERE id = %s", (place_id,))
+        return removed
+
+    def forget_place(self, name: str) -> int:
+        """Remove a scanned place and the files recorded in it from the catalogue, and return how many file rows went.
+
+        Only the catalogue's rows go. No file on disk is touched (N1.5), and the contents the files held stay, which is
+        harmless. Runs under the scan lock, so it raises ScanRunningError at once while a scan runs. Raises
+        UnknownPlaceError when no scanned place has that name.
+        """
+        with self._conn.transaction():
+            self.take_scan_lock()
+            row = self._conn.execute("SELECT id FROM places WHERE name = %s AND kind <> 'app'", (name,)).fetchone()
+            if row is None:
+                raise UnknownPlaceError(f"no place called '{name}'")
+            removed = self._conn.execute("DELETE FROM files WHERE place_id = %s", (row[0],)).rowcount
+            self._conn.execute("DELETE FROM places WHERE id = %s", (row[0],))
         return removed
 
     def places(self) -> list[tuple[str, PlaceKind]]:
