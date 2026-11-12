@@ -21,7 +21,7 @@ from slimstore.catalogue import Catalogue, SourceInUseError
 from slimstore.duplicates import find_duplicates
 from slimstore.inventory import Inventory, PlaceRefused, ScanRunningError, UnknownPlaceError
 from slimstore.kinds import content_kind, kind_of
-from slimstore.library import delete_results, list_items, pdf_document, recording_document
+from slimstore.library import delete_results, list_items, page_picture, pdf_document, recording_document
 from slimstore.models import PRESENT_STATES, DuplicateGroup, FileRow, PlaceKind, SavingsReport, ScanReport
 from slimstore.pdfs import render_page
 from slimstore.pipeline import Transcriber
@@ -147,12 +147,12 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
             return FileResponse(slide.image_path, media_type="image/webp")
         if slide.page_number is None:
             raise HTTPException(404, "no picture for this slide")
-        cached = data_dir / "pages" / f"{slide_id}.png"
+        pdf = cat.source(slide.origin_source_id)
+        cached = page_picture(data_dir, pdf.sha256, slide.page_number)
         if not cached.exists():
-            pdf = cat.source_path(slide.origin_source_id)
-            if not pdf.exists():
-                raise HTTPException(404, f"the PDF is gone: {pdf}")
-            with pymupdf.open(pdf) as doc:
+            if not pdf.path.exists():
+                raise HTTPException(404, f"the PDF is gone: {pdf.path}")
+            with pymupdf.open(pdf.path) as doc:
                 picture = render_page(doc[slide.page_number - 1], 960)
             cached.parent.mkdir(parents=True, exist_ok=True)
             cached.write_bytes(cv2.imencode(".png", picture)[1].tobytes())

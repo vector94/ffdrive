@@ -83,19 +83,26 @@ def _slide(catalogue: Catalogue, slide_id: int) -> dict:
     return {"id": slide_id, "text": slide.text, "image": f"/api/slides/{slide_id}/image", "source": source}
 
 
+def page_picture(data_dir: Path, sha256: str, page_number: int) -> Path:
+    """Where the app keeps the picture of a PDF page once shown. Named after the PDF's content and the page, never
+    the slide id: ids start again at 1 in a new catalogue, while the pictures stay."""
+    return data_dir / "pages" / f"{sha256}-{page_number}.png"
+
+
 def delete_results(catalogue: Catalogue, source_id: int, *, data_dir: Path, out_dir: Path) -> None:
     """Remove everything Slimstore made from one file. The file itself is never touched.
 
     Raises SourceInUseError for a PDF whose pages a processed recording shows.
     """
     src = catalogue.source(source_id)
-    page_ids = catalogue.slides_of_source(source_id) if src.kind == "pdf" else []
+    pages = ([catalogue.get_slide(slide_id).page_number for slide_id in catalogue.slides_of_source(source_id)]
+             if src.kind == "pdf" else [])
     data_dir = data_dir.resolve()
     for picture in catalogue.delete_source(source_id):
         if picture.resolve().is_relative_to(data_dir):  # only ever Slimstore's own copies
             picture.unlink(missing_ok=True)
-    for slide_id in page_ids:
-        (data_dir / "pages" / f"{slide_id}.png").unlink(missing_ok=True)
+    for page_number in pages:
+        page_picture(data_dir, src.sha256, page_number).unlink(missing_ok=True)
     if src.kind == "recording":
         package = find_package(out_dir, src.path, src.sha256)
         if package is not None:

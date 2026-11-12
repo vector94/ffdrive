@@ -3,13 +3,16 @@ import shutil
 import threading
 import time
 
+import cv2
 import psycopg
+import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 
 from conftest import place_with
 from slimstore.db import connect
 from slimstore.models import Sentence
+from slimstore.pdfs import add_pdf, render_page
 from slimstore.web.app import create_app
 
 
@@ -121,6 +124,27 @@ def test_a_pdf_reads_page_by_page(samples, client, tmp_path):
     client.post("/api/add", json={"path": str(samples.pdf)}); wait(client)
     pages = client.get(f"/api/items/{items(client, 'pdf')[0]['id']}").json()["pages"]
     assert [p["page"] for p in pages] == [1, 2, 3, 4] and client.get(pages[0]["image"]).status_code == 200
+
+
+def test_a_page_picture_left_by_an_earlier_catalogue_is_never_shown(client, cat, samples, tmp_path):
+    ids = add_pdf(cat, samples.pdf)
+    pages = tmp_path / "data" / "pages"
+    pages.mkdir(parents=True, exist_ok=True)
+    (pages / f"{ids[0]}.png").write_bytes(b"an earlier catalogue's picture")  # slide ids start again in a new one
+    reply = client.get(f"/api/slides/{ids[0]}/image")
+    with pymupdf.open(samples.pdf) as doc:
+        page_one = cv2.imencode(".png", render_page(doc[0], 960))[1].tobytes()
+    assert (reply.status_code, reply.content) == (200, page_one)
+
+
+def test_deleting_a_pdf_removes_its_page_pictures(client, cat, samples, tmp_path):
+    ids = add_pdf(cat, samples.pdf)
+    for slide_id in ids[:2]:
+        assert client.get(f"/api/slides/{slide_id}/image").status_code == 200
+    pages = tmp_path / "data" / "pages"
+    assert len(list(pages.iterdir())) == 2
+    assert client.delete(f"/api/items/{cat.get_slide(ids[0]).origin_source_id}").status_code == 200
+    assert list(pages.iterdir()) == []
 
 
 def test_an_uploaded_file_is_processed_and_kept_in_the_data_folder(samples, client, tmp_path):
