@@ -17,6 +17,7 @@ export function AddFiles({ onQueued }: { onQueued: () => void }) {
   const [busy, setBusy] = useState(false);
   const [pathNote, setPathNote] = useState<Note>(null);
   const [uploadNote, setUploadNote] = useState<Note>(null);
+  const [withSound, setWithSound] = useState(false); // recordings: also keep the speech as sound (level B)
   const chooser = useRef<HTMLInputElement>(null);
   const ids = { path: useId(), files: useId() };
 
@@ -37,7 +38,8 @@ export function AddFiles({ onQueued }: { onQueued: () => void }) {
 
   function add(event: FormEvent) {
     event.preventDefault();
-    void queue(() => sendJson<AddReply>("POST", "/api/add", { path: path.trim() }), setPathNote, () => setPath(""));
+    void queue(() => sendJson<AddReply>("POST", "/api/add", { path: path.trim(), level: withSound ? "B" : "A" }),
+      setPathNote, () => setPath(""));
   }
 
   function upload(event: FormEvent) {
@@ -49,6 +51,7 @@ export function AddFiles({ onQueued }: { onQueued: () => void }) {
     }
     const form = new FormData();
     for (const file of Array.from(chosen)) form.append("files", file);
+    form.append("level", withSound ? "B" : "A");
     void queue(() => sendForm<UploadReply>("/api/upload", form), setUploadNote, () => {
       if (chooser.current) chooser.current.value = "";
     });
@@ -83,6 +86,14 @@ export function AddFiles({ onQueued }: { onQueued: () => void }) {
           <Said note={uploadNote} />
         </form>
       </div>
+      <label className="mt-4 flex max-w-3xl items-start gap-2 text-sm">
+        <input type="checkbox" checked={withSound} onChange={(event) => setWithSound(event.target.checked)}
+          className="mt-1 accent-cobalt" />
+        <span>
+          Also keep the speech as sound, to play a recording alongside its slides. It adds about 9 MB for each hour
+          of recording.
+        </span>
+      </label>
     </Section>
   );
 }

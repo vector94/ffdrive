@@ -53,6 +53,14 @@ export function SlideStage({ section, index, count, onSelect }: {
           <pre className="mt-2 rounded-md border border-line bg-surface p-3 font-sans text-sm whitespace-pre-wrap">{text}</pre>
         </details>
       )}
+      {section.slide?.notes.trim() && (
+        <details className="mt-3">
+          <summary className="cursor-pointer text-sm font-medium">Speaker notes</summary>
+          <p className="mt-2 rounded-md border border-line bg-surface p-3 text-sm whitespace-pre-wrap">
+            {section.slide.notes.trim()}
+          </p>
+        </details>
+      )}
       <p className="mt-3 text-xs text-muted">The ← and → keys move between sections.</p>
     </div>
   );

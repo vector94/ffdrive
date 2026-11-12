@@ -41,6 +41,13 @@ export function count(n: number): string {
   return COUNT.format(n);
 }
 
+const DAY = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+
+/** A date as a day, such as "15 Mar 2026". */
+export function day(iso: string): string {
+  return DAY.format(new Date(iso));
+}
+
 /** How many pages a PDF has, or slides a PowerPoint deck has, such as "1 page" or "12 slides". */
 export function pagesText(kind: "pdf" | "pptx", n: number): string {
   const one = kind === "pptx" ? "slide" : "page";

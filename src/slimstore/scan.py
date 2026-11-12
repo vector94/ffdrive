@@ -101,6 +101,17 @@ def doc_number_from_name_or_meta(name: str, subject: str | None = None) -> str |
     return code if _CODE.fullmatch(code) else None
 
 
+def document_details(path: Path, kind: str) -> dict[str, Any]:
+    """What a scan would record of a file added in the app: its revision, document number, own date and where that
+    date came from. A file whose properties cannot be read gets the date its name or its modified time gives."""
+    details = {"modified_at": _utc(path.stat().st_mtime)}
+    try:
+        inside = _read_pdf(path) if kind == "pdf" else _read_pptx(path) if kind == "pptx" else _Inside()
+    except OSError:
+        inside = _Inside()
+    return {"revision": revision_from_name(path.name)} | _dated(path, inside, details)
+
+
 def scan_place(catalogue: Catalogue, root: Path, *, name: str, kind: PlaceKind | None = None) -> ScanReport:
     """Record every file in the folder and its subfolders as the place `name`, in one transaction.
 

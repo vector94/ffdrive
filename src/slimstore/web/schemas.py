@@ -109,6 +109,9 @@ class JobReply(BaseModel):
     finished: float | None
 
 
+DateSource = Literal["metadata", "filename", "file_mtime", "unknown"]
+
+
 class DocumentItem(BaseModel):
     """A PDF or a PowerPoint deck in the library."""
 
@@ -120,6 +123,9 @@ class DocumentItem(BaseModel):
     places: list[str]  # the places holding its files; "Added in the app" for files added in the app
     pages: int  # a PDF's pages, or a deck's slides
     size_after: int | None  # its smaller copy, which loses nothing; None when it is kept as it is
+    revision: str | None  # its revision, from its name, such as B for "Roadmap rev B.pdf"
+    doc_date: datetime | None  # its own date
+    date_source: DateSource  # where that date came from: inside the file, its name, or when it was last changed
 
 
 class RecordingItem(BaseModel):
@@ -132,6 +138,9 @@ class RecordingItem(BaseModel):
     duration_s: float | None  # None until its package exists
     size_after: int | None
     partly_read_slides: int  # slides it shows that are only partly read
+    package_level: Literal["A", "B", "C"] | None  # its smaller version's level; None until it exists
+    has_audio: bool  # its smaller version keeps the speech as sound, for Watch mode
+    motion_warning: bool  # much of it shows continuous motion, which the slides kept may miss
 
 
 LibraryItem = Annotated[DocumentItem | RecordingItem, Field(discriminator="kind")]
@@ -202,6 +211,87 @@ class PdfDocument(BaseModel):
 
 
 Document = Annotated[RecordingDocument | PdfDocument, Field(discriminator="kind")]
+
+
+class VersionReply(BaseModel):
+    """Another version of a document."""
+
+    content_id: int
+    name: str
+    kind: str
+    revision: str | None
+    slides: int
+    in_library: bool  # added to Slimstore, so it can be opened and compared
+
+
+class ShownReply(BaseModel):
+    """A recording that shows a document's slides, or a document whose slides a recording shows."""
+
+    content_id: int
+    name: str
+    kind: str
+    first_start_s: float  # when the recording first shows one of them
+    slides: int
+
+
+class SharedReply(BaseModel):
+    """Another file holding some of the same slides."""
+
+    content_id: int
+    name: str
+    kind: str
+    slides: int
+
+
+class RelatedReply(BaseModel):
+    copies: list[CopyReply]  # where the file is stored in the scanned places
+    older_versions: list[VersionReply]  # nearest first
+    newer_versions: list[VersionReply]  # nearest first
+    recordings_showing: list[ShownReply]
+    decks_shown: list[ShownReply]
+    shared_slides: list[SharedReply]
+
+
+class SlideSide(BaseModel):
+    slide_id: int
+    page: int | None
+    image: str
+    text: str
+
+
+class WordToken(BaseModel):
+    op: Literal["same", "removed", "added"]
+    word: str
+    number: bool  # a number, such as X9 or 120W: a changed one stands out
+
+
+class SlideDiffReply(BaseModel):
+    change: Literal["unchanged", "changed", "added", "removed"]
+    older: SlideSide | None
+    newer: SlideSide | None
+    words: list[WordToken]  # the newer slide's words, with the older's left out
+
+
+class VersionInfo(BaseModel):
+    id: int
+    name: str
+    kind: Literal["pdf", "pptx"]
+    revision: str | None
+    pages: int
+
+
+class DiffCounts(BaseModel):
+    unchanged: int
+    changed: int
+    added: int
+    removed: int
+
+
+class VersionDiffReply(BaseModel):
+    older: VersionInfo
+    newer: VersionInfo
+    counts: DiffCounts
+    slides: list[SlideDiffReply]  # in the newer version's order; a removed slide after the one it followed
 
 
 class AddReply(BaseModel):

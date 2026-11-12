@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from conftest import place_with
-from decks import make_bloated_pdf, make_pdf_with_meta, make_pptx
+from decks import make_bloated_pdf, make_deck, make_pdf_with_meta, make_pptx
 from slimstore.db import connect
 from slimstore.models import Sentence
 from slimstore.kinds import NOT_A_DECK
@@ -597,3 +597,89 @@ def test_a_pdf_that_would_not_get_smaller_is_kept_as_it_is(client, tmp_path):
     [job] = wait(client)
     assert (job["status"], job["message"], job["size_after"]) == ("done", "1 page, kept as it is", None)
     assert items(client, "pdf")[0]["size_after"] is None
+
+
+# --- the viewer's upgrades: sound, related files, versions compared ----------------------------------------------------
+
+def test_a_recording_asked_for_at_level_b_lists_its_level_and_streams_its_sound(samples, client):
+    client.post("/api/add", json={"path": str(samples.video), "level": "B"})
+    wait(client)
+    [item] = items(client, "recording")
+    assert (item["package_level"], item["has_audio"], item["motion_warning"]) == ("B", True, False)
+    sound = client.get(f"/api/items/{item['id']}/audio")
+    assert (sound.status_code, sound.headers["content-type"]) == (200, "audio/ogg") and sound.content
+
+
+def test_a_level_a_recording_has_no_sound_to_stream(samples, client):
+    client.post("/api/add", json={"path": str(samples.video)})
+    wait(client)
+    [item] = items(client, "recording")
+    assert (item["package_level"], item["has_audio"]) == ("A", False)
+    refused = client.get(f"/api/items/{item['id']}/audio")
+    assert (refused.status_code, refused.json()["detail"]) == (404, "this recording's smaller version keeps no sound")
+
+
+def test_an_upload_can_ask_for_the_speech_as_sound(samples, client):
+    with samples.video.open("rb") as f:
+        client.post("/api/upload", files=[("files", ("Kick off.mp4", f, "video/mp4"))], data={"level": "B"})
+    wait(client)
+    assert items(client, "recording")[0]["has_audio"] is True
+
+
+REV_B = ["Title: Radio 4490", "Baseband: Radio 4490 uses chip X9 at 120W", "Legacy appendix"]
+REV_C = ["Title: Radio 4490", "New thermal overview slide", "Baseband: Radio 4490 uses chip X10 at 115W"]
+
+
+def two_revisions(client, tmp_path):
+    folder = tmp_path / "decks"
+    folder.mkdir()
+    make_deck(folder / "Architecture Rev B.pdf", REV_B)
+    make_deck(folder / "Architecture Rev C.pdf", REV_C)
+    client.post("/api/add", json={"path": str(folder)})
+    wait(client)
+    by_name = {item["name"]: item["id"] for item in items(client, "pdf")}
+    return by_name["Architecture Rev B.pdf"], by_name["Architecture Rev C.pdf"]
+
+
+def test_related_lists_the_other_versions_that_can_be_opened(client, tmp_path):
+    rev_b, rev_c = two_revisions(client, tmp_path)
+    related = client.get(f"/api/items/{rev_b}/related").json()
+    [newer] = related["newer_versions"]
+    assert (newer["content_id"], newer["name"], newer["revision"], newer["in_library"]) == (
+        rev_c, "Architecture Rev C.pdf", "C", True)
+    assert related["older_versions"] == [] and related["copies"] == [] and related["recordings_showing"] == []
+
+
+def test_two_versions_compare_slide_by_slide_with_the_older_on_the_left(client, tmp_path):
+    rev_b, rev_c = two_revisions(client, tmp_path)
+    for first, second in ((rev_c, rev_b), (rev_b, rev_c)):  # whichever is open, the older one is on the left
+        diff = client.get(f"/api/items/{first}/diff/{second}").json()
+        assert (diff["older"]["id"], diff["newer"]["id"], diff["newer"]["revision"]) == (rev_b, rev_c, "C")
+    assert diff["counts"] == {"unchanged": 1, "changed": 1, "added": 1, "removed": 1}
+    assert [s["change"] for s in diff["slides"]] == ["unchanged", "added", "changed", "removed"]
+    changed = diff["slides"][2]
+    assert (changed["older"]["page"], changed["newer"]["page"]) == (2, 3)
+    assert changed["newer"]["image"] == f"/api/slides/{changed['newer']['slide_id']}/image"
+    assert {"op": "removed", "word": "X9", "number": True} in changed["words"]
+    assert {"op": "added", "word": "X10", "number": True} in changed["words"]
+    assert diff["slides"][1]["older"] is None and diff["slides"][3]["newer"] is None
+
+
+def test_comparing_needs_two_different_documents_in_the_library(client, samples, tmp_path):
+    rev_b, _ = two_revisions(client, tmp_path)
+    client.post("/api/add", json={"path": str(samples.video)})
+    wait(client)
+    talk = items(client, "recording")[0]["id"]
+    same = client.get(f"/api/items/{rev_b}/diff/{rev_b}")
+    assert (same.status_code, same.json()["detail"]) == (400, "choose another version to compare with")
+    recording = client.get(f"/api/items/{rev_b}/diff/{talk}")
+    assert (recording.status_code, recording.json()["detail"]) == (400, "only PDFs and PowerPoint decks can be compared")
+    assert client.get(f"/api/items/{rev_b}/diff/99999").status_code == 404
+
+
+def test_a_documents_item_says_its_revision_and_where_its_date_came_from(client, tmp_path):
+    pdf = make_pdf_with_meta(tmp_path / "Roadmap rev B.pdf", mod_date="D:20260315100000Z")
+    client.post("/api/add", json={"path": str(pdf)})
+    wait(client)
+    [item] = items(client, "pdf")
+    assert (item["revision"], item["doc_date"], item["date_source"]) == ("B", "2026-03-15T10:00:00Z", "metadata")

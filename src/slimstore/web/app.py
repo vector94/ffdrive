@@ -6,12 +6,13 @@ import shutil
 from collections.abc import Iterator
 from dataclasses import asdict
 from pathlib import Path
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 import cv2
 import psycopg
 import pymupdf
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, UploadFile
+from fastapi import Depends, FastAPI, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -22,17 +23,20 @@ from slimstore.catalogue import Catalogue, SourceInUseError
 from slimstore.duplicates import find_duplicates
 from slimstore.inventory import Inventory, PlaceRefused, ScanRunningError, UnknownPlaceError
 from slimstore.kinds import content_kind, kind_of
-from slimstore.library import (delete_results, item_row, list_items, page_picture, deck_document,
-                               recording_document)
-from slimstore.models import PRESENT_STATES, DuplicateGroup, FileRow, PlaceKind, SavingsReport, ScanReport
+from slimstore.library import (deck_document, delete_results, diff_reply, item_row, list_items, page_picture,
+                               recording_document, version_info)
+from slimstore.models import PRESENT_STATES, DuplicateGroup, FileRow, PlaceKind, SavingsReport, ScanReport, SourceRecord
+from slimstore.package import AUDIO, find_package
 from slimstore.pdfs import render_page
 from slimstore.pipeline import Transcriber
 from slimstore.savings import savings_report
 from slimstore.scan import scan_place, why_not_scanned
 from slimstore.transcribe import DEFAULT_MODEL, transcribe_isolated
+from slimstore.versions import diff_versions, related_to, version_order
 from slimstore.web.jobs import JobQueue, find_files
 from slimstore.web.schemas import (AddReply, DeleteReply, Document, DuplicateGroupReply, ForgetReply, Health, JobReply,
-                                   LibraryItem, LogEntry, PlaceTotals, SavingsReply, ScanReply, UploadReply)
+                                   LibraryItem, LogEntry, PlaceTotals, RelatedReply, SavingsReply, ScanReply, UploadReply,
+                                   VersionDiffReply)
 
 UI_BUILD = Path(__file__).parent / "ui_build"  # the React app, built from ui/ and committed
 LOCAL_NAMES = ["127.0.0.1", "localhost"]  # this laptop's own names, the only ones the app answers to
@@ -40,6 +44,7 @@ LOCAL_NAMES = ["127.0.0.1", "localhost"]  # this laptop's own names, the only on
 
 class AddRequest(BaseModel):
     path: str
+    level: Literal["A", "B"] = "A"  # for recordings: B also keeps the speech as sound
 
 
 class ScanRequest(BaseModel):
@@ -117,11 +122,11 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
             found, skipped = ([path], []) if kind_of(path) else ([], [path])
         else:
             raise HTTPException(400, f"no such file or folder: {request.path}")
-        queued = jobs.add([p.resolve() for p in found])
+        queued = jobs.add([p.resolve() for p in found], level=request.level)
         return {"queued": [job.name for job in queued], "skipped": [p.name for p in skipped]}
 
     @app.post("/api/upload", response_model=UploadReply)
-    def upload(files: list[UploadFile]):
+    def upload(files: list[UploadFile], level: Annotated[Literal["A", "B"], Form()] = "A"):
         uploads = data_dir / "uploads"
         uploads.mkdir(parents=True, exist_ok=True)
         saved = []
@@ -137,7 +142,7 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
             with target.open("wb") as out:
                 shutil.copyfileobj(file.file, out)
             saved.append(target)
-        return {"queued": [job.name for job in jobs.add(saved)]}
+        return {"queued": [job.name for job in jobs.add(saved, level=level)]}
 
     @app.get("/api/jobs", response_model=list[JobReply])
     def job_list():
@@ -156,6 +161,51 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
             raise HTTPException(404, "not in the library") from None
         document = deck_document(cat, item_id) if kind in ("pdf", "pptx") else recording_document(cat, item_id)
         return document | {"item": item_row(cat, item_id, out_dir)}  # for the viewer's header
+
+    def known_item(cat: Catalogue, item_id: int) -> SourceRecord:
+        try:
+            return cat.source(item_id)
+        except KeyError:
+            raise HTTPException(404, "not in the library") from None
+
+    @app.get("/api/items/{item_id}/audio")
+    def audio(item_id: int, cat: Catalogue = Depends(catalogue)):
+        """A recording's speech kept as sound, for Watch mode. FileResponse answers byte ranges, so it can be scrubbed."""
+        src = known_item(cat, item_id)
+        package = find_package(out_dir, src.path, src.sha256)
+        sound = package / AUDIO if package is not None else None
+        if sound is None or not sound.is_file():
+            raise HTTPException(404, "this recording's smaller version keeps no sound")
+        return FileResponse(sound, media_type="audio/ogg")
+
+    @app.get("/api/items/{item_id}/related", response_model=RelatedReply)
+    def related(item_id: int, cat: Catalogue = Depends(catalogue)):
+        known_item(cat, item_id)
+        summary = related_to(cat, item_id)
+        versions = summary.older_versions + summary.newer_versions
+        openable = cat.in_library([v.content_id for v in versions])
+        return {"copies": [{"place_name": c.place_name, "place_kind": c.place_kind, "path": str(c.path)}
+                           for c in summary.copies],
+                "older_versions": [asdict(v) | {"in_library": v.content_id in openable} for v in summary.older_versions],
+                "newer_versions": [asdict(v) | {"in_library": v.content_id in openable} for v in summary.newer_versions],
+                "recordings_showing": [asdict(s) for s in summary.recordings_showing],
+                "decks_shown": [asdict(s) for s in summary.decks_shown],
+                "shared_slides": [asdict(s) for s in summary.shared_slides]}
+
+    @app.get("/api/items/{item_id}/diff/{other_id}", response_model=VersionDiffReply)
+    def diff(item_id: int, other_id: int, cat: Catalogue = Depends(catalogue)):
+        """Two versions of a document slide by slide, the older on the left, whichever of them is open."""
+        sources = [known_item(cat, item_id), known_item(cat, other_id)]
+        if item_id == other_id:
+            raise HTTPException(400, "choose another version to compare with")
+        if any(src.kind not in ("pdf", "pptx") for src in sources):
+            raise HTTPException(400, "only PDFs and PowerPoint decks can be compared")
+        older, newer = version_order(cat, item_id, other_id)
+        entries = diff_versions(cat, older, newer)
+        return {"older": version_info(cat, older), "newer": version_info(cat, newer),
+                "counts": {change: sum(entry.change == change for entry in entries)
+                           for change in ("unchanged", "changed", "added", "removed")},
+                "slides": [diff_reply(cat, entry) for entry in entries]}
 
     @app.get("/api/items/{item_id}/log", response_model=list[LogEntry])
     def processing_log(item_id: int, cat: Catalogue = Depends(catalogue)):

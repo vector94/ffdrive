@@ -28,7 +28,7 @@ export default function App() {
             {route.view === "storage" ? (
               <StorageView />
             ) : route.view === "item" ? (
-              <ViewerView key={route.id} id={route.id} t={route.t} />
+              <ViewerView key={route.id} id={route.id} t={route.t} page={route.page} compare={route.compare} />
             ) : (
               <LibraryView />
             )}

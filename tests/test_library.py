@@ -133,3 +133,10 @@ def test_a_pdf_with_a_smaller_copy_lists_its_size_after_and_a_deck_has_none(cat,
     add_pptx(cat, make_pptx(tmp_path / "Radio.pptx", DECK), data_dir=tmp_path / "data")
     rows = {row["kind"]: row for row in list_items(cat, tmp_path / "out")}
     assert (rows["pdf"]["size_after"], rows["pptx"]["size_after"]) == (report.after_bytes, None)
+
+
+def test_a_recording_with_continuous_motion_says_so_in_the_library(cat, tmp_path):
+    talk = cat.add_source("recording", tmp_path / "Screen demo.mp4", 1000, "d" * 64)
+    cat.set_motion_warning(talk, True)
+    [row] = list_items(cat, tmp_path / "out")
+    assert (row["motion_warning"], row["package_level"], row["has_audio"]) == (True, None, False)

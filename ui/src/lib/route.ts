@@ -1,18 +1,36 @@
 import { useMemo, useSyncExternalStore } from "react";
 
-/** Where the page is, from the address's hash: #/library (the default), #/library/<id>?t=<seconds>, #/storage. */
-export type Route = { view: "library" } | { view: "storage" } | { view: "item"; id: number; t: number | null };
+/** Where the page is, from the address's hash: #/library (the default), #/storage, and a file in the library:
+ * #/library/<id>, at a time (?t=<seconds>), at a page (?page=<n>) or compared with another version (?compare=<id>). */
+export type Route =
+  | { view: "library" }
+  | { view: "storage" }
+  | { view: "item"; id: number; t: number | null; page: number | null; compare: number | null };
 
 export function parseRoute(hash: string): Route {
   const [path, query = ""] = hash.replace(/^#/, "").split("?", 2);
   if (path === "/storage") return { view: "storage" };
   const item = /^\/library\/(\d+)$/.exec(path);
   if (item) {
-    const raw = new URLSearchParams(query).get("t");
+    const params = new URLSearchParams(query);
+    const raw = params.get("t");
     const t = raw === null || raw.trim() === "" ? NaN : Number(raw);
-    return { view: "item", id: Number(item[1]), t: Number.isFinite(t) && t >= 0 ? t : null };
+    return {
+      view: "item", id: Number(item[1]), t: Number.isFinite(t) && t >= 0 ? t : null,
+      page: whole(params.get("page")), compare: whole(params.get("compare")),
+    };
   }
   return { view: "library" };
+}
+
+/** A time for the address: rounded up to a tenth of a second, so it still falls inside the section starting then. */
+export function timeParam(seconds: number): string {
+  return String(Math.ceil(seconds * 10 - 1e-6) / 10);
+}
+
+/** A whole number from 1 up, or null. */
+function whole(raw: string | null): number | null {
+  return raw !== null && /^\d+$/.test(raw) && Number(raw) > 0 ? Number(raw) : null;
 }
 
 function subscribe(changed: () => void): () => void {

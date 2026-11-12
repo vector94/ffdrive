@@ -1,11 +1,12 @@
 import type { Section } from "../../api/client";
 import { clock } from "../../lib/format";
 
-/** The sentences in order. Clicking one selects its section; the selected section's sentences are marked. */
+/** The sentences in order. Clicking one selects its section, and tells when the sentence starts; the selected
+ * section's sentences are marked. */
 export function Transcript({ sections, selected, onSelect }: {
   sections: Section[];
   selected: number;
-  onSelect: (index: number) => void;
+  onSelect: (index: number, start: number) => void;
 }) {
   const said = sections.flatMap((section, index) => section.sentences.map((sentence) => ({ sentence, index })));
   if (!said.length) return <p className="text-sm text-muted">Nothing was said, or the recording has no sound.</p>;
@@ -22,7 +23,7 @@ export function Transcript({ sections, selected, onSelect }: {
         const here = index === selected;
         return (
           <li key={i}>
-            <button type="button" onClick={() => onSelect(index)} aria-current={here ? "true" : undefined}
+            <button type="button" onClick={() => onSelect(index, sentence.start)} aria-current={here ? "true" : undefined}
               className={`w-full rounded border-l-2 px-2 py-1.5 text-left text-sm leading-6 ${
                 here ? "border-cobalt bg-cobalt-soft" : "border-transparent hover:bg-surface"}`}>
               <span className="mr-2 text-xs text-muted tabular-nums">{clock(sentence.start)}</span>

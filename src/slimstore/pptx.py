@@ -36,6 +36,7 @@ from slimstore.kinds import LOCKED_OR_OLD_DECK, NOT_A_DECK, OLD_OFFICE
 from slimstore.match import save_picture
 from slimstore.pdfs import render_page
 from slimstore.probe import sha256_of
+from slimstore.scan import document_details
 from slimstore.versions import rebuild_version_links
 
 CONVERT_TIMEOUT_S = 300  # LibreOffice gets this long to draw a deck before the text-only pictures are used
@@ -204,7 +205,8 @@ def add_pptx(catalogue: Catalogue, pptx_path: Path, *, data_dir: Path, render_wi
     written: list[Path] = []
     try:
         with _artist(pptx_path, slides, size, render_width) as (draw, fallback_reason), catalogue.transaction():
-            source_id = catalogue.add_source("pptx", pptx_path, pptx_path.stat().st_size, sha256)
+            source_id = catalogue.add_source("pptx", pptx_path, pptx_path.stat().st_size, sha256,
+                                             document_details(pptx_path, "pptx"))
             ids = []
             for index, slide in enumerate(slides):
                 picture, text = draw(index)

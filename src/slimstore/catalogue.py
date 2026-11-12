@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime
 from functools import partial
 from pathlib import Path
 from typing import Literal
@@ -94,8 +95,11 @@ class Catalogue:
 
     # --- sources -------------------------------------------------------------------------------
 
-    def add_source(self, kind: Literal["pdf", "pptx", "recording"], path: Path, size_bytes: int, sha256: str) -> int:
-        """Add a file for processing and return its content id. The same content at two paths is one id."""
+    def add_source(self, kind: Literal["pdf", "pptx", "recording"], path: Path, size_bytes: int, sha256: str,
+                   details: dict | None = None) -> int:
+        """Add a file for processing and return its content id. The same content at two paths is one id. `details`
+        are what a scan would record of the file: its revision, document number, own date and that date's source."""
+        details = details or {}
         with self.transaction():
             content_id = self._conn.execute(
                 "INSERT INTO contents (sha256, kind, size_bytes, added_for_processing, added_path) "
@@ -106,9 +110,13 @@ class Catalogue:
                 (sha256, kind, size_bytes, str(path))).fetchone()[0]
             place_id = self._app_place()
             self._conn.execute(
-                "INSERT INTO files (place_id, path, content_id, size_bytes) VALUES (%s, %s, %s, %s) "
+                "INSERT INTO files (place_id, path, content_id, size_bytes, revision, doc_number, doc_date, date_source) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
                 "ON CONFLICT (place_id, path) DO UPDATE SET content_id = EXCLUDED.content_id, "
-                "size_bytes = EXCLUDED.size_bytes, state = 'active'", (place_id, str(path), content_id, size_bytes))
+                "size_bytes = EXCLUDED.size_bytes, state = 'active', revision = EXCLUDED.revision, "
+                "doc_number = EXCLUDED.doc_number, doc_date = EXCLUDED.doc_date, date_source = EXCLUDED.date_source",
+                (place_id, str(path), content_id, size_bytes, details.get("revision"), details.get("doc_number"),
+                 details.get("doc_date"), details.get("date_source", "unknown")))
         return content_id
 
     def _app_place(self) -> int:
@@ -205,6 +213,28 @@ class Catalogue:
         self._conn.execute("UPDATE contents SET package_uri = %s, package_bytes = %s, package_level = %s, "
                            "motion_warning = %s WHERE id = %s",
                            (str(package_dir), package_bytes, level, motion_warning, content_id))
+
+    def document_dates(self, content_id: int | None = None) -> dict[int, tuple[str | None, datetime | None, str]]:
+        """For each content, or the one given: the revision, own date and that date's source of its best-dated file,
+        a date from inside the file first, then from a name, then a modified time."""
+        rows = self._conn.execute(
+            "SELECT DISTINCT ON (f.content_id) f.content_id, f.revision, f.doc_date, f.date_source FROM files f "
+            "JOIN places p ON p.id = f.place_id WHERE f.content_id IS NOT NULL AND f.state = ANY(%s) "
+            "AND (%s::bigint IS NULL OR f.content_id = %s) ORDER BY f.content_id, "
+            "CASE f.date_source WHEN 'metadata' THEN 0 WHEN 'filename' THEN 1 WHEN 'file_mtime' THEN 2 ELSE 3 END, "
+            "p.kind = 'app' DESC, f.path", (list(PRESENT_STATES), content_id, content_id)).fetchall()
+        return {row[0]: (row[1], row[2], row[3]) for row in rows}
+
+    def motion_warnings(self, content_id: int | None = None) -> set[int]:
+        """The recordings, or the one given, that show continuous motion."""
+        return {row[0] for row in self._conn.execute(
+            "SELECT id FROM contents WHERE motion_warning AND (%s::bigint IS NULL OR id = %s)",
+            (content_id, content_id))}
+
+    def in_library(self, content_ids: list[int]) -> set[int]:
+        """Those of these contents that were added for processing, so the library can open them."""
+        return {row[0] for row in self._conn.execute(
+            "SELECT id FROM contents WHERE added_for_processing AND id = ANY(%s)", (content_ids,))}
 
     def set_motion_warning(self, content_id: int, warning: bool) -> None:
         """Remember whether a recording shows continuous motion that still slides may miss."""

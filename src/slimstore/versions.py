@@ -208,6 +208,20 @@ def rebuild_version_links(catalogue: Catalogue) -> int:
     return len(links)
 
 
+def version_order(catalogue: Catalogue, a: int, b: int) -> tuple[int, int]:
+    """Two documents as (older, newer): by their version links, else by their revisions, else `b` first, so the
+    document open in the viewer is shown as the newer one."""
+    if b in {v.content_id for v in _chain(catalogue, a, "older")}:
+        return b, a
+    if b in {v.content_id for v in _chain(catalogue, a, "newer")}:
+        return a, b
+    documents = _documents(catalogue)
+    key_a, key_b = (revision_sort_key(documents[c].revision) if c in documents else None for c in (a, b))
+    if key_a is not None and key_b is not None and key_a[0] == key_b[0] and key_a != key_b:
+        return (a, b) if key_a < key_b else (b, a)
+    return b, a
+
+
 # --- what changed between two versions --------------------------------------------------------------------------------
 
 def diff_versions(catalogue: Catalogue, older_id: int, newer_id: int) -> list[SlideDiffEntry]:

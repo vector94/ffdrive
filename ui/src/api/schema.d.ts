@@ -93,6 +93,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/items/{item_id}/audio": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Audio
+         * @description A recording's speech kept as sound, for Watch mode. FileResponse answers byte ranges, so it can be scrubbed.
+         */
+        get: operations["audio_api_items__item_id__audio_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/items/{item_id}/diff/{other_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Diff
+         * @description Two versions of a document slide by slide, the older on the left, whichever of them is open.
+         */
+        get: operations["diff_api_items__item_id__diff__other_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/items/{item_id}/log": {
         parameters: {
             query?: never;
@@ -105,6 +145,23 @@ export interface paths {
          * @description The latest processing run's entries, in order; [] for a file processed before the log existed.
          */
         get: operations["processing_log_api_items__item_id__log_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/items/{item_id}/related": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Related */
+        get: operations["related_api_items__item_id__related_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -262,6 +319,12 @@ export interface components {
         };
         /** AddRequest */
         AddRequest: {
+            /**
+             * Level
+             * @default A
+             * @enum {string}
+             */
+            level: "A" | "B";
             /** Path */
             path: string;
         };
@@ -269,6 +332,12 @@ export interface components {
         Body_upload_api_upload_post: {
             /** Files */
             files: string[];
+            /**
+             * Level
+             * @default A
+             * @enum {string}
+             */
+            level: "A" | "B";
         };
         /**
          * CopyReply
@@ -290,11 +359,29 @@ export interface components {
             /** Deleted */
             deleted: number;
         };
+        /** DiffCounts */
+        DiffCounts: {
+            /** Added */
+            added: number;
+            /** Changed */
+            changed: number;
+            /** Removed */
+            removed: number;
+            /** Unchanged */
+            unchanged: number;
+        };
         /**
          * DocumentItem
          * @description A PDF or a PowerPoint deck in the library.
          */
         DocumentItem: {
+            /**
+             * Date Source
+             * @enum {string}
+             */
+            date_source: "metadata" | "filename" | "file_mtime" | "unknown";
+            /** Doc Date */
+            doc_date: string | null;
             /** Id */
             id: number;
             /**
@@ -310,6 +397,8 @@ export interface components {
             path: string;
             /** Places */
             places: string[];
+            /** Revision */
+            revision: string | null;
             /** Size After */
             size_after: number | null;
             /** Size Before */
@@ -560,6 +649,8 @@ export interface components {
         RecordingItem: {
             /** Duration S */
             duration_s: number | null;
+            /** Has Audio */
+            has_audio: boolean;
             /** Id */
             id: number;
             /**
@@ -567,8 +658,12 @@ export interface components {
              * @enum {string}
              */
             kind: "recording";
+            /** Motion Warning */
+            motion_warning: boolean;
             /** Name */
             name: string;
+            /** Package Level */
+            package_level: ("A" | "B" | "C") | null;
             /** Partly Read Slides */
             partly_read_slides: number;
             /** Path */
@@ -579,6 +674,21 @@ export interface components {
             size_after: number | null;
             /** Size Before */
             size_before: number;
+        };
+        /** RelatedReply */
+        RelatedReply: {
+            /** Copies */
+            copies: components["schemas"]["CopyReply"][];
+            /** Decks Shown */
+            decks_shown: components["schemas"]["ShownReply"][];
+            /** Newer Versions */
+            newer_versions: components["schemas"]["VersionReply"][];
+            /** Older Versions */
+            older_versions: components["schemas"]["VersionReply"][];
+            /** Recordings Showing */
+            recordings_showing: components["schemas"]["ShownReply"][];
+            /** Shared Slides */
+            shared_slides: components["schemas"]["SharedReply"][];
         };
         /** SavingsReply */
         SavingsReply: {
@@ -667,6 +777,48 @@ export interface components {
             /** Unsure */
             unsure: boolean;
         };
+        /**
+         * SharedReply
+         * @description Another file holding some of the same slides.
+         */
+        SharedReply: {
+            /** Content Id */
+            content_id: number;
+            /** Kind */
+            kind: string;
+            /** Name */
+            name: string;
+            /** Slides */
+            slides: number;
+        };
+        /**
+         * ShownReply
+         * @description A recording that shows a document's slides, or a document whose slides a recording shows.
+         */
+        ShownReply: {
+            /** Content Id */
+            content_id: number;
+            /** First Start S */
+            first_start_s: number;
+            /** Kind */
+            kind: string;
+            /** Name */
+            name: string;
+            /** Slides */
+            slides: number;
+        };
+        /** SlideDiffReply */
+        SlideDiffReply: {
+            /**
+             * Change
+             * @enum {string}
+             */
+            change: "unchanged" | "changed" | "added" | "removed";
+            newer: components["schemas"]["SlideSide"] | null;
+            older: components["schemas"]["SlideSide"] | null;
+            /** Words */
+            words: components["schemas"]["WordToken"][];
+        };
         /** SlideInfo */
         SlideInfo: {
             /** Id */
@@ -679,6 +831,17 @@ export interface components {
             partly_read: boolean;
             /** Source */
             source: components["schemas"]["PdfSource"] | components["schemas"]["PictureSource"];
+            /** Text */
+            text: string;
+        };
+        /** SlideSide */
+        SlideSide: {
+            /** Image */
+            image: string;
+            /** Page */
+            page: number | null;
+            /** Slide Id */
+            slide_id: number;
             /** Text */
             text: string;
         };
@@ -706,6 +869,60 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /** VersionDiffReply */
+        VersionDiffReply: {
+            counts: components["schemas"]["DiffCounts"];
+            newer: components["schemas"]["VersionInfo"];
+            older: components["schemas"]["VersionInfo"];
+            /** Slides */
+            slides: components["schemas"]["SlideDiffReply"][];
+        };
+        /** VersionInfo */
+        VersionInfo: {
+            /** Id */
+            id: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "pdf" | "pptx";
+            /** Name */
+            name: string;
+            /** Pages */
+            pages: number;
+            /** Revision */
+            revision: string | null;
+        };
+        /**
+         * VersionReply
+         * @description Another version of a document.
+         */
+        VersionReply: {
+            /** Content Id */
+            content_id: number;
+            /** In Library */
+            in_library: boolean;
+            /** Kind */
+            kind: string;
+            /** Name */
+            name: string;
+            /** Revision */
+            revision: string | null;
+            /** Slides */
+            slides: number;
+        };
+        /** WordToken */
+        WordToken: {
+            /** Number */
+            number: boolean;
+            /**
+             * Op
+             * @enum {string}
+             */
+            op: "same" | "removed" | "added";
+            /** Word */
+            word: string;
         };
     };
     responses: never;
@@ -895,6 +1112,69 @@ export interface operations {
             };
         };
     };
+    audio_api_items__item_id__audio_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    diff_api_items__item_id__diff__other_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: number;
+                other_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionDiffReply"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     processing_log_api_items__item_id__log_get: {
         parameters: {
             query?: never;
@@ -913,6 +1193,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LogEntry"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    related_api_items__item_id__related_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelatedReply"];
                 };
             };
             /** @description Validation Error */

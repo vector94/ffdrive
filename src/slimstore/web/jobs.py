@@ -49,6 +49,7 @@ class Job:
     detail: str = ""  # what the current step is doing, such as "08:12 of 19:34 transcribed"
     started: float | None = None  # seconds since 1970, for the elapsed time
     finished: float | None = None
+    level: str = "A"  # for a recording: A, or B to keep the speech as sound
 
 
 class JobQueue:
@@ -62,11 +63,13 @@ class JobQueue:
         self._queue: queue.Queue[Job] = queue.Queue()
         self._worker: threading.Thread | None = None
 
-    def add(self, paths: list[Path]) -> list[Job]:
-        """Queue files, PDFs and decks first so recordings can match their pages and slides."""
+    def add(self, paths: list[Path], level: str = "A") -> list[Job]:
+        """Queue files, PDFs and decks first so recordings can match their pages and slides. Recordings get the
+        package level asked for."""
         ordered = sorted(paths, key=lambda p: kind_of(p) == "recording")
         with self._lock:
-            added = [Job(len(self._jobs) + n + 1, p.name, str(p), kind_of(p)) for n, p in enumerate(ordered)]
+            added = [Job(len(self._jobs) + n + 1, p.name, str(p), kind_of(p), level=level)
+                     for n, p in enumerate(ordered)]
             self._jobs.extend(added)
             for job in added:
                 self._queue.put(job)
@@ -135,6 +138,6 @@ class JobQueue:
         else:
             report = process_recording(Path(job.path), catalogue=catalogue, data_dir=self.data_dir,
                                        out_dir=self.out_dir, model_name=self.model_name,
-                                       transcriber=self.transcriber, progress=progress)
+                                       transcriber=self.transcriber, progress=progress, level=job.level)
             self._set(job, status="done", size_before=report.before_bytes, size_after=report.after_bytes)
         self._set(job, fraction=1.0, detail="", finished=time.time())

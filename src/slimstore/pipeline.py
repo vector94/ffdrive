@@ -25,6 +25,7 @@ from slimstore.package import (PackageLevel, PackageReport, build_package, packa
                                package_sha256, read_report)
 from slimstore.probe import MediaInfo, extract_audio, extract_subtitles, probe_media
 from slimstore.readable import clock, size
+from slimstore.scan import document_details
 from slimstore.screen import classify, save_thumbnail
 from slimstore.stretches import MOTION_WARNING_SHARE, Stretch, find_stretches, iter_capture, motion_share, split_long
 from slimstore.text import UNREAD_FLAG, ocr_text
@@ -59,7 +60,8 @@ def process_recording(recording: Path, *, catalogue: Catalogue, data_dir: Path, 
         recording_id = known
         info = replace(info, path=catalogue.source_path(known))  # its package keeps the first name
     else:
-        recording_id = catalogue.add_source("recording", recording, info.size_bytes, info.sha256)
+        recording_id = catalogue.add_source("recording", recording, info.size_bytes, info.sha256,
+                                            document_details(recording, "recording"))
     if force:
         catalogue.clear_recording_results(recording_id)
         catalogue.clear_steps(recording_id)

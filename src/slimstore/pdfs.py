@@ -14,6 +14,7 @@ import pymupdf
 
 from slimstore.catalogue import Catalogue
 from slimstore.fingerprint import phash_of
+from slimstore.scan import document_details
 from slimstore.versions import rebuild_version_links
 
 
@@ -44,7 +45,8 @@ def add_pdf(catalogue: Catalogue, pdf_path: Path, render_width: int = 960,
         if doc.needs_pass:
             raise UnreadablePdfError(pdf_path, "password-protected")
         with catalogue.transaction():  # all pages, or none
-            source_id = catalogue.add_source("pdf", pdf_path, pdf_path.stat().st_size, sha256)
+            source_id = catalogue.add_source("pdf", pdf_path, pdf_path.stat().st_size, sha256,
+                                             document_details(pdf_path, "pdf"))
             ids = []
             for number, page in enumerate(doc, start=1):
                 ids.append(catalogue.add_slide(source_id, phash_of(render_page(page, render_width)), page.get_text(),

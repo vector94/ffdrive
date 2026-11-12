@@ -83,7 +83,8 @@ test("adding a folder says what was queued and what was skipped", async () => {
   await user.type(screen.getByLabelText("File or folder on this computer"), "/talks");
   await user.click(screen.getByRole("button", { name: "Add" }));
   expect(await screen.findByText("1 file queued. Not processed yet (other file types): notes.docx.")).toBeInTheDocument();
-  expect(fetch).toHaveBeenCalledWith("/api/add", expect.objectContaining({ body: JSON.stringify({ path: "/talks" }) }));
+  expect(fetch).toHaveBeenCalledWith("/api/add",
+    expect.objectContaining({ body: JSON.stringify({ path: "/talks", level: "A" }) })); // no sound unless asked
 });
 
 const job = (id: number, name: string, status: string, extra: object = {}) => ({
@@ -252,4 +253,22 @@ test("a PDF being read shows its two steps, and its sizes when done", async () =
   expect(within(steps).getAllByRole("listitem").map((step) => step.textContent)).toEqual(["Pages(done)", "Package"]);
   expect(await screen.findByText("Done: 6 pages, 1.1 MB → 29.0 KB (97.4% saved)")).toBeInTheDocument();
   expect(screen.getByText("Done: 1 page, kept as it is")).toBeInTheDocument();
+});
+
+test("a recording with continuous motion says so in the library", async () => {
+  serve(library({ "/api/items": { body: [recording(1, { motion_warning: true })], total: 1 } }));
+  render(<LibraryView />);
+  const [, row] = await screen.findAllByRole("row");
+  expect(within(row).getByText(/continuous motion/)).toBeInTheDocument();
+});
+
+test("keeping the speech as sound asks for level B, for files added by path and by upload", async () => {
+  const fetch = serve(library({ "/api/add": { body: { queued: ["Lecture.mp4"], skipped: [] } } }));
+  const user = userEvent.setup();
+  render(<LibraryView />);
+  await user.click(await screen.findByRole("checkbox", { name: /Also keep the speech as sound/ }));
+  await user.type(screen.getByLabelText("File or folder on this computer"), "/talks/Lecture.mp4");
+  await user.click(screen.getByRole("button", { name: "Add" }));
+  const [, init] = fetch.mock.calls.find(([url]) => String(url).endsWith("/api/add"))!;
+  expect(JSON.parse(String(init?.body))).toEqual({ path: "/talks/Lecture.mp4", level: "B" });
 });

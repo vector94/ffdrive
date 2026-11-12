@@ -4,44 +4,87 @@ from __future__ import annotations
 
 import json
 import shutil
+from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 from slimstore.catalogue import Catalogue
 from slimstore.models import ScreenKind, SourceRecord
 from slimstore.package import find_package, read_report
+from slimstore.scan import revision_from_name
 from slimstore.text import UNREAD_FLAG
-from slimstore.versions import rebuild_version_links
+from slimstore.versions import SlideDiffEntry, rebuild_version_links
+
+
+@dataclass(frozen=True)
+class _Known:
+    """What the catalogue says about the files in the library, looked up once for all of them."""
+
+    places: dict[int, list[str]]
+    partly_read: dict[int, int]
+    moving: set[int]
+    dated: dict[int, tuple[str | None, datetime | None, str]]
+
+
+def _known(catalogue: Catalogue, content_id: int | None = None) -> _Known:
+    return _Known(catalogue.place_names_by_content(content_id), catalogue.partly_read_counts(UNREAD_FLAG, content_id),
+                  catalogue.motion_warnings(content_id), catalogue.document_dates(content_id))
 
 
 def list_items(catalogue: Catalogue, out_dir: Path) -> list[dict]:
     """Every file in the catalogue, newest first, with what the library shows about it."""
-    places = catalogue.place_names_by_content()
-    partly = catalogue.partly_read_counts(UNREAD_FLAG)
-    return [_row(catalogue, src, places.get(src.id, []), out_dir, partly.get(src.id, 0))
-            for src in reversed(catalogue.sources())]
+    known = _known(catalogue)
+    return [_row(catalogue, src, known, out_dir) for src in reversed(catalogue.sources())]
 
 
 def item_row(catalogue: Catalogue, source_id: int, out_dir: Path) -> dict:
     """One file's row in the library, the same as list_items gives it. Raises KeyError for a file not in it."""
-    src = catalogue.source(source_id)
-    return _row(catalogue, src, catalogue.place_names_by_content(source_id).get(source_id, []), out_dir,
-                catalogue.partly_read_counts(UNREAD_FLAG, source_id).get(source_id, 0))
+    return _row(catalogue, catalogue.source(source_id), _known(catalogue, source_id), out_dir)
 
 
-def _row(catalogue: Catalogue, src: SourceRecord, places: list[str], out_dir: Path, partly_read: int) -> dict:
+def _row(catalogue: Catalogue, src: SourceRecord, known: _Known, out_dir: Path) -> dict:
     item = {"id": src.id, "name": src.path.name, "kind": src.kind, "path": str(src.path),
-            "size_before": src.size_bytes, "places": places}
+            "size_before": src.size_bytes, "places": known.places.get(src.id, [])}
     if src.kind in ("pdf", "pptx"):
         item["pages"] = len(catalogue.slides_of_source(src.id))  # a deck's slides
         package = find_package(out_dir, src.path, src.sha256) if src.kind == "pdf" else None
         item["size_after"] = read_report(package, src.size_bytes).after_bytes if package else None  # a smaller copy
+        revision, doc_date, date_source = known.dated.get(src.id, (None, None, "unknown"))
+        item["revision"] = revision or revision_from_name(src.path.name)
+        item["doc_date"], item["date_source"] = doc_date, date_source
     else:
         package = find_package(out_dir, src.path, src.sha256)
         manifest = json.loads((package / "manifest.json").read_text(encoding="utf-8")) if package else None
         item["duration_s"] = manifest["source"]["duration_s"] if manifest else None
         item["size_after"] = read_report(package, src.size_bytes).after_bytes if package else None
-        item["partly_read_slides"] = partly_read  # slides it shows whose text leaves out much of what is drawn
+        item["partly_read_slides"] = known.partly_read.get(src.id, 0)  # slides whose text leaves out what is drawn
+        item["package_level"] = manifest.get("level") if manifest else None
+        audio = manifest.get("audio") if manifest else None
+        item["has_audio"] = bool(audio) and (package / audio).is_file()  # the speech kept as sound: Watch mode
+        item["motion_warning"] = src.id in known.moving
     return item
+
+
+def version_info(catalogue: Catalogue, content_id: int) -> dict:
+    """A document as the version comparison names it."""
+    src = catalogue.source(content_id)
+    revision = catalogue.document_dates(content_id).get(content_id, (None, None, "unknown"))[0]
+    return {"id": content_id, "name": src.path.name, "kind": src.kind,
+            "revision": revision or revision_from_name(src.path.name),
+            "pages": len(catalogue.slides_of_source(content_id))}
+
+
+def diff_reply(catalogue: Catalogue, entry: SlideDiffEntry) -> dict:
+    """One slide of a version comparison: its two sides, as the viewer shows them, and its words."""
+    def side(slide_id: int | None) -> dict | None:
+        if slide_id is None:
+            return None
+        slide = catalogue.get_slide(slide_id)
+        return {"slide_id": slide_id, "page": slide.page_number, "image": f"/api/slides/{slide_id}/image",
+                "text": slide.read_text if slide.read_text is not None else slide.text}
+
+    return {"change": entry.change, "older": side(entry.older_slide_id), "newer": side(entry.newer_slide_id),
+            "words": [{"op": op, "word": word, "number": number} for op, word, number in entry.word_tokens]}
 
 
 def _overlap(start: float, end: float, section: dict) -> float:

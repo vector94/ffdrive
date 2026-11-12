@@ -16,7 +16,7 @@ from slimstore.web.app import create_app
 
 LOCAL = "http://127.0.0.1"
 UI_ROUTES = ["/api/items", "/api/items/{item_id}", "/api/jobs", "/api/places", "/api/duplicates", "/api/savings",
-             "/api/health"]
+             "/api/health", "/api/items/{item_id}/related", "/api/items/{item_id}/diff/{other_id}"]
 SCHEMA = Path(__file__).parent.parent / "ui" / "openapi.json"
 
 
@@ -105,3 +105,22 @@ def test_health_says_how_to_start_the_database_when_it_is_down(client, monkeypat
 def test_a_document_carries_its_library_row(client, uploaded_item):
     row = client.get("/api/items").json()[0]
     assert client.get(f"/api/items/{row['id']}").json()["item"] == row  # the viewer's header: where from, sizes
+
+
+@pytest.fixture
+def level_b_item(db, samples, tmp_path):
+    from slimstore.pipeline import process_recording
+    from slimstore.probe import sha256_of
+
+    cat = Catalogue.open(db)
+    try:
+        process_recording(samples.video, catalogue=cat, data_dir=tmp_path / "data", out_dir=tmp_path / "data" / "out",
+                          transcriber=lambda *a: [], level="B")
+        return cat.find_source_by_sha256(sha256_of(samples.video))
+    finally:
+        cat.close()
+
+
+def test_audio_endpoint_supports_byte_ranges(client, level_b_item):
+    reply = client.get(f"/api/items/{level_b_item}/audio", headers={"Range": "bytes=0-63"})
+    assert reply.status_code == 206 and len(reply.content) == 64 and reply.headers["content-type"] == "audio/ogg"

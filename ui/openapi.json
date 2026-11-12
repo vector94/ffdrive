@@ -27,6 +27,15 @@
       },
       "AddRequest": {
         "properties": {
+          "level": {
+            "default": "A",
+            "enum": [
+              "A",
+              "B"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
           "path": {
             "title": "Path",
             "type": "string"
@@ -47,6 +56,15 @@
             },
             "title": "Files",
             "type": "array"
+          },
+          "level": {
+            "default": "A",
+            "enum": [
+              "A",
+              "B"
+            ],
+            "title": "Level",
+            "type": "string"
           }
         },
         "required": [
@@ -98,9 +116,59 @@
         "title": "DeleteReply",
         "type": "object"
       },
+      "DiffCounts": {
+        "properties": {
+          "added": {
+            "title": "Added",
+            "type": "integer"
+          },
+          "changed": {
+            "title": "Changed",
+            "type": "integer"
+          },
+          "removed": {
+            "title": "Removed",
+            "type": "integer"
+          },
+          "unchanged": {
+            "title": "Unchanged",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "unchanged",
+          "changed",
+          "added",
+          "removed"
+        ],
+        "title": "DiffCounts",
+        "type": "object"
+      },
       "DocumentItem": {
         "description": "A PDF or a PowerPoint deck in the library.",
         "properties": {
+          "date_source": {
+            "enum": [
+              "metadata",
+              "filename",
+              "file_mtime",
+              "unknown"
+            ],
+            "title": "Date Source",
+            "type": "string"
+          },
+          "doc_date": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doc Date"
+          },
           "id": {
             "title": "Id",
             "type": "integer"
@@ -132,6 +200,17 @@
             "title": "Places",
             "type": "array"
           },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
           "size_after": {
             "anyOf": [
               {
@@ -156,7 +235,10 @@
           "size_before",
           "places",
           "pages",
-          "size_after"
+          "size_after",
+          "revision",
+          "doc_date",
+          "date_source"
         ],
         "title": "DocumentItem",
         "type": "object"
@@ -775,6 +857,10 @@
             ],
             "title": "Duration S"
           },
+          "has_audio": {
+            "title": "Has Audio",
+            "type": "boolean"
+          },
           "id": {
             "title": "Id",
             "type": "integer"
@@ -784,9 +870,29 @@
             "title": "Kind",
             "type": "string"
           },
+          "motion_warning": {
+            "title": "Motion Warning",
+            "type": "boolean"
+          },
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "package_level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "A",
+                  "B",
+                  "C"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Package Level"
           },
           "partly_read_slides": {
             "title": "Partly Read Slides",
@@ -828,9 +934,68 @@
           "places",
           "duration_s",
           "size_after",
-          "partly_read_slides"
+          "partly_read_slides",
+          "package_level",
+          "has_audio",
+          "motion_warning"
         ],
         "title": "RecordingItem",
+        "type": "object"
+      },
+      "RelatedReply": {
+        "properties": {
+          "copies": {
+            "items": {
+              "$ref": "#/components/schemas/CopyReply"
+            },
+            "title": "Copies",
+            "type": "array"
+          },
+          "decks_shown": {
+            "items": {
+              "$ref": "#/components/schemas/ShownReply"
+            },
+            "title": "Decks Shown",
+            "type": "array"
+          },
+          "newer_versions": {
+            "items": {
+              "$ref": "#/components/schemas/VersionReply"
+            },
+            "title": "Newer Versions",
+            "type": "array"
+          },
+          "older_versions": {
+            "items": {
+              "$ref": "#/components/schemas/VersionReply"
+            },
+            "title": "Older Versions",
+            "type": "array"
+          },
+          "recordings_showing": {
+            "items": {
+              "$ref": "#/components/schemas/ShownReply"
+            },
+            "title": "Recordings Showing",
+            "type": "array"
+          },
+          "shared_slides": {
+            "items": {
+              "$ref": "#/components/schemas/SharedReply"
+            },
+            "title": "Shared Slides",
+            "type": "array"
+          }
+        },
+        "required": [
+          "copies",
+          "older_versions",
+          "newer_versions",
+          "recordings_showing",
+          "decks_shown",
+          "shared_slides"
+        ],
+        "title": "RelatedReply",
         "type": "object"
       },
       "SavingsReply": {
@@ -1096,6 +1261,118 @@
         "title": "SentenceReply",
         "type": "object"
       },
+      "SharedReply": {
+        "description": "Another file holding some of the same slides.",
+        "properties": {
+          "content_id": {
+            "title": "Content Id",
+            "type": "integer"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "slides": {
+            "title": "Slides",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "content_id",
+          "name",
+          "kind",
+          "slides"
+        ],
+        "title": "SharedReply",
+        "type": "object"
+      },
+      "ShownReply": {
+        "description": "A recording that shows a document's slides, or a document whose slides a recording shows.",
+        "properties": {
+          "content_id": {
+            "title": "Content Id",
+            "type": "integer"
+          },
+          "first_start_s": {
+            "title": "First Start S",
+            "type": "number"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "slides": {
+            "title": "Slides",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "content_id",
+          "name",
+          "kind",
+          "first_start_s",
+          "slides"
+        ],
+        "title": "ShownReply",
+        "type": "object"
+      },
+      "SlideDiffReply": {
+        "properties": {
+          "change": {
+            "enum": [
+              "unchanged",
+              "changed",
+              "added",
+              "removed"
+            ],
+            "title": "Change",
+            "type": "string"
+          },
+          "newer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlideSide"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "older": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlideSide"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "words": {
+            "items": {
+              "$ref": "#/components/schemas/WordToken"
+            },
+            "title": "Words",
+            "type": "array"
+          }
+        },
+        "required": [
+          "change",
+          "older",
+          "newer",
+          "words"
+        ],
+        "title": "SlideDiffReply",
+        "type": "object"
+      },
       "SlideInfo": {
         "properties": {
           "id": {
@@ -1139,6 +1416,41 @@
           "notes"
         ],
         "title": "SlideInfo",
+        "type": "object"
+      },
+      "SlideSide": {
+        "properties": {
+          "image": {
+            "title": "Image",
+            "type": "string"
+          },
+          "page": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page"
+          },
+          "slide_id": {
+            "title": "Slide Id",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slide_id",
+          "page",
+          "image",
+          "text"
+        ],
+        "title": "SlideSide",
         "type": "object"
       },
       "UnopenedFolder": {
@@ -1213,6 +1525,152 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "VersionDiffReply": {
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/DiffCounts"
+          },
+          "newer": {
+            "$ref": "#/components/schemas/VersionInfo"
+          },
+          "older": {
+            "$ref": "#/components/schemas/VersionInfo"
+          },
+          "slides": {
+            "items": {
+              "$ref": "#/components/schemas/SlideDiffReply"
+            },
+            "title": "Slides",
+            "type": "array"
+          }
+        },
+        "required": [
+          "older",
+          "newer",
+          "counts",
+          "slides"
+        ],
+        "title": "VersionDiffReply",
+        "type": "object"
+      },
+      "VersionInfo": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "pdf",
+              "pptx"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "pages": {
+            "title": "Pages",
+            "type": "integer"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "revision",
+          "pages"
+        ],
+        "title": "VersionInfo",
+        "type": "object"
+      },
+      "VersionReply": {
+        "description": "Another version of a document.",
+        "properties": {
+          "content_id": {
+            "title": "Content Id",
+            "type": "integer"
+          },
+          "in_library": {
+            "title": "In Library",
+            "type": "boolean"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "slides": {
+            "title": "Slides",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "content_id",
+          "name",
+          "kind",
+          "revision",
+          "slides",
+          "in_library"
+        ],
+        "title": "VersionReply",
+        "type": "object"
+      },
+      "WordToken": {
+        "properties": {
+          "number": {
+            "title": "Number",
+            "type": "boolean"
+          },
+          "op": {
+            "enum": [
+              "same",
+              "removed",
+              "added"
+            ],
+            "title": "Op",
+            "type": "string"
+          },
+          "word": {
+            "title": "Word",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "word",
+          "number"
+        ],
+        "title": "WordToken",
         "type": "object"
       }
     }
@@ -1511,6 +1969,93 @@
         "summary": "Document"
       }
     },
+    "/api/items/{item_id}/audio": {
+      "get": {
+        "description": "A recording's speech kept as sound, for Watch mode. FileResponse answers byte ranges, so it can be scrubbed.",
+        "operationId": "audio_api_items__item_id__audio_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Audio"
+      }
+    },
+    "/api/items/{item_id}/diff/{other_id}": {
+      "get": {
+        "description": "Two versions of a document slide by slide, the older on the left, whichever of them is open.",
+        "operationId": "diff_api_items__item_id__diff__other_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "other_id",
+            "required": true,
+            "schema": {
+              "title": "Other Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionDiffReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Diff"
+      }
+    },
     "/api/items/{item_id}/log": {
       "get": {
         "description": "The latest processing run's entries, in order; [] for a file processed before the log existed.",
@@ -1553,6 +2098,45 @@
           }
         },
         "summary": "Processing Log"
+      }
+    },
+    "/api/items/{item_id}/related": {
+      "get": {
+        "operationId": "related_api_items__item_id__related_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelatedReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Related"
       }
     },
     "/api/jobs": {
