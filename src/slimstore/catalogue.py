@@ -2,24 +2,39 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 from typing import Literal
 
 import numpy as np
 import psycopg
+from psycopg.types.json import Jsonb
 
 from slimstore import db
-from slimstore.models import (PRESENT_STATES, LinkedSentence, ScreenKind, Sentence, SlideRecord, SlideSpan,
+from slimstore.models import (PRESENT_STATES, LinkedSentence, LogEntry, ScreenKind, Sentence, SlideRecord, SlideSpan,
                               SourceRecord)
 
 APP_PLACE = "Added in the app"  # where files added through the app or `slimstore process` live; not storage
 
-TABLES = ("places", "contents", "files", "content_versions", "slides", "spans", "sentences", "steps")
+TABLES = ("places", "contents", "files", "content_versions", "slides", "spans", "sentences", "steps", "process_log")
 
 # A "source" is a content (one row per SHA-256) that was added for processing; its path is the one it was first added under.
 _SOURCE = "SELECT c.id, c.kind, c.added_path, c.size_bytes, c.sha256 FROM contents c WHERE c.added_for_processing"
+
+
+def _plain(value: object) -> object:
+    """numpy numbers and paths as plain JSON values, for the processing log's data."""
+    if isinstance(value, np.generic):
+        return value.item()
+    if isinstance(value, Path):
+        return str(value)
+    raise TypeError(f"{type(value).__name__} cannot be written as JSON")
+
+
+_dumps = partial(json.dumps, default=_plain)
 
 
 class SourceInUseError(Exception):
@@ -154,7 +169,7 @@ class Catalogue:
             raise SourceInUseError(source_id, [self.source_path(u).name for u in users])
         with self.transaction():
             self._give_back_uses(source_id)
-            for table in ("spans", "sentences", "steps"):
+            for table in ("spans", "sentences", "steps", "process_log"):  # the log goes with the results
                 self._conn.execute(f"DELETE FROM {table} WHERE content_id = %s", (source_id,))
             for (slide_id,) in self._conn.execute("SELECT id FROM slides WHERE origin_content_id = %s",
                                                   (source_id,)).fetchall():
@@ -315,3 +330,26 @@ class Catalogue:
 
     def clear_steps(self, recording_id: int) -> None:
         self._conn.execute("DELETE FROM steps WHERE content_id = %s", (recording_id,))
+
+    # --- the processing log --------------------------------------------------------------------
+
+    def log(self, content_id: int, run_id: str, step: str, event: str, message: str, data: dict | None = None) -> None:
+        """Write one entry to the processing log: what a step decided, as a plain line, with the numbers behind it."""
+        self._conn.execute(
+            "INSERT INTO process_log (content_id, run_id, step, event, message, data) VALUES (%s, %s, %s, %s, %s, %s)",
+            (content_id, run_id, step, event, message, Jsonb(data or {}, dumps=_dumps)))
+
+    def last_run_id(self, content_id: int) -> str | None:
+        row = self._conn.execute("SELECT run_id FROM process_log WHERE content_id = %s ORDER BY id DESC LIMIT 1",
+                                 (content_id,)).fetchone()
+        return row[0] if row else None
+
+    def last_run_log(self, content_id: int) -> list[LogEntry]:
+        """The latest run's entries, in the order written; [] for a file processed before the log existed."""
+        run_id = self.last_run_id(content_id)
+        if run_id is None:
+            return []
+        rows = self._conn.execute(
+            "SELECT run_id, at, step, event, message, data FROM process_log WHERE content_id = %s AND run_id = %s "
+            "ORDER BY id", (content_id, run_id)).fetchall()
+        return [LogEntry(*row) for row in rows]

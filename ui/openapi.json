@@ -441,6 +441,47 @@
         "title": "KindTotals",
         "type": "object"
       },
+      "LogEntry": {
+        "description": "One decision a processing step made: a plain line, and the numbers behind it.",
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "data": {
+            "additionalProperties": true,
+            "title": "Data",
+            "type": "object"
+          },
+          "event": {
+            "title": "Event",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "step": {
+            "title": "Step",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "at",
+          "step",
+          "event",
+          "message",
+          "data"
+        ],
+        "title": "LogEntry",
+        "type": "object"
+      },
       "PdfDocument": {
         "properties": {
           "id": {
@@ -1397,6 +1438,50 @@
           }
         },
         "summary": "Document"
+      }
+    },
+    "/api/items/{item_id}/log": {
+      "get": {
+        "description": "The latest processing run's entries, in order; [] for a file processed before the log existed.",
+        "operationId": "processing_log_api_items__item_id__log_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LogEntry"
+                  },
+                  "title": "Response Processing Log Api Items  Item Id  Log Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Processing Log"
       }
     },
     "/api/jobs": {

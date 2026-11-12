@@ -112,6 +112,19 @@ class ScanReport:
 
 
 @dataclass(frozen=True)
+class LogEntry:
+    """One decision a processing step made on a file, from the processing log: a plain line, and the numbers behind
+    it in `data`. Entries of one run share its `run_id`."""
+
+    run_id: str
+    at: datetime
+    step: str  # check, speech, slides, link or package
+    event: str  # what happened, such as "blank" or "matched"
+    message: str
+    data: dict
+
+
+@dataclass(frozen=True)
 class DuplicateGroup:
     """Two or more active files with exactly the same content.
 

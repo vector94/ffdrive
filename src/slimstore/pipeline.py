@@ -1,32 +1,38 @@
 """One recording from start to end: check, speech, slides, link, package.
 
 This module only calls the step modules; the picture and sound logic lives in them.
-Each finished step is recorded in the catalogue, so running again skips it.
+Each finished step is recorded in the catalogue, so running again skips it. Each decision a step makes goes into
+the processing log as a plain line with the numbers behind it; a run that resumes after a stop keeps its run id.
 """
 
 from __future__ import annotations
 
 import json
 import threading
+import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, replace
+from functools import partial
 from pathlib import Path
 
-from slimstore.area import find_slide_area
+from slimstore.area import SlideArea, find_slide_area
 from slimstore.catalogue import Catalogue
 from slimstore.link import link, merge_adjacent
-from slimstore.match import SlideCandidate, find_or_add_slide, iter_merge_builds
+from slimstore.match import MatchResult, SlideCandidate, find_or_add_slide, iter_merge_builds
 from slimstore.models import ScreenKind, Sentence, SlideSpan
 from slimstore.package import PackageReport, build_level_a, package_dir_for, package_sha256, read_report
 from slimstore.probe import MediaInfo, extract_audio, extract_subtitles, probe_media
+from slimstore.readable import clock, size
 from slimstore.screen import classify, save_thumbnail
-from slimstore.stretches import find_stretches, iter_capture, split_long
+from slimstore.stretches import Stretch, find_stretches, iter_capture, split_long
 from slimstore.text import ocr_text
 from slimstore.transcribe import DEFAULT_MODEL, load_transcript, progress_path, read_progress, transcribe_isolated
 
 Transcriber = Callable[[Path, str], list[Sentence]]
 Progress = Callable[..., None]  # progress(step, fraction=None, detail="")
+Log = Callable[..., None]  # log(step, event, message, data=None): one entry in the processing log
+STEPS = ("speech", "slides", "package")  # the steps whose results are kept, so a run that stops can resume
 
 
 def process_recording(recording: Path, *, catalogue: Catalogue, data_dir: Path, out_dir: Path,
@@ -53,21 +59,32 @@ def process_recording(recording: Path, *, catalogue: Catalogue, data_dir: Path, 
     if force:
         catalogue.clear_recording_results(recording_id)
         catalogue.clear_steps(recording_id)
+    done = [step for step in STEPS if catalogue.step_done(recording_id, step)]
+    resumed = catalogue.last_run_id(recording_id) if done else None  # carry on the run that stopped
+    log: Log = partial(catalogue.log, recording_id, resumed or uuid.uuid4().hex)
+    if resumed is None and len(done) < len(STEPS):
+        log("check", "file", _file_line(info), {"size_bytes": info.size_bytes, "duration_s": info.duration_s,
+                                               "video": info.has_video, "audio": info.has_audio,
+                                               "subtitle_streams": info.subtitle_streams})
     work = data_dir / "work" / str(recording_id)
     work.mkdir(parents=True, exist_ok=True)
     sentences_json = work / "sentences.json"
 
     if not catalogue.step_done(recording_id, "speech"):
         report("speech")
-        sentences = _speech(recording, info, work, model_name, transcriber, report)
+        sentences, source = _speech(recording, info, work, model_name, transcriber, report)
         sentences_json.write_text(json.dumps([asdict(s) for s in sentences], ensure_ascii=False, indent=2),
                                   encoding="utf-8")
+        log("speech", "transcript", _transcript_line(sentences, source),
+            source | {"sentences": len(sentences),
+                      "first_s": min((s.start_s for s in sentences), default=None),
+                      "last_s": max((s.end_s for s in sentences), default=None)})
         catalogue.mark_step_done(recording_id, "speech")
 
     if not catalogue.step_done(recording_id, "slides"):
         report("slides")
         if info.has_video:
-            _slides(recording, recording_id, catalogue, data_dir, work, report)
+            _slides(recording, recording_id, catalogue, data_dir, work, report, log)
         catalogue.mark_step_done(recording_id, "slides")
 
     if catalogue.step_done(recording_id, "package"):
@@ -75,14 +92,28 @@ def process_recording(recording: Path, *, catalogue: Catalogue, data_dir: Path, 
         if package_sha256(package_dir) == info.sha256:
             return _remember(catalogue, recording_id, read_report(package_dir, info.size_bytes))
         # e.g. another --out: build it there
-        return _remember(catalogue, recording_id, build_level_a(catalogue, recording_id, info, out_dir))
+        return _remember(catalogue, recording_id, _package(catalogue, recording_id, info, out_dir, log))
     report("link")
     sentences = [Sentence(**s) for s in json.loads(sentences_json.read_text(encoding="utf-8"))]
-    catalogue.save_sentences(recording_id, link(sentences, catalogue.spans_for(recording_id)))
+    linked = link(sentences, catalogue.spans_for(recording_id))
+    catalogue.save_sentences(recording_id, linked)
+    on_slide = sum(1 for ls in linked if ls.slide_id is not None)
+    log("link", "linked", _link_line(on_slide, len(linked)),
+        {"sentences": len(linked), "linked": on_slide, "unlinked": len(linked) - on_slide})
     report("package")
-    package = build_level_a(catalogue, recording_id, info, out_dir)
+    package = _package(catalogue, recording_id, info, out_dir, log)
     catalogue.mark_step_done(recording_id, "package")
     return _remember(catalogue, recording_id, package)
+
+
+def _package(catalogue: Catalogue, recording_id: int, info: MediaInfo, out_dir: Path, log: Log) -> PackageReport:
+    """Build the level A package, and log its size before and after."""
+    package = build_level_a(catalogue, recording_id, info, out_dir)
+    log("package", "package", f"{size(package.before_bytes)} → {size(package.after_bytes)}, "
+        f"{package.saved_share:.1%} saved",
+        {"before_bytes": package.before_bytes, "after_bytes": package.after_bytes,
+         "saved_share": package.saved_share, "package": package.package_dir.name})
+    return package
 
 
 def _remember(catalogue: Catalogue, recording_id: int, report: PackageReport) -> PackageReport:
@@ -92,23 +123,24 @@ def _remember(catalogue: Catalogue, recording_id: int, report: PackageReport) ->
 
 
 def _speech(recording: Path, info: MediaInfo, work: Path, model_name: str, transcriber: Transcriber,
-            report: Progress) -> list[Sentence]:
-    """Subtitles already in the file, then a .vtt or .srt next to it, and only then speech to text."""
+            report: Progress) -> tuple[list[Sentence], dict]:
+    """Subtitles already in the file, then a .vtt or .srt next to it, and only then speech to text; with where the
+    sentences came from, for the log."""
     if not info.has_audio:
-        return []
+        return [], {"source": "none"}
     if info.subtitle_streams:
         srt = extract_subtitles(recording, work / "subtitles.srt")
         if srt is not None:
-            return load_transcript(srt)
+            return load_transcript(srt), {"source": "subtitles"}
     for suffix in (".vtt", ".srt"):
         sidecar = recording.with_suffix(suffix)
         if sidecar.is_file():
-            return load_transcript(sidecar)
+            return load_transcript(sidecar), {"source": "sidecar", "file": sidecar.name}
     wav = extract_audio(recording, work / "sound.wav")
     report("speech", None, "loading the speech model")
     try:
         with _watch_speech(wav, info.duration_s, report):
-            return transcriber(wav, model_name)
+            return transcriber(wav, model_name), {"source": "speech to text", "model": model_name}
     finally:
         wav.unlink(missing_ok=True)
         progress_path(wav).unlink(missing_ok=True)
@@ -123,7 +155,7 @@ def _watch_speech(wav: Path, duration_s: float, report: Progress) -> Iterator[No
         while not stop.wait(1.0):
             done = read_progress(wav)
             if done is not None and duration_s > 0:
-                report("speech", min(1.0, done / duration_s), f"{_clock(done)} of {_clock(duration_s)} transcribed")
+                report("speech", min(1.0, done / duration_s), f"{clock(done)} of {clock(duration_s)} transcribed")
 
     watcher = threading.Thread(target=watch, name="speech-progress", daemon=True)
     watcher.start()
@@ -134,17 +166,11 @@ def _watch_speech(wav: Path, duration_s: float, report: Progress) -> Iterator[No
         watcher.join()
         done = read_progress(wav)  # the last word, so a short recording shows its progress too
         if done is not None and duration_s > 0:
-            report("speech", min(1.0, done / duration_s), f"{_clock(done)} of {_clock(duration_s)} transcribed")
-
-
-def _clock(seconds: float) -> str:
-    s = int(seconds)
-    h, m = divmod(s // 60, 60)
-    return f"{h}:{m:02d}:{s % 60:02d}" if h else f"{m:02d}:{s % 60:02d}"
+            report("speech", min(1.0, done / duration_s), f"{clock(done)} of {clock(duration_s)} transcribed")
 
 
 def _slides(recording: Path, recording_id: int, catalogue: Catalogue, data_dir: Path, work: Path,
-            report: Progress) -> None:
+            report: Progress, log: Log) -> None:
     """Find the stretches, sort each picture, match the slides and store the time spans.
 
     Pictures go through one at a time, so memory holds a few of them, however long the recording is.
@@ -152,9 +178,11 @@ def _slides(recording: Path, recording_id: int, catalogue: Catalogue, data_dir: 
     """
     report("slides", 0.0, "finding the slide area")
     area = find_slide_area(recording, progress=lambda f: report("slides", 0.05 * f, "finding the slide area"))
+    log("slides", "area", _area_line(area), {"box": list(area.box), "how": area.how, "share": area.share})
     stretches = split_long(find_stretches(
         recording, area=area, stats_csv=work / "changes.csv",
         progress=lambda f: report("slides", 0.05 + 0.55 * f, "finding where the slides change")))
+    log("slides", "stretches", f"{len(stretches)} stretches of unchanging picture", {"stretches": len(stretches)})
     spans: list[SlideSpan] = []
 
     def slide_candidates():
@@ -162,15 +190,82 @@ def _slides(recording: Path, recording_id: int, catalogue: Catalogue, data_dir: 
             report("slides", 0.6 + 0.4 * n / len(stretches), f"reading picture {n} of {len(stretches)}")
             kind, clean = classify(cap.image)
             if kind is ScreenKind.BLANK:
+                log("slides", "blank", f"{_when(cap.stretch)} dropped as a blank screen", _times(cap.stretch))
                 continue
             if kind is ScreenKind.SPEAKER_ONLY:
                 thumb = data_dir / "thumbnails" / f"{recording_id}-{round(cap.stretch.start_s * 1000)}.webp"
                 spans.append(SlideSpan(None, ScreenKind.SPEAKER_ONLY, cap.stretch.start_s, cap.stretch.end_s,
                                        thumbnail=save_thumbnail(clean, thumb)))
+                log("slides", "speaker only", f"{_when(cap.stretch)} shows a speaker, not a slide: kept as a thumbnail",
+                    _times(cap.stretch))
             else:
                 yield SlideCandidate(cap.stretch, clean, ocr_text(clean))
 
-    for cand in iter_merge_builds(slide_candidates()):
+    def joined(earlier: SlideCandidate, later: SlideCandidate) -> None:
+        log("slides", "joined", f"{_when(earlier.stretch)} joined to the picture after it: a build step of one slide",
+            _times(earlier.stretch) | {"next_start_s": later.stretch.start_s})
+
+    for cand in iter_merge_builds(slide_candidates(), on_join=joined):
         found = find_or_add_slide(catalogue, recording_id, cand.image, cand.text, slides_dir=data_dir / "slides")
+        log("slides", "matched", _match_line(cand, found),
+            _times(cand.stretch) | {"slide_id": found.slide_id, "found": found.found, "reason": found.reason,
+                                    "distance": found.distance, "similarity": found.similarity})
         spans.append(SlideSpan(found.slide_id, ScreenKind.SLIDE, cand.stretch.start_s, cand.stretch.end_s))
     catalogue.save_spans(recording_id, merge_adjacent(sorted(spans, key=lambda sp: sp.start_s)))
+
+
+# --- the processing log's lines ----------------------------------------------------------------
+
+def _file_line(info: MediaInfo) -> str:
+    streams = {(True, True): "picture and sound", (True, False): "picture, no sound",
+               (False, True): "sound, no picture", (False, False): "no picture or sound"}[info.has_video, info.has_audio]
+    tracks = info.subtitle_streams
+    subtitles = f", {tracks} subtitle {'track' if tracks == 1 else 'tracks'}" if tracks else ""
+    return f"{size(info.size_bytes)}, {clock(info.duration_s)} long, {streams}{subtitles}"
+
+
+def _transcript_line(sentences: list[Sentence], source: dict) -> str:
+    if source["source"] == "none":
+        return "no sound, so no sentences"
+    how = {"subtitles": "read from the file's subtitles", "speech to text": "by speech to text"}.get(
+        source["source"], f"read from {source.get('file')}")
+    if not sentences:
+        return f"no sentences, {how}"
+    first, last = min(s.start_s for s in sentences), max(s.end_s for s in sentences)
+    count = f"{len(sentences)} {'sentence' if len(sentences) == 1 else 'sentences'}"
+    return f"{count} from {clock(first)} to {clock(last)}, {how}"
+
+
+def _area_line(area: SlideArea) -> str:
+    x0, y0, x1, y1 = area.box
+    where = f"slide area {x0}, {y0} to {x1}, {y1}"
+    if area.how == "framed":
+        return f"{where}: a framed rectangle holding {area.share:.0%} of the changes"
+    if area.how == "groups":
+        return f"{where}: around the changes, grown over the slide's background"
+    return f"{where}: the whole picture, as almost nothing on it changes"
+
+
+def _when(stretch: Stretch) -> str:
+    return f"{clock(stretch.start_s)}–{clock(stretch.end_s)}"
+
+
+def _times(stretch: Stretch) -> dict:
+    return {"start_s": float(stretch.start_s), "end_s": float(stretch.end_s)}
+
+
+def _match_line(cand: SlideCandidate, found: MatchResult) -> str:
+    """Such as: 01:54–04:15 → slide 3 "Ethernet IEEE 802.3": seen before, words agree (fingerprint 2 apart, words 0.90)"""
+    numbers = ([f"fingerprint {found.distance} apart"] if found.distance is not None else []) + (
+        [f"words {found.similarity:.2f}"] if found.similarity is not None else [])
+    lines = [line.strip() for line in cand.text.splitlines() if line.strip()]
+    title = f'"{lines[0][:40]}"' if lines else "with no words"
+    if found.found:
+        return f"{_when(cand.stretch)} → slide {found.slide_id} {title}: {found.reason} ({', '.join(numbers)})"
+    nearest = f" (the nearest: {', '.join(numbers)})" if numbers else ""
+    return f"{_when(cand.stretch)} → new slide {found.slide_id} {title}{nearest}"
+
+
+def _link_line(on_slide: int, sentences: int) -> str:
+    line = f"{on_slide} of {sentences} {'sentence' if sentences == 1 else 'sentences'} linked to a slide"
+    return line if on_slide == sentences else f"{line}; {sentences - on_slide} said while no slide showed"

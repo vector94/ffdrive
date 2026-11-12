@@ -3,7 +3,8 @@ OpenAPI schema, from which the React app's TypeScript types are generated (ui/op
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from datetime import datetime
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -203,6 +204,16 @@ class DeleteReply(BaseModel):
 class ForgetReply(BaseModel):
     forgotten: str
     files: int
+
+
+class LogEntry(BaseModel):
+    """One decision a processing step made: a plain line, and the numbers behind it."""
+    run_id: str
+    at: datetime
+    step: str
+    event: str
+    message: str
+    data: dict[str, Any]
 
 
 class Health(BaseModel):

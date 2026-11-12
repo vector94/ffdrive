@@ -50,6 +50,14 @@ def numbers_conflict(a: str, b: str) -> bool:
     return bool(na - nb) and bool(nb - na)
 
 
+def words_in_common(a: str, b: str) -> float | None:
+    """The share of words two texts have in common, from 0 to 1, repeats counted; None when either has no words."""
+    wa, wb = words_of(a), words_of(b)
+    if not wa or not wb:
+        return None
+    return 2 * sum((Counter(wa) & Counter(wb)).values()) / (len(wa) + len(wb))
+
+
 def same_words(a: str, b: str) -> bool | None:
     """Whether two texts are the same slide's words, allowing for a few reading slips.
 
@@ -62,5 +70,4 @@ def same_words(a: str, b: str) -> bool | None:
         return False
     if len(wa) < MIN_WORDS or len(wb) < MIN_WORDS:
         return None if Counter(wa) == Counter(wb) else False
-    common = sum((Counter(wa) & Counter(wb)).values())
-    return 2 * common / (len(wa) + len(wb)) >= SAME_SHARE
+    return words_in_common(a, b) >= SAME_SHARE

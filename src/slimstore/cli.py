@@ -16,6 +16,7 @@ import psycopg
 
 from slimstore import db
 from slimstore.catalogue import Catalogue
+from slimstore.readable import size as _size
 from slimstore.db import DatabaseUnavailable
 from slimstore.models import PLACE_KINDS
 from slimstore.transcribe import DEFAULT_MODEL
@@ -196,15 +197,6 @@ def _app(args: argparse.Namespace) -> int:
     print(f"Slimstore is running at {url} (press Ctrl+C to stop)")
     uvicorn.run(web, host="127.0.0.1", port=args.port, log_level="warning")  # this laptop only
     return 0
-
-
-def _size(n: float) -> str:
-    """A size in powers of 1000 with one decimal, such as 1.2 MB."""
-    for unit in ("B", "KB", "MB", "GB"):
-        if n < 1000:
-            return f"{n:.1f} {unit}"
-        n /= 1000
-    return f"{n:.1f} TB"
 
 
 if __name__ == "__main__":

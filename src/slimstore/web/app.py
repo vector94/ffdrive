@@ -30,7 +30,7 @@ from slimstore.scan import scan_place, why_not_scanned
 from slimstore.transcribe import DEFAULT_MODEL, transcribe_isolated
 from slimstore.web.jobs import JobQueue, find_files
 from slimstore.web.schemas import (AddReply, DeleteReply, Document, DuplicateGroupReply, ForgetReply, Health, JobReply,
-                                   LibraryItem, PlaceTotals, SavingsReply, ScanReply, UploadReply)
+                                   LibraryItem, LogEntry, PlaceTotals, SavingsReply, ScanReply, UploadReply)
 
 STATIC = Path(__file__).parent / "static"  # the first check page, at /classic until the new page covers it
 UI_BUILD = Path(__file__).parent / "ui_build"  # the React app, built from ui/ and committed
@@ -148,6 +148,15 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
         except KeyError:
             raise HTTPException(404, "not in the library") from None
         return pdf_document(cat, item_id) if kind == "pdf" else recording_document(cat, item_id)
+
+    @app.get("/api/items/{item_id}/log", response_model=list[LogEntry])
+    def processing_log(item_id: int, cat: Catalogue = Depends(catalogue)):
+        """The latest processing run's entries, in order; [] for a file processed before the log existed."""
+        try:
+            cat.source(item_id)
+        except KeyError:
+            raise HTTPException(404, "not in the library") from None
+        return [asdict(entry) for entry in cat.last_run_log(item_id)]
 
     @app.delete("/api/items/{item_id}", response_model=DeleteReply)
     def delete(item_id: int, cat: Catalogue = Depends(catalogue)):

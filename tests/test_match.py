@@ -1,5 +1,6 @@
 import cv2
 import numpy as np
+import pytest
 from PIL import Image
 
 from slimstore.fingerprint import phash_of
@@ -7,7 +8,7 @@ from slimstore.match import MatchResult, SlideCandidate, find_or_add_slide, iter
 from slimstore.pdfs import add_pdf
 from slimstore.screen import classify
 from slimstore.stretches import Stretch, capture
-from slimstore.text import ocr_text, same_words
+from slimstore.text import ocr_text, same_words, words_in_common
 
 
 def test_same_words_tolerates_an_ocr_slip():
@@ -159,3 +160,40 @@ def test_nearly_identical_pictures_with_conflicting_numbers_stay_apart(cat, tmp_
     first = find_or_add_slide(cat, rec, q1, "Budget Quarter 1 budget is 120 thousand", slides_dir=tmp_path / "s")
     q2 = picture("Budget", "Quarter 2 budget is 150 thousand")
     assert find_or_add_slide(cat, rec, q2, "Budget Quarter 2 budget is 150 thousand", slides_dir=tmp_path / "s").found is False
+
+
+def test_each_match_says_why(cat, samples, tmp_path):
+    ids = add_pdf(cat, samples.pdf)
+    rec = cat.add_source("recording", samples.video, 1, "r" * 64)
+    page = frame_at(samples, 14.0, 24.0)
+    found = find_or_add_slide(cat, rec, page, ocr_text(page), slides_dir=tmp_path / "slides")
+    assert found.slide_id == ids[1] and found.reason == "PDF page, words agree"
+    assert isinstance(found.distance, int) and found.similarity >= 0.85
+    extra = frame_at(samples, 52.0, 60.0); text = ocr_text(extra)
+    new = find_or_add_slide(cat, rec, extra, text, slides_dir=tmp_path / "slides")
+    assert new.reason == "new slide"
+    again = find_or_add_slide(cat, rec, extra, text, slides_dir=tmp_path / "slides")
+    assert again.reason == "seen before, words agree" and again.distance == 0 and again.similarity == 1.0
+
+
+def test_a_short_title_is_matched_by_its_fingerprint_and_says_so(cat, tmp_path):
+    rec = cat.add_source("recording", tmp_path / "r.mp4", 1, "r" * 64)
+    title = picture("Agenda")
+    find_or_add_slide(cat, rec, title, "Agenda", slides_dir=tmp_path / "s")
+    again = find_or_add_slide(cat, rec, title, "Agenda", slides_dir=tmp_path / "s")
+    assert again.found and again.reason == "seen before, few words, close fingerprint"
+
+
+def test_wavering_words_matched_by_the_pictures_say_so(cat, tmp_path):
+    rec = cat.add_source("recording", tmp_path / "r.mp4", 1, "r" * 64)
+    table = picture("The Layer Cake", "Application  Transport", "Network  Link")
+    find_or_add_slide(cat, rec, table, "The Layer Cake Application Transport Network Link", slides_dir=tmp_path / "s")
+    again = find_or_add_slide(cat, rec, table, "The Layer Cake Telnet NTP Session", slides_dir=tmp_path / "s")
+    assert again.found and again.reason == "seen before, words wavered, pictures nearly identical"
+    assert again.similarity < 0.85
+
+
+def test_words_in_common_is_a_share():
+    assert words_in_common("Budget for the pilot team", "Budget for the pilot team") == 1.0
+    assert words_in_common("Budget for the pilot team", "Launch plan for the team") == pytest.approx(0.6)
+    assert words_in_common("", "Budget") is None
