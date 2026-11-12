@@ -27,14 +27,21 @@ def client(db, tmp_path):
         yield c
 
 
-def source_hash() -> str:
-    """The same hash ui/scripts/source-hash.mjs writes after each build: each source file's POSIX path, a NUL, its
-    bytes (CRLF read as LF, so a Windows checkout agrees) and a NUL, in path order. Hidden files are skipped."""
-    names = ["ui/index.html", "ui/package.json", "ui/package-lock.json", "ui/vite.config.ts", "ui/tsconfig.json"]
+def source_names() -> list[str]:
+    """The files the build is made from: ui/'s settings, the API's schema, and every file under ui/src, by POSIX
+    path in order. Hidden files are skipped."""
+    names = ["ui/index.html", "ui/package.json", "ui/package-lock.json", "ui/vite.config.ts", "ui/tsconfig.json",
+             "ui/openapi.json"]
     names += [path.relative_to(ROOT).as_posix() for path in (UI / "src").rglob("*")
               if path.is_file() and not any(part.startswith(".") for part in path.relative_to(UI).parts)]
+    return sorted(names)
+
+
+def source_hash() -> str:
+    """The same hash ui/scripts/source-hash.mjs writes after each build: each source file's POSIX path, a NUL, its
+    bytes (CRLF read as LF, so a Windows checkout agrees) and a NUL."""
     digest = hashlib.sha256()
-    for name in sorted(names):
+    for name in source_names():
         digest.update(name.encode() + b"\0" + (ROOT / name).read_bytes().replace(b"\r\n", b"\n") + b"\0")
     return digest.hexdigest()
 
@@ -84,3 +91,8 @@ def test_a_missing_build_says_how_to_make_it(db, tmp_path, monkeypatch):
     with TestClient(app, base_url=LOCAL) as c:
         reply = c.get("/")
     assert reply.status_code == 503 and "npm --prefix ui run build" in reply.text
+
+
+def test_a_new_api_schema_makes_the_build_stale():  # the build makes the types from it, so they cannot drift
+    assert "ui/openapi.json" in source_names()
+    assert '"build": "npm run types && ' in (UI / "package.json").read_text()

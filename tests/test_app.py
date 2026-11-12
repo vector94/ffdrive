@@ -471,3 +471,13 @@ def test_a_scan_in_another_process_refuses_the_command_line_and_the_app(client, 
     assert (code, capsys.readouterr().err) == (2, "a scan is already running\n")
     assert (reply.status_code, reply.json()["detail"]) == (409, "a scan is already running")
     assert client.get("/api/places").json() == []
+
+
+def test_other_websites_cannot_make_the_app_act(client):  # a page elsewhere can post a form to 127.0.0.1 unasked
+    upload = client.post("/api/upload", files={"files": ("talk.mp4", b"not a talk")},
+                         headers={"Origin": "https://evil.example"})
+    assert upload.status_code == 403
+    assert client.post("/api/scan", json={"path": "/", "name": "All"}, headers={"Origin": "null"}).status_code == 403
+    own_page = client.post("/api/add", json={"path": "/nowhere"}, headers={"Origin": "http://127.0.0.1:8000"})
+    assert own_page.status_code == 400  # this laptop's own page gets through, to the usual answer
+    assert client.post("/api/add", json={"path": "/nowhere"}).status_code == 400  # and so does the command line

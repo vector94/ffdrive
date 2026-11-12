@@ -33,6 +33,7 @@ Transcriber = Callable[[Path, str], list[Sentence]]
 Progress = Callable[..., None]  # progress(step, fraction=None, detail="")
 Log = Callable[..., None]  # log(step, event, message, data=None): one entry in the processing log
 STEPS = ("speech", "slides", "package")  # the steps whose results are kept, so a run that stops can resume
+LOGGED_AS = {"speech": ["speech"], "slides": ["slides"], "package": ["link", "package"]}  # each step's log entries
 
 
 def process_recording(recording: Path, *, catalogue: Catalogue, data_dir: Path, out_dir: Path,
@@ -59,8 +60,12 @@ def process_recording(recording: Path, *, catalogue: Catalogue, data_dir: Path, 
     if force:
         catalogue.clear_recording_results(recording_id)
         catalogue.clear_steps(recording_id)
+        catalogue.clear_log(recording_id)  # the log lives and dies with the results it explains
     done = [step for step in STEPS if catalogue.step_done(recording_id, step)]
     resumed = catalogue.last_run_id(recording_id) if done else None  # carry on the run that stopped
+    if resumed is not None:  # a step that runs again tells its story again, once
+        again = [logged for step in STEPS if step not in done for logged in LOGGED_AS[step]]
+        catalogue.clear_log(recording_id, run_id=resumed, steps=again)
     log: Log = partial(catalogue.log, recording_id, resumed or uuid.uuid4().hex)
     if resumed is None and len(done) < len(STEPS):
         log("check", "file", _file_line(info), {"size_bytes": info.size_bytes, "duration_s": info.duration_s,

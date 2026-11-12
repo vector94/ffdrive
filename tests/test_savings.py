@@ -180,3 +180,9 @@ def test_a_picture_deleted_during_the_count_counts_nothing(cat, tmp_path, monkey
 
     monkeypatch.setattr(Path, "walk", walk_listing_a_picture_deleted_since)
     assert savings_report(cat, tmp_path / "data").own_data_bytes == 300 + cat.own_table_bytes()
+
+
+def test_package_sizes_are_read_once_not_for_each_file(cat, tmp_path, monkeypatch):  # 38,000 files took 8 s
+    recording_found(cat, tmp_path / "recordings", state="active", package_bytes=1000)
+    monkeypatch.setattr(type(cat), "package_of", lambda *a: pytest.fail("a query for each file"))
+    assert savings_report(cat, tmp_path / "data").by_cause["smaller versions"] == 4000

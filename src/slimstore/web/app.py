@@ -6,6 +6,7 @@ import shutil
 from collections.abc import Iterator
 from dataclasses import asdict
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import cv2
 import psycopg
@@ -34,6 +35,7 @@ from slimstore.web.schemas import (AddReply, DeleteReply, Document, DuplicateGro
                                    LibraryItem, LogEntry, PlaceTotals, SavingsReply, ScanReply, UploadReply)
 
 UI_BUILD = Path(__file__).parent / "ui_build"  # the React app, built from ui/ and committed
+LOCAL_NAMES = ["127.0.0.1", "localhost"]  # this laptop's own names, the only ones the app answers to
 
 
 class AddRequest(BaseModel):
@@ -55,7 +57,17 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
                     database_url=url)
     app = FastAPI(title="Slimstore", docs_url=None, redoc_url=None)
     # Only this laptop's own names: a web page elsewhere could otherwise point its name at 127.0.0.1 (DNS rebinding).
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=LOCAL_NAMES)
+
+    @app.middleware("http")
+    async def only_this_laptops_pages(request: Request, call_next):
+        """A web page anywhere can make the browser post a form to 127.0.0.1 without asking first. So anything that
+        changes something must come from a page on this laptop. No Origin: not a page, such as the command line."""
+        origin = request.headers.get("origin")
+        if request.method not in ("GET", "HEAD", "OPTIONS") and origin is not None \
+                and urlsplit(origin).hostname not in LOCAL_NAMES:
+            return JSONResponse({"detail": "only pages on this laptop can change Slimstore"}, status_code=403)
+        return await call_next(request)
     app.mount("/assets", StaticFiles(directory=UI_BUILD / "assets", check_dir=False), name="assets")
 
     def catalogue() -> Iterator[Catalogue]:

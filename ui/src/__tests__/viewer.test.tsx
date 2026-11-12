@@ -142,3 +142,13 @@ test("a quick upload's header says so plainly", async () => {
   expect(header).toHaveTextContent("Quick upload");
   expect(header).not.toHaveTextContent("From");
 });
+
+test("a recording where nothing was found still shows its Check panel", async () => {
+  serve((url) => url.pathname === "/api/items/7" ? { body: { ...LECTURE, sections: [] } }
+    : url.pathname === "/api/items/7/log" ? { body: LOG } : undefined);
+  const user = userEvent.setup();
+  render(<ViewerView id={7} t={null} />);
+  expect(await screen.findByText("Nothing was found in this recording.")).toBeInTheDocument();
+  await user.click(screen.getByRole("tab", { name: "Check" }));
+  expect(await screen.findByText(/slide area 224, 78 to 733, 461/)).toBeInTheDocument(); // why, when it matters most
+});

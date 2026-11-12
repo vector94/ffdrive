@@ -1,7 +1,8 @@
 import { LoaderCircle } from "lucide-react";
-import { ApiError, getJson, type Health, type JobReply, type SavingsReply } from "../api/client";
+import { getJson, type Health, type JobReply, type SavingsReply } from "../api/client";
 import { barWidths } from "../lib/bars";
 import { percent, size } from "../lib/format";
+import { healthState, type HealthState } from "../lib/health";
 import { usePolling, type Polled } from "../lib/usePolling";
 import { Message, Notice } from "./Notice";
 
@@ -57,21 +58,6 @@ function JobsPill() {
       {busy} {busy === 1 ? "file" : "files"} in progress
     </a>
   );
-}
-
-type HealthState =
-  | { kind: "checking" }
-  | { kind: "running" }
-  | { kind: "database stopped"; message: string }
-  | { kind: "server stopped" | "server problem"; message: string };
-
-function healthState({ data, error }: Polled<Health>): HealthState {
-  if (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    return { kind: error instanceof ApiError && error.status === 0 ? "server stopped" : "server problem", message };
-  }
-  if (!data) return { kind: "checking" };
-  return data.postgres === "ok" ? { kind: "running" } : { kind: "database stopped", message: data.message };
 }
 
 const LIGHT: Record<HealthState["kind"], { label: string; dot: string; text: string }> = {

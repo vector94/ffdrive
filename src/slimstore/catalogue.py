@@ -201,6 +201,11 @@ class Catalogue:
         self._conn.execute("UPDATE contents SET package_uri = %s, package_bytes = %s WHERE id = %s",
                            (str(package_dir), package_bytes, content_id))
 
+    def package_sizes(self) -> dict[int, int]:
+        """Every package's size, by content: one query for all of them, however many files share them."""
+        return dict(self._conn.execute(
+            "SELECT id, package_bytes FROM contents WHERE package_uri IS NOT NULL").fetchall())
+
     def package_of(self, content_id: int) -> tuple[Path, int] | None:
         row = self._conn.execute("SELECT package_uri, package_bytes FROM contents WHERE id = %s",
                                  (content_id,)).fetchone()
@@ -339,6 +344,12 @@ class Catalogue:
         self._conn.execute(
             "INSERT INTO process_log (content_id, run_id, step, event, message, data) VALUES (%s, %s, %s, %s, %s, %s)",
             (content_id, run_id, step, event, message, Jsonb(data or {}, dumps=_dumps)))
+
+    def clear_log(self, content_id: int, *, run_id: str | None = None, steps: list[str] | None = None) -> None:
+        """Forget a file's processing log: all of it, or one run's entries for the steps given."""
+        self._conn.execute(
+            "DELETE FROM process_log WHERE content_id = %s AND (%s::text IS NULL OR run_id = %s) "
+            "AND (%s::text[] IS NULL OR step = ANY(%s))", (content_id, run_id, run_id, steps, steps))
 
     def last_run_id(self, content_id: int) -> str | None:
         row = self._conn.execute("SELECT run_id FROM process_log WHERE content_id = %s ORDER BY id DESC LIMIT 1",

@@ -27,7 +27,8 @@ def savings_report(catalogue: Catalogue, data_dir: Path) -> SavingsReport:
     and so does a file that cannot be read.
     """
     not_kept = {copy.id for group in find_duplicates(catalogue) for copy in group.copies[1:]}
-    files = [_saving(catalogue, row, not_kept) for row in Inventory(catalogue).files(PRESENT_STATES)]
+    packages = catalogue.package_sizes()  # one query, not one for each of tens of thousands of files
+    files = [_saving(row, not_kept, packages) for row in Inventory(catalogue).files(PRESENT_STATES)]
     own_data = sum(_bytes_under(Path(data_dir) / folder) for folder in _OWN_FOLDERS) + catalogue.own_table_bytes()
     before = sum(saving.before_bytes for saving in files)
     after = sum(saving.after_bytes for saving in files) + own_data
@@ -38,15 +39,15 @@ def savings_report(catalogue: Catalogue, data_dir: Path) -> SavingsReport:
                          own_data_bytes=own_data, files=files)
 
 
-def _saving(catalogue: Catalogue, row: FileRow, not_kept: set[int]) -> FileSaving:
-    """What one file takes before and after, and why."""
+def _saving(row: FileRow, not_kept: set[int], packages: dict[int, int]) -> FileSaving:
+    """What one file takes before and after, and why. `packages` holds each package's size, by content."""
     after, cause = row.size_bytes, "kept"
     if row.id in not_kept:
         after, cause = 0, "duplicate"
     elif row.state == "active" and row.content_id is not None:  # a file that cannot be read stays as it is
-        package = catalogue.package_of(row.content_id)
-        if package is not None and package[1] < row.size_bytes:
-            after, cause = package[1], "smaller version"
+        package = packages.get(row.content_id)
+        if package is not None and package < row.size_bytes:
+            after, cause = package, "smaller version"
     return FileSaving(row.path, row.place_name, row.size_bytes, after, cause)
 
 

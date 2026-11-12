@@ -63,6 +63,12 @@ def test_processing_again_starts_a_new_run(cat, tmp_path, samples, kick_off):
     again = cat.last_run_log(kick_off)
     assert len({e.run_id for e in again}) == 1 and again[0].run_id != first[0].run_id
     assert [(e.step, e.event) for e in again] == [(e.step, e.event) for e in first]
+    runs = cat.connection.execute("SELECT count(DISTINCT run_id) FROM process_log WHERE content_id = %s", (kick_off,))
+    assert runs.fetchone()[0] == 1  # the log lives and dies with the results it explains
+
+
+def steps(entries):
+    return [(e.step, e.event) for e in entries]
 
 
 def test_a_run_that_resumes_keeps_its_log(cat, tmp_path, samples, kick_off):
@@ -71,7 +77,16 @@ def test_a_run_that_resumes_keeps_its_log(cat, tmp_path, samples, kick_off):
     process(cat, tmp_path, samples.video)
     after = cat.last_run_log(kick_off)
     assert {e.run_id for e in after} == {first[0].run_id}  # the same run, so the slides' decisions still show
-    assert [e.event for e in after if e.step == "slides"] == [e.event for e in first if e.step == "slides"]
+    assert steps(after) == steps(first)  # linking and packing told once, as they were done again
+
+
+def test_a_run_stopped_inside_the_slides_tells_each_step_once(cat, tmp_path, samples, kick_off):
+    first = cat.last_run_log(kick_off)
+    cat.connection.execute("DELETE FROM steps WHERE content_id = %s AND step IN ('slides', 'package')", (kick_off,))
+    process(cat, tmp_path, samples.video)
+    after = cat.last_run_log(kick_off)
+    assert {e.run_id for e in after} == {first[0].run_id}
+    assert steps(after) == steps(first)  # no slide area, stretch or match told twice
 
 
 def test_the_transcripts_source_is_named(cat, tmp_path, samples):

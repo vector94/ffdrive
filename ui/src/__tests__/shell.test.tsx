@@ -1,7 +1,8 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import App from "../App";
+import { serve as serveRoutes } from "./serve";
 
 type Replies = Record<string, { status?: number; body: unknown }>;
 
@@ -92,4 +93,33 @@ test("the savings pill never calls a loss a saving", async () => {
   expect(pill).toHaveTextContent("1.0 GB");
   expect(pill).toHaveTextContent("1.2 GB");
   expect(pill).not.toHaveTextContent("%");
+});
+
+test("parts that could not load in an outage load again once the database is back", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const stopped = "cannot reach the database at 127.0.0.1:5433; start it with `docker compose up -d postgres`";
+  const place = {
+    name: "Team site", kind: "shared_site", files: 2, bytes: 5_000, by_kind: { pdf: { files: 2, bytes: 5_000 } },
+    empty: 0, unreadable: 0, flagged: [],
+  };
+  let up = false;
+  serveRoutes((url) => {
+    if (url.pathname === "/api/health") {
+      return { body: up ? { postgres: "ok", message: "The database is running." } : { postgres: "down", message: stopped } };
+    }
+    if (url.pathname === "/api/jobs") return { body: [] };
+    if (!up) return { status: 503, body: { detail: stopped } };
+    if (url.pathname === "/api/places") return { body: [place] };
+    if (url.pathname === "/api/duplicates") return { body: [], total: 0 };
+    if (url.pathname === "/api/savings") return { body: SAVINGS };
+    return undefined;
+  });
+  window.location.hash = "#/storage";
+  render(<App />);
+  expect(await screen.findByText(/The places cannot be shown until/)).toBeInTheDocument();
+  up = true;
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5_000); // the health light's next look
+  });
+  expect(await screen.findByRole("rowheader", { name: "Team site" })).toBeInTheDocument();
 });

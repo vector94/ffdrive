@@ -112,11 +112,19 @@ function RecordingViewer({ doc, t }: { doc: RecordingDocument; t: number | null 
     document.getElementById(`${ids}-${next}-tab`)?.focus();
   }
 
-  if (!sections.length) return <p className="text-muted">Nothing was found in this recording.</p>;
+  const found = sections.length > 0; // with nothing found, the Check tab still says why
   return (
-    <div className="grid gap-6 lg:grid-cols-[9.5rem_minmax(0,1fr)_18rem] 2xl:grid-cols-[11rem_minmax(0,1fr)_24rem]">
-      <Filmstrip sections={sections} selected={selected} onSelect={select} />
-      <SlideStage section={sections[selected]} index={selected} count={sections.length} onSelect={select} />
+    <div className={`grid gap-6 ${found
+      ? "lg:grid-cols-[9.5rem_minmax(0,1fr)_18rem] 2xl:grid-cols-[11rem_minmax(0,1fr)_24rem]"
+      : "lg:grid-cols-[minmax(0,1fr)_18rem] 2xl:grid-cols-[minmax(0,1fr)_24rem]"}`}>
+      {found ? (
+        <>
+          <Filmstrip sections={sections} selected={selected} onSelect={select} />
+          <SlideStage section={sections[selected]} index={selected} count={sections.length} onSelect={select} />
+        </>
+      ) : (
+        <p className="text-muted">Nothing was found in this recording.</p>
+      )}
       <aside className="min-w-0 lg:sticky lg:top-4 lg:self-start">
         <div role="tablist" aria-label="Transcript or check" onKeyDown={tabKeys} className="flex border-b border-line">
           {TABS.map(([key, label]) => (
@@ -133,7 +141,7 @@ function RecordingViewer({ doc, t }: { doc: RecordingDocument; t: number | null 
           {tab === "transcript" ? (
             <Transcript sections={sections} selected={selected} onSelect={select} />
           ) : (
-            <CheckPanel log={log.data} error={log.error} section={sections[selected]} />
+            <CheckPanel log={log.data} error={log.error} section={sections[selected] ?? null} />
           )}
         </div>
       </aside>

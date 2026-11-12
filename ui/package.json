@@ -10,7 +10,7 @@
     "dev": "vite",
     "test": "vitest",
     "types": "openapi-typescript openapi.json -o src/api/schema.d.ts",
-    "build": "tsc --noEmit && vite build && node scripts/source-hash.mjs"
+    "build": "npm run types && tsc --noEmit && vite build && node scripts/source-hash.mjs"
   },
   "dependencies": {
     "lucide-react": "1.63.0",
