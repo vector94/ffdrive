@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 from collections.abc import Iterator
+from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -27,6 +28,7 @@ from slimstore.pipeline import Transcriber
 from slimstore.savings import savings_report
 from slimstore.scan import scan_place, why_not_scanned
 from slimstore.transcribe import DEFAULT_MODEL, transcribe_isolated
+from slimstore.web.cleanup import CleanupRunner, cleanup_router
 from slimstore.web.jobs import JobQueue, find_files
 from slimstore.web.schemas import (AddReply, DeleteReply, Document, DuplicateGroupReply, ForgetReply, Health, JobReply,
                                    LibraryItem, LogEntry, PlaceTotals, SavingsReply, ScanReply, UploadReply)
@@ -46,13 +48,22 @@ class ScanRequest(BaseModel):
 
 
 def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL,
-               transcriber: Transcriber = transcribe_isolated, database_url: str | None = None) -> FastAPI:
+               transcriber: Transcriber = transcribe_isolated, database_url: str | None = None,
+               cleanup_every_s: float = 60.0) -> FastAPI:
     data_dir, out_dir = Path(data_dir).resolve(), Path(out_dir).resolve()
     url = database_url or db.database_url()
     Catalogue.open(url).close()  # create the tables before any request reads them
     jobs = JobQueue(data_dir=data_dir, out_dir=out_dir, model_name=model_name, transcriber=transcriber,
                     database_url=url)
-    app = FastAPI(title="Slimstore", docs_url=None, redoc_url=None)
+    runner = CleanupRunner(url, data_dir, cleanup_every_s)  # 应用开着时，到了日期的清理标记由它执行
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        runner.start()
+        yield
+        runner.stop()
+
+    app = FastAPI(title="Slimstore", docs_url=None, redoc_url=None, lifespan=lifespan)
     # Only this laptop's own names: a web page elsewhere could otherwise point its name at 127.0.0.1 (DNS rebinding).
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=LOCAL_NAMES)
 
@@ -73,6 +84,8 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
             yield cat
         finally:
             cat.close()
+
+    app.include_router(cleanup_router(catalogue, data_dir))
 
     @app.exception_handler(db.DatabaseUnavailable)
     def database_unavailable(request: Request, error: db.DatabaseUnavailable) -> JSONResponse:

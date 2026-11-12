@@ -38,6 +38,34 @@
         "title": "AddRequest",
         "type": "object"
       },
+      "ApproveRequest": {
+        "properties": {
+          "due_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due On"
+          },
+          "ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "title": "ApproveRequest",
+        "type": "object"
+      },
       "Body_upload_api_upload_post": {
         "properties": {
           "files": {
@@ -53,6 +81,61 @@
           "files"
         ],
         "title": "Body_upload_api_upload_post",
+        "type": "object"
+      },
+      "CleanupStatsReply": {
+        "properties": {
+          "after_bytes": {
+            "title": "After Bytes",
+            "type": "integer"
+          },
+          "approved": {
+            "$ref": "#/components/schemas/StageStatsReply"
+          },
+          "before_bytes": {
+            "title": "Before Bytes",
+            "type": "integer"
+          },
+          "done": {
+            "$ref": "#/components/schemas/StageStatsReply"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "freed_bytes": {
+            "title": "Freed Bytes",
+            "type": "integer"
+          },
+          "freed_estimated": {
+            "title": "Freed Estimated",
+            "type": "boolean"
+          },
+          "proposed": {
+            "$ref": "#/components/schemas/StageStatsReply"
+          },
+          "saved_share": {
+            "title": "Saved Share",
+            "type": "number"
+          },
+          "scanned_files": {
+            "title": "Scanned Files",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "scanned_files",
+          "before_bytes",
+          "after_bytes",
+          "files",
+          "freed_bytes",
+          "freed_estimated",
+          "saved_share",
+          "proposed",
+          "approved",
+          "done"
+        ],
+        "title": "CleanupStatsReply",
         "type": "object"
       },
       "CopyReply": {
@@ -315,6 +398,36 @@
         "title": "Health",
         "type": "object"
       },
+      "HistoryReply": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "by_whom": {
+            "title": "By Whom",
+            "type": "string"
+          },
+          "detail": {
+            "additionalProperties": true,
+            "title": "Detail",
+            "type": "object"
+          },
+          "event": {
+            "title": "Event",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "event",
+          "by_whom",
+          "detail"
+        ],
+        "title": "HistoryReply",
+        "type": "object"
+      },
       "JobReply": {
         "properties": {
           "detail": {
@@ -499,6 +612,277 @@
           "data"
         ],
         "title": "LogEntry",
+        "type": "object"
+      },
+      "MarkIds": {
+        "properties": {
+          "ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "title": "MarkIds",
+        "type": "object"
+      },
+      "MarkReply": {
+        "description": "\u4e00\u4e2a\u6e05\u7406\u6807\u8bb0\uff1a\u5bf9\u4e00\u4e2a\u6587\u4ef6\u8981\u505a\u7684\u4e8b\u3001\u4e3a\u4ec0\u4e48\u3001\u505a\u4e86\u4ee5\u540e\u7684\u5f71\u54cd\u548c\u7701\u4e0b\u7684\u7a7a\u95f4\uff0c\u4ee5\u53ca\u5b83\u8d70\u5230\u4e86\u54ea\u4e00\u6b65\u3002",
+        "properties": {
+          "action": {
+            "enum": [
+              "delete",
+              "downgrade"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "approved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved At"
+          },
+          "approved_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved By"
+          },
+          "due_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due At"
+          },
+          "effects": {
+            "title": "Effects",
+            "type": "string"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "freed_bytes": {
+            "title": "Freed Bytes",
+            "type": "integer"
+          },
+          "freed_estimated": {
+            "title": "Freed Estimated",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "keep_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keep Path"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "A",
+                  "A'",
+                  "B"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "place_name": {
+            "title": "Place Name",
+            "type": "string"
+          },
+          "proposed_at": {
+            "format": "date-time",
+            "title": "Proposed At",
+            "type": "string"
+          },
+          "proposed_by": {
+            "title": "Proposed By",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "proposed",
+              "approved",
+              "done",
+              "failed",
+              "cancelled",
+              "declined",
+              "withdrawn"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          },
+          "what": {
+            "title": "What",
+            "type": "string"
+          },
+          "why": {
+            "enum": [
+              "copy",
+              "empty",
+              "large",
+              "unchanged",
+              "admin"
+            ],
+            "title": "Why",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "path",
+          "place_name",
+          "action",
+          "level",
+          "target",
+          "what",
+          "keep_path",
+          "why",
+          "reason",
+          "effects",
+          "freed_bytes",
+          "freed_estimated",
+          "status",
+          "proposed_by",
+          "proposed_at",
+          "approved_by",
+          "approved_at",
+          "due_at",
+          "finished_at",
+          "outcome"
+        ],
+        "title": "MarkReply",
+        "type": "object"
+      },
+      "MarkRequest": {
+        "properties": {
+          "action": {
+            "enum": [
+              "delete",
+              "downgrade"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "A",
+                  "A'",
+                  "B"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "enum": [
+                  1440,
+                  1080,
+                  720,
+                  480,
+                  360
+                ],
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          }
+        },
+        "required": [
+          "path",
+          "action"
+        ],
+        "title": "MarkRequest",
         "type": "object"
       },
       "Page": {
@@ -830,6 +1214,29 @@
         "title": "RecordingItem",
         "type": "object"
       },
+      "RefreshReply": {
+        "properties": {
+          "added": {
+            "title": "Added",
+            "type": "integer"
+          },
+          "updated": {
+            "title": "Updated",
+            "type": "integer"
+          },
+          "withdrawn": {
+            "title": "Withdrawn",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "added",
+          "updated",
+          "withdrawn"
+        ],
+        "title": "RefreshReply",
+        "type": "object"
+      },
       "SavingsReply": {
         "properties": {
           "after_bytes": {
@@ -1128,6 +1535,29 @@
         "title": "SlideInfo",
         "type": "object"
       },
+      "StageStatsReply": {
+        "properties": {
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "freed_bytes": {
+            "title": "Freed Bytes",
+            "type": "integer"
+          },
+          "freed_estimated": {
+            "title": "Freed Estimated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "files",
+          "freed_bytes",
+          "freed_estimated"
+        ],
+        "title": "StageStatsReply",
+        "type": "object"
+      },
       "UnopenedFolder": {
         "properties": {
           "path": {
@@ -1246,6 +1676,331 @@
           }
         },
         "summary": "Add"
+      }
+    },
+    "/api/cleanup/approve": {
+      "post": {
+        "operationId": "approve_marks_api_cleanup_approve_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MarkReply"
+                  },
+                  "title": "Response Approve Marks Api Cleanup Approve Post",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve Marks"
+      }
+    },
+    "/api/cleanup/cancel": {
+      "post": {
+        "operationId": "cancel_marks_api_cleanup_cancel_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarkIds"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MarkReply"
+                  },
+                  "title": "Response Cancel Marks Api Cleanup Cancel Post",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Marks"
+      }
+    },
+    "/api/cleanup/decline": {
+      "post": {
+        "operationId": "decline_marks_api_cleanup_decline_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarkIds"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MarkReply"
+                  },
+                  "title": "Response Decline Marks Api Cleanup Decline Post",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decline Marks"
+      }
+    },
+    "/api/cleanup/marks": {
+      "get": {
+        "operationId": "marks_api_cleanup_marks_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "enum": [
+                      "proposed",
+                      "approved",
+                      "done",
+                      "failed",
+                      "cancelled",
+                      "declined",
+                      "withdrawn"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MarkReply"
+                  },
+                  "title": "Response Marks Api Cleanup Marks Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Marks"
+      },
+      "post": {
+        "operationId": "mark_api_cleanup_marks_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarkReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mark"
+      }
+    },
+    "/api/cleanup/marks/{mark_id}/history": {
+      "get": {
+        "operationId": "history_api_cleanup_marks__mark_id__history_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "mark_id",
+            "required": true,
+            "schema": {
+              "title": "Mark Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/HistoryReply"
+                  },
+                  "title": "Response History Api Cleanup Marks  Mark Id  History Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "History"
+      }
+    },
+    "/api/cleanup/propose": {
+      "post": {
+        "operationId": "propose_api_cleanup_propose_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefreshReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Propose"
+      }
+    },
+    "/api/cleanup/run": {
+      "post": {
+        "operationId": "run_api_cleanup_run_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MarkReply"
+                  },
+                  "title": "Response Run Api Cleanup Run Post",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Run"
+      }
+    },
+    "/api/cleanup/stats": {
+      "get": {
+        "operationId": "stats_api_cleanup_stats_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CleanupStatsReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Stats"
       }
     },
     "/api/duplicates": {

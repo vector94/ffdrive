@@ -33,7 +33,7 @@ def catalogue_before(version: str):
 def test_a_pptx_content_becomes_a_document_and_only_the_new_kinds_are_allowed(test_database):
     with catalogue_before("004") as url, connect(url) as conn:
         conn.execute("INSERT INTO contents (sha256, kind, size_bytes) VALUES (%s, 'pptx', 9)", ("a" * 64,))
-        assert migrate(conn) == ["004_documents.sql", "005_content_fingerprint.sql"]
+        assert migrate(conn) == ["004_documents.sql", "005_content_fingerprint.sql", "006_cleanup.sql"]
         assert conn.execute("SELECT kind FROM contents").fetchall() == [("document",)]
         for n, kind in enumerate(("pdf", "document", "image", "recording", "other")):
             conn.execute("INSERT INTO contents (sha256, kind, size_bytes) VALUES (%s, %s, 1)", (str(n) * 64, kind))
@@ -44,9 +44,26 @@ def test_a_pptx_content_becomes_a_document_and_only_the_new_kinds_are_allowed(te
 def test_contents_from_before_the_fingerprint_have_none_until_the_next_scan(test_database):
     with catalogue_before("005") as url, connect(url) as conn:
         conn.execute("INSERT INTO contents (sha256, kind, size_bytes) VALUES (%s, 'pdf', 9)", ("a" * 64,))
-        assert migrate(conn) == ["005_content_fingerprint.sql"]
+        assert migrate(conn) == ["005_content_fingerprint.sql", "006_cleanup.sql"]
         assert conn.execute("SELECT content_sha256, content_method, left_out, content_note FROM contents").fetchall() \
             == [(None, None, {}, None)]
+
+
+def test_a_file_has_at_most_one_unfinished_clean_up_mark(test_database):
+    with catalogue_before("007") as url, connect(url) as conn:
+        place = conn.execute("INSERT INTO places (name, kind, root) VALUES ('Team site', 'folder', '/t') "
+                             "RETURNING id").fetchone()[0]
+        file = conn.execute("INSERT INTO files (place_id, path, size_bytes) VALUES (%s, '/t/a.pdf', 1) RETURNING id",
+                            (place,)).fetchone()[0]
+        mark = ("INSERT INTO cleanup_marks (file_id, path, place_name, size_bytes, action, why, reason, effects, "
+                "freed_bytes, freed_estimated, status, proposed_by) VALUES (%s, '/t/a.pdf', 'Team site', 1, 'delete', "
+                "'empty', 'an empty file', 'nothing', 0, false, %s, 'slimstore')")
+        conn.execute(mark, (file, "done"))
+        conn.execute(mark, (file, "proposed"))
+        with pytest.raises(psycopg.errors.UniqueViolation):
+            conn.execute(mark, (file, "approved"))
+        conn.execute("DELETE FROM files WHERE id = %s", (file,))  # forgetting a place keeps the marks' record
+        assert conn.execute("SELECT count(*), count(file_id) FROM cleanup_marks").fetchone() == (2, 0)
 
 
 def test_figures_have_a_table_of_their_own(test_database):

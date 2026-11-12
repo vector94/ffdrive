@@ -16,6 +16,7 @@ import psycopg
 
 from slimstore import db
 from slimstore.catalogue import Catalogue
+from slimstore.cleanup import cli as cleanup_cli
 from slimstore.readable import size as _size
 from slimstore.db import DatabaseUnavailable
 from slimstore.models import PLACE_KINDS
@@ -42,6 +43,8 @@ def main(argv: list[str] | None = None) -> int:
             return _duplicates(catalogue)
         if args.command == "savings":
             return _savings(catalogue, args.data)
+        if args.command == "cleanup":
+            return cleanup_cli.main(catalogue, args)
         return _process(catalogue, args)
     except DatabaseUnavailable as e:
         print(e, file=sys.stderr)
@@ -78,6 +81,7 @@ def _parser() -> argparse.ArgumentParser:
                         help="list the files stored more than once in the scanned places, and the copy to keep")
     commands.add_parser("savings",
                         help="show what the scanned places take before and after, and what saves the space")
+    cleanup_cli.add_parser(commands)
     app = commands.add_parser("app", help="open the app in your browser: add files, follow them, read the results")
     app.add_argument("--out", type=Path, help="folder for the packages (default: <data>/out)")
     app.add_argument("--port", type=int, default=8000)
