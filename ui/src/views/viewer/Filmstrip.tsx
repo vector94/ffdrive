@@ -1,4 +1,4 @@
-import { MessageSquareText, UserRound } from "lucide-react";
+import { MessageSquareText, ScanText, UserRound } from "lucide-react";
 import { useEffect, useRef } from "react";
 import type { Section } from "../../api/client";
 import { clock } from "../../lib/format";
@@ -38,6 +38,12 @@ export function Filmstrip({ sections, selected, onSelect }: {
                 {`${clock(section.start)}–${clock(section.end)}`}
               </span>
               <span className="block text-xs leading-4 text-muted">{sectionLabel(section)}</span>
+              {section.slide?.partly_read && (
+                <span className="mt-0.5 flex items-center gap-1 text-xs text-warn">
+                  <ScanText aria-hidden="true" className="size-3" />
+                  Partly read
+                </span>
+              )}
             </button>
           </li>
         );

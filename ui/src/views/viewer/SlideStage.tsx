@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, ScanText } from "lucide-react";
 import type { Section } from "../../api/client";
 import { clock } from "../../lib/format";
 import { SECONDARY } from "../../lib/styles";
@@ -40,6 +40,12 @@ export function SlideStage({ section, index, count, onSelect }: {
         <div className="flex aspect-[4/3] w-full items-center justify-center rounded-md border border-dashed border-line text-muted">
           No slide on screen
         </div>
+      )}
+      {section.slide?.partly_read && (
+        <p className="mt-3 flex items-start gap-2 rounded-md border border-warn/40 bg-surface px-3 py-2 text-sm">
+          <ScanText aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warn" />
+          Parts of this slide are not in its text: a diagram, a picture, or text too small or unclear to read.
+        </p>
       )}
       {text && (
         <details className="mt-3">

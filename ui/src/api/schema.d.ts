@@ -551,6 +551,8 @@ export interface components {
             kind: "recording";
             /** Name */
             name: string;
+            /** Partly Read Slides */
+            partly_read_slides: number;
             /** Path */
             path: string;
             /** Places */
@@ -653,6 +655,8 @@ export interface components {
             id: number;
             /** Image */
             image: string;
+            /** Partly Read */
+            partly_read: boolean;
             /** Source */
             source: components["schemas"]["PdfSource"] | components["schemas"]["PictureSource"];
             /** Text */

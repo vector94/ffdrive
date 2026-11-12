@@ -128,6 +128,7 @@ class RecordingItem(BaseModel):
     places: list[str]
     duration_s: float | None  # None until its package exists
     size_after: int | None
+    partly_read_slides: int  # slides it shows that are only partly read
 
 
 LibraryItem = Annotated[PdfItem | RecordingItem, Field(discriminator="kind")]
@@ -147,6 +148,7 @@ class SlideInfo(BaseModel):
     text: str
     image: str
     source: PdfSource | PictureSource
+    partly_read: bool  # much of what is drawn on it is not in its text: a diagram, a picture, or tiny text
 
 
 class SentenceReply(BaseModel):

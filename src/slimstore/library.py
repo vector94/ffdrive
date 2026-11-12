@@ -9,21 +9,25 @@ from pathlib import Path
 from slimstore.catalogue import Catalogue
 from slimstore.models import ScreenKind, SourceRecord
 from slimstore.package import find_package, read_report
+from slimstore.text import UNREAD_FLAG
 
 
 def list_items(catalogue: Catalogue, out_dir: Path) -> list[dict]:
     """Every file in the catalogue, newest first, with what the library shows about it."""
     places = catalogue.place_names_by_content()
-    return [_row(catalogue, src, places.get(src.id, []), out_dir) for src in reversed(catalogue.sources())]
+    partly = catalogue.partly_read_counts(UNREAD_FLAG)
+    return [_row(catalogue, src, places.get(src.id, []), out_dir, partly.get(src.id, 0))
+            for src in reversed(catalogue.sources())]
 
 
 def item_row(catalogue: Catalogue, source_id: int, out_dir: Path) -> dict:
     """One file's row in the library, the same as list_items gives it. Raises KeyError for a file not in it."""
     src = catalogue.source(source_id)
-    return _row(catalogue, src, catalogue.place_names_by_content(source_id).get(source_id, []), out_dir)
+    return _row(catalogue, src, catalogue.place_names_by_content(source_id).get(source_id, []), out_dir,
+                catalogue.partly_read_counts(UNREAD_FLAG, source_id).get(source_id, 0))
 
 
-def _row(catalogue: Catalogue, src: SourceRecord, places: list[str], out_dir: Path) -> dict:
+def _row(catalogue: Catalogue, src: SourceRecord, places: list[str], out_dir: Path, partly_read: int) -> dict:
     item = {"id": src.id, "name": src.path.name, "kind": src.kind, "path": str(src.path),
             "size_before": src.size_bytes, "places": places}
     if src.kind == "pdf":
@@ -33,6 +37,7 @@ def _row(catalogue: Catalogue, src: SourceRecord, places: list[str], out_dir: Pa
         manifest = json.loads((package / "manifest.json").read_text(encoding="utf-8")) if package else None
         item["duration_s"] = manifest["source"]["duration_s"] if manifest else None
         item["size_after"] = read_report(package, src.size_bytes).after_bytes if package else None
+        item["partly_read_slides"] = partly_read  # slides it shows whose text leaves out much of what is drawn
     return item
 
 
@@ -88,7 +93,10 @@ def _slide(catalogue: Catalogue, slide_id: int) -> dict:
     slide = catalogue.get_slide(slide_id)
     source = ({"pdf": catalogue.source_path(slide.origin_source_id).name, "page": slide.page_number}
               if slide.page_number is not None else {"picture": True})
-    return {"id": slide_id, "text": slide.text, "image": f"/api/slides/{slide_id}/image", "source": source}
+    partly = slide.unread_share is not None and slide.unread_share >= UNREAD_FLAG
+    text = slide.read_text if slide.read_text is not None else slide.text  # the closer reading, where there is one
+    return {"id": slide_id, "text": text, "image": f"/api/slides/{slide_id}/image", "source": source,
+            "partly_read": partly}
 
 
 def page_picture(data_dir: Path, sha256: str, page_number: int) -> Path:

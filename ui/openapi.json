@@ -752,6 +752,10 @@
             "title": "Name",
             "type": "string"
           },
+          "partly_read_slides": {
+            "title": "Partly Read Slides",
+            "type": "integer"
+          },
           "path": {
             "title": "Path",
             "type": "string"
@@ -787,7 +791,8 @@
           "size_before",
           "places",
           "duration_s",
-          "size_after"
+          "size_after",
+          "partly_read_slides"
         ],
         "title": "RecordingItem",
         "type": "object"
@@ -1065,6 +1070,10 @@
             "title": "Image",
             "type": "string"
           },
+          "partly_read": {
+            "title": "Partly Read",
+            "type": "boolean"
+          },
           "source": {
             "anyOf": [
               {
@@ -1085,7 +1094,8 @@
           "id",
           "text",
           "image",
-          "source"
+          "source",
+          "partly_read"
         ],
         "title": "SlideInfo",
         "type": "object"

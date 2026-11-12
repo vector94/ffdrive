@@ -13,6 +13,7 @@
   --color-good: #16774a;
   --color-bad: #b42318;
   --color-bad-soft: #fdeceb;
+  --color-warn: #8a5a00; /* needs a look, such as a slide only partly read: 5.9:1 on white */
 
   /* What a place holds, by kind; always shown with a text legend beside it. */
   --color-recording: #2546c8;

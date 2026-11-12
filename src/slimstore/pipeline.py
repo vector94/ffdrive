@@ -26,7 +26,7 @@ from slimstore.probe import MediaInfo, extract_audio, extract_subtitles, probe_m
 from slimstore.readable import clock, size
 from slimstore.screen import classify, save_thumbnail
 from slimstore.stretches import Stretch, find_stretches, iter_capture, split_long
-from slimstore.text import ocr_text
+from slimstore.text import UNREAD_FLAG, ocr_text
 from slimstore.transcribe import DEFAULT_MODEL, load_transcript, progress_path, read_progress, transcribe_isolated
 
 Transcriber = Callable[[Path, str], list[Sentence]]
@@ -215,6 +215,11 @@ def _slides(recording: Path, recording_id: int, catalogue: Catalogue, data_dir: 
         log("slides", "matched", _match_line(cand, found),
             _times(cand.stretch) | {"slide_id": found.slide_id, "found": found.found, "reason": found.reason,
                                     "distance": found.distance, "similarity": found.similarity})
+        if found.unread_share is not None and found.unread_share >= UNREAD_FLAG:
+            log("slides", "partly read", f"{_when(cand.stretch)} slide {found.slide_id} {_title(cand.text)}: "
+                f"{found.unread_share:.0%} of what is drawn on it is not in its text, such as a diagram, a picture "
+                "or text too small to read", _times(cand.stretch) | {"slide_id": found.slide_id,
+                                                                      "unread_share": found.unread_share})
         spans.append(SlideSpan(found.slide_id, ScreenKind.SLIDE, cand.stretch.start_s, cand.stretch.end_s))
     catalogue.save_spans(recording_id, merge_adjacent(sorted(spans, key=lambda sp: sp.start_s)))
 
@@ -265,12 +270,16 @@ def _match_line(cand: SlideCandidate, found: MatchResult) -> str:
     """Such as: 01:54–04:15 → slide 3 "Ethernet IEEE 802.3": seen before, words agree (fingerprint 2 apart, words 0.90)"""
     numbers = ([f"fingerprint {found.distance} apart"] if found.distance is not None else []) + (
         [f"words {found.similarity:.2f}"] if found.similarity is not None else [])
-    lines = [line.strip() for line in cand.text.splitlines() if line.strip()]
-    title = f'"{lines[0][:40]}"' if lines else "with no words"
+    title = _title(cand.text)
     if found.found:
         return f"{_when(cand.stretch)} → slide {found.slide_id} {title}: {found.reason} ({', '.join(numbers)})"
     nearest = f" (the nearest: {', '.join(numbers)})" if numbers else ""
     return f"{_when(cand.stretch)} → new slide {found.slide_id} {title}{nearest}"
+
+
+def _title(text: str) -> str:
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return f'"{lines[0][:40]}"' if lines else "with no words"
 
 
 def _link_line(on_slide: int, sentences: int) -> str:

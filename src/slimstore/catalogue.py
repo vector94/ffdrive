@@ -243,13 +243,25 @@ class Catalogue:
 
     def get_slide(self, slide_id: int) -> SlideRecord:
         row = self._conn.execute(
-            "SELECT id, origin_content_id, page_number, image_path, phash, text, use_count FROM slides "
-            "WHERE id = %s", (slide_id,)).fetchone()
+            "SELECT id, origin_content_id, page_number, image_path, phash, text, use_count, read_text, unread_share "
+            "FROM slides WHERE id = %s", (slide_id,)).fetchone()
         if row is None:
             raise KeyError(slide_id)
         return SlideRecord(id=row[0], origin_source_id=row[1], page_number=row[2],
                            image_path=Path(row[3]) if row[3] else None, phash=int(row[4], 16), text=row[5],
-                           use_count=row[6])
+                           use_count=row[6], read_text=row[7], unread_share=row[8])
+
+    def set_reading(self, slide_id: int, read_text: str, unread_share: float) -> None:
+        """Keep a slide's closer reading, and how much of what is drawn on it that reading leaves out."""
+        self._conn.execute("UPDATE slides SET read_text = %s, unread_share = %s WHERE id = %s",
+                           (read_text, unread_share, slide_id))
+
+    def partly_read_counts(self, threshold: float, content_id: int | None = None) -> dict[int, int]:
+        """For each recording, or the one given, how many of the slides it shows are only partly read."""
+        return dict(self._conn.execute(
+            "SELECT spans.content_id, count(DISTINCT slides.id) FROM spans JOIN slides ON slides.id = spans.slide_id "
+            "WHERE slides.unread_share >= %s AND (%s::bigint IS NULL OR spans.content_id = %s) "
+            "GROUP BY spans.content_id", (threshold, content_id, content_id)).fetchall())
 
     def slides_of_source(self, source_id: int) -> list[int]:
         rows = self._conn.execute("SELECT id FROM slides WHERE origin_content_id = %s ORDER BY page_number, id",

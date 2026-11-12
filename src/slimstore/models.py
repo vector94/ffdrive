@@ -55,8 +55,10 @@ class SlideRecord:
     page_number: int | None
     image_path: Path | None
     phash: int
-    text: str
+    text: str  # the plain reading, which matching compares
     use_count: int
+    read_text: str | None = None  # the closer reading of a slide first seen in a recording; None for PDF pages
+    unread_share: float | None = None  # how much of what is drawn on it read_text leaves out
 
 
 @dataclass(frozen=True)

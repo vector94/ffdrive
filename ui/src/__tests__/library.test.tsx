@@ -6,7 +6,7 @@ import { serve, type Reply, type Route } from "./serve";
 
 const recording = (id: number, extra: object = {}) => ({
   kind: "recording", id, name: `Talk ${id}.mp4`, path: `/talks/Talk ${id}.mp4`, size_before: 114_800_000,
-  places: ["Team site"], duration_s: 1215, size_after: 346_000, ...extra,
+  places: ["Team site"], duration_s: 1215, size_after: 346_000, partly_read_slides: 0, ...extra,
 });
 const pdf = (id: number, extra: object = {}) => ({
   kind: "pdf", id, name: "Roadmap.pdf", path: "/decks/Roadmap.pdf", size_before: 2639, places: ["Added in the app"],
@@ -184,4 +184,12 @@ test("uploading with no file chosen says so by the upload, and choosing one clea
   expect(screen.getByText("Choose files to upload first.")).toBeInTheDocument();
   await user.upload(screen.getByLabelText("Or upload files"), new File(["x"], "talk.mp4", { type: "video/mp4" }));
   expect(screen.queryByText("Choose files to upload first.")).toBeNull();
+});
+
+test("a recording with slides only partly read says how many, so it gets a look", async () => {
+  serve(library({ "/api/items": { body: [recording(1, { partly_read_slides: 2 }), recording(2)], total: 2 } }));
+  render(<LibraryView />);
+  const [, first, second] = await screen.findAllByRole("row");
+  expect(first).toHaveTextContent("2 slides only partly read");
+  expect(second).not.toHaveTextContent("partly read");
 });

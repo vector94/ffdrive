@@ -1,3 +1,4 @@
+import { ScanText } from "lucide-react";
 import { useRef, useState } from "react";
 import { messageOf, sendJson, type DeleteReply, type LibraryItem } from "../../api/client";
 import { Failure } from "../../components/Failure";
@@ -126,6 +127,12 @@ function Row({ item, asking, deleting, refused, onAsk, onKeep, onDelete, deleteB
         <td className="py-3 pr-4">
           <a href={`#/library/${item.id}`} className="font-medium hover:text-cobalt hover:underline">{item.name}</a>
           <div className="mt-0.5 text-xs" title={item.path}><Path path={folderOf(item.path)} className="text-muted" /></div>
+          {item.kind === "recording" && item.partly_read_slides > 0 && (
+            <div className="mt-1 flex items-center gap-1 text-xs text-warn">
+              <ScanText aria-hidden="true" className="size-3.5" />
+              {`${count(item.partly_read_slides)} ${item.partly_read_slides === 1 ? "slide" : "slides"} only partly read`}
+            </div>
+          )}
         </td>
         <td className="py-3 pr-4">{placesText(item.places) || "–"}</td>
         <td className="py-3 pr-4 whitespace-nowrap">{recording ? "Recording" : "PDF"}</td>

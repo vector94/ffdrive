@@ -197,3 +197,14 @@ def test_words_in_common_is_a_share():
     assert words_in_common("Budget for the pilot team", "Budget for the pilot team") == 1.0
     assert words_in_common("Budget for the pilot team", "Launch plan for the team") == pytest.approx(0.6)
     assert words_in_common("", "Budget") is None
+
+
+def test_a_new_slide_is_read_closely_once(cat, tmp_path):
+    rec = cat.add_source("recording", tmp_path / "r.mp4", 1, "r" * 64)
+    table = picture("The Layer Cake", "Application  Transport", "Network  Link")
+    text = "The Layer Cake Application Transport Network Link"
+    new = find_or_add_slide(cat, rec, table, text, slides_dir=tmp_path / "s")
+    stored = cat.get_slide(new.slide_id)
+    assert "Layer Cake" in stored.read_text and stored.text == text  # matching keeps the plain reading
+    assert new.unread_share == stored.unread_share is not None
+    assert find_or_add_slide(cat, rec, table, text, slides_dir=tmp_path / "s").unread_share is None  # read once

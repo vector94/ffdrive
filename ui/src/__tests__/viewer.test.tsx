@@ -7,8 +7,9 @@ import { serve, type Route } from "./serve";
 
 vi.mock("../lib/scroll", () => ({ scrollIntoContainer: vi.fn() }));
 
-const slide = (id: number, page: number | null, text: string) => ({
+const slide = (id: number, page: number | null, text: string, partly_read = false) => ({
   id, text, image: `/api/slides/${id}/image`, source: page ? { pdf: "Roadmap.pdf", page } : { picture: true },
+  partly_read,
 });
 const said = (start: number, text: string, unsure = false) => ({ start, end: start + 4, text, unsure, speaker: null });
 const section = (start: number, end: number, kind: string, shown: object | null, sentences: object[] = []) => ({
@@ -187,4 +188,20 @@ test("clicking a sentence does not scroll the transcript away from it", async ()
   await user.click(sentence);
   const panels = vi.mocked(scrollIntoContainer).mock.calls.map(([element]) => element?.getAttribute("role"));
   expect(panels).not.toContain("tabpanel"); // the filmstrip may move; the list just clicked stays put
+});
+
+test("a slide only partly read says so, under the picture and in the filmstrip", async () => {
+  const flowchart = {
+    ...LECTURE,
+    sections: [section(0, 95, "slide", slide(8, null, "Medium Access Control", true)), LECTURE.sections[1]],
+  };
+  serve((url) => url.pathname === "/api/items/7" ? { body: flowchart }
+    : url.pathname === "/api/items/7/log" ? { body: LOG } : undefined);
+  render(<ViewerView id={7} t={0} />);
+  expect(await screen.findByText(
+    "Parts of this slide are not in its text: a diagram, a picture, or text too small or unclear to read.",
+  )).toBeInTheDocument();
+  const [first, second] = within(await filmstrip()).getAllByRole("button");
+  expect(first).toHaveTextContent("Partly read");
+  expect(second).not.toHaveTextContent("Partly read");
 });

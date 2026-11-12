@@ -15,7 +15,7 @@ from slimstore.catalogue import Catalogue
 from slimstore.fingerprint import phash_of
 from slimstore.models import SlideRecord
 from slimstore.stretches import Stretch
-from slimstore.text import numbers_conflict, same_words, words_in_common, words_of
+from slimstore.text import numbers_conflict, read_closely, same_words, words_in_common, words_of
 
 BUILD_GAP_S = 0.5  # a build step is followed by the next step within this many seconds
 SEARCH_DISTANCE = 12  # fingerprints within this many bits are checked further
@@ -41,6 +41,7 @@ class MatchResult:
     reason: str = field(default="new slide", compare=False)
     distance: int | None = field(default=None, compare=False)  # fingerprint bits from the slide matched, or the nearest
     similarity: float | None = field(default=None, compare=False)  # the share of words in common with that slide
+    unread_share: float | None = field(default=None, compare=False)  # for a new slide: how much is not in its text
 
 
 def _is_build_step(earlier: SlideCandidate, later: SlideCandidate) -> bool:
@@ -110,8 +111,10 @@ def find_or_add_slide(catalogue: Catalogue, recording_id: int, image_bgr: np.nda
         return MatchResult(slide_id, True, f"{origin}, {why}", distance, similarity)
     slide_id = catalogue.add_slide(recording_id, phash, text)
     catalogue.set_slide_image(slide_id, _save_picture(image_bgr, slides_dir, slide_id))
+    reading = read_closely(image_bgr)  # once per new slide: its words at double size, and what they leave out
+    catalogue.set_reading(slide_id, reading.text, reading.unread_share)
     distance, similarity = nearest or (None, None)
-    return MatchResult(slide_id, False, "new slide", distance, similarity)
+    return MatchResult(slide_id, False, "new slide", distance, similarity, reading.unread_share)
 
 
 def _why_same(image_bgr: np.ndarray, text: str, slide: SlideRecord, distance: int) -> str | None:
