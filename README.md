@@ -22,6 +22,8 @@ uv sync                            # installs Python 3.12 and the packages
 uv run slimstore app               # opens http://127.0.0.1:8000 in your browser
 ```
 
+The new page is being built view by view. Until it covers them, adding files and following them is on the first page, at http://127.0.0.1:8000/classic:
+
 1. Paste a folder or file path and press **Process**, or upload files. PDFs are processed first, so recordings can match their pages.
 2. Each file shows a progress bar, and goes to the Library when it's done.
 3. Press **Open** to read a recording in time order: each slide with what was said while it was on screen. **Delete** removes Slimstore's results, never the file itself.
@@ -48,6 +50,19 @@ uv run pytest                   # everything; downloads a small speech-to-text m
 ```
 
 The tests make their own sample files with known slide timings (`tests/samples.py`) and keep them in pytest's cache folder between runs.
+
+### The app's page
+
+The page is a React app in `ui/`. Its build is committed in `src/slimstore/web/ui_build/`, so running the app needs no Node. Node 20.19 or newer is only needed to change the page:
+
+```bash
+npm --prefix ui ci              # once
+npm --prefix ui run dev         # the page at http://127.0.0.1:5173, using the API of `uv run slimstore app`
+npm --prefix ui test -- --run   # its tests
+npm --prefix ui run build       # before committing: the Python tests fail when the build is older than ui/
+```
+
+After changing what the API replies, regenerate the page's types: `uv run python -m slimstore.web.openapi > ui/openapi.json`, then `npm --prefix ui run types`.
 
 ## Sample files
 

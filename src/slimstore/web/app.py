@@ -11,7 +11,7 @@ import cv2
 import psycopg
 import pymupdf
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -32,7 +32,8 @@ from slimstore.web.jobs import JobQueue, find_files
 from slimstore.web.schemas import (AddReply, DeleteReply, Document, DuplicateGroupReply, ForgetReply, Health, JobReply,
                                    LibraryItem, PlaceTotals, SavingsReply, ScanReply, UploadReply)
 
-STATIC = Path(__file__).parent / "static"
+STATIC = Path(__file__).parent / "static"  # the first check page, at /classic until the new page covers it
+UI_BUILD = Path(__file__).parent / "ui_build"  # the React app, built from ui/ and committed
 
 
 class AddRequest(BaseModel):
@@ -56,6 +57,7 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
     # Only this laptop's own names: a web page elsewhere could otherwise point its name at 127.0.0.1 (DNS rebinding).
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    app.mount("/assets", StaticFiles(directory=UI_BUILD / "assets", check_dir=False), name="assets")
 
     def catalogue() -> Iterator[Catalogue]:
         cat = Catalogue.connect(url)  # one connection per request, closed when it ends; the tables exist already
@@ -75,6 +77,14 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
 
     @app.get("/", include_in_schema=False)
     def page():
+        index = UI_BUILD / "index.html"
+        if not index.exists():  # a build that failed half-way leaves the folder empty
+            return PlainTextResponse("The app's page is not built: run npm --prefix ui ci && npm --prefix ui run build",
+                                     status_code=503)
+        return FileResponse(index, headers={"Cache-Control": "no-cache"})  # a new build shows on the next load
+
+    @app.get("/classic", include_in_schema=False)
+    def classic_page():
         return FileResponse(STATIC / "index.html")
 
     @app.get("/api/health", response_model=Health)
