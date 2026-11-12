@@ -16,7 +16,7 @@ from pathlib import Path
 from ffdrive.ask import answer_question
 from ffdrive.catalogue import Catalogue
 from ffdrive.embed import Embedder
-from ffdrive.ollama_client import DecisionModel, Writer
+from ffdrive.ollama_client import AnswersUnavailable, DecisionModel, Writer
 from ffdrive.opensearch_index import IndexTarget
 
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -49,6 +49,8 @@ def run_benchmark(catalogue: Catalogue, target: IndexTarget, embedder: Embedder 
         answer = answer_question(catalogue, target, embedder, row["question"], principals=principals,
                                  decision=decision, writer=writer, actor="benchmark")
         ms = (time.monotonic() - started) * 1000
+        if answer.status == "passages":  # the models are not answering: scores would look valid and mean nothing
+            raise AnswersUnavailable(answer.message or "Answers are not available.")
         ranks = [rank for rank, hit in enumerate(answer.hits[:10], start=1) if hit.content_id in gold]
         content_of = {hit.piece_id: hit.content_id for hit in answer.hits}
         cited = [content_of.get(c.piece_id) in gold for c in answer.citations]

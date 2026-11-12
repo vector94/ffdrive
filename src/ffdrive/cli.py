@@ -313,7 +313,7 @@ def _ask(catalogue: Catalogue, args: argparse.Namespace) -> int:
 def _benchmark(catalogue: Catalogue, args: argparse.Namespace) -> int:
     from ffdrive import embed
     from ffdrive.benchmark import format_report, run_benchmark
-    from ffdrive.ollama_client import OllamaDecision, OllamaWriter
+    from ffdrive.ollama_client import AnswersUnavailable, OllamaDecision, OllamaWriter
     from ffdrive.opensearch_index import IndexTarget
     from ffdrive.outbox import drain_now
     from ffdrive.search import SearchUnavailable
@@ -323,8 +323,8 @@ def _benchmark(catalogue: Catalogue, args: argparse.Namespace) -> int:
         report = run_benchmark(catalogue, IndexTarget.connect(), embed.default_embedder(), args.path,
                                decision=OllamaDecision(), writer=OllamaWriter(),
                                principals=frozenset(args.principal) | {"*"})
-    except SearchUnavailable as e:
-        print(e, file=sys.stderr)
+    except (SearchUnavailable, AnswersUnavailable) as e:
+        print(f"No benchmark: {e}", file=sys.stderr)
         return 2
     print(format_report(report))
     return 0

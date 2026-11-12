@@ -30,6 +30,7 @@ from ffdrive.search import SearchFilters, SearchHit, SearchResult, SearchUnavail
 SUPPORTS_CUTOFF = 0.65  # to tune (Stage 3); measured: clear cases score about 1.0, unrelated ones below 0.01
 MAX_EXTRA_SEARCHES = 2
 TOP_FOR_DECISION = 10
+EXTRA_SLOTS = 3  # places in the top ten kept for each extra search's new passages
 PASSAGE_CHARS = 600  # of each passage shown to the models
 EXTRA = {"none": 0, "one": 1, "two": 2}
 
@@ -86,11 +87,15 @@ def answer_question(catalogue: Catalogue, target: IndexTarget, embedder: Embedde
     try:
         supports = _supports(decision, question, hits, steps) if hits else 0.0
         planned = min(EXTRA.get(_another(decision, question, hits, steps), 0), MAX_EXTRA_SEARCHES) if hits else 0
+        lists = [hits]
         for n in range(planned):
+            if n >= len(hits):  # no passage left to take codes and a title from
+                break
             query = _extra_query(question, hits[n:])
             more = search_pieces(catalogue, target, embedder, query, principals=principals, filters=filters)
             steps.append({"step": "extra search", "query": query, "found": len(more.hits)})
-            hits = _merged(hits, more)
+            lists.append(more.hits)
+            hits = _composed(lists)
         if planned:
             supports = _supports(decision, question, hits, steps)
         answer.hits = hits
@@ -140,7 +145,10 @@ def question_trace(catalogue: Catalogue, trace_id: str, *, principals: frozenset
             return None
     keys = ("trace_id", "asked_at", "actor", "query", "mode", "steps", "status", "answer", "shown_piece_ids",
             "cited_piece_ids", "duration_ms")
-    return dict(zip(keys, row))
+    trace = dict(zip(keys, row))
+    # how many passages the final check withheld stays in the log: shown, it would tell of files the caller may not open
+    trace["steps"] = [{k: v for k, v in step.items() if k != "dropped"} for step in trace["steps"]]
+    return trace
 
 
 def date_label(hit: SearchHit) -> str:
@@ -184,9 +192,28 @@ def _extra_query(question: str, hits: list[SearchHit]) -> str:
     return " ".join(part for part in (question, " ".join(codes), title) if part)
 
 
-def _merged(hits: list[SearchHit], more: SearchResult) -> list[SearchHit]:
-    known = {hit.piece_id for hit in hits}
-    return hits + [hit for hit in more.hits if hit.piece_id not in known]
+def _composed(lists: list[list[SearchHit]]) -> list[SearchHit]:
+    """The first search's passages with places kept in the top ten for each extra search's new ones (spec §5 Step 4:
+    7 + 3), so what an extra search finds reaches the decision and the writer; the rest follow, each passage once."""
+    first, extras = lists[0], lists[1:]
+    keep = max(TOP_FOR_DECISION - EXTRA_SLOTS * len(extras), 0)
+    seen: set[int] = set()
+    top: list[SearchHit] = []
+    rest: list[SearchHit] = []
+
+    def take(hit: SearchHit, into: list[SearchHit]) -> None:
+        if hit.piece_id not in seen:
+            seen.add(hit.piece_id)
+            into.append(hit)
+
+    for hit in first[:keep]:
+        take(hit, top)
+    for extra in extras:
+        for hit in [h for h in extra if h.piece_id not in seen][:EXTRA_SLOTS]:
+            take(hit, top)
+    for hit in [*first[keep:], *(h for extra in extras for h in extra)]:
+        take(hit, rest)
+    return top + rest
 
 
 def _newest_first(hits: list[SearchHit]) -> list[SearchHit]:

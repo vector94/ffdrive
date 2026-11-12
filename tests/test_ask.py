@@ -176,3 +176,54 @@ def test_nimble_supports_answer_is_a_probability_that_separates_clear_cases():
     unrelated = decision.decide(f"Question: What is the office address?\nPassages:\n{passages}", question)
     high, low = supported["supports_answer"]["noul"], unrelated["supports_answer"]["noul"]
     assert 0 <= low < 0.65 <= high <= 1
+
+
+def a_hit(piece_id, text):
+    """A search hit made by hand, for tests that control what search returns."""
+    from ffdrive.search import SearchHit
+    return SearchHit(piece_id=piece_id, content_id=piece_id, content_kind="pdf", name=f"File {piece_id}.pdf", places=[],
+                     page_number=1, start_s=None, end_s=None, slide_id=None, slide_text=text, spoken_text="",
+                     revision=None, source_date=None, date_source="unknown", older_version=None, score=1.0,
+                     link=f"#/library/{piece_id}?page=1")
+
+
+def test_an_extra_search_with_a_single_hit_does_not_fail(cat, tmp_path, os_target, fake_decision, fake_writer):
+    doc(cat, make_deck(tmp_path / "Note.pdf", ["Radio 4490 thermal limit is 85 degrees"]))
+    ready(cat, os_target, tmp_path)
+    answer = ask(cat, os_target, "How hot may the radio run?", fake_decision(extra="two"), fake_writer("85 degrees [1]."))
+    assert answer.status == "answered"
+    assert cat.connection.execute("SELECT count(*) FROM question_log").fetchone()[0] == 1
+
+
+def test_an_extra_searchs_new_passage_reaches_the_writer(cat, monkeypatch, fake_decision, fake_writer):
+    import ffdrive.ask as ask_module
+    from ffdrive.search import SearchResult
+    first = [a_hit(n, f"Radio 4490 overview part {n}") for n in range(1, 13)]  # 12 hits: the top 10 are full
+    replies = iter([SearchResult(first, []), SearchResult([a_hit(99, "Radio 4490 thermal limit is 85 degrees")], [])])
+    monkeypatch.setattr(ask_module, "search_pieces", lambda *args, **kwargs: next(replies))
+    writer = fake_writer("It may reach 85 degrees [1].")
+    answer_question(cat, None, None, "How hot may the radio run?", principals=GUEST, decision=fake_decision(extra="one"),
+                    writer=writer)
+    assert "85 degrees" in writer.calls[0][1]
+
+
+def test_a_trace_never_shows_how_many_passages_were_withheld(cat, tmp_path, os_target, fake_decision, fake_writer):
+    doc(cat, make_deck(tmp_path / "Plan.pdf", PLAN))
+    ready(cat, os_target, tmp_path)
+    answer = ask(cat, os_target, "What is the budget for quarter one?", fake_decision(), fake_writer("120 thousand [1]."))
+    trace = question_trace(cat, answer.trace_id, principals=GUEST)
+    assert all("dropped" not in step for step in trace["steps"])
+
+
+def test_the_benchmark_stops_when_the_answer_models_are_missing(cat, tmp_path, os_target, fake_writer):
+    from ffdrive.ollama_client import AnswersUnavailable
+
+    class Down:
+        def decide(self, state, questions):
+            raise AnswersUnavailable("Answers are not available: start Ollama (ollama serve).")
+
+    doc(cat, make_deck(tmp_path / "Roadmap.pdf", ["Kickoff", "Launch plan: the launch moves to the second quarter"]))
+    ready(cat, os_target, tmp_path)
+    with pytest.raises(AnswersUnavailable, match="ollama serve"):
+        run_benchmark(cat, os_target, HashEmbedder(), FIXTURES / "benchmark_smoke.jsonl", decision=Down(),
+                      writer=fake_writer("unused"))
