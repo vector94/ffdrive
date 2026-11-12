@@ -241,13 +241,20 @@ def _artist(deck: Path, slides: list[DeckSlide], size: tuple[float, float],
             doc = None
         try:
             if doc is not None:
-                # sorted: LibreOffice writes the text in the order the shapes are drawn, not top to bottom
-                yield (lambda i: (render_page(doc[i], width), doc[i].get_text(sort=True))), None
+                yield (lambda i: (render_page(doc[i], width), _page_text(doc[i]))), None
             else:
                 yield (lambda i: (draw_card(slides[i], size, width), slides[i].text)), why
         finally:
             if doc is not None:
                 doc.close()
+
+
+def _page_text(page: pymupdf.Page) -> str:
+    """A drawn page's text, block by block from top to bottom and left to right: LibreOffice writes it in the order
+    the shapes are drawn. Without the padding and blank lines that PyMuPDF's own sorting adds to mimic the layout."""
+    blocks = page.get_text("blocks", sort=True)  # (x0, y0, x1, y1, text, number, type): type 0 is text
+    lines = [line.strip() for block in blocks if block[6] == 0 for line in block[4].splitlines()]
+    return "\n".join(line for line in lines if line)
 
 
 def _to_pdf(deck: Path, folder: Path) -> tuple[Path | None, str | None]:

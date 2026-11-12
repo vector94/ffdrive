@@ -247,8 +247,8 @@ def test_a_slides_text_comes_title_first_then_top_to_bottom_with_tables_and_grou
 @pytest.mark.skipif(not shutil.which("soffice"), reason="needs LibreOffice")
 def test_with_libreoffice_a_slides_text_still_comes_top_to_bottom(cat, tmp_path):
     [slide_id] = add_pptx(cat, budget_deck(tmp_path / "budget.pptx"), data_dir=tmp_path / "data")
-    assert cat.get_slide(slide_id).text.split() == ["Budget", "Item", "Cost", "Fans", "120", "Grouped", "note",
-                                                    "Footnote"]
+    assert cat.get_slide(slide_id).text.split("\n") == ["Budget", "Item", "Cost", "Fans", "120", "Grouped note",
+                                                         "Footnote"]  # no padding, no blank lines
 
 
 def test_a_recording_that_shows_a_deck_slide_says_it_came_from_the_deck(cat, sample_pptx, tmp_path, no_libreoffice):
