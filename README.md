@@ -8,9 +8,15 @@ Slimstore is a working name.
 
 ## Status
 
-The first piece works: processing one recording into a small package of text and slides, with speech to text, slide detection, matching to PDF pages, linking each sentence to its slide, and the size before and after. A simple local app shows the results so we can check them. See [What we have done so far](docs/progress.md).
+These parts work:
 
-Not built yet: scanning storage for duplicates, search, clean-up, and levels B and C.
+- **Processing a recording** into a small package of text and slides: speech to text, slide detection, matching to PDF pages, linking each sentence to its slide, and the size before and after. A processing log records why each step decided what it did.
+- **Scanning storage**: folders become places, exact duplicates are found across them, and the savings before and after are counted, with Slimstore's own data included.
+- **The app**: the Library (add files, follow them, open or delete each), a viewer that reads a recording in time order with a Check tab showing that log, and Storage (scan, places, duplicates, savings).
+
+See [What we have done so far](docs/progress.md).
+
+Not built yet: search and ask, the knowledge graph, clean-up and the bin, and levels B and C.
 
 ## Run the app
 
