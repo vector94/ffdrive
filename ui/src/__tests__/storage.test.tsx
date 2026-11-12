@@ -13,6 +13,7 @@ const NOTHING_SCANNED = {
 function storage(replies: Record<string, Reply> = {}): Route {
   const base: Record<string, Reply> = {
     "/api/places": { body: [] },
+    "/api/tree": { body: [] },
     "/api/duplicates": { body: [], total: 0 },
     "/api/savings": { body: NOTHING_SCANNED },
   };
@@ -201,4 +202,160 @@ test("a scan's callouts can show every file", async () => {
   expect(within(result).queryByText("empty 21.txt")).toBeNull();
   await userEvent.setup().click(within(result).getByRole("button", { name: "Show all 25" }));
   expect(within(result).getByText("empty 25.txt")).toBeInTheDocument();
+});
+
+const SAMPLE_TREES = [
+  {
+    name: "Team site",
+    root: "/shares/team",
+    kind: "shared_site",
+    tree: {
+      name: "Team site",
+      path: "",
+      bytes: 3_400_000_000,
+      files: 4,
+      by_kind: { recording: 3_000_000_000, pdf: 400_000_000 },
+      folders: [
+        {
+          name: "Recordings",
+          path: "Recordings",
+          bytes: 3_000_000_000,
+          files: 2,
+          by_kind: { recording: 3_000_000_000 },
+          folders: [
+            {
+              name: "Q3",
+              path: "Recordings/Q3",
+              bytes: 2_000_000_000,
+              files: 1,
+              by_kind: { recording: 2_000_000_000 },
+              folders: [],
+              items: [{ name: "Townhall.mp4", path: "Recordings/Q3/Townhall.mp4", bytes: 2_000_000_000, kind: "recording" }],
+              smaller_files: 0,
+              smaller_bytes: 0,
+            },
+          ],
+          items: [{ name: "Kick off.mp4", path: "Recordings/Kick off.mp4", bytes: 1_000_000_000, kind: "recording" }],
+          smaller_files: 0,
+          smaller_bytes: 0,
+        },
+        {
+          name: "Docs",
+          path: "Docs",
+          bytes: 300_000_000,
+          files: 1,
+          by_kind: { pdf: 300_000_000 },
+          folders: [],
+          items: [{ name: "Architecture.pdf", path: "Docs/Architecture.pdf", bytes: 300_000_000, kind: "pdf" }],
+          smaller_files: 0,
+          smaller_bytes: 0,
+        },
+      ],
+      items: [{ name: "Overview.pdf", path: "Overview.pdf", bytes: 100_000_000, kind: "pdf" }],
+      smaller_files: 0,
+      smaller_bytes: 0,
+    },
+  },
+];
+
+test("space map renders sunburst and sorted folder breakdown with drill-down and zoom-out", async () => {
+  serve(storage({ "/api/places": { body: [TEAM] }, "/api/tree": { body: SAMPLE_TREES } }));
+  const user = userEvent.setup();
+  render(<StorageView />);
+
+  const map = await screen.findByRole("region", { name: "Space map" });
+  expect(within(map).getByRole("img", { name: "Folder size map for Team site" })).toBeInTheDocument();
+
+  // Breakdown list orders largest folders/files first: Recordings/ (3.0 GB), Docs/ (300.0 MB), Overview.pdf (100.0 MB)
+  const list = within(map).getByRole("list", { name: "Folders and files in current view" });
+  const rows = within(list).getAllByRole("listitem");
+  expect(rows[0]).toHaveTextContent("Recordings/");
+  expect(rows[0]).toHaveTextContent("3.0 GB");
+  expect(rows[1]).toHaveTextContent("Docs/");
+  expect(rows[2]).toHaveTextContent("Overview.pdf");
+
+  // Drill down into Recordings/ via the breakdown button
+  await user.click(within(list).getByRole("button", { name: /Recordings\// }));
+  expect(within(map).getByRole("img", { name: "Folder size map for Recordings" })).toBeInTheDocument();
+  expect(within(map).getByText("Q3/")).toBeInTheDocument();
+  expect(within(map).getByText("Kick off.mp4")).toBeInTheDocument();
+
+  // Drill deeper into Q3/
+  await user.click(within(map).getByRole("button", { name: /Q3\// }));
+  expect(within(map).getByText("Townhall.mp4")).toBeInTheDocument();
+
+  // Zoom out one level using the center circle button
+  await user.click(within(map).getByRole("button", { name: "Zoom out from Q3" }));
+  expect(within(map).getByRole("img", { name: "Folder size map for Recordings" })).toBeInTheDocument();
+
+  // Jump straight back to root via breadcrumb
+  const crumbs = within(map).getByRole("navigation", { name: "Folder path" });
+  await user.click(within(crumbs).getByRole("button", { name: "Team site" }));
+  expect(within(map).getByRole("img", { name: "Folder size map for Team site" })).toBeInTheDocument();
+
+  // Storage map stays free of clean-up action buttons
+  expect(within(map).queryByRole("button", { name: /delete|downgrade|clean/i })).toBeNull();
+});
+
+test("the folder list loads the smaller files the map grouped, largest first", async () => {
+  const place = {
+    name: "Team site", root: "/shares/team", kind: "shared_site",
+    tree: {
+      name: "Team site", path: "", bytes: 1_000_600, files: 4, by_kind: { pdf: 1_000_600 },
+      folders: [],
+      items: [{ name: "Big.pdf", path: "Big.pdf", bytes: 1_000_000, kind: "pdf" }],
+      smaller_files: 3, smaller_bytes: 600,
+    },
+  };
+  const fetch = serve(storage({
+    "/api/tree": { body: [place] },
+    "/api/tree/files": { body: [
+      { name: "b.pdf", path: "b.pdf", bytes: 300, kind: "pdf" },
+      { name: "c.pdf", path: "c.pdf", bytes: 200, kind: "pdf" },
+      { name: "d.pdf", path: "d.pdf", bytes: 100, kind: "pdf" },
+    ], total: 4 },
+  }));
+  const user = userEvent.setup();
+  render(<StorageView />);
+  const map = await screen.findByRole("region", { name: "Space map" });
+  const list = within(map).getByRole("list", { name: "Folders and files in current view" });
+  await user.click(within(list).getByRole("button", { name: /3 smaller files/ }));
+  await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(4));
+  expect(within(list).getAllByRole("listitem").map((row) => row.textContent?.split("PDF")[0]))
+    .toEqual(["Big.pdf", "b.pdf", "c.pdf", "d.pdf"]);
+  expect(within(list).queryByRole("button", { name: /smaller files?/ })).toBeNull(); // nothing is left out
+  const asked = fetch.mock.calls.map(([input]) => String(input)).find((url) => url.includes("/api/tree/files"));
+  expect(asked).toContain("place=Team+site");
+  expect(asked).toContain("offset=1");
+});
+
+test("space map switches across multiple scanned places and shows an All places ring", async () => {
+  const secondPlace = {
+    name: "Personal drive",
+    root: "/home/drive",
+    kind: "personal_drive",
+    tree: {
+      name: "Personal drive",
+      path: "",
+      bytes: 600_000_000,
+      files: 1,
+      by_kind: { pdf: 600_000_000 },
+      folders: [],
+      items: [{ name: "Thesis.pdf", path: "Thesis.pdf", bytes: 600_000_000, kind: "pdf" }],
+      smaller_files: 0,
+      smaller_bytes: 0,
+    },
+  };
+  serve(storage({ "/api/tree": { body: [...SAMPLE_TREES, secondPlace] } }));
+  const user = userEvent.setup();
+  render(<StorageView />);
+
+  const map = await screen.findByRole("region", { name: "Space map" });
+  expect(within(map).getByRole("img", { name: "Folder size map for All places" })).toBeInTheDocument();
+
+  // Click Personal drive pill to inspect that place directly
+  const switcher = within(map).getByRole("group", { name: "Scanned places" });
+  await user.click(within(switcher).getByRole("button", { name: /Personal drive/ }));
+  expect(within(map).getByRole("img", { name: "Folder size map for Personal drive" })).toBeInTheDocument();
+  expect(within(map).getByText("Thesis.pdf")).toBeInTheDocument();
 });

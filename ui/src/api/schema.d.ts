@@ -90,6 +90,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cleanup/marks/{mark_id}/change": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Change */
+        post: operations["change_api_cleanup_marks__mark_id__change_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cleanup/marks/{mark_id}/choices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Choices */
+        get: operations["choices_api_cleanup_marks__mark_id__choices_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cleanup/marks/{mark_id}/history": {
         parameters: {
             query?: never;
@@ -99,6 +133,23 @@ export interface paths {
         };
         /** History */
         get: operations["history_api_cleanup_marks__mark_id__history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cleanup/proposals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Proposals */
+        get: operations["proposals_api_cleanup_proposals_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -369,6 +420,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tree": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Tree */
+        get: operations["tree_api_tree_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tree/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Tree Files
+         * @description 一个文件夹直接放着的文件，从大到小，一页；X-Total-Count 是一共有多少个。
+         */
+        get: operations["tree_files_api_tree_files_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/upload": {
         parameters: {
             query?: never;
@@ -413,6 +501,45 @@ export interface components {
         Body_upload_api_upload_post: {
             /** Files */
             files: string[];
+        };
+        /** ChangeRequest */
+        ChangeRequest: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "delete" | "downgrade";
+            /** Level */
+            level?: ("A" | "A'" | "B") | null;
+            /** Target */
+            target?: (1440 | 1080 | 720 | 480 | 360) | null;
+        };
+        /**
+         * ChoiceReply
+         * @description 一个提议可以改成的一件事。`only_copy`：删除的是唯一的一份，执行以后内容从此没有了。
+         */
+        ChoiceReply: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "delete" | "downgrade";
+            /** Current */
+            current: boolean;
+            /** Effects */
+            effects: string;
+            /** Freed Bytes */
+            freed_bytes: number;
+            /** Freed Estimated */
+            freed_estimated: boolean;
+            /** Level */
+            level: ("A" | "A'" | "B") | null;
+            /** Only Copy */
+            only_copy: boolean;
+            /** Target */
+            target: number | null;
+            /** What */
+            what: string;
         };
         /** CleanupStatsReply */
         CleanupStatsReply: {
@@ -475,6 +602,38 @@ export interface components {
             /** Size Bytes */
             size_bytes: number;
         };
+        /**
+         * DuplicateProposalsReply
+         * @description 一组完全相同的文件：保留的那一份，和提出删除的其余几份。
+         */
+        DuplicateProposalsReply: {
+            /** Copies */
+            copies: components["schemas"]["MarkReply"][];
+            /** Files */
+            files: number;
+            /** Freed Bytes */
+            freed_bytes: number;
+            /** Keep Path */
+            keep_path: string;
+            /** Keep Place */
+            keep_place: string | null;
+            /** Size Bytes */
+            size_bytes: number;
+        };
+        /** FileLeafReply */
+        FileLeafReply: {
+            /** Bytes */
+            bytes: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "recording" | "pdf" | "document" | "image" | "other";
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+        };
         /** FileSavingReply */
         FileSavingReply: {
             /** After Bytes */
@@ -505,6 +664,29 @@ export interface components {
              * @enum {string}
              */
             state: "empty" | "unreadable";
+        };
+        /** FolderNodeReply */
+        FolderNodeReply: {
+            /** By Kind */
+            by_kind: {
+                [key: string]: number;
+            };
+            /** Bytes */
+            bytes: number;
+            /** Files */
+            files: number;
+            /** Folders */
+            folders: components["schemas"]["FolderNodeReply"][];
+            /** Items */
+            items: components["schemas"]["FileLeafReply"][];
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+            /** Smaller Bytes */
+            smaller_bytes: number;
+            /** Smaller Files */
+            smaller_files: number;
         };
         /** ForgetReply */
         ForgetReply: {
@@ -642,6 +824,10 @@ export interface components {
             approved_at: string | null;
             /** Approved By */
             approved_by: string | null;
+            /** Changed At */
+            changed_at: string | null;
+            /** Changed By */
+            changed_by: string | null;
             /** Due At */
             due_at: string | null;
             /** Effects */
@@ -673,6 +859,8 @@ export interface components {
             proposed_by: string;
             /** Reason */
             reason: string;
+            /** Size Bytes */
+            size_bytes: number;
             /**
              * Status
              * @enum {string}
@@ -796,6 +984,31 @@ export interface components {
             root: string;
             /** Unreadable */
             unreadable: number;
+        };
+        /** PlaceTreeReply */
+        PlaceTreeReply: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "shared_site" | "personal_drive" | "recording_platform" | "folder";
+            /** Name */
+            name: string;
+            /** Root */
+            root: string;
+            tree: components["schemas"]["FolderNodeReply"];
+        };
+        /**
+         * ProposalsReply
+         * @description 还在提议中的标记分成三组：重复组（大的在前，一样大时份数多的在前）、降级（文件大的在前）、空文件。
+         */
+        ProposalsReply: {
+            /** Downgrades */
+            downgrades: components["schemas"]["MarkReply"][];
+            /** Duplicates */
+            duplicates: components["schemas"]["DuplicateProposalsReply"][];
+            /** Empty */
+            empty: components["schemas"]["MarkReply"][];
         };
         /** RecordingDocument */
         RecordingDocument: {
@@ -1180,6 +1393,72 @@ export interface operations {
             };
         };
     };
+    change_api_cleanup_marks__mark_id__change_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                mark_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarkReply"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    choices_api_cleanup_marks__mark_id__choices_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                mark_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChoiceReply"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     history_api_cleanup_marks__mark_id__history_get: {
         parameters: {
             query?: never;
@@ -1207,6 +1486,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    proposals_api_cleanup_proposals_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalsReply"];
                 };
             };
         };
@@ -1632,6 +1931,60 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    tree_api_tree_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaceTreeReply"][];
+                };
+            };
+        };
+    };
+    tree_files_api_tree_files_get: {
+        parameters: {
+            query: {
+                place: string;
+                path?: string;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileLeafReply"][];
                 };
             };
             /** @description Validation Error */

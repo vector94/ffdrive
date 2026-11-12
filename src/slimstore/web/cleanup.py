@@ -14,8 +14,10 @@ from pydantic import BaseModel
 
 from slimstore.catalogue import Catalogue
 from slimstore.cleanup.carry import CleanupRefused, approve, cancel, decline, run_due
-from slimstore.cleanup.marks import Mark, Marks
-from slimstore.cleanup.propose import MarkRefused, admin_proposal, refresh_proposals
+from slimstore.cleanup.groups import proposal_groups
+from slimstore.cleanup.marks import Mark, Marks, describe
+from slimstore.cleanup.propose import (MarkRefused, admin_proposal, change_mark, mark_choices, only_copy,
+                                       refresh_proposals)
 from slimstore.cleanup.stats import cleanup_stats
 from slimstore.db import DatabaseUnavailable
 
@@ -30,8 +32,9 @@ class MarkReply(BaseModel):
     action: Literal["delete", "downgrade"]
     level: Literal["A", "A'", "B"] | None
     target: int | None
-    what: str  # 这件事用平常的话说，比如 "downgrade to level B, 720p"
+    what: str  # 这件事用平常的话说，比如 "shrink to 720p"；级别的名字不给人看
     keep_path: str | None
+    size_bytes: int  # 标记时文件的大小
     why: Literal["copy", "empty", "large", "unchanged", "admin"]
     reason: str
     effects: str
@@ -45,6 +48,44 @@ class MarkReply(BaseModel):
     due_at: datetime | None
     finished_at: datetime | None
     outcome: str | None
+    changed_by: str | None  # 管理员改过这个提议时是谁
+    changed_at: datetime | None
+
+
+class ChoiceReply(BaseModel):
+    """一个提议可以改成的一件事。`only_copy`：删除的是唯一的一份，执行以后内容从此没有了。"""
+    action: Literal["delete", "downgrade"]
+    level: Literal["A", "A'", "B"] | None
+    target: int | None
+    what: str
+    effects: str
+    freed_bytes: int
+    freed_estimated: bool
+    only_copy: bool
+    current: bool  # 提议现在就是这一件
+
+
+class ChangeRequest(BaseModel):
+    action: Literal["delete", "downgrade"]
+    level: Literal["A", "A'", "B"] | None = None
+    target: Literal[1440, 1080, 720, 480, 360] | None = None  # 缩小时没有给，就缩小一级
+
+
+class DuplicateProposalsReply(BaseModel):
+    """一组完全相同的文件：保留的那一份，和提出删除的其余几份。"""
+    keep_path: str
+    keep_place: str | None  # None：保留的那一份已经不在扫描过的地点里
+    size_bytes: int
+    files: int
+    copies: list[MarkReply]
+    freed_bytes: int
+
+
+class ProposalsReply(BaseModel):
+    """还在提议中的标记分成三组：重复组（大的在前，一样大时份数多的在前）、降级（文件大的在前）、空文件。"""
+    duplicates: list[DuplicateProposalsReply]
+    downgrades: list[MarkReply]
+    empty: list[MarkReply]
 
 
 class RefreshReply(BaseModel):
@@ -107,6 +148,40 @@ def cleanup_router(catalogue: Callable[[], Iterator[Catalogue]], data_dir: Path)
     def marks(status: list[Status] | None = Query(None), cat: Catalogue = Depends(catalogue)):
         return [_reply(mark) for mark in Marks(cat).all(tuple(status) if status else None)]
 
+    @router.get("/proposals", response_model=ProposalsReply)
+    def proposals(cat: Catalogue = Depends(catalogue)):
+        groups = proposal_groups(cat)
+        return {"duplicates": [{"keep_path": str(group.keep_path), "keep_place": group.keep_place,
+                                "size_bytes": group.size_bytes, "files": group.files,
+                                "copies": [_reply(mark) for mark in group.copies], "freed_bytes": group.freed_bytes}
+                               for group in groups.duplicates],
+                "downgrades": [_reply(mark) for mark in groups.downgrades],
+                "empty": [_reply(mark) for mark in groups.empty]}
+
+    @router.get("/marks/{mark_id}/choices", response_model=list[ChoiceReply])
+    def choices(mark_id: int, cat: Catalogue = Depends(catalogue)):
+        try:
+            mark, found = mark_choices(cat, mark_id)
+        except MarkRefused as refused:
+            raise HTTPException(409, refused.reason) from None
+        except KeyError:
+            raise HTTPException(404, f"no mark {mark_id}") from None
+        return [{"action": p.action, "level": p.level, "target": p.target, "what": describe(p.action, p.level, p.target),
+                 "effects": p.effects, "freed_bytes": p.freed_bytes, "freed_estimated": p.freed_estimated,
+                 "only_copy": only_copy(p), "current": (p.action, p.level, p.target) == (mark.action, mark.level,
+                                                                                          mark.target)}
+                for p in found]
+
+    @router.post("/marks/{mark_id}/change", response_model=MarkReply)
+    def change(mark_id: int, request: ChangeRequest, cat: Catalogue = Depends(catalogue)):
+        try:
+            return _reply(change_mark(cat, mark_id, request.action, request.level, request.target, me,
+                                      datetime.now(UTC)))
+        except MarkRefused as refused:
+            raise HTTPException(409, refused.reason) from None
+        except KeyError:
+            raise HTTPException(404, f"no mark {mark_id}") from None
+
     @router.get("/marks/{mark_id}/history", response_model=list[HistoryReply])
     def history(mark_id: int, cat: Catalogue = Depends(catalogue)):
         return [{"at": e.at, "event": e.event, "by_whom": e.by_whom, "detail": e.detail}
@@ -159,11 +234,13 @@ def cleanup_router(catalogue: Callable[[], Iterator[Catalogue]], data_dir: Path)
 def _reply(mark: Mark) -> dict:
     return {"id": mark.id, "path": str(mark.path), "place_name": mark.place_name, "action": mark.action,
             "level": mark.level, "target": mark.target, "what": mark.what,
-            "keep_path": str(mark.keep_path) if mark.keep_path else None, "why": mark.why, "reason": mark.reason,
+            "keep_path": str(mark.keep_path) if mark.keep_path else None, "size_bytes": mark.size_bytes,
+            "why": mark.why, "reason": mark.reason,
             "effects": mark.effects, "freed_bytes": mark.freed_bytes, "freed_estimated": mark.freed_estimated,
             "status": mark.status, "proposed_by": mark.proposed_by, "proposed_at": mark.proposed_at,
             "approved_by": mark.approved_by, "approved_at": mark.approved_at, "due_at": mark.due_at,
-            "finished_at": mark.finished_at, "outcome": mark.outcome}
+            "finished_at": mark.finished_at, "outcome": mark.outcome, "changed_by": mark.changed_by,
+            "changed_at": mark.changed_at}
 
 
 class CleanupRunner:

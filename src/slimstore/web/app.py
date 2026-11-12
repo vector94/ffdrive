@@ -6,6 +6,7 @@ import shutil
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from dataclasses import asdict
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -18,6 +19,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from slimstore import db
 from slimstore.catalogue import Catalogue, SourceInUseError
+from slimstore.cleanup.propose import refresh_proposals
 from slimstore.documents import page_picture, page_picture_of
 from slimstore.duplicates import find_duplicates
 from slimstore.inventory import Inventory, PlaceRefused, ScanRunningError, UnknownPlaceError
@@ -28,10 +30,12 @@ from slimstore.pipeline import Transcriber
 from slimstore.savings import savings_report
 from slimstore.scan import scan_place, why_not_scanned
 from slimstore.transcribe import DEFAULT_MODEL, transcribe_isolated
+from slimstore.tree import folder_files, place_trees
 from slimstore.web.cleanup import CleanupRunner, cleanup_router
 from slimstore.web.jobs import JobQueue, find_files
-from slimstore.web.schemas import (AddReply, DeleteReply, Document, DuplicateGroupReply, ForgetReply, Health, JobReply,
-                                   LibraryItem, LogEntry, PlaceTotals, SavingsReply, ScanReply, UploadReply)
+from slimstore.web.schemas import (AddReply, DeleteReply, Document, DuplicateGroupReply, FileLeafReply, ForgetReply,
+                                   Health, JobReply, LibraryItem, LogEntry, PlaceTotals, PlaceTreeReply, SavingsReply, ScanReply,
+                                   UploadReply)
 
 UI_BUILD = Path(__file__).parent / "ui_build"  # the React app, built from ui/ and committed
 LOCAL_NAMES = ["127.0.0.1", "localhost"]  # this laptop's own names, the only ones the app answers to
@@ -230,6 +234,7 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
             raise HTTPException(409, why_not_scanned(e)) from None
         except OSError as e:  # no such folder, or one that cannot be opened
             raise HTTPException(400, why_not_scanned(e)) from None
+        refresh_proposals(cat, datetime.now(UTC))
         return _scan_reply(report) | {"root": Inventory(cat).place_roots()[report.place_name]}
 
     @app.get("/api/places", response_model=list[PlaceTotals])
@@ -239,6 +244,21 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
         roots = inventory.place_roots()
         return [place | {"root": roots.get(place["name"], "")}  # a place forgotten between the reads is left out
                 for place in _place_totals(inventory.places(), files)]
+
+    @app.get("/api/tree", response_model=list[PlaceTreeReply])
+    def tree(cat: Catalogue = Depends(catalogue)):
+        return [asdict(place) for place in place_trees(cat)]
+
+    @app.get("/api/tree/files", response_model=list[FileLeafReply])
+    def tree_files(response: Response, place: str, path: str = "", limit: int = Query(50, ge=1, le=500),
+                   offset: int = Query(0, ge=0), cat: Catalogue = Depends(catalogue)):
+        """一个文件夹直接放着的文件，从大到小，一页；X-Total-Count 是一共有多少个。"""
+        try:
+            files, total = folder_files(cat, place, path, limit, offset)
+        except UnknownPlaceError as e:
+            raise HTTPException(404, str(e)) from None
+        response.headers["X-Total-Count"] = str(total)
+        return [asdict(file) for file in files]
 
     @app.delete("/api/places/{name:path}", response_model=ForgetReply)  # :path: a name may hold "/"
     def forget(name: str, cat: Catalogue = Depends(catalogue)):
@@ -250,6 +270,7 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
             raise HTTPException(404, str(e)) from None
         except ScanRunningError as e:
             raise HTTPException(409, str(e)) from None
+        refresh_proposals(cat, datetime.now(UTC))
         return {"forgotten": name, "files": removed}
 
     @app.get("/api/duplicates", response_model=list[DuplicateGroupReply])

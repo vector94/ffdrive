@@ -9,7 +9,7 @@ from pathlib import Path
 # 这个模块由 slimstore 命令在启动时导入，所以顶部只导入轻的东西；清理的其余部分在命令里导入。
 
 STATUSES = ("proposed", "approved", "done", "failed", "cancelled", "declined", "withdrawn")
-STEPS = ("1440", "1080", "720", "480", "360")
+STEPS = (1440, 1080, 720, 480, 360)  # 缩小的尺寸，和 cleanup.media.STEPS 一样；这里不导入，命令启动时只导入轻的东西
 
 
 def add_parser(commands) -> None:
@@ -24,12 +24,12 @@ def add_parser(commands) -> None:
                          help="only marks in this state; give it again for more states")
     mark = sub.add_parser("mark", help="mark one scanned file yourself")
     mark.add_argument("path", type=Path, metavar="PATH")
-    what = mark.add_mutually_exclusive_group(required=True)
-    what.add_argument("--delete", action="store_true", help="delete it: only a copy or an empty file")
-    what.add_argument("--downgrade", choices=("A", "A'", "B"),
-                      help="A: a recording to its text and slides; A': a document to its text and pictures; "
-                           "B: a smaller picture size")
-    mark.add_argument("--to", choices=STEPS, help="for level B: the size to go down to")
+    _add_what(mark)
+    choices = sub.add_parser("choices", help="list what a proposed mark can be changed to")
+    choices.add_argument("id", type=int, metavar="ID")
+    change = sub.add_parser("change", help="change a proposed mark to delete, or to another way of making it smaller")
+    change.add_argument("id", type=int, metavar="ID")
+    _add_what(change)
     for name, words in (("approve", "approve proposed marks"), ("decline", "decline proposed marks"),
                         ("cancel", "cancel approved marks before they are carried out")):
         command = sub.add_parser(name, help=words)
@@ -41,11 +41,37 @@ def add_parser(commands) -> None:
     sub.add_parser("run", help="carry out every approved mark whose day has come")
 
 
+def _add_what(command) -> None:
+    """要做的事：删除、缩小，或者只留文字。"""
+    what = command.add_mutually_exclusive_group(required=True)
+    what.add_argument("--delete", action="store_true",
+                      help="delete it; for the only copy of its content, the content is gone for good")
+    what.add_argument("--shrink", type=int, choices=STEPS, nargs="?", const=0, metavar="SIZE",
+                      help="make the picture of a recording or a picture smaller, or the pictures in a PDF; SIZE is "
+                           f"one of {', '.join(map(str, STEPS))} (default: one size smaller)")
+    what.add_argument("--keep-text", action="store_true",
+                      help="keep only the text and slides of a processed recording, or the text and pictures of a "
+                           "processed document")
+
+
+def _chosen(args: argparse.Namespace, path: Path) -> tuple[str, str | None, int | None]:
+    """命令行上选的事，换成标记里的动作、级别和尺寸。"""
+    from slimstore.kinds import content_kind
+
+    if args.delete:
+        return "delete", None, None
+    if args.keep_text:
+        return "downgrade", "A" if content_kind(path) == "recording" else "A'", None
+    return "downgrade", "B", args.shrink or None
+
+
 def main(catalogue, args: argparse.Namespace) -> int:
     from slimstore.cleanup.carry import CleanupRefused, approve, cancel, decline, run_due
-    from slimstore.cleanup.marks import Marks
-    from slimstore.cleanup.propose import MarkRefused, admin_proposal, refresh_proposals
+    from slimstore.cleanup.marks import Marks, describe
+    from slimstore.cleanup.propose import (MarkRefused, admin_proposal, change_mark, mark_choices, only_copy,
+                                           refresh_proposals)
     from slimstore.cleanup.stats import cleanup_stats
+    from slimstore.readable import size
 
     now = datetime.now(UTC)
     me = getpass.getuser()
@@ -61,11 +87,20 @@ def main(catalogue, args: argparse.Namespace) -> int:
         elif command == "list":
             _print(Marks(catalogue).all(tuple(args.status) if args.status else None))
         elif command == "mark":
-            if args.to and args.downgrade != "B":
-                raise MarkRefused("--to is only for level B")
-            proposal = admin_proposal(catalogue, args.path, "delete" if args.delete else "downgrade", args.downgrade,
-                                      int(args.to) if args.to else None, now)
+            proposal = admin_proposal(catalogue, args.path, *_chosen(args, args.path), now)
             _print([Marks(catalogue).add(proposal, me)])
+        elif command == "choices":
+            mark, found = mark_choices(catalogue, args.id)
+            print(f"#{mark.id} {mark.path.name} can be changed to:")
+            for proposal in found:
+                now_chosen = " (now)" if (proposal.action, proposal.level, proposal.target) == (
+                    mark.action, mark.level, mark.target) else ""
+                freed = f"{'about ' if proposal.freed_estimated else ''}{size(proposal.freed_bytes)}"
+                print(f"  {describe(proposal.action, proposal.level, proposal.target)}{now_chosen}, frees {freed}")
+                print(f"    {'WARNING: ' if only_copy(proposal) else ''}{proposal.effects}")
+        elif command == "change":
+            mark = Marks(catalogue).get(args.id)
+            _print([change_mark(catalogue, args.id, *_chosen(args, mark.path), me, now)])
         elif command == "approve":
             due = datetime.combine(args.on, time(0), UTC) if args.on else None
             _print(approve(catalogue, args.ids, me, now, due))

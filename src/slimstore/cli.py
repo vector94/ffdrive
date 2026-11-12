@@ -130,6 +130,9 @@ def _process(catalogue: Catalogue, args: argparse.Namespace) -> int:
 
 
 def _scan(catalogue: Catalogue, args: argparse.Namespace) -> int:
+    from datetime import UTC, datetime
+
+    from slimstore.cleanup.propose import refresh_proposals
     from slimstore.inventory import Inventory, PlaceRefused
     from slimstore.scan import scan_place, why_not_scanned
 
@@ -138,6 +141,7 @@ def _scan(catalogue: Catalogue, args: argparse.Namespace) -> int:
     except (PlaceRefused, OSError) as e:  # a refused place, or no such folder, or one that cannot be opened
         print(why_not_scanned(e), file=sys.stderr)
         return 2
+    refresh_proposals(catalogue, datetime.now(UTC))
     print(f"{report.place_name}: {_files(report.files)} ({report.new} new, {report.changed} changed, "
           f"{report.removed} removed), {report.empty} empty, {report.unreadable} unreadable")
     for folder, reason in report.unopened_folders:
@@ -151,6 +155,9 @@ def _scan(catalogue: Catalogue, args: argparse.Namespace) -> int:
 
 
 def _forget(catalogue: Catalogue, name: str) -> int:
+    from datetime import UTC, datetime
+
+    from slimstore.cleanup.propose import refresh_proposals
     from slimstore.inventory import Inventory, ScanRunningError, UnknownPlaceError
 
     try:
@@ -158,6 +165,7 @@ def _forget(catalogue: Catalogue, name: str) -> int:
     except (UnknownPlaceError, ScanRunningError) as e:
         print(e, file=sys.stderr)
         return 2
+    refresh_proposals(catalogue, datetime.now(UTC))
     print(f"Forgot the place '{name}' and its {_files(removed)}. The files on disk are untouched.")
     return 0
 

@@ -33,7 +33,10 @@ def scanned(client, folders):
 def test_proposals_come_with_why_their_effects_and_the_space_they_free(db, folders, samples, tmp_path):
     with app(tmp_path) as client:
         scanned(client, folders)
-        assert client.post("/api/cleanup/propose").json() == {"added": 2, "updated": 0, "withdrawn": 0}
+        # Scanning already flags files automatically for clean-up; proposing again updates them in place.
+        marks = {m["path"].rsplit("/", 1)[1]: m for m in client.get("/api/cleanup/marks?status=proposed").json()}
+        assert set(marks) == {"Roadmap (1).pdf", "empty.txt"}
+        assert client.post("/api/cleanup/propose").json() == {"added": 0, "updated": 2, "withdrawn": 0}
         marks = {m["path"].rsplit("/", 1)[1]: m for m in client.get("/api/cleanup/marks?status=proposed").json()}
         copy = marks["Roadmap (1).pdf"]
         assert {k: copy[k] for k in ("action", "what", "why", "reason", "freed_bytes", "freed_estimated", "status",
@@ -43,6 +46,26 @@ def test_proposals_come_with_why_their_effects_and_the_space_they_free(db, folde
             "proposed_by": "slimstore"}
         assert copy["keep_path"] == str((folders[0] / "Roadmap.pdf").resolve())
         assert marks["empty.txt"]["reason"] == "an empty file"
+        # Forgetting a place withdraws Slimstore's open proposals for files that were in it.
+        client.delete("/api/places/Personal drive")
+        assert client.get("/api/cleanup/marks?status=proposed").json() == []
+
+
+def test_the_page_gets_the_proposals_in_a_duplicate_group_a_downgrade_group_and_empty_files(db, folders, samples,
+                                                                                            tmp_path):
+    team, home = folders
+    with app(tmp_path) as client:
+        scanned(client, folders)
+        reply = client.get("/api/cleanup/proposals").json()
+    [group] = reply["duplicates"]
+    assert {k: group[k] for k in ("keep_path", "keep_place", "size_bytes", "files", "freed_bytes")} == {
+        "keep_path": str((team / "Roadmap.pdf").resolve()), "keep_place": "Team site",
+        "size_bytes": max(samples.pdf.stat().st_size, samples.pdf_copy.stat().st_size), "files": 2,
+        "freed_bytes": samples.pdf.stat().st_size}
+    assert [(c["path"], c["size_bytes"]) for c in group["copies"]] == [
+        (str((home / "Roadmap (1).pdf").resolve()), samples.pdf_copy.stat().st_size)]
+    assert reply["downgrades"] == []
+    assert [(m["path"], m["reason"]) for m in reply["empty"]] == [(str((home / "empty.txt").resolve()), "an empty file")]
 
 
 def test_approving_everything_the_page_selected_then_carrying_out_what_is_due(db, folders, tmp_path):
@@ -85,13 +108,36 @@ def test_the_admins_own_mark_is_checked_before_it_is_made(db, folders, tmp_path)
         client.post("/api/cleanup/propose")
         refusals = [client.post("/api/cleanup/marks", json=body) for body in (
             {"path": str(team / "Roadmap.pdf"), "action": "downgrade", "level": "A"},
-            {"path": str(team / "Roadmap.pdf"), "action": "delete"},
             {"path": str(team / "nowhere.pdf"), "action": "delete"})]
         assert [(r.status_code, r.json()["detail"]) for r in refusals] == [
-            (409, "level A is for recordings"), (409, "every other copy is already marked for deletion"),
+            (409, "only a recording can be changed to keep only the text and slides"),
             (409, f"{(team / 'nowhere.pdf').resolve()} is not a file found in a scanned place")]
+        last = client.post("/api/cleanup/marks", json={"path": str(team / "Roadmap.pdf"), "action": "delete"}).json()
+        assert last["effects"] == ("Every other copy is already marked for deletion, so this is the last one: once it "
+                                   "is deleted, its content is gone for good.")
         made = client.post("/api/cleanup/marks", json={"path": str(home / "empty.txt"), "action": "delete"})
         assert made.status_code == 409 and made.json()["detail"].startswith("it already has a mark")
+
+
+def test_the_page_lists_what_a_proposal_can_become_and_changes_it(db, folders, samples, tmp_path):
+    with app(tmp_path) as client:
+        scanned(client, folders)
+        copy = next(m for m in client.get("/api/cleanup/marks?status=proposed").json() if m["why"] == "copy")
+        choices = client.get(f"/api/cleanup/marks/{copy['id']}/choices").json()
+        assert choices == [{"action": "delete", "level": None, "target": None, "what": "delete",
+                            "effects": copy["effects"], "freed_bytes": copy["freed_bytes"], "freed_estimated": False,
+                            "only_copy": False, "current": True}]
+        refused = client.post(f"/api/cleanup/marks/{copy['id']}/change",
+                              json={"action": "downgrade", "level": "B", "target": 720})
+        assert (refused.status_code, refused.json()["detail"]) == (
+            409, "Roadmap (1).pdf cannot be changed to shrink to 720p; it can be changed to delete")
+        changed = client.post(f"/api/cleanup/marks/{copy['id']}/change", json={"action": "delete"}).json()
+        assert changed["changed_by"] is not None and changed["what"] == "delete"
+        assert client.get("/api/cleanup/marks/999999/choices").status_code == 404
+        client.post("/api/cleanup/approve", json={"ids": [copy["id"]]})
+        late = client.get(f"/api/cleanup/marks/{copy['id']}/choices")
+        assert (late.status_code, late.json()["detail"]) == (
+            409, f"mark {copy['id']} is approved; only a proposed mark can be changed")
 
 
 def test_the_app_carries_out_what_is_due_by_itself(db, folders, tmp_path):

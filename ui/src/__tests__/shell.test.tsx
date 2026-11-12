@@ -30,6 +30,9 @@ const RUNNING: Replies = {
   "/api/savings": { body: SAVINGS },
   "/api/jobs": { body: [] },
   "/api/items": { body: [] },
+  "/api/places": { body: [] },
+  "/api/tree": { body: [] },
+  "/api/duplicates": { body: [] },
 };
 
 test("the menu shows only the views that work", () => {
@@ -111,6 +114,7 @@ test("parts that could not load in an outage load again once the database is bac
     if (url.pathname === "/api/jobs") return { body: [] };
     if (!up) return { status: 503, body: { detail: stopped } };
     if (url.pathname === "/api/places") return { body: [place] };
+    if (url.pathname === "/api/tree") return { body: [] };
     if (url.pathname === "/api/duplicates") return { body: [], total: 0 };
     if (url.pathname === "/api/savings") return { body: SAVINGS };
     return undefined;

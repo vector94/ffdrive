@@ -20,6 +20,7 @@ from slimstore.catalogue import Catalogue
 from slimstore.content import CURRENT_METHODS, content_fingerprint
 from slimstore.inventory import Inventory, PlaceRefused
 from slimstore.kinds import content_kind
+from slimstore.large import MEDIA_INFO_VERSION, inspect_media
 from slimstore.models import PRESENT_STATES, FileRow, PlaceKind, ScanReport
 from slimstore.probe import sha256_of
 
@@ -136,6 +137,8 @@ def _look_at(path: Path, st: os.stat_result, known: FileRow | None, inventory: I
             and (known.size_bytes, known.modified_at) == (st.st_size, details["modified_at"])):
         if known.content_method not in CURRENT_METHODS:  # 内容指纹还没有算，或者是旧方法算的
             inventory.set_content_fingerprint(known.content_id, content_fingerprint(path, known.sha256))
+        if (known.media_info or {}).get("v") != MEDIA_INFO_VERSION:
+            inventory.set_media_info(known.content_id, inspect_media(path, content_kind(path)))
         return details | {"state": known.state, "note": known.note, "content_id": known.content_id,
                           "author": known.author, "title": known.title}  # unchanged since the last scan: not read
     kind = content_kind(path)
@@ -147,6 +150,8 @@ def _look_at(path: Path, st: os.stat_result, known: FileRow | None, inventory: I
     content_id = inventory.upsert_content(sha256, kind, st.st_size)
     if inventory.content_method(content_id) not in CURRENT_METHODS:  # 同样的字节已经算过就不再算
         inventory.set_content_fingerprint(content_id, content_fingerprint(path, sha256))
+    if (inventory.media_info(content_id) or {}).get("v") != MEDIA_INFO_VERSION:
+        inventory.set_media_info(content_id, inspect_media(path, kind))
     return details | {"state": "unreadable" if problem else "active", "note": problem, "author": author,
                       "title": title, "content_id": content_id}
 

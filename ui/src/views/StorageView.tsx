@@ -1,16 +1,18 @@
 import { useState } from "react";
-import { getJson, type PlaceTotals, type SavingsReply, type ScanReply } from "../api/client";
+import { getJson, type PlaceTotals, type PlaceTreeReply, type SavingsReply, type ScanReply } from "../api/client";
 import { Notice } from "../components/Notice";
 import { announceChange } from "../lib/changes";
 import { usePolling } from "../lib/usePolling";
 import { DuplicateGroups } from "./storage/DuplicateGroups";
+import { FolderMap } from "./storage/FolderMap";
 import { PlacesTable } from "./storage/PlacesTable";
 import { SavingsPanel } from "./storage/SavingsPanel";
 import { LastScan, ScanForm } from "./storage/ScanForm";
 
-/** The scanned places: scan one, see what each holds, the identical files across them, and what clean-up saves. */
+/** The scanned places: scan one, explore its folders, see the identical files across places, and what clean-up saves. */
 export function StorageView() {
   const places = usePolling((signal) => getJson<PlaceTotals[]>("/api/places", { signal }).then((r) => r.data), 0, false);
+  const trees = usePolling((signal) => getJson<PlaceTreeReply[]>("/api/tree", { signal }).then((r) => r.data), 0, false);
   const savings = usePolling((signal) => getJson<SavingsReply>("/api/savings", { signal }).then((r) => r.data), 0, false);
   const [scanned, setScanned] = useState<ScanReply | null>(null);
   const [scans, setScans] = useState(0); // each scan shows the duplicates again from their first page
@@ -19,6 +21,7 @@ export function StorageView() {
     setScanned(reply);
     setScans((n) => n + 1);
     places.reload();
+    trees.reload();
     savings.reload();
     announceChange(); // the savings in the top bar too
   }
@@ -31,6 +34,7 @@ export function StorageView() {
       <Notice title="Scanning only reads files. Nothing is moved or deleted." />
       <ScanForm onScanned={afterScan} />
       {scanned && <LastScan reply={scanned} flagged={flagged} />}
+      <FolderMap trees={trees.data} error={trees.error} preferredPlace={scanned?.place_name} />
       <PlacesTable places={places.data} error={places.error} />
       <DuplicateGroups key={scans} roots={roots} />
       <SavingsPanel savings={savings.data} error={savings.error} />

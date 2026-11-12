@@ -81,7 +81,7 @@ def smaller_video(src: Path, dst: Path, target: int) -> None:
     """把录像的画面缩到 `target` 的高，宽按比例；声音和字幕照原样复制。做出来以后检查高、时长和声音流。"""
     encoder = VIDEO_ENCODERS.get(src.suffix.lower())
     if encoder is None:
-        raise CannotDowngrade(f"level B cannot write {src.suffix} recordings")
+        raise CannotDowngrade(f"Slimstore cannot shrink {src.suffix} recordings")
     before = video_size(src)
     if before is None:
         raise CannotDowngrade("it has no picture to make smaller")

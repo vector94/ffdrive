@@ -1,5 +1,8 @@
-import { useState } from "react";
-import { getJson, messageOf, sendJson, type CleanupStatsReply, type MarkReply, type RefreshReply } from "../api/client";
+import { useEffect, useId, useState } from "react";
+import {
+  getJson, messageOf, sendJson, type ChoiceReply, type CleanupStatsReply, type DuplicateProposalsReply,
+  type MarkReply, type ProposalsReply, type RefreshReply,
+} from "../api/client";
 import { Failure } from "../components/Failure";
 import { Message, Notice } from "../components/Notice";
 import { Section } from "../components/Section";
@@ -11,20 +14,27 @@ import { usePolling } from "../lib/usePolling";
 
 type Said = { text: string; problem: boolean } | null;
 
-/** 清理：Slimstore 的提议默认全部选上，管理员取消不想做的几项再批准；批准的事到了日期由 Slimstore 执行。 */
+/** 清理：Slimstore 的提议分成重复组、降级和空文件三组，默认全部选上，管理员取消不想做的几项再批准；批准的事到了
+ * 日期由 Slimstore 执行。 */
 export function CleanupView() {
   const marks = usePolling((signal) => getJson<MarkReply[]>("/api/cleanup/marks", { signal }).then((r) => r.data), 10_000);
+  const groups = usePolling((signal) => getJson<ProposalsReply>("/api/cleanup/proposals", { signal }).then((r) => r.data),
+    10_000);
   const stats = usePolling((signal) => getJson<CleanupStatsReply>("/api/cleanup/stats", { signal }).then((r) => r.data), 10_000);
   const [unticked, setUnticked] = useState<Set<number>>(new Set());
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<Said>(null);
   useChanges(() => {
     marks.reload();
+    groups.reload();
     stats.reload();
   });
 
   const all = marks.data ?? [];
-  const proposed = all.filter((mark) => mark.status === "proposed");
+  const duplicates = groups.data?.duplicates ?? [];
+  const downgrades = groups.data?.downgrades ?? [];
+  const empty = groups.data?.empty ?? [];
+  const proposed = [...duplicates.flatMap((group) => group.copies), ...downgrades, ...empty];
   const waiting = all.filter((mark) => mark.status === "approved");
   const finished = all.filter((mark) => mark.status !== "proposed" && mark.status !== "approved");
   const done = all.filter((mark) => mark.status === "done");
@@ -73,6 +83,8 @@ export function CleanupView() {
       </Notice>
       {marks.error ? (
         <Failure what="The clean-up marks" error={marks.error} className="mb-3" />
+      ) : groups.error ? (
+        <Failure what="The clean-up proposals" error={groups.error} className="mb-3" />
       ) : stats.error ? (
         <Failure what="The clean-up statistics" error={stats.error} className="mb-3" />
       ) : null}
@@ -82,7 +94,8 @@ export function CleanupView() {
         </p>
       )}
 
-      <StatsPanel stats={stats.data} loaded={Boolean(marks.data || stats.data || marks.error || stats.error)}
+      <StatsPanel stats={stats.data}
+        loaded={Boolean(marks.data || groups.data || stats.data || marks.error || groups.error || stats.error)}
         proposed={proposed} selected={selected} waiting={waiting} done={done} />
 
       <Section title="Proposals" aside={
@@ -91,15 +104,40 @@ export function CleanupView() {
           <p className="text-muted">No proposals. Scan your places, then find proposals.</p>
         ) : (
           <>
-            <ul className="grid gap-3">
-              {proposed.map((mark) => (
-                <Mark key={mark.id} mark={mark}>
-                  <input type="checkbox" checked={!unticked.has(mark.id)} onChange={() => toggle(mark.id)}
-                    aria-label={`Select ${name(mark)}`} className="mt-1 size-4 accent-cobalt" />
-                </Mark>
-              ))}
-            </ul>
-            <div className="mt-4 flex flex-wrap items-center gap-3">
+            <Group title="Duplicates" note="The largest first; for the same size, the most copies first.">
+              {!duplicates.length ? <p className="text-muted">No duplicates.</p> : (
+                <ul className="grid gap-3">
+                  {duplicates.map((group) => (
+                    <DuplicateGroup key={group.keep_path} group={group}>
+                      {(mark) => <Tick mark={mark} unticked={unticked} toggle={toggle} />}
+                    </DuplicateGroup>
+                  ))}
+                </ul>
+              )}
+            </Group>
+            <Group title="Downgrades" note="The largest files first.">
+              {!downgrades.length ? <p className="text-muted">No downgrades.</p> : (
+                <ul className="grid gap-3">
+                  {downgrades.map((mark) => (
+                    <Mark key={mark.id} mark={mark} heading="h4" changeable>
+                      <Tick mark={mark} unticked={unticked} toggle={toggle} />
+                    </Mark>
+                  ))}
+                </ul>
+              )}
+            </Group>
+            {empty.length > 0 && (
+              <Group title="Empty files" note="Nothing is in them, so deleting them frees no space.">
+                <ul className="grid gap-3">
+                  {empty.map((mark) => (
+                    <Mark key={mark.id} mark={mark} heading="h4">
+                      <Tick mark={mark} unticked={unticked} toggle={toggle} />
+                    </Mark>
+                  ))}
+                </ul>
+              </Group>
+            )}
+            <div className="mt-6 flex flex-wrap items-center gap-3">
               <button type="button" disabled={busy || !selected.length} className={PRIMARY}
                 onClick={() => send("/api/cleanup/approve", selected.map((m) => m.id), "approved")}>
                 Approve selected
@@ -214,29 +252,153 @@ const STATES: Record<MarkReply["status"], string> = {
   declined: "Declined", withdrawn: "Withdrawn",
 };
 
+/** 提议里的一组，带一行说明这一组怎么排列。 */
+function Group({ title, note, children }: { title: string; note: string; children: React.ReactNode }) {
+  const id = useId();
+  return (
+    <section aria-labelledby={id} className="mt-6 first:mt-0">
+      <h3 id={id} className="font-semibold">{title}</h3>
+      <p className="mb-3 text-sm text-muted">{note}</p>
+      {children}
+    </section>
+  );
+}
+
+/** 一组完全相同的文件：保留的那一份在最上面，下面是提出删除的每一份。 */
+function DuplicateGroup({ group, children }: {
+  group: DuplicateProposalsReply;
+  children: (mark: MarkReply) => React.ReactNode;
+}) {
+  const kept = group.keep_path.split(/[\\/]/).pop() || group.keep_path;
+  return (
+    <li className="rounded-md border border-line px-4 py-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h4 className="font-medium break-all">{`${kept}: ${count(group.files)} identical files`}</h4>
+        <p className="text-sm text-muted tabular-nums">
+          {`${size(group.size_bytes)} each, deleting the copies frees ${size(group.freed_bytes)}`}
+        </p>
+      </div>
+      <p className="mt-1 text-sm break-all" title={group.keep_path}>
+        {`Kept: ${group.keep_path}${group.keep_place ? ` · ${group.keep_place}` : ""}`}
+      </p>
+      <ul className="mt-3 grid gap-2">
+        {group.copies.map((mark) => <Mark key={mark.id} mark={mark} heading="h5" changeable>{children(mark)}</Mark>)}
+      </ul>
+    </li>
+  );
+}
+
+/** 一个提议的勾选框，默认选上。 */
+function Tick({ mark, unticked, toggle }: { mark: MarkReply; unticked: Set<number>; toggle: (id: number) => void }) {
+  return (
+    <input type="checkbox" checked={!unticked.has(mark.id)} onChange={() => toggle(mark.id)}
+      aria-label={`Select ${name(mark)}`} className="mt-1 size-4 accent-cobalt" />
+  );
+}
+
 /** 一个标记：文件、要做的事、为什么、影响、省下的空间，以及日期或结果。 */
-function Mark({ mark, children }: { mark: MarkReply; children?: React.ReactNode }) {
+function Mark({ mark, heading: Heading = "h3", changeable = false, children }: {
+  mark: MarkReply;
+  heading?: "h3" | "h4" | "h5";
+  changeable?: boolean; // 还在提议中的标记，管理员可以改成别的事
+  children?: React.ReactNode;
+}) {
+  const [changing, setChanging] = useState(false);
   return (
     <li className="flex gap-3 rounded-md border border-line bg-surface px-4 py-3">
       {children && mark.status === "proposed" && children}
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-          <h3 className="font-medium break-all" title={mark.path}>{name(mark)}</h3>
+          <Heading className="font-medium break-all" title={mark.path}>{name(mark)}</Heading>
           <p className="text-sm text-muted tabular-nums">
             {`${capital(mark.what)}, frees ${mark.freed_estimated ? "about " : ""}${size(mark.freed_bytes)}`}
           </p>
         </div>
-        <p className="text-sm text-muted">{`${mark.place_name} · ${mark.status === "approved" && mark.due_at
-          ? `on ${day(mark.due_at)}` : STATES[mark.status]}`}</p>
+        <p className="text-sm text-muted">{`${mark.place_name} · ${size(mark.size_bytes)} · ${mark.status === "approved" && mark.due_at
+          ? `on ${day(mark.due_at)}` : STATES[mark.status]}${mark.changed_by ? ` · changed by ${mark.changed_by}` : ""}`}</p>
         <p className="mt-1 text-sm">{`Why: ${mark.reason}.`}</p>
-        <p className="text-sm">{mark.effects}</p>
+        <p className={`text-sm ${onlyCopy(mark) ? "font-medium text-bad" : ""}`}>{mark.effects}</p>
         {mark.outcome && <p className={`mt-1 text-sm ${mark.status === "failed" ? "text-bad" : ""}`}>{capital(mark.outcome)}.</p>}
+        {changeable && mark.status === "proposed" && (changing
+          ? <ChangeForm mark={mark} onClose={() => setChanging(false)} />
+          : <button type="button" onClick={() => setChanging(true)} aria-label={`Change ${name(mark)}`}
+            className={`${SECONDARY} mt-2`}>Change</button>)}
       </div>
       {children && mark.status === "approved" && <div className="shrink-0">{children}</div>}
     </li>
   );
 }
 
+/** 改一个提议：列出这个文件可以改成的每一件事，省下多少空间，执行以后的影响；删除唯一的一份时用红字提醒。 */
+function ChangeForm({ mark, onClose }: { mark: MarkReply; onClose: () => void }) {
+  const [choices, setChoices] = useState<ChoiceReply[] | null>(null);
+  const [picked, setPicked] = useState(-1);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    const stop = new AbortController();
+    getJson<ChoiceReply[]>(`/api/cleanup/marks/${mark.id}/choices`, { signal: stop.signal })
+      .then((reply) => {
+        setChoices(reply.data);
+        setPicked(reply.data.findIndex((choice) => choice.current));
+      })
+      .catch((failure) => {
+        if (!stop.signal.aborted) setProblem(messageOf(failure));
+      });
+    return () => stop.abort();
+  }, [mark.id]);
+
+  async function save(choice: ChoiceReply) {
+    setSaving(true);
+    setProblem(null);
+    try {
+      await sendJson<MarkReply>("POST", `/api/cleanup/marks/${mark.id}/change`,
+        { action: choice.action, level: choice.level, target: choice.target });
+      announceChange();
+      onClose();
+    } catch (failure) {
+      setProblem(messageOf(failure));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const chosen = choices && picked >= 0 ? choices[picked] : null;
+  return (
+    <fieldset className="mt-3 rounded-md border border-line px-3 pt-1 pb-3">
+      <legend className="px-1 text-sm font-medium">{`Change what happens to ${name(mark)}`}</legend>
+      {!choices && !problem && <p className="text-sm text-muted">Loading…</p>}
+      {choices && (
+        <div className="grid gap-2">
+          {choices.map((choice, index) => (
+            <label key={`${choice.action}-${choice.level}-${choice.target}`} className="flex gap-2 text-sm">
+              <input type="radio" name={`change-${mark.id}`} checked={picked === index} onChange={() => setPicked(index)}
+                className="mt-1 accent-cobalt" />
+              <span>
+                <span className="font-medium tabular-nums">
+                  {`${capital(choice.what)}${choice.current ? " (now)" : ""}, frees `
+                    + `${choice.freed_estimated && choice.freed_bytes > 0 ? "about " : ""}${size(choice.freed_bytes)}`}
+                </span>
+                <span className={`block ${choice.only_copy ? "font-medium text-bad" : "text-muted"}`}>
+                  {choice.only_copy ? `Warning: ${choice.effects}` : choice.effects}
+                </span>
+              </span>
+            </label>
+          ))}
+        </div>
+      )}
+      {problem && <p role="alert" className="mt-2 text-sm text-bad"><Message text={problem} /></p>}
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button type="button" className={PRIMARY} disabled={!chosen || chosen.current || saving}
+          onClick={() => chosen && save(chosen)}>Save change</button>
+        <button type="button" className={SECONDARY} onClick={onClose}>Keep as it is</button>
+      </div>
+    </fieldset>
+  );
+}
+
+/** 删除的是不是唯一的一份：不是空文件，也没有保留的另一份。 */
+const onlyCopy = (mark: MarkReply) => mark.action === "delete" && !mark.keep_path && mark.size_bytes > 0;
 const name = (mark: MarkReply) => mark.path.split(/[\\/]/).pop() || mark.path;
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });

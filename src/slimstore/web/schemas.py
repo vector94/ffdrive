@@ -57,6 +57,35 @@ class PlaceTotals(BaseModel):
     flagged: list[FlaggedFile]
 
 
+ContentKind = Literal["recording", "pdf", "document", "image", "other"]
+
+
+class FileLeafReply(BaseModel):
+    name: str
+    path: str
+    bytes: int
+    kind: ContentKind
+
+
+class FolderNodeReply(BaseModel):
+    name: str
+    path: str
+    bytes: int
+    files: int
+    by_kind: dict[str, int]
+    folders: list[FolderNodeReply]
+    items: list[FileLeafReply]
+    smaller_files: int
+    smaller_bytes: int
+
+
+class PlaceTreeReply(BaseModel):
+    name: str
+    root: str
+    kind: PlaceKind
+    tree: FolderNodeReply
+
+
 class CopyReply(BaseModel):
     """Where one copy of a file is."""
     place_name: str

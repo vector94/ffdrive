@@ -9,6 +9,10 @@ export type JobReply = Shapes["JobReply"];
 export type LibraryItem = Shapes["PagedItem"] | Shapes["RecordingItem"];
 export type PlaceTotals = Shapes["PlaceTotals"];
 export type PlaceKind = PlaceTotals["kind"];
+export type PlaceTreeReply = Shapes["PlaceTreeReply"];
+export type FolderNodeReply = Shapes["FolderNodeReply"];
+export type FileLeafReply = Shapes["FileLeafReply"];
+export type ContentKind = FolderNodeReply["items"][number]["kind"];
 export type FlaggedFile = Shapes["FlaggedFile"];
 export type ScanReply = Shapes["ScanReply"];
 export type DuplicateGroupReply = Shapes["DuplicateGroupReply"];
@@ -25,6 +29,9 @@ export type DeleteReply = Shapes["DeleteReply"];
 export type CleanupStatsReply = Shapes["CleanupStatsReply"];
 export type MarkReply = Shapes["MarkReply"];
 export type RefreshReply = Shapes["RefreshReply"];
+export type ProposalsReply = Shapes["ProposalsReply"];
+export type ChoiceReply = Shapes["ChoiceReply"];
+export type DuplicateProposalsReply = Shapes["DuplicateProposalsReply"];
 
 /** A failed call: the HTTP status (0 when the server cannot be reached) and the server's own message. */
 export class ApiError extends Error {

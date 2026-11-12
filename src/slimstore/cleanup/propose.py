@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
@@ -8,19 +9,21 @@ from typing import NamedTuple
 import pymupdf
 
 from slimstore.catalogue import Catalogue
-from slimstore.cleanup.marks import Marks, Proposal
+from slimstore.cleanup.marks import Mark, Marks, Proposal, describe
 from slimstore.cleanup.media import (STEPS, VIDEO_ENCODERS, CannotDowngrade, pdf_pictures, picture_size, step_below,
                                      video_size)
 from slimstore.duplicates import find_duplicates
 from slimstore.inventory import Inventory
 from slimstore.kinds import content_kind
+from slimstore.large import LARGE_BYTES, MEDIA_INFO_VERSION, is_large
 from slimstore.models import DuplicateGroup, FileRow
 from slimstore.package import package_sha256
 from slimstore.readable import size
 
 SLIMSTORE = "slimstore"  # 由 Slimstore 自己提出的标记，proposed_by 写这个
 UNCHANGED_DAYS = 365  # 这么久没有改过的文件，看起来不再重要
-LARGE_BYTES = {"recording": 200_000_000, "image": 5_000_000, "pdf": 20_000_000}  # 达到这个大小就算大文件
+LEAVE_ALONE_FROM = 0.5  # 重要程度到这个数的大文件留着不动，低于它的提出降级
+ENOUGH_SAVED = 0.25  # 录像缩小一级至少要省下文件的这么多，不然只留文字和幻灯片
 PROCESSING_STEPS = ("speech", "slides", "package")  # 录像的包通过检查时，这几步都已完成
 
 
@@ -61,18 +64,19 @@ def checked_package(catalogue: Catalogue, content_id: int | None, sha256: str | 
 
 def find_proposals(catalogue: Catalogue, now: datetime, unchanged_days: int = UNCHANGED_DAYS,
                    large_bytes: dict[str, int] = LARGE_BYTES) -> list[Proposal]:
-    """Slimstore 对扫描过的地点提出的每一件事：删除不保留的完全相同的副本和空文件，把大文件和很久没改的文件降级。
-    只读文件，什么都不改（N1.5）。读不出来的文件从不提出（8.8）。`large_bytes` 是每类文件算作大文件的大小。"""
+    """Slimstore 对扫描过的地点提出的每一件事：删除不保留的完全相同的副本和空文件，把重要程度低的大文件和很久没改的
+    文件降级。重复组里的每一份，包括保留的那一份，都只在重复组里处理，不提出降级。只读文件，什么都不改（N1.5）。
+    读不出来的文件从不提出（8.8）。`large_bytes` 是每类文件算作大文件的大小。"""
     proposals: list[Proposal] = []
-    copies: set[int] = set()
+    grouped: set[int] = set()
     for group in find_duplicates(catalogue):
+        grouped.update(copy.id for copy in group.copies)
         for copy in group.copies[1:]:
-            copies.add(copy.id)
             proposals.append(_copy_proposal(copy, group, "copy"))
     for row in Inventory(catalogue).files(("active", "empty")):
         if row.state == "empty":
             proposals.append(_empty_proposal(row, "empty"))
-        elif row.id not in copies:
+        elif row.id not in grouped:
             downgrade = _downgrade(catalogue, row, now, unchanged_days, large_bytes)
             if downgrade is not None:
                 proposals.append(downgrade)
@@ -95,8 +99,9 @@ def refresh_proposals(catalogue: Catalogue, now: datetime, unchanged_days: int =
                 continue  # 拒绝过的事不再提出；保留的那一份自己被标记删除时，不提出删除这一份
             wanted.add(proposal.file_id)
             existing = open_marks.get(proposal.file_id)
-            if existing is not None and (existing.status != "proposed" or existing.proposed_by != SLIMSTORE):
-                continue
+            if existing is not None and (existing.status != "proposed" or existing.proposed_by != SLIMSTORE
+                                         or existing.changed_by is not None):
+                continue  # 已经批准的、管理员自己的、管理员改过的标记都不动
             if existing is not None and (existing.action, existing.level, existing.target) == (
                     proposal.action, proposal.level, proposal.target):
                 marks.refresh(existing.id, proposal)
@@ -108,9 +113,13 @@ def refresh_proposals(catalogue: Catalogue, now: datetime, unchanged_days: int =
             marks.add(proposal, SLIMSTORE)
             added += 1
         for file_id, mark in open_marks.items():
-            if mark.status == "proposed" and mark.proposed_by == SLIMSTORE and file_id not in wanted:
+            if (mark.status == "proposed" and mark.proposed_by == SLIMSTORE and mark.changed_by is None
+                    and file_id not in wanted):
                 marks.set_status(mark.id, "withdrawn", SLIMSTORE, {"reason": "no longer applies"})
                 withdrawn += 1
+        for mark in marks.orphaned_proposals(SLIMSTORE):
+            marks.set_status(mark.id, "withdrawn", SLIMSTORE, {"reason": "no longer applies"})
+            withdrawn += 1
     return RefreshReport(added, updated, withdrawn)
 
 
@@ -125,8 +134,8 @@ def file_at(catalogue: Catalogue, path: Path) -> FileRow:
 
 def admin_proposal(catalogue: Catalogue, path: Path, action: str, level: str | None, target: int | None,
                    now: datetime) -> Proposal:
-    """管理员自己要做的一件事，先检查能不能做：唯一的一份从不删除，其余每一份都已经标记删除时也不删除（N1.1）；
-    每个级别只给做得出来的文件；一个文件只有一个未结束的标记。"""
+    """管理员自己要做的一件事，先检查能不能做：每个级别只给做得出来的文件；一个文件只有一个未结束的标记。删除唯一的
+    一份只有管理员自己可以选，影响里说清楚内容从此没有了（N1.1）。"""
     row = file_at(catalogue, path)
     if row.state == "unreadable":
         raise MarkRefused(f"it cannot be read ({row.note}); the admin decides about it outside Slimstore")
@@ -134,20 +143,54 @@ def admin_proposal(catalogue: Catalogue, path: Path, action: str, level: str | N
     if row.id in open_marks:
         raise MarkRefused(f"it already has a mark that is not finished: #{open_marks[row.id].id}")
     if action == "delete":
-        if row.state == "empty":
-            return _empty_proposal(row, "admin")
-        group = next((g for g in find_duplicates(catalogue) if any(c.id == row.id for c in g.copies)), None)
-        if group is None:
-            raise MarkRefused("it is the only copy of its content, so it is never deleted")
-        others = [c for c in group.copies if c.id != row.id
-                  and not (c.id in open_marks and open_marks[c.id].action == "delete")]
-        if not others:
-            raise MarkRefused("every other copy is already marked for deletion")
-        return _copy_proposal(row, group, "admin", keep=others[0])
+        return _delete(catalogue, row, open_marks, "admin")
     proposal = _level(catalogue, row, level, target, "admin", ["marked by the admin"])
     if isinstance(proposal, str):
         raise MarkRefused(proposal)
     return proposal
+
+
+def only_copy(proposal: Proposal) -> bool:
+    """删除的是不是唯一的一份：不是空文件，也没有保留的另一份。执行以后内容从此没有了。"""
+    return proposal.action == "delete" and proposal.keep_path is None and proposal.sha256 is not None
+
+
+def mark_choices(catalogue: Catalogue, mark_id: int) -> tuple[Mark, list[Proposal]]:
+    """一个还在提议中的标记可以改成的每一件事：删除，以及这个文件做得出来、能省下空间的每个降级级别和尺寸；现在的这
+    一件也在里面。标记不存在时抛出 KeyError。"""
+    marks = Marks(catalogue)
+    mark = marks.get(mark_id)
+    if mark.status != "proposed":
+        raise MarkRefused(f"mark {mark_id} is {mark.status}; only a proposed mark can be changed")
+    row = Inventory(catalogue).file_by_id(mark.file_id) if mark.file_id is not None else None
+    if row is None or row.state not in ("active", "empty"):
+        raise MarkRefused("its file is no longer in a scanned place")
+    if row.sha256 != mark.sha256:
+        raise MarkRefused("the file changed since it was marked; find proposals again")
+    found = [_delete(catalogue, row, marks.open_marks(), mark.why)]
+    if row.state == "active":
+        levels = [("A", None), ("A'", None), *(("B", step) for step in STEPS)]
+        for level, target in levels:
+            proposal = _level(catalogue, row, level, target, mark.why, [mark.reason])
+            if not isinstance(proposal, str) and proposal.freed_bytes > 0:
+                # 一份副本改成降级以后还属于它的重复组：保留的那一份不变
+                found.append(replace(proposal, keep_file_id=mark.keep_file_id, keep_path=mark.keep_path))
+    return mark, found
+
+
+def change_mark(catalogue: Catalogue, mark_id: int, action: str, level: str | None, target: int | None,
+                by_whom: str, now: datetime) -> Mark:
+    """管理员把一个还在提议中的标记改成另一件事。级别 B 没有给尺寸时，降到比它现在小的第一级。改过的标记 Slimstore
+    重新提议时不再动。"""
+    with catalogue.transaction():
+        mark, found = mark_choices(catalogue, mark_id)
+        if action == "downgrade" and level == "B" and target is None:
+            target = max((p.target for p in found if p.level == "B"), default=None)
+        chosen = next((p for p in found if (p.action, p.level, p.target) == (action, level, target)), None)
+        if chosen is None:
+            raise MarkRefused(f"{mark.path.name} cannot be changed to {describe(action, level, target)}; it can be "
+                              f"changed to {', '.join(describe(p.action, p.level, p.target) for p in found)}")
+        return Marks(catalogue).change(mark, chosen, by_whom, now)
 
 
 def _copy_proposal(copy: FileRow, group: DuplicateGroup, why: str, keep: FileRow | None = None) -> Proposal:
@@ -159,6 +202,21 @@ def _copy_proposal(copy: FileRow, group: DuplicateGroup, why: str, keep: FileRow
                     f"Nothing is lost: {keep.path} stays.", copy.size_bytes, False)
 
 
+def _delete(catalogue: Catalogue, row: FileRow, open_marks: dict[int, Mark], why: str) -> Proposal:
+    """删除一个文件。空文件什么都不丢；还有别的副本没有标记删除时，那一份留着；否则这是唯一的一份，影响里说清楚。"""
+    if row.state == "empty":
+        return _empty_proposal(row, why)
+    group = next((g for g in find_duplicates(catalogue) if any(c.id == row.id for c in g.copies)), None)
+    others = [] if group is None else [c for c in group.copies if c.id != row.id
+                                       and not (c.id in open_marks and open_marks[c.id].action == "delete")]
+    if others:
+        return _copy_proposal(row, group, why, keep=others[0])
+    last = "Every other copy is already marked for deletion, so this is the last one" if group else "This is the only copy"
+    return Proposal(row.id, row.path, row.place_name, row.sha256, row.size_bytes, "delete", None, None, None, None, why,
+                    "marked by the admin", f"{last}: once it is deleted, its content is gone for good.",
+                    row.size_bytes, False)
+
+
 def _empty_proposal(row: FileRow, why: str) -> Proposal:
     return Proposal(row.id, row.path, row.place_name, None, 0, "delete", None, None, None, None, why, "an empty file",
                     "Nothing is lost: the file is empty.", 0, False)
@@ -166,19 +224,29 @@ def _empty_proposal(row: FileRow, why: str) -> Proposal:
 
 def _downgrade(catalogue: Catalogue, row: FileRow, now: datetime, unchanged_days: int,
                large_bytes: dict[str, int]) -> Proposal | None:
-    """一个文件该降到的级别，没有时给 None。很久没改、包通过检查的录像和文档降到 A 或 A'；大的录像、图片和 PDF
-    降一级 B。"""
+    """一个文件该做的降级，没有时给 None。很久没改的和重要程度低于 LEAVE_ALONE_FROM 的大文件才降级；重要程度够高
+    或者还没有算出来的大文件留着不动。录像先缩小一级（B）；缩小不了，或者省下的不到文件的 ENOUGH_SAVED，才只留文字和
+    幻灯片（A）。文档只留文字和图片（A'）。大的图片和 PDF 缩小一级（B）。"""
     kind = content_kind(row.path)
     unchanged = row.modified_at is not None and now - row.modified_at >= timedelta(days=unchanged_days)
-    large = row.size_bytes >= large_bytes.get(kind, row.size_bytes + 1)
+    large = (is_large(row.size_bytes, kind, large_bytes) and row.importance is not None
+             and row.importance < LEAVE_ALONE_FROM)
     reasons = ([f"not changed since {row.modified_at:%d %B %Y}"] if unchanged else []) + (
-        [f"large: {size(row.size_bytes)}"] if large else [])
-    if unchanged and kind in ("recording", "document"):
-        proposal = _level(catalogue, row, "A" if kind == "recording" else "A'", None, "unchanged", reasons)
-        if not isinstance(proposal, str) and proposal.freed_bytes > 0:
-            return proposal
-    if large and kind in ("recording", "image", "pdf"):
-        proposal = _level(catalogue, row, "B", None, "large", reasons)
+        [f"large: {size(row.size_bytes)}, and of low importance ({row.importance:.2f} of 1)"] if large else [])
+    why = "large" if large else "unchanged"
+    if kind == "recording" and reasons:
+        shrink = _level(catalogue, row, "B", None, why, reasons)
+        if not isinstance(shrink, str) and shrink.freed_bytes >= ENOUGH_SAVED * row.size_bytes:
+            return shrink
+        candidates = [("A", None)]
+    elif kind == "document" and reasons:
+        candidates = [("A'", None)]
+    elif kind in ("image", "pdf") and large:
+        candidates = [("B", None)]
+    else:
+        return None
+    for level, target in candidates:
+        proposal = _level(catalogue, row, level, target, why, reasons)
         if not isinstance(proposal, str) and proposal.freed_bytes > 0:
             return proposal
     return None
@@ -186,7 +254,8 @@ def _downgrade(catalogue: Catalogue, row: FileRow, now: datetime, unchanged_days
 
 def _level(catalogue: Catalogue, row: FileRow, level: str | None, target: int | None, why: str,
            reasons: list[str]) -> Proposal | str:
-    """把一个文件降到 `level` 的提议；做不出来时给原因。级别 B 没有给尺寸时，降到比它现在小的第一级。"""
+    """把一个文件降到 `level` 的提议；做不出来时给原因。级别 B 没有给尺寸时，降到比它现在小的第一级。
+    有扫描时记下的 `media_info` 就直接用，不再去磁盘上读文件。给人看的话里不说级别的名字，只说做什么。"""
     kind = content_kind(row.path)
     reason = "; ".join(reasons)
 
@@ -197,49 +266,59 @@ def _level(catalogue: Catalogue, row: FileRow, level: str | None, target: int | 
     if level in ("A", "A'"):
         wanted = "recording" if level == "A" else "document"
         if kind != wanted:
-            return f"level {level} is for {wanted}s"
+            return f"only a {wanted} can be changed to {describe('downgrade', level, None)}"
         package = checked_package(catalogue, row.content_id, row.sha256)
         if package is None:
-            return f"level {level} needs the file processed first, with a package that passes its check"
+            return "it needs to be processed first, with a package that passes its check"
         kept = "every sentence and every slide" if level == "A" else "the text of every page and its pictures"
         gone = "The moving picture and the sound are" if level == "A" else "Styles, layout and fonts are"
         return proposal(f"{gone} gone; {kept} stay, in {row.path.stem}.slim next to where the file was.",
                         row.size_bytes - package[1], False)
     if level != "B":
-        return f"there is no level {level}"
+        return f"there is no downgrade called {level}"
     if target is not None and target not in STEPS:
-        return f"level B goes to one of {', '.join(map(str, STEPS))}"
+        return f"a smaller size is one of {', '.join(f'{step}p' for step in STEPS)}"
+    info = row.media_info if (row.media_info or {}).get("v") == MEDIA_INFO_VERSION else None
+    if info is not None and "unreadable" in info:
+        return f"it cannot be read: {info['unreadable']}"
     try:
         if kind == "recording":
-            found = video_size(row.path)
-            if found is None:
-                return "it has only sound, so level B has nothing to make smaller"
+            if info is not None:
+                height = int(info["height"]) if info.get("has_video") else None
+            else:
+                found = video_size(row.path)
+                height = found.height if found is not None else None
+            if height is None:
+                return "it has only sound, so there is no picture to shrink"
             if row.path.suffix.lower() not in VIDEO_ENCODERS:
-                return f"level B cannot write {row.path.suffix} recordings"
-            chosen = target or step_below(found.height)
-            if chosen is None or chosen >= found.height:
-                return f"its picture is {found.height}p already"
-            return proposal(f"The picture is scaled down from {found.height}p to {chosen}p; the sound, the length and "
-                            "the subtitles stay.", _scaled(row.size_bytes, chosen, found.height), True, chosen)
+                return f"Slimstore cannot shrink {row.path.suffix} recordings"
+            chosen = target or step_below(height)
+            if chosen is None or chosen >= height:
+                return f"its picture is {height}p already"
+            return proposal(f"The picture is scaled down from {height}p to {chosen}p; the sound, the length and "
+                            "the subtitles stay.", _scaled(row.size_bytes, chosen, height), True, chosen)
         if kind == "image":
-            shorter = min(picture_size(row.path))
+            shorter = (min(int(info["width"]), int(info["height"])) if info is not None
+                       else min(picture_size(row.path)))
             chosen = target or step_below(shorter)
             if chosen is None or chosen >= shorter:
                 return f"its shorter side is {shorter} pixels already"
             return proposal(f"The picture is scaled down from {shorter}p to {chosen}p on its shorter side; its format, "
                             "colours and EXIF stay.", _scaled(row.size_bytes, chosen, shorter), True, chosen)
         if kind == "pdf":
-            pictures = pdf_pictures(row.path)
-            largest = max((min(w, h) for _, w, h, _ in pictures), default=0)
+            pairs = ([(int(short_px), int(stored)) for short_px, stored in info.get("pictures", [])]
+                     if info is not None
+                     else [(min(w, h), stored) for _, w, h, stored in pdf_pictures(row.path)])
+            largest = max((short_px for short_px, _ in pairs), default=0)
             chosen = target or step_below(largest)
             if chosen is None or chosen >= largest:
                 return "no picture in it is larger than the size asked for"
-            freed = sum(_scaled(stored, chosen, min(w, h)) for _, w, h, stored in pictures if min(w, h) > chosen)
+            freed = sum(_scaled(stored, chosen, short_px) for short_px, stored in pairs if short_px > chosen)
             return proposal(f"Pictures larger than {chosen}p are scaled down; every page, its text and its drawings "
                             "stay.", freed, True, chosen)
     except (CannotDowngrade, OSError, pymupdf.FileDataError) as error:  # OSError: Pillow 读不出的图片也是
         return f"it cannot be read: {getattr(error, 'reason', error)}"
-    return f"level B is for recordings, pictures and PDFs, not {kind} files"
+    return f"only recordings, pictures and PDFs can be shrunk, not {kind} files"
 
 
 def _scaled(size_bytes: int, target: int, current: int) -> int:

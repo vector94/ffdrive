@@ -83,6 +83,134 @@
         "title": "Body_upload_api_upload_post",
         "type": "object"
       },
+      "ChangeRequest": {
+        "properties": {
+          "action": {
+            "enum": [
+              "delete",
+              "downgrade"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "A",
+                  "A'",
+                  "B"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "enum": [
+                  1440,
+                  1080,
+                  720,
+                  480,
+                  360
+                ],
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "title": "ChangeRequest",
+        "type": "object"
+      },
+      "ChoiceReply": {
+        "description": "\u4e00\u4e2a\u63d0\u8bae\u53ef\u4ee5\u6539\u6210\u7684\u4e00\u4ef6\u4e8b\u3002`only_copy`\uff1a\u5220\u9664\u7684\u662f\u552f\u4e00\u7684\u4e00\u4efd\uff0c\u6267\u884c\u4ee5\u540e\u5185\u5bb9\u4ece\u6b64\u6ca1\u6709\u4e86\u3002",
+        "properties": {
+          "action": {
+            "enum": [
+              "delete",
+              "downgrade"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "current": {
+            "title": "Current",
+            "type": "boolean"
+          },
+          "effects": {
+            "title": "Effects",
+            "type": "string"
+          },
+          "freed_bytes": {
+            "title": "Freed Bytes",
+            "type": "integer"
+          },
+          "freed_estimated": {
+            "title": "Freed Estimated",
+            "type": "boolean"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "A",
+                  "A'",
+                  "B"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level"
+          },
+          "only_copy": {
+            "title": "Only Copy",
+            "type": "boolean"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          },
+          "what": {
+            "title": "What",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "level",
+          "target",
+          "what",
+          "effects",
+          "freed_bytes",
+          "freed_estimated",
+          "only_copy",
+          "current"
+        ],
+        "title": "ChoiceReply",
+        "type": "object"
+      },
       "CleanupStatsReply": {
         "properties": {
           "after_bytes": {
@@ -238,6 +366,90 @@
         "title": "DuplicateGroupReply",
         "type": "object"
       },
+      "DuplicateProposalsReply": {
+        "description": "\u4e00\u7ec4\u5b8c\u5168\u76f8\u540c\u7684\u6587\u4ef6\uff1a\u4fdd\u7559\u7684\u90a3\u4e00\u4efd\uff0c\u548c\u63d0\u51fa\u5220\u9664\u7684\u5176\u4f59\u51e0\u4efd\u3002",
+        "properties": {
+          "copies": {
+            "items": {
+              "$ref": "#/components/schemas/MarkReply"
+            },
+            "title": "Copies",
+            "type": "array"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "freed_bytes": {
+            "title": "Freed Bytes",
+            "type": "integer"
+          },
+          "keep_path": {
+            "title": "Keep Path",
+            "type": "string"
+          },
+          "keep_place": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keep Place"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "keep_path",
+          "keep_place",
+          "size_bytes",
+          "files",
+          "copies",
+          "freed_bytes"
+        ],
+        "title": "DuplicateProposalsReply",
+        "type": "object"
+      },
+      "FileLeafReply": {
+        "properties": {
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "recording",
+              "pdf",
+              "document",
+              "image",
+              "other"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "path",
+          "bytes",
+          "kind"
+        ],
+        "title": "FileLeafReply",
+        "type": "object"
+      },
       "FileSavingReply": {
         "properties": {
           "after_bytes": {
@@ -309,6 +521,68 @@
           "note"
         ],
         "title": "FlaggedFile",
+        "type": "object"
+      },
+      "FolderNodeReply": {
+        "properties": {
+          "by_kind": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Kind",
+            "type": "object"
+          },
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "folders": {
+            "items": {
+              "$ref": "#/components/schemas/FolderNodeReply"
+            },
+            "title": "Folders",
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FileLeafReply"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "smaller_bytes": {
+            "title": "Smaller Bytes",
+            "type": "integer"
+          },
+          "smaller_files": {
+            "title": "Smaller Files",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "path",
+          "bytes",
+          "files",
+          "by_kind",
+          "folders",
+          "items",
+          "smaller_files",
+          "smaller_bytes"
+        ],
+        "title": "FolderNodeReply",
         "type": "object"
       },
       "ForgetReply": {
@@ -664,6 +938,29 @@
             ],
             "title": "Approved By"
           },
+          "changed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changed At"
+          },
+          "changed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changed By"
+          },
           "due_at": {
             "anyOf": [
               {
@@ -763,6 +1060,10 @@
             "title": "Reason",
             "type": "string"
           },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
           "status": {
             "enum": [
               "proposed",
@@ -812,6 +1113,7 @@
           "target",
           "what",
           "keep_path",
+          "size_bytes",
           "why",
           "reason",
           "effects",
@@ -824,7 +1126,9 @@
           "approved_at",
           "due_at",
           "finished_at",
-          "outcome"
+          "outcome",
+          "changed_by",
+          "changed_at"
         ],
         "title": "MarkReply",
         "type": "object"
@@ -1110,6 +1414,72 @@
           "flagged"
         ],
         "title": "PlaceTotals",
+        "type": "object"
+      },
+      "PlaceTreeReply": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "shared_site",
+              "personal_drive",
+              "recording_platform",
+              "folder"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "root": {
+            "title": "Root",
+            "type": "string"
+          },
+          "tree": {
+            "$ref": "#/components/schemas/FolderNodeReply"
+          }
+        },
+        "required": [
+          "name",
+          "root",
+          "kind",
+          "tree"
+        ],
+        "title": "PlaceTreeReply",
+        "type": "object"
+      },
+      "ProposalsReply": {
+        "description": "\u8fd8\u5728\u63d0\u8bae\u4e2d\u7684\u6807\u8bb0\u5206\u6210\u4e09\u7ec4\uff1a\u91cd\u590d\u7ec4\uff08\u5927\u7684\u5728\u524d\uff0c\u4e00\u6837\u5927\u65f6\u4efd\u6570\u591a\u7684\u5728\u524d\uff09\u3001\u964d\u7ea7\uff08\u6587\u4ef6\u5927\u7684\u5728\u524d\uff09\u3001\u7a7a\u6587\u4ef6\u3002",
+        "properties": {
+          "downgrades": {
+            "items": {
+              "$ref": "#/components/schemas/MarkReply"
+            },
+            "title": "Downgrades",
+            "type": "array"
+          },
+          "duplicates": {
+            "items": {
+              "$ref": "#/components/schemas/DuplicateProposalsReply"
+            },
+            "title": "Duplicates",
+            "type": "array"
+          },
+          "empty": {
+            "items": {
+              "$ref": "#/components/schemas/MarkReply"
+            },
+            "title": "Empty",
+            "type": "array"
+          }
+        },
+        "required": [
+          "duplicates",
+          "downgrades",
+          "empty"
+        ],
+        "title": "ProposalsReply",
         "type": "object"
       },
       "RecordingDocument": {
@@ -1902,6 +2272,98 @@
         "summary": "Mark"
       }
     },
+    "/api/cleanup/marks/{mark_id}/change": {
+      "post": {
+        "operationId": "change_api_cleanup_marks__mark_id__change_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "mark_id",
+            "required": true,
+            "schema": {
+              "title": "Mark Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarkReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Change"
+      }
+    },
+    "/api/cleanup/marks/{mark_id}/choices": {
+      "get": {
+        "operationId": "choices_api_cleanup_marks__mark_id__choices_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "mark_id",
+            "required": true,
+            "schema": {
+              "title": "Mark Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ChoiceReply"
+                  },
+                  "title": "Response Choices Api Cleanup Marks  Mark Id  Choices Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Choices"
+      }
+    },
     "/api/cleanup/marks/{mark_id}/history": {
       "get": {
         "operationId": "history_api_cleanup_marks__mark_id__history_get",
@@ -1943,6 +2405,24 @@
           }
         },
         "summary": "History"
+      }
+    },
+    "/api/cleanup/proposals": {
+      "get": {
+        "operationId": "proposals_api_cleanup_proposals_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalsReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Proposals"
       }
     },
     "/api/cleanup/propose": {
@@ -2532,6 +3012,105 @@
           }
         },
         "summary": "Thumbnail"
+      }
+    },
+    "/api/tree": {
+      "get": {
+        "operationId": "tree_api_tree_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PlaceTreeReply"
+                  },
+                  "title": "Response Tree Api Tree Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Tree"
+      }
+    },
+    "/api/tree/files": {
+      "get": {
+        "description": "\u4e00\u4e2a\u6587\u4ef6\u5939\u76f4\u63a5\u653e\u7740\u7684\u6587\u4ef6\uff0c\u4ece\u5927\u5230\u5c0f\uff0c\u4e00\u9875\uff1bX-Total-Count \u662f\u4e00\u5171\u6709\u591a\u5c11\u4e2a\u3002",
+        "operationId": "tree_files_api_tree_files_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "place",
+            "required": true,
+            "schema": {
+              "title": "Place",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FileLeafReply"
+                  },
+                  "title": "Response Tree Files Api Tree Files Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Tree Files"
       }
     },
     "/api/upload": {

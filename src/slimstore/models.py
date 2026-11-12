@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Literal, get_args
+from typing import Any, Literal, get_args
 
 PlaceKind = Literal["shared_site", "personal_drive", "recording_platform", "folder"]
 PLACE_KINDS: tuple[PlaceKind, ...] = get_args(PlaceKind)
@@ -103,6 +103,8 @@ class FileRow:
     content_method: str | None  # 内容指纹的方法和版本；None：还没有算
     content_sha256: str | None  # 内容指纹；None：还没有算，或者内容读不出来
     left_out: tuple[tuple[str, str | None], ...]  # 内容指纹去掉的字段和它们的值，按名字排序
+    media_info: dict[str, Any] | None = None  # 扫描时读出的尺寸、时长、内嵌图片等结构信息；None：还没有读
+    importance: float | None = None  # 重要程度，0 到 1；None：还没有算出来
 
 
 @dataclass(frozen=True)

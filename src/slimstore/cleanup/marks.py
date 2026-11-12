@@ -9,11 +9,12 @@ from psycopg.types.json import Jsonb
 from slimstore.catalogue import Catalogue
 
 OPEN = ("proposed", "approved")  # 还没有结束的标记；每个文件最多一个
-LEVEL_NAMES = {"A": "level A (text and slides)", "A'": "level A' (text and pictures)", "B": "level B"}
+# 降级在给人看的话里只说做什么，不说 A、A'、B 这些名字；名字只在数据库里用
+KEEP_ONLY = {"A": "keep only the text and slides", "A'": "keep only the text and pictures"}
 
 _COLUMNS = ("id, file_id, path, place_name, sha256, size_bytes, action, level, target, keep_file_id, keep_path, why, "
             "reason, effects, freed_bytes, freed_estimated, status, proposed_by, proposed_at, approved_by, "
-            "approved_at, due_at, finished_at, outcome")
+            "approved_at, due_at, finished_at, outcome, changed_by, changed_at")
 
 
 @dataclass(frozen=True)
@@ -63,13 +64,22 @@ class Mark:
     due_at: datetime | None
     finished_at: datetime | None
     outcome: str | None
+    changed_by: str | None  # 管理员改过这个提议时是谁；Slimstore 重新提议时不再动改过的标记
+    changed_at: datetime | None
 
     @property
     def what(self) -> str:
         """这件事用平常的话说：删除，或者降到哪个级别。"""
-        if self.action == "delete":
-            return "delete"
-        return f"downgrade to {LEVEL_NAMES[self.level]}" + (f", {self.target}p" if self.target else "")
+        return describe(self.action, self.level, self.target)
+
+
+def describe(action: str, level: str | None, target: int | None) -> str:
+    """一件事用平常的话说："delete"、"shrink to 720p"、"keep only the text and slides" 这样。"""
+    if action == "delete":
+        return "delete"
+    if level == "B":
+        return f"shrink to {target}p" if target else "shrink one size"
+    return KEEP_ONLY[level]
 
 
 @dataclass(frozen=True)
@@ -109,6 +119,19 @@ class Marks:
              str(proposal.keep_path) if proposal.keep_path else None, proposal.reason, proposal.effects,
              proposal.freed_bytes, proposal.freed_estimated, mark_id))
 
+    def change(self, mark: Mark, proposal: Proposal, by_whom: str, now: datetime) -> Mark:
+        """管理员把一个还在提议中的标记改成另一件事：删除或者降到某个级别和尺寸。原因留着，影响和空间换成新的。"""
+        self._conn.execute(
+            "UPDATE cleanup_marks SET action = %s, level = %s, target = %s, keep_file_id = %s, keep_path = %s, "
+            "effects = %s, freed_bytes = %s, freed_estimated = %s, changed_by = %s, changed_at = %s "
+            "WHERE id = %s AND status = 'proposed'",
+            (proposal.action, proposal.level, proposal.target, proposal.keep_file_id,
+             str(proposal.keep_path) if proposal.keep_path else None, proposal.effects, proposal.freed_bytes,
+             proposal.freed_estimated, by_whom, now, mark.id))
+        changed = self.get(mark.id)
+        self.note(mark.id, "changed", by_whom, {"from": mark.what, "to": changed.what})
+        return changed
+
     def get(self, mark_id: int) -> Mark:
         row = self._conn.execute(f"SELECT {_COLUMNS} FROM cleanup_marks WHERE id = %s", (mark_id,)).fetchone()
         if row is None:
@@ -121,12 +144,25 @@ class Marks:
                                   (list(OPEN),)).fetchall()
         return {mark.file_id: mark for mark in map(_mark, rows)}
 
+    def orphaned_proposals(self, by_whom: str) -> list[Mark]:
+        """地点被忘掉以后，不再对应任何文件、还在提议中的标记。"""
+        rows = self._conn.execute(
+            f"SELECT {_COLUMNS} FROM cleanup_marks WHERE status = 'proposed' AND proposed_by = %s AND file_id IS NULL "
+            "ORDER BY id", (by_whom,)).fetchall()
+        return [_mark(row) for row in rows]
+
     def all(self, statuses: tuple[str, ...] | None = None) -> list[Mark]:
         """标记，最新的在前；可以只要某几种状态的。"""
         rows = self._conn.execute(
             f"SELECT {_COLUMNS} FROM cleanup_marks WHERE (%s::text[] IS NULL OR status = ANY(%s)) ORDER BY id DESC",
             (list(statuses) if statuses else None, list(statuses) if statuses else None)).fetchall()
         return [_mark(row) for row in rows]
+
+    def kept_files(self, file_ids: set[int]) -> dict[int, tuple[str, int]]:
+        """删除副本时保留的那几份文件现在所在的地点和大小，按文件 id。"""
+        rows = self._conn.execute("SELECT f.id, p.name, f.size_bytes FROM files f JOIN places p ON p.id = f.place_id "
+                                  "WHERE f.id = ANY(%s)", (list(file_ids),)).fetchall()
+        return {file_id: (place, size_bytes) for file_id, place, size_bytes in rows}
 
     def declined(self, proposal: Proposal) -> bool:
         """管理员是否已经拒绝过同一个内容的同一件事；拒绝过的不再提出。"""

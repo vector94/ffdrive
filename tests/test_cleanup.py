@@ -12,9 +12,11 @@ from PIL import Image, ImageDraw
 from conftest import place_with
 from slimstore.catalogue import Catalogue
 from slimstore.cleanup.carry import CleanupRefused, approve, cancel, decline, run_due
+from slimstore.cleanup.groups import proposal_groups
 from slimstore.cleanup.marks import Marks
 from slimstore.cleanup.media import video_size
-from slimstore.cleanup.propose import MarkRefused, admin_proposal, find_proposals, refresh_proposals
+from slimstore.cleanup.propose import (MarkRefused, admin_proposal, change_mark, find_proposals, mark_choices,
+                                       only_copy, refresh_proposals)
 from slimstore.cleanup.stats import StageStats, cleanup_stats
 from slimstore.cli import main
 from slimstore.documents import process_document
@@ -32,6 +34,14 @@ def aged(*paths: Path) -> None:
     """让文件看起来 400 天没有改过。"""
     for path in paths:
         os.utime(path, (LONG_AGO.timestamp(), LONG_AGO.timestamp()))
+
+
+def rated(cat: Catalogue, importance: float | None, *names: str) -> None:
+    """记下扫描过的文件的重要程度；没有给名字时记下每一个文件的。"""
+    inventory = Inventory(cat)
+    for row in inventory.files(("active",)):
+        if not names or row.path.name in names:
+            inventory.set_importance(row.id, importance)
 
 
 def by_path(proposals) -> dict[str, object]:
@@ -93,28 +103,38 @@ def test_copies_not_kept_and_empty_files_are_proposed_for_deletion(cat, samples,
     assert "Roadmap.pdf" not in found  # the kept copy is never proposed
 
 
-def test_old_processed_recordings_and_documents_are_proposed_for_level_a_and_a_prime(cat, samples, documents, tmp_path):
+def test_an_old_recording_is_shrunk_first_and_an_old_processed_document_keeps_only_its_text(cat, samples, documents,
+                                                                                            tmp_path):
     team = place_with(tmp_path / "team", samples.video_no_audio, documents.files[".docx"])
     aged(team / "no audio.mp4", team / "Report.docx")
     scan_place(cat, team, name="Team site", kind="shared_site")
-    data, out = tmp_path / "data", tmp_path / "out"
-    recording = process_recording(team / "no audio.mp4", catalogue=cat, data_dir=data, out_dir=out)
-    document = process_document(team / "Report.docx", catalogue=cat, data_dir=data, out_dir=out)
+    document = process_document(team / "Report.docx", catalogue=cat, data_dir=tmp_path / "data",
+                                out_dir=tmp_path / "out")
     found = by_path(find_proposals(cat, NOW))
-    a, a_prime = found["no audio.mp4"], found["Report.docx"]
-    assert (a.action, a.level, a.why, a.freed_bytes, a.freed_estimated) == (
-        "downgrade", "A", "unchanged", recording.before_bytes - recording.after_bytes, False)
-    assert a.reason == f"not changed since {LONG_AGO:%d %B %Y}"
-    assert a.effects.startswith("The moving picture and the sound are gone; every sentence and every slide stay")
-    assert (a_prime.level, a_prime.freed_bytes) == ("A'", document.package.before_bytes - document.package.after_bytes)
-    assert a_prime.effects.startswith("Styles, layout and fonts are gone")
+    shrink, text = found["no audio.mp4"], found["Report.docx"]
+    assert (shrink.action, shrink.level, shrink.target, shrink.why, shrink.freed_estimated) == (
+        "downgrade", "B", 480, "unchanged", True)  # 720p 的录像，没有处理过也能缩小
+    assert shrink.reason == f"not changed since {LONG_AGO:%d %B %Y}"
+    assert (text.level, text.freed_bytes) == ("A'", document.package.before_bytes - document.package.after_bytes)
+    assert text.effects.startswith("Styles, layout and fonts are gone")
 
 
-def test_an_old_recording_without_a_package_is_not_proposed_for_level_a(cat, samples, tmp_path):
-    team = place_with(tmp_path / "team", samples.video_no_audio)
-    aged(team / "no audio.mp4")
+@pytest.mark.parametrize("height", [360, 400])  # 360p 不能再缩小；400p 缩到 360p 只省下大约 19%
+def test_an_old_recording_that_cannot_be_shrunk_enough_keeps_only_its_text_and_slides_once_processed(cat, samples,
+                                                                                                  tmp_path, height):
+    team = tmp_path / "team"
+    team.mkdir()
+    small = team / "no audio.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(samples.video_no_audio), "-vf", f"scale=-2:{height}",
+                    "-c:v", "libx264", str(small)], check=True)
+    aged(small)
     scan_place(cat, team, name="Team site", kind="shared_site")
-    assert find_proposals(cat, NOW) == []
+    assert find_proposals(cat, NOW) == []  # 还没有处理过，不能只留文字和幻灯片
+    recording = process_recording(small, catalogue=cat, data_dir=tmp_path / "data", out_dir=tmp_path / "out")
+    [text] = find_proposals(cat, NOW)
+    assert (text.level, text.why, text.freed_bytes, text.freed_estimated) == (
+        "A", "unchanged", recording.before_bytes - recording.after_bytes, False)
+    assert text.effects.startswith("The moving picture and the sound are gone; every sentence and every slide stay")
 
 
 def test_large_videos_pictures_and_pdfs_are_proposed_one_step_down(cat, tmp_path):
@@ -124,12 +144,68 @@ def test_large_videos_pictures_and_pdfs_are_proposed_one_step_down(cat, tmp_path
     picture(team / "photo.png")
     pdf_with_picture(team / "report.pdf", picture(tmp_path / "inside.png", size=(3840, 2160)))
     scan_place(cat, team, name="Team site", kind="shared_site")
+    rated(cat, 0.2)
     found = by_path(find_proposals(cat, NOW, large_bytes=EVERY_SIZE))
     assert {name: (p.level, p.target, p.freed_estimated) for name, p in found.items()} == {
         "talk.mp4": ("B", 720, True), "photo.png": ("B", 1440, True), "report.pdf": ("B", 1440, True)}
     assert found["talk.mp4"].effects == ("The picture is scaled down from 1080p to 720p; the sound, the length and "
                                          "the subtitles stay.")
+    assert found["talk.mp4"].reason.endswith(", and of low importance (0.20 of 1)")
     assert all(0 < p.freed_bytes < p.size_bytes for p in found.values())
+
+
+def test_a_large_file_is_left_alone_when_its_importance_is_high_enough_or_not_known_yet(cat, tmp_path):
+    team = tmp_path / "team"
+    team.mkdir()
+    for name in ("low.png", "middle.png", "high.png", "unknown.png"):
+        photo(team / name, size=(2000, 1600))
+    scan_place(cat, team, name="Team site", kind="shared_site")
+    rated(cat, 0.49, "low.png")
+    rated(cat, 0.5, "middle.png")
+    rated(cat, 1.0, "high.png")
+    assert list(by_path(find_proposals(cat, NOW, large_bytes=EVERY_SIZE))) == ["low.png"]
+
+
+def test_every_copy_of_a_duplicate_stays_in_its_duplicate_group_and_the_kept_one_is_not_downgraded(cat, tmp_path):
+    team, home = tmp_path / "team", tmp_path / "home"
+    team.mkdir()
+    home.mkdir()
+    photo(team / "site.png", size=(2000, 1600))
+    shutil.copy2(team / "site.png", home / "site (1).png")
+    shutil.copy2(team / "site.png", home / "site (2).png")
+    photo(team / "other.png", size=(2000, 1600))
+    scan_place(cat, team, name="Team site", kind="shared_site")
+    scan_place(cat, home, name="Personal drive", kind="personal_drive")
+    rated(cat, 0.1)
+    found = by_path(find_proposals(cat, NOW, large_bytes=EVERY_SIZE))
+    assert {name: (p.action, p.why) for name, p in found.items()} == {
+        "site (1).png": ("delete", "copy"), "site (2).png": ("delete", "copy"), "other.png": ("downgrade", "large")}
+
+
+def test_proposals_are_grouped_duplicates_by_size_then_copies_downgrades_by_size_and_empty_files_apart(cat, tmp_path):
+    team, home = tmp_path / "team", tmp_path / "home"
+    team.mkdir()
+    home.mkdir()
+    for name, length, copies in (("small.txt", 2000, 1), ("many.txt", 2000, 2), ("big.txt", 5000, 1)):
+        (team / name).write_text(name[0] * length)
+        for n in range(1, copies + 1):
+            shutil.copy2(team / name, home / f"{Path(name).stem} ({n}).txt")
+    photo(team / "wide.png", size=(2400, 1800))
+    photo(team / "square.png", size=(1600, 1600))
+    (team / "b.txt").touch()
+    (team / "a.txt").touch()
+    scan_place(cat, team, name="Team site", kind="shared_site")
+    scan_place(cat, home, name="Personal drive", kind="personal_drive")
+    rated(cat, 0.1)
+    refresh_proposals(cat, NOW, large_bytes=EVERY_SIZE)
+    groups = proposal_groups(cat)
+    assert [(g.keep_path.name, g.keep_place, g.size_bytes, g.files, g.freed_bytes) for g in groups.duplicates] == [
+        ("big.txt", "Team site", 5000, 2, 5000), ("many.txt", "Team site", 2000, 3, 4000),
+        ("small.txt", "Team site", 2000, 2, 2000)]
+    assert [m.path.name for m in groups.duplicates[1].copies] == ["many (1).txt", "many (2).txt"]
+    assert [m.path.name for m in groups.downgrades] == ["wide.png", "square.png"]
+    assert groups.downgrades[0].size_bytes > groups.downgrades[1].size_bytes
+    assert [m.path.name for m in groups.empty] == ["a.txt", "b.txt"]
 
 
 def test_small_files_and_files_that_cannot_be_read_are_not_proposed(cat, samples, documents, tmp_path):
@@ -157,11 +233,13 @@ def test_proposing_again_keeps_marks_withdraws_what_no_longer_applies_and_never_
 
 # --- 管理员自己的标记 -------------------------------------------------------------------------------------
 
-def test_the_only_copy_is_never_marked_for_deletion(cat, samples, tmp_path):
+def test_the_only_copy_is_never_proposed_for_deletion_but_the_admin_may_choose_it_with_a_warning(cat, samples, tmp_path):
     team = place_with(tmp_path / "team", samples.pdf)
     scan_place(cat, team, name="Team site", kind="shared_site")
-    with pytest.raises(MarkRefused, match="only copy of its content"):
-        admin_proposal(cat, team / "Roadmap.pdf", "delete", None, None, NOW)
+    assert find_proposals(cat, NOW) == []
+    proposal = admin_proposal(cat, team / "Roadmap.pdf", "delete", None, None, NOW)
+    assert (proposal.keep_path, proposal.freed_bytes, only_copy(proposal)) == (None, samples.pdf.stat().st_size, True)
+    assert proposal.effects == "This is the only copy: once it is deleted, its content is gone for good."
 
 
 def test_the_admin_may_mark_the_kept_copy_and_the_other_one_is_kept_instead(cat, samples, tmp_path):
@@ -173,15 +251,17 @@ def test_the_admin_may_mark_the_kept_copy_and_the_other_one_is_kept_instead(cat,
     assert (proposal.why, proposal.keep_path) == ("admin", (home / "Roadmap (1).pdf").resolve())
 
 
-def test_the_last_copy_not_marked_and_a_file_with_an_open_mark_cannot_be_marked(cat, samples, tmp_path):
+def test_deleting_the_last_copy_not_marked_warns_and_a_file_with_an_open_mark_cannot_be_marked(cat, samples, tmp_path):
     team = place_with(tmp_path / "team", samples.pdf)
     home = place_with(tmp_path / "home", samples.pdf_copy)
     scan_place(cat, team, name="Team site", kind="shared_site")
     scan_place(cat, home, name="Personal drive", kind="personal_drive")
     refresh_proposals(cat, NOW)  # Roadmap (1).pdf is proposed for deletion
     [mark] = Marks(cat).all()
-    with pytest.raises(MarkRefused, match="every other copy is already marked for deletion"):
-        admin_proposal(cat, team / "Roadmap.pdf", "delete", None, None, NOW)
+    last = admin_proposal(cat, team / "Roadmap.pdf", "delete", None, None, NOW)
+    assert (last.keep_path, only_copy(last)) == (None, True)
+    assert last.effects == ("Every other copy is already marked for deletion, so this is the last one: once it is "
+                            "deleted, its content is gone for good.")
     with pytest.raises(MarkRefused, match=f"already has a mark that is not finished: #{mark.id}"):
         admin_proposal(cat, home / "Roadmap (1).pdf", "delete", None, None, NOW)
 
@@ -198,11 +278,11 @@ def test_a_copy_whose_kept_copy_the_admin_marked_for_deletion_is_not_proposed(ca
 @pytest.mark.parametrize("name, level, target, refusal", [
     ("audio only.m4a", "B", None, "only sound"),
     ("Kick off.mp4", "A", None, "processed first"),
-    ("Kick off.mp4", "A'", None, "for documents"),
+    ("Kick off.mp4", "A'", None, "only a document can be changed to keep only the text and pictures"),
     ("Kick off.mp4", "B", 1080, "720p already"),
     ("Roadmap.pdf", "B", 720, "no picture in it is larger"),
-    ("Roadmap.pdf", "C", None, "no level C")])
-def test_a_level_a_file_cannot_take_is_refused(cat, samples, tmp_path, name, level, target, refusal):
+    ("Roadmap.pdf", "C", None, "no downgrade called C")])
+def test_a_downgrade_a_file_cannot_take_is_refused(cat, samples, tmp_path, name, level, target, refusal):
     team = place_with(tmp_path / "team", samples.audio_only, samples.video, samples.pdf)
     scan_place(cat, team, name="Team site", kind="shared_site")
     with pytest.raises(MarkRefused, match=refusal):
@@ -216,6 +296,74 @@ def test_a_file_that_cannot_be_read_is_never_marked(cat, locked_pdf, tmp_path):
         admin_proposal(cat, team / locked_pdf.name, "delete", None, None, NOW)
 
 
+# --- 管理员改提议 --------------------------------------------------------------------------------------
+
+def test_the_admin_changes_a_shrink_to_a_smaller_size_then_to_deleting_the_only_copy(cat, tmp_path):
+    team = tmp_path / "team"
+    team.mkdir()
+    photo(team / "site.png", size=(2000, 1600))
+    scan_place(cat, team, name="Team site", kind="shared_site")
+    rated(cat, 0.1)
+    refresh_proposals(cat, NOW, large_bytes=EVERY_SIZE)
+    [mark] = Marks(cat).all(("proposed",))
+    assert mark.what == "shrink to 1440p"
+    _, found = mark_choices(cat, mark.id)
+    assert [(p.action, p.level, p.target) for p in found] == [
+        ("delete", None, None), *(("downgrade", "B", step) for step in (1440, 1080, 720, 480, 360))]
+    assert only_copy(found[0]) and found[0].freed_bytes == mark.size_bytes
+
+    smaller = change_mark(cat, mark.id, "downgrade", "B", 360, "anna", NOW)
+    assert (smaller.what, smaller.status, smaller.changed_by, smaller.changed_at) == (
+        "shrink to 360p", "proposed", "anna", NOW)
+    assert smaller.reason == mark.reason and smaller.freed_bytes > mark.freed_bytes
+    assert smaller.effects.startswith("The picture is scaled down from 1600p to 360p")
+    assert refresh_proposals(cat, NOW, large_bytes=EVERY_SIZE) == (0, 0, 0)  # 管理员改过的提议不再动
+    assert Marks(cat).get(mark.id).target == 360
+
+    gone = change_mark(cat, mark.id, "delete", None, None, "anna", NOW)
+    assert (gone.what, gone.keep_path, gone.freed_bytes, gone.freed_estimated) == ("delete", None, mark.size_bytes, False)
+    assert gone.effects == "This is the only copy: once it is deleted, its content is gone for good."
+    assert [(e.event, e.detail) for e in Marks(cat).history(mark.id)][1:] == [
+        ("changed", {"from": "shrink to 1440p", "to": "shrink to 360p"}),
+        ("changed", {"from": "shrink to 360p", "to": "delete"})]
+    assert [m.path.name for m in proposal_groups(cat).downgrades] == ["site.png"]
+
+
+def test_a_copy_changed_to_shrink_stays_in_its_duplicate_group_and_can_go_back_to_delete(cat, tmp_path):
+    team, home = tmp_path / "team", tmp_path / "home"
+    team.mkdir()
+    home.mkdir()
+    photo(team / "site.png", size=(2000, 1600))
+    shutil.copy2(team / "site.png", home / "site (1).png")
+    scan_place(cat, team, name="Team site", kind="shared_site")
+    scan_place(cat, home, name="Personal drive", kind="personal_drive")
+    refresh_proposals(cat, NOW)
+    [mark] = Marks(cat).all(("proposed",))
+    shrunk = change_mark(cat, mark.id, "downgrade", "B", None, "anna", NOW)  # 没有给尺寸：缩小一级
+    assert (shrunk.what, shrunk.keep_path) == ("shrink to 1440p", (team / "site.png").resolve())
+    [group] = proposal_groups(cat).duplicates
+    assert [(m.path.name, m.action) for m in group.copies] == [("site (1).png", "downgrade")]
+    back = change_mark(cat, mark.id, "delete", None, None, "anna", NOW)
+    assert back.effects == f"Nothing is lost: {(team / 'site.png').resolve()} stays."
+
+
+def test_a_change_the_file_cannot_take_or_to_a_mark_that_is_not_proposed_is_refused(cat, samples, tmp_path):
+    team = place_with(tmp_path / "team", samples.pdf)
+    home = place_with(tmp_path / "home", samples.pdf_copy)
+    scan_place(cat, team, name="Team site", kind="shared_site")
+    scan_place(cat, home, name="Personal drive", kind="personal_drive")
+    refresh_proposals(cat, NOW)
+    [mark] = Marks(cat).all(("proposed",))
+    with pytest.raises(MarkRefused, match=r"^Roadmap \(1\)\.pdf cannot be changed to shrink to 720p; it can be "
+                                          r"changed to delete$"):
+        change_mark(cat, mark.id, "downgrade", "B", 720, "anna", NOW)
+    approve(cat, [mark.id], "anna", NOW)
+    with pytest.raises(MarkRefused, match="is approved; only a proposed mark can be changed"):
+        change_mark(cat, mark.id, "delete", None, None, "anna", NOW)
+    with pytest.raises(KeyError):
+        mark_choices(cat, mark.id + 1000)
+
+
 # --- 批准、拒绝、取消 ---------------------------------------------------------------------------------
 
 @pytest.fixture
@@ -226,6 +374,7 @@ def proposed(cat, samples, tmp_path):
     video(home / "talk.mp4", size="1280x720", seconds=2)
     scan_place(cat, team, name="Team site", kind="shared_site")
     scan_place(cat, home, name="Personal drive", kind="personal_drive")
+    rated(cat, 0.2)
     refresh_proposals(cat, NOW, large_bytes=EVERY_SIZE)
     return {m.action: m for m in Marks(cat).all(("proposed",))}
 
@@ -337,7 +486,8 @@ def test_an_empty_file_is_deleted(cat, tmp_path):
     assert not (team / "empty.txt").exists()
 
 
-def test_level_a_and_a_prime_put_the_package_in_the_files_place_and_delete_the_file(cat, samples, documents, tmp_path):
+def test_keeping_only_the_text_puts_the_package_in_the_files_place_and_deletes_the_file(cat, samples, documents,
+                                                                                         tmp_path):
     team = place_with(tmp_path / "team", samples.video_no_audio, documents.files[".docx"])
     aged(team / "no audio.mp4", team / "Report.docx")
     scan_place(cat, team, name="Team site", kind="shared_site")
@@ -345,7 +495,9 @@ def test_level_a_and_a_prime_put_the_package_in_the_files_place_and_delete_the_f
     process_recording(team / "no audio.mp4", catalogue=cat, data_dir=data, out_dir=out)
     process_document(team / "Report.docx", catalogue=cat, data_dir=data, out_dir=out)
     refresh_proposals(cat, NOW)
-    approve(cat, [m.id for m in Marks(cat).all(("proposed",))], "anna", NOW)
+    marks = {m.path.name: m for m in Marks(cat).all(("proposed",))}
+    change_mark(cat, marks["no audio.mp4"].id, "downgrade", "A", None, "anna", NOW)  # 提议是缩小，管理员改成只留文字
+    approve(cat, [m.id for m in marks.values()], "anna", NOW)
     done = run_due(cat, data, NOW + timedelta(days=30), "anna")
     assert sorted(m.outcome for m in done) == ["replaced by Report.slim", "replaced by no audio.slim"]
     assert sorted(p.name for p in team.iterdir() if not p.name.startswith(".")) == ["Report.slim", "no audio.slim"]
@@ -363,6 +515,7 @@ def test_level_b_makes_a_video_a_picture_and_a_pdf_smaller_in_their_place(cat, t
     report = pdf_with_picture(team / "report.pdf", picture(tmp_path / "inside.png", size=(3840, 2160)))
     before = {path.name: path.stat().st_size for path in (talk, snapshot, report)}
     scan_place(cat, team, name="Team site", kind="shared_site")
+    rated(cat, 0.2)
     refresh_proposals(cat, NOW, large_bytes=EVERY_SIZE)
     approve(cat, [m.id for m in Marks(cat).all(("proposed",))], "anna", NOW)
     done = run_due(cat, tmp_path / "data", NOW + timedelta(days=30), "anna")
@@ -382,6 +535,7 @@ def test_a_smaller_version_that_is_not_smaller_leaves_the_file_as_it_was(cat, tm
     photo = picture(team / "photo.jpg", size=(3000, 2000), quality=5)
     before = photo.read_bytes()
     scan_place(cat, team, name="Team site", kind="shared_site")
+    rated(cat, 0.2)
     refresh_proposals(cat, NOW, large_bytes=EVERY_SIZE)
     approve(cat, [m.id for m in Marks(cat).all(("proposed",))], "anna", NOW)
     [mark] = run_due(cat, tmp_path / "data", NOW + timedelta(days=30), "anna")
@@ -419,7 +573,7 @@ def test_the_command_line_proposes_then_needs_each_id_to_approve_and_carries_out
     capsys.readouterr()
     assert main(["--data", data, "cleanup", "propose"]) == 0
     out = capsys.readouterr().out.splitlines()
-    assert out[0] == "1 new, 0 still standing, 0 withdrawn"
+    assert out[0] == "0 new, 1 still standing, 0 withdrawn"
     mark_id = out[1].split()[0].lstrip("#")
     assert out[1] == f"#{mark_id} proposed: delete, frees {samples.pdf.stat().st_size / 1000:.1f} KB"
     with pytest.raises(SystemExit):
@@ -438,15 +592,40 @@ def test_the_command_line_marks_a_file_itself(db, samples, tmp_path, capsys):
     team = place_with(tmp_path / "team", samples.pdf, samples.video)
     main(["--data", data, "scan", str(team), "--name", "Team site"])
     capsys.readouterr()
-    assert main(["--data", data, "cleanup", "mark", str(team / "Roadmap.pdf"), "--delete"]) == 2
-    assert capsys.readouterr().err == "refused: it is the only copy of its content, so it is never deleted\n"
+    assert main(["--data", data, "cleanup", "mark", str(team / "Roadmap.pdf"), "--delete"]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[3] == "  effects: This is the only copy: once it is deleted, its content is gone for good."
     assert main(["--data", data, "cleanup", "mark", str(tmp_path / "elsewhere.pdf"), "--delete"]) == 2
     assert capsys.readouterr().err == f"refused: {(tmp_path / 'elsewhere.pdf').resolve()} is not a file found in a " \
                                       "scanned place\n"
-    assert main(["--data", data, "cleanup", "mark", str(team / "Kick off.mp4"), "--downgrade", "B", "--to", "360"]) == 0
+    assert main(["--data", data, "cleanup", "mark", str(team / "Kick off.mp4"), "--shrink", "360"]) == 0
     out = capsys.readouterr().out.splitlines()
-    assert out[0].endswith("proposed: downgrade to level B, 360p, frees about " + out[0].split("about ")[1])
+    assert out[0].endswith("proposed: shrink to 360p, frees about " + out[0].split("about ")[1])
     assert out[2] == "  why: marked by the admin"
+    assert main(["--data", data, "cleanup", "mark", str(team / "Kick off.mp4"), "--keep-text"]) == 2
+    assert capsys.readouterr().err.startswith("refused: it already has a mark that is not finished")
+
+
+def test_the_command_line_lists_what_a_proposal_can_become_and_changes_it(db, tmp_path, capsys):
+    data = str(tmp_path / "data")
+    team = tmp_path / "team"
+    team.mkdir()
+    photo(team / "site.png", size=(2000, 1600))
+    main(["--data", data, "scan", str(team), "--name", "Team site"])
+    main(["--data", data, "cleanup", "mark", str(team / "site.png"), "--shrink"])
+    mark_id = capsys.readouterr().out.splitlines()[-4].split()[0].lstrip("#")
+    assert main(["--data", data, "cleanup", "choices", mark_id]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == f"#{mark_id} site.png can be changed to:"
+    assert [line.split(",")[0].strip() for line in out[1::2]] == [
+        "delete", "shrink to 1440p (now)", "shrink to 1080p", "shrink to 720p", "shrink to 480p", "shrink to 360p"]
+    assert out[2] == "    WARNING: This is the only copy: once it is deleted, its content is gone for good."
+    assert main(["--data", data, "cleanup", "change", mark_id, "--shrink", "720"]) == 0
+    assert capsys.readouterr().out.startswith(f"#{mark_id} proposed: shrink to 720p, frees about ")
+    assert main(["--data", data, "cleanup", "change", mark_id, "--keep-text"]) == 2
+    assert capsys.readouterr().err == (
+        "refused: site.png cannot be changed to keep only the text and pictures; it can be changed to delete, "
+        "shrink to 1440p, shrink to 1080p, shrink to 720p, shrink to 480p, shrink to 360p\n")
 
 
 def test_stats_count_estimated_storage_freed_across_files_before_and_after_carrying_out(cat, proposed, samples, tmp_path):
