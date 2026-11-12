@@ -1,0 +1,122 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, test } from "vitest";
+import App from "../App";
+import type { Health } from "../api/client";
+import { SearchView } from "../views/SearchView";
+import { serve } from "./serve";
+
+const HEALTHY: Health = {
+  postgres: "ok", message: "The database is running.", search: "ok", search_message: "Search is running.",
+  answers: "ok", answers_message: "Answers are available.", index_waiting: 0,
+};
+const TECHNICAL = /OpenSearch|BM25|RRF|EmbeddingGemma|nimble|gemma4/;
+const SAVINGS = {
+  before_bytes: 1_044_000_000, after_bytes: 34_000_000, saved_bytes: 1_010_000_000, saved_share: 0.967,
+  by_cause: { duplicate: 1_010_000_000 }, own_data_bytes: 0,
+};
+
+const hit = (id: number, extra: object = {}) => ({
+  piece_id: id, content_id: 7, content_kind: "recording", name: "Kick off.mp4", places: ["Team site"],
+  page_number: 2, start_s: 14, end_s: 24, slide_id: 3, slide_text: "Launch plan",
+  spoken_text: "The launch moves to the second quarter.", revision: null, source_date: "2026-01-15T00:00:00Z",
+  date_source: "metadata", older_version: null, score: 0.05, link: "#/library/7?t=14", where: "00:00:14, slide 2",
+  ...extra,
+});
+const searched = (hits = [hit(1)]) => ({ hits, steps: [], trace_id: "s1" });
+const answered = {
+  status: "answered", text: "The launch moves to the second quarter [1].", trace_id: "a1", message: null,
+  citations: [{ n: 1, piece_id: 1, name: "Kick off.mp4", link: "#/library/7?t=14", where: "00:00:14, slide 2",
+    date_label: "15 Jan 2026" }],
+  hits: [hit(1)],
+};
+const trace = {
+  trace_id: "a1", asked_at: "2026-11-12T18:00:00Z", actor: "user", query: "When does the launch move?", mode: "ask",
+  status: "answered", answer: answered.text, shown_piece_ids: [1], cited_piece_ids: [1], duration_ms: 812,
+  steps: [
+    { step: "search", lists: ["words and codes", "text", "pictures"], codes: [], found: 6, ms: 12 },
+    { step: "decide", question: "supports_answer", score: 0.997, cutoff: 0.65, ms: 640 },
+    { step: "write", model: "gemma4:e4b-it-qat", ms: 2100 },
+  ],
+};
+
+function server(replies: Record<string, unknown>) {
+  return serve((url, init) => {
+    const body = replies[`${init?.method ?? "GET"} ${url.pathname}`];
+    return body === undefined ? undefined : { body };
+  });
+}
+
+afterEach(() => {
+  window.location.hash = "";
+});
+
+test("the menu has Search between Library and Storage", () => {
+  server({ "GET /api/health": HEALTHY, "GET /api/jobs": [], "GET /api/items": [], "GET /api/savings": SAVINGS });
+  render(<App />);
+  const menu = screen.getByRole("navigation", { name: "Views" });
+  expect(within(menu).getAllByRole("link").map((link) => link.textContent)).toEqual(["Library", "Search", "Storage"]);
+});
+
+test("a question shows a cited answer whose source opens the moment in the recording", async () => {
+  server({ "POST /api/search": searched(), "POST /api/ask": answered, "GET /api/places": [] });
+  render(<SearchView q="When does the launch move?" health={HEALTHY} />);
+  const answer = await screen.findByRole("region", { name: "Answer" });
+  expect(within(answer).getByRole("link", { name: "[1]" }).getAttribute("href")).toBe("#/library/7?t=14");
+  expect(within(answer).getByText(/00:00:14, slide 2/)).toBeInTheDocument();
+});
+
+test("a keyword shows passages, and Answer from these passages asks for an answer", async () => {
+  const fetch = server({ "POST /api/search": searched(), "POST /api/ask": answered, "GET /api/places": [] });
+  render(<SearchView q="launch" health={HEALTHY} />);
+  const passages = await screen.findByRole("region", { name: "Passages" });
+  expect(within(passages).getByText("Kick off.mp4")).toBeInTheDocument();
+  expect(within(passages).getByText("launch", { selector: "mark" })).toBeInTheDocument();
+  expect(fetch.mock.calls.some(([url]) => String(url).includes("/api/ask"))).toBe(false);
+  await userEvent.click(screen.getByRole("button", { name: "Answer from these passages" }));
+  expect(await screen.findByRole("region", { name: "Answer" })).toBeInTheDocument();
+});
+
+test("nothing found is said plainly, with the closest passages under it", async () => {
+  server({
+    "POST /api/search": searched(),
+    "POST /api/ask": { ...answered, status: "nothing_found", text: null, citations: [] },
+    "GET /api/places": [],
+  });
+  render(<SearchView q="What is the office address?" health={HEALTHY} />);
+  expect(await screen.findByText("Nothing in the files you can open answers this.")).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Closest passages" })).toBeInTheDocument();
+});
+
+test("technical names appear only inside How this was found", async () => {
+  server({ "POST /api/search": searched(), "POST /api/ask": answered, "GET /api/questions/a1": trace,
+    "GET /api/places": [] });
+  render(<SearchView q="When does the launch move?" health={HEALTHY} />);
+  await screen.findByRole("region", { name: "Answer" });
+  const fold = screen.getByText("How this was found").closest("details")!;
+  const outside = document.body.cloneNode(true) as HTMLElement;
+  outside.querySelector("details")?.remove();
+  expect(outside.textContent).not.toMatch(TECHNICAL);
+  await userEvent.click(within(fold).getByText("How this was found"));
+  await waitFor(() => expect(fold.textContent).toMatch(/RRF/));
+  expect(fold.textContent).toMatch(/nimble/);
+});
+
+test("when search is not running the page says how to start it", async () => {
+  const down: Health = { ...HEALTHY, search: "down",
+    search_message: "Search is not running: start it with `docker compose up -d --wait opensearch`." };
+  server({ "GET /api/places": [] });
+  render(<SearchView q={null} health={down} />);
+  const notice = await screen.findByRole("alert");
+  expect(within(notice).getByText("docker compose up -d --wait opensearch")).toBeInTheDocument();
+});
+
+test("#/search?q= runs the search when the page opens", async () => {
+  const fetch = server({ "GET /api/health": HEALTHY, "POST /api/search": searched(), "GET /api/places": [],
+    "GET /api/savings": SAVINGS });
+  window.location.hash = "#/search?q=launch";
+  render(<App />);
+  await screen.findByRole("region", { name: "Passages" });
+  const call = fetch.mock.calls.find(([url]) => String(url).includes("/api/search"));
+  expect(JSON.parse(String(call?.[1]?.body)).query).toBe("launch");
+});

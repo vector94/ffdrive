@@ -25,6 +25,10 @@ export type LogEntry = Shapes["LogEntry"];
 export type AddReply = Shapes["AddReply"];
 export type UploadReply = Shapes["UploadReply"];
 export type DeleteReply = Shapes["DeleteReply"];
+export type SearchReply = Shapes["SearchReply"];
+export type SearchHit = Shapes["SearchHitReply"];
+export type AskReply = Shapes["AskReply"];
+export type QuestionTrace = Shapes["QuestionTrace"];
 
 /** A failed call: the HTTP status (0 when the server cannot be reached) and the server's own message. */
 export class ApiError extends Error {

@@ -1,7 +1,8 @@
-import { HardDrive, Library } from "lucide-react";
+import { HardDrive, Library, Search } from "lucide-react";
 
 const VIEWS = [
   { view: "library", label: "Library", Icon: Library },
+  { view: "search", label: "Search", Icon: Search },
   { view: "storage", label: "Storage", Icon: HardDrive },
 ] as const;
 

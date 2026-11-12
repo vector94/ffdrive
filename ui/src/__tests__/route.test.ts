@@ -19,6 +19,13 @@ test("a document opens at a page, or compared with another version", () => {
   expect(parseRoute("#/library/3?page=0&compare=x")).toEqual({ view: "item", id: 3, t: null, page: null, compare: null });
 });
 
+test("search has its own view, and runs what the address says", () => {
+  expect(parseRoute("#/search?q=launch")).toEqual({ view: "search", q: "launch" });
+  expect(parseRoute("#/search?q=When%20does%20the%20launch%20move%3F")).toEqual({ view: "search", q: "When does the launch move?" });
+  expect(parseRoute("#/search")).toEqual({ view: "search", q: null });
+  expect(parseRoute("#/search?q=")).toEqual({ view: "search", q: null });
+});
+
 test("storage has its own view", () => {
   expect(parseRoute("#/storage")).toEqual({ view: "storage" });
 });

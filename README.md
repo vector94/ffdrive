@@ -13,11 +13,12 @@ These parts work:
 - **PDFs and PowerPoint decks**: each page or slide with its text, and a deck's speaker notes. Each PDF gets a smaller copy that loses nothing, checked page by page, and kept only when it is smaller.
 - **Versions**: revisions of one document are linked by their document number or their name, such as Rev B and Rev C, and two versions compare slide by slide: what stayed, what changed (a changed number stands out), what was added and what was removed.
 - **Scanning storage**: folders become places, exact duplicates are found across them, and the savings before and after are counted, with ffdrive's own data included. Each file's date says where it came from: inside the file, its name, or when it was last changed.
+- **Search and ask**: one box for a word, a subject, a question or a request, across recordings and documents. It finds passages by their words, exact codes such as 4490, their meaning and their slide pictures, and shows where each one is: the moment and slide in a recording, the page in a document. A question gets a short answer built only from those passages, with a link to each source, or a plain "nothing found". People only see what they may open where the files are stored, even after an original is deleted; a newer revision takes the place of an older one. Everything runs on the laptop.
 - **The app**: the Library (add files, follow them, open or delete each), a viewer that reads a recording in time order with Watch mode (the slides follow the sound), a Related tab and a Check tab showing that log, a viewer for PDFs and decks that compares versions, and Storage (scan, places, duplicates, savings).
 
 See [What we have done so far](docs/progress.md).
 
-Not built yet: search and ask, the knowledge graph, clean-up and the bin, and level C.
+Not built yet: the knowledge graph, clean-up and the bin, and level C.
 
 ## Run the app
 
@@ -95,7 +96,8 @@ uv run ffdrive app                   # opens http://127.0.0.1:8000 in your brows
 2. Each file shows its steps, a bar and the time taken, and joins the list of files when it's done.
 3. **Open** a recording to read it in time order: the slides on the left, the selected slide large, and on the right what was said, a **Related** tab (where the file is stored, the decks it shows, and the other files with the same slides) and a **Check** tab that says why each step decided what it did. With its speech kept as sound, press play and the slides follow. **Delete** removes ffdrive's results, never the file itself.
 4. **Open** a PDF or a deck to read its pages, with a deck's speaker notes. **Related** lists its other versions and the recordings that show it; **Compare versions** puts two versions side by side, slide by slide.
-5. In **Storage**, scan a folder as a place: what it holds, the identical files across places, and how much clean-up would save. Scanning only reads files.
+5. In **Search**, type a word, a subject, a question or a request. Passages come with where each one is; a question also gets an answer with its sources, and **How this was found** shows each step.
+6. In **Storage**, scan a folder as a place: what it holds, the identical files across places, and how much clean-up would save. Scanning only reads files.
 
 The first recording downloads the speech-to-text model, about 1.6 GB. For a quick try, use the small model: `uv run ffdrive app --model tiny.en`. Everything stays on your laptop. The app only listens on `127.0.0.1`, and results go into `data/`, which git ignores. Stop the app with Ctrl+C.
 
