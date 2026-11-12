@@ -32,6 +32,8 @@ def _row(catalogue: Catalogue, src: SourceRecord, places: list[str], out_dir: Pa
             "size_before": src.size_bytes, "places": places}
     if src.kind in ("pdf", "pptx"):
         item["pages"] = len(catalogue.slides_of_source(src.id))  # a deck's slides
+        package = find_package(out_dir, src.path, src.sha256) if src.kind == "pdf" else None
+        item["size_after"] = read_report(package, src.size_bytes).after_bytes if package else None  # a smaller copy
     else:
         package = find_package(out_dir, src.path, src.sha256)
         manifest = json.loads((package / "manifest.json").read_text(encoding="utf-8")) if package else None
@@ -120,10 +122,10 @@ def delete_results(catalogue: Catalogue, source_id: int, *, data_dir: Path, out_
             picture.unlink(missing_ok=True)
     for page_number in pages:
         page_picture(data_dir, src.sha256, page_number).unlink(missing_ok=True)
+    package = find_package(out_dir, src.path, src.sha256)  # a recording's package, or a PDF's smaller copy
+    if package is not None:
+        shutil.rmtree(package)
     if src.kind == "recording":
-        package = find_package(out_dir, src.path, src.sha256)
-        if package is not None:
-            shutil.rmtree(package)
         shutil.rmtree(data_dir / "work" / str(source_id), ignore_errors=True)
         for thumb in (data_dir / "thumbnails").glob(f"{source_id}-*.webp"):
             thumb.unlink()

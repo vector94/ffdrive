@@ -43,7 +43,7 @@ function Back() {
   );
 }
 
-/** The file's name, where it came from, its length and its size before and after. */
+/** The file's name, where it came from, its length or its pages, and its size before and after. */
 function Header({ doc }: { doc: Document }) {
   const item = doc.item;
   const from = placesText(item.places);
@@ -53,19 +53,12 @@ function Header({ doc }: { doc: Document }) {
       <h1 tabIndex={-1} className="mt-2 text-[22px] font-semibold tracking-tight break-all">{doc.name}</h1>
       <p className="mt-1 flex flex-wrap gap-x-5 gap-y-1 text-sm text-muted tabular-nums">
         {from && <span>{from === "Quick upload" ? from : `From ${from}`}</span>}
-        {item.kind === "recording" ? (
-          <>
-            {item.duration_s !== null && <span>{clock(item.duration_s)}</span>}
-            <span>
-              {item.size_after === null ? size(item.size_before) : `${size(item.size_before)} → ${size(item.size_after)}`}
-            </span>
-          </>
-        ) : (
-          <>
-            <span>{pagesText(item.kind, item.pages)}</span>
-            <span>{size(item.size_before)}</span>
-          </>
-        )}
+        {item.kind === "recording"
+          ? item.duration_s !== null && <span>{clock(item.duration_s)}</span>
+          : <span>{pagesText(item.kind, item.pages)}</span>}
+        <span>
+          {item.size_after === null ? size(item.size_before) : `${size(item.size_before)} → ${size(item.size_after)}`}
+        </span>
       </p>
     </header>
   );

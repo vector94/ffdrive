@@ -119,6 +119,7 @@ class DocumentItem(BaseModel):
     size_before: int
     places: list[str]  # the places holding its files; "Added in the app" for files added in the app
     pages: int  # a PDF's pages, or a deck's slides
+    size_after: int | None  # its smaller copy, which loses nothing; None when it is kept as it is
 
 
 class RecordingItem(BaseModel):

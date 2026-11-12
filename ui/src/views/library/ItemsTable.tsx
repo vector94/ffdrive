@@ -119,8 +119,9 @@ function Row({ item, asking, deleting, refused, onAsk, onKeep, onDelete, deleteB
   const length = recording
     ? (item.duration_s === null ? "–" : clock(item.duration_s))
     : pagesText(item.kind, item.pages);
-  const after = recording ? (item.size_after === null ? "–" : size(item.size_after)) : "Kept";
-  const saved = recording && item.size_after !== null ? percent(1 - item.size_after / item.size_before) : "–";
+  // a PDF or deck with no smaller copy is kept as it is; a recording without one is not processed yet
+  const after = item.size_after === null ? (recording ? "–" : "Kept") : size(item.size_after);
+  const saved = item.size_after !== null ? percent(1 - item.size_after / item.size_before) : "–";
   return (
     <>
       <tr className="border-b border-line align-top">

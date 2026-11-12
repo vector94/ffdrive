@@ -3,11 +3,12 @@ import hashlib
 import pytest
 
 from slimstore.catalogue import SourceInUseError
-from decks import make_pptx
+from decks import make_bloated_pdf, make_pptx
 from slimstore.library import deck_document, delete_results, list_items, recording_document
 from slimstore.models import ScreenKind, Sentence, SlideSpan
 from slimstore.pdfs import add_pdf
 from slimstore.pptx import add_pptx
+from slimstore.shrink_pdf import shrink_pdf
 from slimstore.pipeline import process_recording
 
 
@@ -124,3 +125,11 @@ def test_a_deck_that_a_recording_shows_cannot_be_deleted_until_the_recording_is(
     delete_results(cat, deck, data_dir=data, out_dir=tmp_path / "out")
     assert list_items(cat, tmp_path / "out") == [] and list((data / "slides").iterdir()) == []
     assert (tmp_path / "Radio.pptx").exists()
+
+
+def test_a_pdf_with_a_smaller_copy_lists_its_size_after_and_a_deck_has_none(cat, tmp_path, no_libreoffice):
+    pdf_id = cat.get_slide(add_pdf(cat, make_bloated_pdf(tmp_path / "Bloated.pdf"))[0]).origin_source_id
+    report = shrink_pdf(cat, pdf_id, tmp_path / "out")
+    add_pptx(cat, make_pptx(tmp_path / "Radio.pptx", DECK), data_dir=tmp_path / "data")
+    rows = {row["kind"]: row for row in list_items(cat, tmp_path / "out")}
+    assert (rows["pdf"]["size_after"], rows["pptx"]["size_after"]) == (report.after_bytes, None)

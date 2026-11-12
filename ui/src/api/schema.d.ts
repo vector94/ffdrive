@@ -310,6 +310,8 @@ export interface components {
             path: string;
             /** Places */
             places: string[];
+            /** Size After */
+            size_after: number | null;
             /** Size Before */
             size_before: number;
         };

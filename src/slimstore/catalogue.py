@@ -14,8 +14,8 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from slimstore import db
-from slimstore.models import (PRESENT_STATES, LinkedSentence, LogEntry, ScreenKind, Sentence, SlideRecord, SlideSpan,
-                              SourceRecord)
+from slimstore.models import (PRESENT_STATES, LinkedSentence, LogEntry, PackageMeta, ScreenKind, Sentence, SlideRecord,
+                              SlideSpan, SourceRecord)
 
 APP_PLACE = "Added in the app"  # where files added through the app or `slimstore process` live; not storage
 
@@ -184,7 +184,8 @@ class Catalogue:
                                       (source_id,)).fetchall()
             self._conn.execute("DELETE FROM slides WHERE origin_content_id = %s", (source_id,))
             self._conn.execute("UPDATE contents SET added_for_processing = FALSE, added_path = NULL, "
-                               "package_uri = NULL, package_bytes = NULL WHERE id = %s", (source_id,))
+                               "package_uri = NULL, package_bytes = NULL, package_level = NULL, "
+                               "motion_warning = FALSE WHERE id = %s", (source_id,))
             self._conn.execute("DELETE FROM files WHERE content_id = %s AND place_id IN "
                                "(SELECT id FROM places WHERE kind = 'app')", (source_id,))
             if self._conn.execute("SELECT 1 FROM files WHERE content_id = %s LIMIT 1", (source_id,)).fetchone() is None:
@@ -197,10 +198,19 @@ class Catalogue:
     def source_path(self, source_id: int) -> Path:
         return self.source(source_id).path
 
-    def set_package(self, content_id: int, package_dir: Path, package_bytes: int) -> None:
-        """Remember where a recording's package is and how big it is."""
-        self._conn.execute("UPDATE contents SET package_uri = %s, package_bytes = %s WHERE id = %s",
-                           (str(package_dir), package_bytes, content_id))
+    def set_package(self, content_id: int, package_dir: Path, package_bytes: int, *, level: str | None = None,
+                    motion_warning: bool = False) -> None:
+        """Remember where a content's smaller version is, how big it is, what kind it is (A or B for a recording, pdf
+        for a PDF's smaller copy) and whether it warns of continuous motion."""
+        self._conn.execute("UPDATE contents SET package_uri = %s, package_bytes = %s, package_level = %s, "
+                           "motion_warning = %s WHERE id = %s",
+                           (str(package_dir), package_bytes, level, motion_warning, content_id))
+
+    def package_meta(self, content_id: int) -> PackageMeta | None:
+        """A content's smaller version, or None when it has none."""
+        row = self._conn.execute("SELECT package_uri, package_bytes, package_level, motion_warning FROM contents "
+                                 "WHERE id = %s", (content_id,)).fetchone()
+        return PackageMeta(Path(row[0]), row[1], row[2], row[3]) if row and row[0] is not None else None
 
     def kept_for(self, content_ids: list[int]) -> tuple[set[Path], set[str]]:
         """What Slimstore keeps on disk for these contents: the pictures of the slides they show or first showed and

@@ -128,7 +128,8 @@ test("a PDF shows its pages in order with their text", async () => {
       { page: 1, slide_id: 1, text: "Kickoff", notes: "", image: "/api/slides/1/image" },
       { page: 2, slide_id: 2, text: "Launch plan", notes: "", image: "/api/slides/2/image" },
     ],
-    item: { kind: "pdf", id: 3, name: "Roadmap.pdf", path: "/decks/Roadmap.pdf", size_before: 2639, places: [], pages: 2 },
+    item: { kind: "pdf", id: 3, name: "Roadmap.pdf", path: "/decks/Roadmap.pdf", size_before: 2639, places: [], pages: 2,
+      size_after: null },
   };
   serve((url) => (url.pathname === "/api/items/3" ? { body: doc } : undefined));
   render(<ViewerView id={3} t={null} />);
@@ -213,7 +214,7 @@ test("a PowerPoint deck shows its slides in order, and its header counts slides"
       { page: 2, slide_id: 6, text: "Thermal budget", notes: "", image: "/api/slides/6/image" },
     ],
     item: { kind: "pptx", id: 4, name: "Radio review.pptx", path: "/decks/Radio review.pptx", size_before: 48_200,
-      places: [], pages: 2 },
+      places: [], pages: 2, size_after: null },
   };
   serve((url) => (url.pathname === "/api/items/4" ? { body: doc } : undefined));
   render(<ViewerView id={4} t={null} />);
@@ -232,4 +233,16 @@ test("a slide a recording shows from a deck names the deck and the slide", async
     : undefined));
   render(<ViewerView id={7} t={null} />);
   expect(within(await filmstrip()).getByText("PowerPoint: Radio review.pptx, slide 3")).toBeInTheDocument();
+});
+
+test("a PDF's header gives its size before and after when it has a smaller copy", async () => {
+  const doc = {
+    kind: "pdf", id: 3, name: "Bloated.pdf", pages: [{ page: 1, slide_id: 1, text: "Page 1", notes: "", image: "/x" }],
+    item: { kind: "pdf", id: 3, name: "Bloated.pdf", path: "/decks/Bloated.pdf", size_before: 1_112_922, places: [],
+      pages: 1, size_after: 29_000 },
+  };
+  serve((url) => (url.pathname === "/api/items/3" ? { body: doc } : undefined));
+  render(<ViewerView id={3} t={null} />);
+  const header = (await screen.findByRole("heading", { level: 1, name: "Bloated.pdf" })).closest("header")!;
+  expect(header).toHaveTextContent("1.1 MB → 29.0 KB");
 });

@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from conftest import place_with
-from decks import make_pptx
+from decks import make_bloated_pdf, make_pdf_with_meta, make_pptx
 from slimstore.db import connect
 from slimstore.models import Sentence
 from slimstore.kinds import NOT_A_DECK
@@ -105,7 +105,7 @@ def test_a_folder_is_processed_pdfs_first_and_other_files_are_listed(samples, cl
     reply = client.post("/api/add", json={"path": str(folder_with(tmp_path, samples.video, samples.pdf))}).json()
     assert reply == {"queued": ["Roadmap.pdf", "Kick off.mp4"], "skipped": ["notes.txt"]}
     jobs = wait(client)
-    assert [(j["name"], j["status"], j["step"]) for j in jobs] == [("Roadmap.pdf", "done", "pages"),
+    assert [(j["name"], j["status"], j["step"]) for j in jobs] == [("Roadmap.pdf", "done", "package"),
                                                                     ("Kick off.mp4", "done", "package")]
     assert jobs[1]["size_after"] < jobs[1]["size_before"]
     assert jobs[1]["fraction"] == 1.0 and jobs[1]["started"] <= jobs[1]["finished"]  # what the progress bar shows
@@ -541,6 +541,7 @@ def test_decks_and_pdfs_are_processed_before_recordings(samples, client, tmp_pat
     make_pptx(folder / "Radio.pptx", DECK)
     reply = client.post("/api/add", json={"path": str(folder)}).json()
     assert reply["queued"][-1] == "Kick off.mp4" and sorted(reply["queued"][:2]) == ["Radio.pptx", "Roadmap.pdf"]
+    assert all(job["status"] == "done" for job in wait(client))  # and nothing still runs into the next test
 
 
 def test_a_deck_can_be_uploaded(client, tmp_path, no_libreoffice):
@@ -578,3 +579,21 @@ def test_deleting_a_deck_removes_its_slide_pictures_but_never_the_deck(client, c
     assert all(picture.exists() for picture in pictures)
     assert client.delete(f"/api/items/{cat.get_slide(ids[0]).origin_source_id}").status_code == 200
     assert not any(picture.exists() for picture in pictures) and deck.exists()
+
+
+def test_a_bloated_pdf_gets_a_smaller_copy_shown_with_its_sizes(client, tmp_path):
+    pdf = make_bloated_pdf(tmp_path / "Bloated.pdf")
+    client.post("/api/add", json={"path": str(pdf)})
+    [job] = wait(client)
+    assert (job["status"], job["step"], job["message"]) == ("done", "package", "6 pages")
+    assert job["size_before"] == pdf.stat().st_size and job["size_after"] < job["size_before"] / 10
+    [item] = items(client, "pdf")
+    assert item["size_after"] == job["size_after"]
+    assert client.get(f"/api/items/{item['id']}").json()["item"]["size_after"] == job["size_after"]
+
+
+def test_a_pdf_that_would_not_get_smaller_is_kept_as_it_is(client, tmp_path):
+    client.post("/api/add", json={"path": str(make_pdf_with_meta(tmp_path / "Tiny.pdf"))})
+    [job] = wait(client)
+    assert (job["status"], job["message"], job["size_after"]) == ("done", "1 page, kept as it is", None)
+    assert items(client, "pdf")[0]["size_after"] is None

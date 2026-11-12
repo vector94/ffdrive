@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
+import numpy as np
 import pymupdf
 from pptx import Presentation
 
@@ -44,4 +45,28 @@ def make_pptx(path: Path, slides: list[Slide], *, modified: datetime | None = No
     if modified is not None:
         properties.modified = modified
     deck.save(path)
+    return path
+
+
+def make_bloated_pdf(path: Path, pages: int = 6) -> Path:
+    """Text pages with a picture each, every stream written uncompressed, as some older tools and scanners do."""
+    ramp = np.tile(np.linspace(0, 255, 300, dtype=np.uint8), (200, 1))  # a smooth picture, 300 x 200
+    with pymupdf.open() as doc:
+        for number in range(1, pages + 1):
+            page = doc.new_page()
+            lines = [f"Page {number}, line {line}: the launch moves to the second quarter" for line in range(1, 30)]
+            page.insert_textbox(pymupdf.Rect(36, 36, 576, 460), "\n".join(lines), fontsize=9)
+            picture = np.dstack([ramp, np.roll(ramp, 40 * number, axis=1), ramp[::-1]])
+            pixmap = pymupdf.Pixmap(pymupdf.csRGB, 300, 200, np.ascontiguousarray(picture).tobytes(), False)
+            page.insert_image(pymupdf.Rect(36, 480, 336, 680), pixmap=pixmap)
+        doc.save(path, expand=255)  # every stream, pictures too, written out uncompressed
+    return path
+
+
+def make_signed_looking_pdf(path: Path) -> Path:
+    """A PDF whose form says it holds signatures, as a signed contract's does."""
+    with pymupdf.open() as doc:
+        doc.new_page().insert_text((72, 72), "Contract", fontsize=24)
+        doc.xref_set_key(doc.pdf_catalog(), "AcroForm", "<< /Fields [] /SigFlags 3 >>")
+        doc.save(path, deflate=False)
     return path

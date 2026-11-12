@@ -5,7 +5,7 @@ import psycopg
 import pytest
 
 from conftest import place_with
-from decks import make_pptx
+from decks import make_bloated_pdf, make_pptx
 from slimstore.cli import main
 from slimstore.readable import size as readable
 
@@ -31,6 +31,19 @@ def test_pdf_add_reports_a_password_protected_pdf(db, locked_pdf, tmp_path, caps
     assert main(["--data", str(tmp_path / "data"), "pdf", "add", str(locked_pdf)]) == 2
     err = capsys.readouterr().err
     assert "cannot open" in err and "password" in err
+
+
+def test_pdf_add_makes_a_smaller_copy_and_says_so(db, tmp_path, capsys):
+    pdf = make_bloated_pdf(tmp_path / "Bloated.pdf")
+    assert main(["--data", str(tmp_path / "data"), "pdf", "add", str(pdf)]) == 0
+    out = capsys.readouterr().out
+    assert "Bloated.pdf: 6 slides added" in out and "Rewrote the PDF more compactly" in out
+    assert f"Smaller copy: {tmp_path / 'data' / 'out' / 'Bloated.slim'}" in out
+
+
+def test_pdf_add_says_when_a_pdf_is_kept_as_it_is(db, samples, tmp_path, capsys):
+    main(["--data", str(tmp_path / "data"), "pdf", "add", "--out", str(tmp_path / "out"), str(samples.pdf)])
+    assert "Kept as it is: rewriting it would not make it smaller" in capsys.readouterr().out
 
 
 def test_pptx_add_adds_each_slide_and_reports_copies(db, tmp_path, capsys, no_libreoffice):

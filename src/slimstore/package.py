@@ -46,16 +46,22 @@ def _slide_entry(catalogue: Catalogue, slide_id: int, times: list[list[float]], 
 
 
 def package_dir_for(info: MediaInfo, out_dir: Path) -> Path:
-    """Where a recording's package goes: out_dir/<stem>.slim, or out_dir/<stem> <first 8 of its sha256>.slim
-    when that name already holds another recording's package (two talk.mp4 files in different folders)."""
-    plain = out_dir / f"{info.path.stem}.slim"
-    if not plain.exists() or package_sha256(plain) == info.sha256:
+    """Where a recording's package goes: see package_folder."""
+    return package_folder(out_dir, info.path, info.sha256)
+
+
+def package_folder(out_dir: Path, path: Path, sha256: str) -> Path:
+    """Where a file's package goes: out_dir/<stem>.slim, or out_dir/<stem> <first 8 of its sha256>.slim
+    when that name already holds another file's package (two talk.mp4 files in different folders, or talk.mp4 and
+    talk.pdf)."""
+    plain = out_dir / f"{path.stem}.slim"
+    if not plain.exists() or package_sha256(plain) == sha256:
         return plain
-    return out_dir / f"{info.path.stem} {info.sha256[:8]}.slim"
+    return out_dir / f"{path.stem} {sha256[:8]}.slim"
 
 
 def find_package(out_dir: Path, recording: Path, sha256: str) -> Path | None:
-    """The package folder already built for this recording, if there is one."""
+    """The package folder already built for this file, if there is one."""
     for folder in (out_dir / f"{recording.stem}.slim", out_dir / f"{recording.stem} {sha256[:8]}.slim"):
         if package_sha256(folder) == sha256:
             return folder
@@ -72,10 +78,11 @@ def package_sha256(package_dir: Path) -> str | None:
 
 def read_report(package_dir: Path, before_bytes: int) -> PackageReport:
     """The report for a package that was built earlier."""
-    return PackageReport(package_dir, before_bytes, _size_of(package_dir))
+    return PackageReport(package_dir, before_bytes, size_of(package_dir))
 
 
-def _size_of(folder: Path) -> int:
+def size_of(folder: Path) -> int:
+    """What the files in a folder and its subfolders take."""
     return sum(f.stat().st_size for f in folder.rglob("*") if f.is_file())
 
 

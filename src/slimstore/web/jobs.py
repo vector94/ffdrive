@@ -16,6 +16,7 @@ from slimstore.kinds import kind_of
 from slimstore.pdfs import UnreadablePdfError, add_pdf
 from slimstore.pipeline import Transcriber, process_recording
 from slimstore.pptx import UnreadableDeckError, add_pptx
+from slimstore.shrink_pdf import shrink_pdf
 from slimstore.probe import UnreadableMediaError
 
 
@@ -120,8 +121,12 @@ class JobQueue:
         if job.kind == "pdf":
             self._set(job, step="pages", fraction=0.0)
             ids = add_pdf(catalogue, Path(job.path), progress=lambda f, job=job: self._set(job, fraction=f))
-            self._set(job, status="done", message=f"{len(ids)} pages",
-                      size_before=Path(job.path).stat().st_size)
+            self._set(job, step="package", fraction=0.0)  # its smaller copy, kept only when it loses nothing
+            report = shrink_pdf(catalogue, catalogue.get_slide(ids[0]).origin_source_id, self.out_dir,
+                                progress=lambda f, job=job: self._set(job, fraction=f)) if ids else None
+            pages = f"{len(ids)} page{'' if len(ids) == 1 else 's'}"
+            self._set(job, status="done", message=pages if report else f"{pages}, kept as it is",
+                      size_before=Path(job.path).stat().st_size, size_after=report.after_bytes if report else None)
         elif job.kind == "pptx":
             self._set(job, step="slides", fraction=0.0)
             ids = add_pptx(catalogue, Path(job.path), data_dir=self.data_dir,

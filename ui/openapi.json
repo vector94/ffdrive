@@ -132,6 +132,17 @@
             "title": "Places",
             "type": "array"
           },
+          "size_after": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size After"
+          },
           "size_before": {
             "title": "Size Before",
             "type": "integer"
@@ -144,7 +155,8 @@
           "path",
           "size_before",
           "places",
-          "pages"
+          "pages",
+          "size_after"
         ],
         "title": "DocumentItem",
         "type": "object"

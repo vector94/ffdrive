@@ -63,6 +63,16 @@ class SlideRecord:
 
 
 @dataclass(frozen=True)
+class PackageMeta:
+    """A content's smaller version: where it is, its size, what kind it is, and whether it warns of motion."""
+
+    package_dir: Path
+    package_bytes: int
+    level: str | None  # A or B for a recording, pdf for a PDF's smaller copy; None for one made before levels were kept
+    motion_warning: bool  # the recording shows continuous motion that still slides may miss
+
+
+@dataclass(frozen=True)
 class SourceRecord:
     id: int
     kind: str  # "pdf" or "recording"

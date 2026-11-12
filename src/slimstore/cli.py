@@ -33,7 +33,7 @@ def main(argv: list[str] | None = None) -> int:
             return _app(args)
         catalogue = Catalogue.open(args.db)
         if args.command == "pdf":
-            return _pdf_add(catalogue, args.paths)
+            return _pdf_add(catalogue, args.paths, args.out or args.data / "out")
         if args.command == "pptx":
             return _pptx_add(catalogue, args.paths, args.data)
         if args.command == "scan":
@@ -62,8 +62,10 @@ def _parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     pdf = commands.add_parser("pdf", help="work with PDF files")
     pdf_commands = pdf.add_subparsers(dest="pdf_command", required=True)
-    add = pdf_commands.add_parser("add", help="add the pages of PDF files to the catalogue as slides")
+    add = pdf_commands.add_parser("add", help="add the pages of PDF files to the catalogue as slides, and make each "
+                                              "one's smaller copy when it loses nothing")
     add.add_argument("paths", nargs="+", type=Path, metavar="PATH")
+    add.add_argument("--out", type=Path, help="folder for the smaller copies (default: <data>/out)")
     pptx = commands.add_parser("pptx", help="work with PowerPoint decks")
     pptx_commands = pptx.add_subparsers(dest="pptx_command", required=True)
     add_deck = pptx_commands.add_parser("add", help="add the slides of PowerPoint decks (.pptx) to the catalogue, "
@@ -93,8 +95,9 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _pdf_add(catalogue: Catalogue, paths: list[Path]) -> int:
+def _pdf_add(catalogue: Catalogue, paths: list[Path], out_dir: Path) -> int:
     from slimstore.pdfs import UnreadablePdfError, add_pdf
+    from slimstore.shrink_pdf import shrink_pdf
 
     status = 0
     for path in paths:
@@ -106,6 +109,14 @@ def _pdf_add(catalogue: Catalogue, paths: list[Path]) -> int:
             status = 2
             continue
         print(f"{path.name}: already in the catalogue" if known else f"{path.name}: {len(ids)} slides added")
+        if ids:
+            source_id = catalogue.get_slide(ids[0]).origin_source_id
+            report = shrink_pdf(catalogue, source_id, out_dir)
+            said = [entry.message for entry in catalogue.last_run_log(source_id) if entry.step == "package"]
+            if said:
+                print(f"  {said[-1]}")
+            if report is not None:
+                print(f"  Smaller copy: {report.package_dir}")
     return status
 
 

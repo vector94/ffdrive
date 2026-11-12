@@ -1,21 +1,26 @@
+import json
 import os
 import shutil
 from datetime import UTC, datetime
 
 import cv2
+import pymupdf
 import pytesseract
 import pytest
 from pptx import Presentation
 from pptx.util import Inches
 
-from decks import make_pdf_with_meta, make_pptx
-from slimstore import scan
+from decks import make_bloated_pdf, make_pdf_with_meta, make_pptx, make_signed_looking_pdf
+from slimstore import scan, shrink_pdf as shrinking
 from slimstore.inventory import Inventory
 from slimstore.kinds import LOCKED_OR_OLD_DECK, NOT_A_DECK
+from slimstore.library import delete_results
 from slimstore.match import find_or_add_slide
+from slimstore.pdfs import add_pdf
 from slimstore.probe import sha256_of
 from slimstore.pptx import UnreadableDeckError, add_pptx
 from slimstore.scan import doc_number_from_name_or_meta, pdf_date, resolve_doc_date, scan_place
+from slimstore.shrink_pdf import shrink_pdf
 
 NEW_YEAR = 1_767_225_600  # 2026-01-01 00:00 UTC, in seconds since 1970
 
@@ -252,3 +257,109 @@ def test_a_recording_that_shows_a_deck_slide_says_it_came_from_the_deck(cat, sam
     found = find_or_add_slide(cat, talk, cv2.imread(str(first.image_path)), first.text,
                               slides_dir=tmp_path / "data" / "slides")
     assert (found.slide_id, found.found) == (first.id, True) and found.reason.startswith("PowerPoint slide")
+
+
+# --- shrinking PDFs without losing anything ---------------------------------------------------------------------------
+
+def add_pdf_content(cat, path):
+    return cat.get_slide(add_pdf(cat, path)[0]).origin_source_id
+
+
+def pages_of(path):
+    """Each page's text, and its picture at a small size."""
+    with pymupdf.open(path) as doc:
+        return [(page.get_text(), page.get_pixmap(matrix=pymupdf.Matrix(0.25, 0.25)).samples) for page in doc]
+
+
+def package_log(cat, content_id):
+    return [entry for entry in cat.last_run_log(content_id) if entry.step == "package"]
+
+
+def test_shrink_pdf_keeps_a_smaller_copy_with_the_same_pages(cat, tmp_path):
+    big = make_bloated_pdf(tmp_path / "Bloated.pdf")
+    big_id = add_pdf_content(cat, big)
+    report = shrink_pdf(cat, big_id, tmp_path / "out")
+    assert report is not None and report.after_bytes < report.before_bytes == big.stat().st_size
+    assert sorted(p.name for p in report.package_dir.iterdir()) == ["Bloated.pdf", "content.md", "manifest.json"]
+    assert pages_of(report.package_dir / "Bloated.pdf") == pages_of(big)
+    assert cat.package_of(big_id) == (report.package_dir, report.after_bytes)
+    assert cat.package_meta(big_id).level == "pdf"
+    manifest = json.loads((report.package_dir / "manifest.json").read_text())
+    assert (manifest["level"], manifest["source"]["sha256"], manifest["source"]["pages"]) == ("pdf", sha256_of(big), 6)
+    content = (report.package_dir / "content.md").read_text()
+    assert content.startswith("# Bloated.pdf\n") and "## Page 6" in content and "Page 6, line 29" in content
+    [entry] = package_log(cat, big_id)
+    assert entry.event == "smaller" and "every page has the same text and picture" in entry.message
+
+
+def test_shrink_pdf_drops_output_when_not_smaller(cat, tmp_path, monkeypatch):   # Review Focus 2
+    tiny_id = add_pdf_content(cat, make_pdf_with_meta(tmp_path / "tiny.pdf"))
+    monkeypatch.setattr(shrinking, "_rewrite", lambda source, dest: (shutil.copyfile(source, dest), "qpdf")[1])
+    assert shrink_pdf(cat, tiny_id, tmp_path / "out") is None
+    assert cat.package_of(tiny_id) is None and list((tmp_path / "out").iterdir()) == []
+    [entry] = package_log(cat, tiny_id)
+    assert entry.event == "kept as it is" and "would not make it smaller" in entry.message
+
+
+def test_a_pdf_already_shrunk_gains_nothing_the_second_time(cat, tmp_path):
+    first = shrink_pdf(cat, add_pdf_content(cat, make_bloated_pdf(tmp_path / "Bloated.pdf")), tmp_path / "out")
+    again = tmp_path / "again" / "Bloated.pdf"
+    again.parent.mkdir()
+    shutil.copyfile(first.package_dir / "Bloated.pdf", again)
+    assert shrink_pdf(cat, add_pdf_content(cat, again), tmp_path / "out2") is None
+
+
+def test_shrink_pdf_without_qpdf_uses_pymupdf(cat, tmp_path, monkeypatch):   # Review Focus 5
+    real = shutil.which
+    monkeypatch.setattr(shutil, "which", lambda name, *a, **k: None if name == "qpdf" else real(name, *a, **k))
+    big = make_bloated_pdf(tmp_path / "Bloated.pdf")
+    report = shrink_pdf(cat, add_pdf_content(cat, big), tmp_path / "out")
+    assert report is not None and report.after_bytes < report.before_bytes
+    assert json.loads((report.package_dir / "manifest.json").read_text())["tool"] == "pymupdf"
+    assert pages_of(report.package_dir / "Bloated.pdf") == pages_of(big)
+
+
+@pytest.mark.skipif(not shutil.which("qpdf"), reason="needs qpdf")
+def test_shrink_pdf_uses_qpdf_when_installed(cat, tmp_path):
+    report = shrink_pdf(cat, add_pdf_content(cat, make_bloated_pdf(tmp_path / "Bloated.pdf")), tmp_path / "out")
+    assert json.loads((report.package_dir / "manifest.json").read_text())["tool"] == "qpdf"
+
+
+def test_a_rewrite_that_changes_a_page_is_refused(cat, tmp_path, monkeypatch):
+    big = make_bloated_pdf(tmp_path / "Bloated.pdf")
+    big_id = add_pdf_content(cat, big)
+
+    def losing_a_line(source, dest):
+        with pymupdf.open(source) as doc:
+            doc[2].add_redact_annot(doc[2].search_for("line 7:")[0])
+            doc[2].apply_redactions()
+            doc.save(dest, garbage=4, deflate=True)
+        return "qpdf"
+
+    monkeypatch.setattr(shrinking, "_rewrite", losing_a_line)
+    assert shrink_pdf(cat, big_id, tmp_path / "out") is None and cat.package_of(big_id) is None
+    [entry] = package_log(cat, big_id)
+    assert entry.event == "kept as it is" and "page 3" in entry.message
+
+
+def test_a_signed_pdf_is_never_rewritten(cat, tmp_path, monkeypatch):
+    signed_id = add_pdf_content(cat, make_signed_looking_pdf(tmp_path / "Contract.pdf"))
+    monkeypatch.setattr(shrinking, "_rewrite", lambda source, dest: pytest.fail("a signed PDF was rewritten"))
+    assert shrink_pdf(cat, signed_id, tmp_path / "out") is None
+    [entry] = package_log(cat, signed_id)
+    assert entry.event == "kept as it is" and "signed" in entry.message
+
+
+def test_shrinking_again_keeps_the_copy_already_made(cat, tmp_path, monkeypatch):
+    big_id = add_pdf_content(cat, make_bloated_pdf(tmp_path / "Bloated.pdf"))
+    first = shrink_pdf(cat, big_id, tmp_path / "out")
+    monkeypatch.setattr(shrinking, "_rewrite", lambda source, dest: pytest.fail("the PDF was rewritten again"))
+    assert shrink_pdf(cat, big_id, tmp_path / "out") == first
+
+
+def test_deleting_a_pdfs_results_removes_its_smaller_copy_but_never_the_pdf(cat, tmp_path):
+    big = make_bloated_pdf(tmp_path / "Bloated.pdf")
+    big_id = add_pdf_content(cat, big)
+    report = shrink_pdf(cat, big_id, tmp_path / "out")
+    delete_results(cat, big_id, data_dir=tmp_path / "data", out_dir=tmp_path / "out")
+    assert not report.package_dir.exists() and big.exists()

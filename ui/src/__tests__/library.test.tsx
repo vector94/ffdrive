@@ -10,7 +10,7 @@ const recording = (id: number, extra: object = {}) => ({
 });
 const pdf = (id: number, extra: object = {}) => ({
   kind: "pdf", id, name: "Roadmap.pdf", path: "/decks/Roadmap.pdf", size_before: 2639, places: ["Added in the app"],
-  pages: 4, ...extra,
+  pages: 4, size_after: null, ...extra,
 });
 
 /** The library's calls with nothing in it, except for the replies given. */
@@ -196,7 +196,7 @@ test("a recording with slides only partly read says how many, so it gets a look"
 
 const deck = (id: number, extra: object = {}) => ({
   kind: "pptx", id, name: "Radio review.pptx", path: "/decks/Radio review.pptx", size_before: 48_200,
-  places: ["Added in the app"], pages: 12, ...extra,
+  places: ["Added in the app"], pages: 12, size_after: null, ...extra,
 });
 
 test("a PowerPoint deck shows as one, with its slides counted", async () => {
@@ -227,4 +227,29 @@ test("PowerPoint decks can be uploaded, and the page says decks go first", async
   render(<LibraryView />);
   expect((await screen.findByLabelText("Or upload files")).getAttribute("accept")).toContain(".pptx");
   expect(screen.getByText(/PDFs and PowerPoint decks go first/)).toBeInTheDocument();
+});
+
+test("a PDF with a smaller copy shows its size after and the share saved; one kept as it is says Kept", async () => {
+  serve(library({ "/api/items": { body: [pdf(1, { size_before: 1_112_922, size_after: 29_000 }), deck(2)], total: 2 } }));
+  render(<LibraryView />);
+  const [, first, second] = await screen.findAllByRole("row");
+  expect(within(first).getByText("29.0 KB")).toBeInTheDocument();
+  expect(within(first).getByText("97.4%")).toBeInTheDocument();
+  expect(within(second).getByText("Kept")).toBeInTheDocument();
+});
+
+test("a PDF being read shows its two steps, and its sizes when done", async () => {
+  serve(library({
+    "/api/jobs": { body: [
+      job(1, "Bloated.pdf", "working", { kind: "pdf", step: "package", fraction: 0.5 }),
+      job(2, "Report.pdf", "done", { kind: "pdf", step: "package", message: "6 pages", size_before: 1_112_922,
+        size_after: 29_000 }),
+      job(3, "Tiny.pdf", "done", { kind: "pdf", step: "package", message: "1 page, kept as it is", size_before: 900 }),
+    ] },
+  }));
+  render(<LibraryView />);
+  const steps = await screen.findByRole("list", { name: "Steps" });
+  expect(within(steps).getAllByRole("listitem").map((step) => step.textContent)).toEqual(["Pages(done)", "Package"]);
+  expect(await screen.findByText("Done: 6 pages, 1.1 MB → 29.0 KB (97.4% saved)")).toBeInTheDocument();
+  expect(screen.getByText("Done: 1 page, kept as it is")).toBeInTheDocument();
 });
