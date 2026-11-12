@@ -107,6 +107,40 @@ def test_overlapping_places_are_refused(cat, tmp_path):
     assert [name for (name,) in cat.connection.execute("SELECT name FROM places")] == ["Team"]
 
 
+@pytest.mark.parametrize("first, second, refusal", [("Team", "team", "is already scanned as the place 'A'"),
+                                                     ("Team", "team/Sub", "is inside the place 'A'"),
+                                                     ("Team/Sub", "TEAM", "holds the place 'A'")])
+def test_a_folder_written_in_other_letter_case_is_still_the_same_folder(cat, tmp_path, first, second, refusal):
+    (tmp_path / "Team" / "Sub").mkdir(parents=True)
+    if not (tmp_path / "team").exists():
+        pytest.skip("this volume tells letter case apart, so Team and team are two folders")
+    scan_place(cat, tmp_path / first, name="A")
+    with pytest.raises(OverlappingPlaceError, match=refusal):
+        scan_place(cat, tmp_path / second, name="B")
+
+
+def test_a_folder_reached_through_a_firmlink_is_the_same_folder(cat, tmp_path):
+    team = place_with(tmp_path / "team", notes="minutes").resolve()
+    firmlinked = Path("/System/Volumes/Data") / team.relative_to("/")  # macOS: the data volume, where the folder is
+    if not firmlinked.is_dir() or not firmlinked.samefile(team):
+        pytest.skip("no firmlink to the data volume on this computer")
+    scan_place(cat, team, name="A")
+    with pytest.raises(OverlappingPlaceError, match="is already scanned as the place 'A'"):
+        scan_place(cat, firmlinked, name="B")
+
+
+def test_a_rescan_with_the_folder_in_other_letter_case_keeps_the_place_as_it_was(cat, tmp_path):
+    team = place_with(tmp_path / "Team", notes="minutes")
+    if not (tmp_path / "team").exists():
+        pytest.skip("this volume tells letter case apart, so Team and team are two folders")
+    scan_place(cat, team, name="Team site")
+    report = scan_place(cat, tmp_path / "team", name="Team site")
+    assert (report.files, report.new, report.changed, report.removed) == (1, 0, 0, 0)
+    [row] = Inventory(cat).files()
+    stored_root = cat.connection.execute("SELECT root FROM places").fetchone()[0]
+    assert (stored_root, row.path) == (str(team.resolve()), team.resolve() / "notes.txt")
+
+
 def test_symbolic_links_are_not_followed(cat, samples, tmp_path):
     folder = place_with(tmp_path / "team", samples.pdf)
     (folder / "loop").symlink_to(folder, target_is_directory=True)

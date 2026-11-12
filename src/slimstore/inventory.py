@@ -55,7 +55,9 @@ class Inventory:
         A new place takes the kind given, or "folder" when none is. A known place keeps its kind unless one is given.
         Refuses the app's own place (ReservedPlaceNameError), a name that already scans another folder
         (PlaceNameTakenError), and a new folder that is, holds or lies inside another place's folder
-        (OverlappingPlaceError). All three are a PlaceRefused.
+        (OverlappingPlaceError). All three are a PlaceRefused. Folders are compared as they are on disk, so the same
+        folder written in other letter case or through a firmlink is the same folder; a place's folder that can no
+        longer be looked at is compared by its path.
         """
         if name == APP_PLACE:
             raise ReservedPlaceNameError(f"'{APP_PLACE}' is the app's own place; choose another name")
@@ -66,7 +68,7 @@ class Inventory:
         existing = self._conn.execute("SELECT id, root FROM places WHERE name = %s FOR UPDATE", (name,)).fetchone()
         if existing is not None:
             place_id, place_root = existing
-            if place_root != str(root):
+            if not _same_folder(root, Path(place_root)):
                 raise PlaceNameTakenError(f"a place called '{name}' already scans {place_root}")
             if kind is not None:
                 self._conn.execute("UPDATE places SET kind = %s WHERE id = %s", (kind, place_id))
@@ -75,6 +77,10 @@ class Inventory:
             _refuse_overlap(root, other, Path(other_root))
         return self._conn.execute("INSERT INTO places (name, kind, root) VALUES (%s, %s, %s) RETURNING id",
                                   (name, kind or "folder", str(root))).fetchone()[0]
+
+    def root_of(self, place_id: int) -> Path:
+        """The folder a scanned place scans, written as it was when the place was made."""
+        return Path(self._conn.execute("SELECT root FROM places WHERE id = %s", (place_id,)).fetchone()[0])
 
     def known_file(self, place_id: int, path: Path) -> FileRow | None:
         """What was last recorded at this path of the place, in any state, or None."""
@@ -139,11 +145,35 @@ def _file_row(row: tuple) -> FileRow:
 
 def _refuse_overlap(root: Path, other: str, other_root: Path) -> None:
     """Raise OverlappingPlaceError if the folder is, lies inside or holds the other place's folder."""
-    if root == other_root:
+    inside, holds = _within(root, other_root), _within(other_root, root)
+    if inside and holds:
         raise OverlappingPlaceError(f"{root} is already scanned as the place '{other}'")
-    if root.is_relative_to(other_root):
+    if inside:
         raise OverlappingPlaceError(f"{root} is inside the place '{other}' ({other_root}), "
                                     "so its files would be counted twice")
-    if other_root.is_relative_to(root):
+    if holds:
         raise OverlappingPlaceError(f"{root} holds the place '{other}' ({other_root}), "
                                     "so its files would be counted twice")
+
+
+def _same_folder(folder: Path, other: Path) -> bool:
+    """Whether two paths are the same folder."""
+    return _within(folder, other) and _within(other, folder)
+
+
+def _within(folder: Path, other: Path) -> bool:
+    """Whether the folder is the other folder or lies inside it: compared on disk when both can be looked at, so
+    letter case and firmlinks do not matter, and by path when either cannot, such as a place's folder deleted since."""
+    there = _identity(other)
+    if there is None or _identity(folder) is None:
+        return folder.is_relative_to(other)
+    return any(_identity(step) == there for step in (folder, *folder.parents))
+
+
+def _identity(folder: Path) -> tuple[int, int] | None:
+    """What a folder is on disk, its device and inode, however its path is written; None when it cannot be looked at."""
+    try:
+        st = folder.stat()
+    except OSError:
+        return None
+    return st.st_dev, st.st_ino
