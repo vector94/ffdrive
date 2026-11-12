@@ -98,6 +98,12 @@ h3 { margin: 18px 0 6px; font-size: 15px; }
 .savings { font-size: 17px; font-weight: 600; margin: 4px 0 2px; }
 .causes { list-style: none; margin: 0; padding: 0; color: var(--muted); }
 .flags { color: var(--warn); font-size: 13px; }
+tr.with-flagged > td { border-bottom: none; }
+.flagged > td { padding-top: 0; }
+.flagged ul { list-style: none; margin: 0; padding: 0; font-size: 13px; }
+.flagged li { display: flex; gap: 8px; align-items: baseline; margin: 2px 0; }
+.flagged .why { color: var(--warn); white-space: nowrap; }
+.flagged .path { flex: 1; }
 .kinds { color: var(--muted); font-size: 13px; }
 .groups { list-style: none; margin: 0; padding: 0; }
 .groups > li { padding: 8px 0; border-bottom: 1px solid var(--line); }

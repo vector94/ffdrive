@@ -225,10 +225,12 @@ def _scan_reply(report: ScanReport) -> dict:
 def _place_totals(places: list[tuple[str, PlaceKind]], files: list[FileRow]) -> list[dict]:
     """Each scanned place, by name: its files and bytes, its totals by kind, and how many files are empty or cannot be
     read; all 0 for a place with no files present. Counted the way a scan counts, so the numbers match its report.
+    `flagged` lists those empty files and files that cannot be read, by path, each with its state and why (8.8).
     A file whose place is not listed, because the place was forgotten after the files were read, is left out."""
-    totals = {name: {"name": name, "kind": kind, "files": 0, "bytes": 0, "by_kind": {}, "empty": 0, "unreadable": 0}
+    totals = {name: {"name": name, "kind": kind, "files": 0, "bytes": 0, "by_kind": {}, "empty": 0, "unreadable": 0,
+                     "flagged": []}
               for name, kind in places}
-    for row in files:
+    for row in files:  # by place, then path
         place = totals.get(row.place_name)
         if place is None:
             continue
@@ -239,6 +241,7 @@ def _place_totals(places: list[tuple[str, PlaceKind]], files: list[FileRow]) -> 
         of_kind["bytes"] += row.size_bytes
         if row.state in ("empty", "unreadable"):
             place[row.state] += 1
+            place["flagged"].append({"path": str(row.path), "state": row.state, "note": row.note})
     return list(totals.values())
 
 

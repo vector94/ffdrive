@@ -81,6 +81,21 @@ def test_scan_names_each_folder_it_cannot_open(db, tmp_path, capsys):
                          f"  cannot open folder: {(folder / 'HR').resolve()} (Permission denied)"]
 
 
+def test_scan_lists_the_empty_files_and_those_that_cannot_be_read_with_why(db, locked_pdf, tmp_path, capsys):
+    other = place_with(tmp_path / "other")
+    (other / "blank.txt").touch()  # another place's: not listed after this scan
+    team = place_with(tmp_path / "team", locked_pdf, notes="minutes")
+    (team / "untitled.txt").touch()
+    data = ["--data", str(tmp_path / "data")]
+    assert main([*data, "scan", str(other), "--name", "Other"]) == 0
+    capsys.readouterr()
+    assert main([*data, "scan", str(team), "--name", "Team site"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "Team site: 3 files (3 new, 0 changed, 0 removed), 1 empty, 1 unreadable"
+    assert lines[-2:] == [f"  cannot be read: {(team / 'Locked roadmap.pdf').resolve()} (password-protected)",
+                          f"  empty: {(team / 'untitled.txt').resolve()}"]
+
+
 def test_scan_keeps_the_kind_of_a_place_unless_one_is_given(db, cat, tmp_path):
     folder = place_with(tmp_path / "team", notes="minutes")
 

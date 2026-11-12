@@ -245,11 +245,11 @@ function kindTotals(byKind) {
 }
 
 function renderPlaces(places) {
-  $("#places tbody").replaceChildren(...places.map((place) => {
+  $("#places tbody").replaceChildren(...places.flatMap((place) => {
     const flags = [];
     if (place.empty) flags.push(`${place.empty} empty`);
     if (place.unreadable) flags.push(`${place.unreadable} cannot be read`);
-    return el("tr", {},
+    const row = el("tr", { class: place.flagged.length ? "with-flagged" : null },
       el("td", {}, place.name),
       el("td", {}, PLACE_KINDS[place.kind] || place.kind),
       el("td", { class: "num" }, place.files, flags.length ? el("div", { class: "flags" }, flags.join(", ")) : null),
@@ -257,7 +257,15 @@ function renderPlaces(places) {
       el("td", { class: "kinds" }, kindTotals(place.by_kind)),
       el("td", { class: "actions" },
         el("button", { class: "danger", onclick: () => forgetPlace(place) }, "Forget")));
+    return place.flagged.length ? [row, flaggedRow(place.flagged)] : [row];
   }));
+}
+
+// Under a place: each empty file and each file that cannot be read, with why, by path (8.8).
+function flaggedRow(flagged) {
+  return el("tr", { class: "flagged" }, el("td", { colspan: 6 }, el("ul", {}, flagged.map((file) => el("li", {},
+    el("span", { class: "why" }, file.state === "empty" ? "empty" : `cannot be read: ${file.note}`),
+    el("span", { class: "path" }, file.path))))));
 }
 
 async function forgetPlace(place) {

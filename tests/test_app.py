@@ -310,9 +310,9 @@ def test_a_scan_replies_with_its_report(client, samples, locked_pdf, tmp_path):
                      "unopened_folders": [{"path": str((team / "HR").resolve()), "reason": "Permission denied"}]}
 
 
-def test_places_give_each_place_its_totals_by_name(client, samples, locked_pdf, tmp_path):
+def test_places_give_each_place_its_totals_and_its_flagged_files_by_name(client, samples, locked_pdf, tmp_path):
     team = place_with(tmp_path / "team", samples.pdf, locked_pdf, notes="minutes")
-    (team / "empty.txt").touch()
+    (team / "untitled.txt").touch()
     home = place_with(tmp_path / "home", samples.pdf_copy)
     scanned = client.post("/api/scan", json={"path": str(team), "name": "Team site", "kind": "shared_site"}).json()
     client.post("/api/scan", json={"path": str(home), "name": "Personal drive"})
@@ -320,10 +320,13 @@ def test_places_give_each_place_its_totals_by_name(client, samples, locked_pdf, 
     places = client.get("/api/places").json()
     assert places == [
         {"name": "Personal drive", "kind": "folder", "files": 1, "bytes": pdf,
-         "by_kind": {"pdf": {"files": 1, "bytes": pdf}}, "empty": 0, "unreadable": 0},
+         "by_kind": {"pdf": {"files": 1, "bytes": pdf}}, "empty": 0, "unreadable": 0, "flagged": []},
         {"name": "Team site", "kind": "shared_site", "files": 4, "bytes": pdf + locked + 7,
          "by_kind": {"pdf": {"files": 2, "bytes": pdf + locked}, "other": {"files": 2, "bytes": 7}},
-         "empty": 1, "unreadable": 1}]
+         "empty": 1, "unreadable": 1, "flagged": [  # by path, each with why (8.8)
+             {"path": str((team / "Locked roadmap.pdf").resolve()), "state": "unreadable",
+              "note": "password-protected"},
+             {"path": str((team / "untitled.txt").resolve()), "state": "empty", "note": None}]}]
     assert (places[1]["files"], places[1]["bytes"], places[1]["by_kind"]) == (
         scanned["files"], scanned["total_bytes"], scanned["by_kind"])  # the same numbers as the scan report
 
@@ -332,8 +335,8 @@ def test_places_list_a_scanned_place_with_no_files_but_never_the_apps(client, ca
     cat.add_source("pdf", tmp_path / "added.pdf", 10, "ab" * 32)  # a file added in the app: not storage
     empty = place_with(tmp_path / "empty")  # only .DS_Store, which a scan leaves out
     assert client.post("/api/scan", json={"path": str(empty), "name": "Empty share"}).json()["files"] == 0
-    assert client.get("/api/places").json() == [
-        {"name": "Empty share", "kind": "folder", "files": 0, "bytes": 0, "by_kind": {}, "empty": 0, "unreadable": 0}]
+    assert client.get("/api/places").json() == [{"name": "Empty share", "kind": "folder", "files": 0, "bytes": 0,
+                                                 "by_kind": {}, "empty": 0, "unreadable": 0, "flagged": []}]
 
 
 def test_forgetting_a_place_forgets_its_files_but_never_touches_them(client, tmp_path):

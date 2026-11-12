@@ -114,7 +114,7 @@ def _process(catalogue: Catalogue, args: argparse.Namespace) -> int:
 
 
 def _scan(catalogue: Catalogue, args: argparse.Namespace) -> int:
-    from slimstore.inventory import PlaceRefused
+    from slimstore.inventory import Inventory, PlaceRefused
     from slimstore.scan import scan_place, why_not_scanned
 
     try:
@@ -128,6 +128,9 @@ def _scan(catalogue: Catalogue, args: argparse.Namespace) -> int:
         print(f"  cannot open folder: {folder} ({reason})")
     for kind, (count, size) in sorted(report.by_kind.items(), key=lambda item: (-item[1][1], item[0])):
         print(f"  {kind}: {_files(count)}, {_size(size)}")
+    for row in Inventory(catalogue).files(("empty", "unreadable")):  # each with why (8.8), by path
+        if row.place_name == report.place_name:
+            print(f"  empty: {row.path}" if row.state == "empty" else f"  cannot be read: {row.path} ({row.note})")
     return 0
 
 
