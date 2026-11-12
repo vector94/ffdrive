@@ -1,4 +1,6 @@
-import { failureText, type PlaceKind, type PlaceTotals } from "../../api/client";
+import type { PlaceKind, PlaceTotals } from "../../api/client";
+import { Failure } from "../../components/Failure";
+import { Path } from "../../components/Path";
 import { Section } from "../../components/Section";
 import { count, size } from "../../lib/format";
 
@@ -20,7 +22,7 @@ export function PlacesTable({ places, error }: { places: PlaceTotals[] | undefin
   return (
     <Section title="Places">
       {error ? (
-        <p className="text-bad">{failureText("The places", error)}</p>
+        <Failure what="The places" error={error} />
       ) : !places ? (
         <p className="text-muted">Loading…</p>
       ) : !places.length ? (
@@ -40,10 +42,15 @@ export function PlacesTable({ places, error }: { places: PlaceTotals[] | undefin
             <tbody>
               {places.map((place) => (
                 <tr key={place.name} className="border-b border-line align-top last:border-b-0">
-                  <th scope="row" className="py-3 pr-4 font-medium">{place.name}</th>
-                  <td className="py-3 pr-4">{PLACE_KINDS[place.kind]}</td>
-                  <td className="py-3 pr-4 text-right tabular-nums">{count(place.files)}</td>
-                  <td className="py-3 pr-6 text-right tabular-nums">{size(place.bytes)}</td>
+                  <th scope="row" className="py-3 pr-4 font-medium">
+                    {place.name}
+                    <div className="mt-0.5 text-xs font-normal" title={place.root}>
+                      <Path path={place.root} className="text-muted" />
+                    </div>
+                  </th>
+                  <td className="py-3 pr-4 whitespace-nowrap">{PLACE_KINDS[place.kind]}</td>
+                  <td className="py-3 pr-4 text-right whitespace-nowrap tabular-nums">{count(place.files)}</td>
+                  <td className="py-3 pr-6 text-right whitespace-nowrap tabular-nums">{size(place.bytes)}</td>
                   <td className="py-3"><KindBar place={place} /></td>
                 </tr>
               ))}

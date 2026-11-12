@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test } from "vitest";
 import { StorageView } from "../views/StorageView";
@@ -20,7 +20,7 @@ function storage(replies: Record<string, Reply> = {}): Route {
 }
 
 const TEAM = {
-  name: "Team site", kind: "shared_site", files: 1204, bytes: 3_400_000_000,
+  name: "Team site", root: "/shares/team", kind: "shared_site", files: 1204, bytes: 3_400_000_000,
   by_kind: { recording: { files: 4, bytes: 3_000_000_000 }, pdf: { files: 1200, bytes: 400_000_000 } },
   empty: 1, unreadable: 1,
   flagged: [
@@ -29,7 +29,7 @@ const TEAM = {
   ],
 };
 const SCANNED = {
-  place_id: 1, place_name: "Team site", files: 1204, new: 1204, changed: 0, removed: 0, empty: 1, unreadable: 1,
+  place_id: 1, place_name: "Team site", root: "/shares/team", files: 1204, new: 1204, changed: 0, removed: 0, empty: 1, unreadable: 1,
   total_bytes: 3_400_000_000, by_kind: TEAM.by_kind,
   unopened_folders: [{ path: "/shares/team/HR", reason: "permission denied" }],
 };
@@ -71,9 +71,9 @@ test("empty, unreadable and unopened items are called out with their reasons", a
   const result = await screen.findByRole("region", { name: "Last scan" });
   expect(within(result).getByText(exactly("Team site: 1,204 files, 3.4 GB (new 1,204, changed 0, removed 0)")))
     .toBeInTheDocument();
-  expect(within(result).getByText(exactly("/shares/team/notes.txt: empty (0 B)"))).toBeInTheDocument();
-  expect(within(result).getByText(exactly("/shares/team/locked.pdf: password protected"))).toBeInTheDocument();
-  expect(within(result).getByText(exactly("/shares/team/HR: permission denied"))).toBeInTheDocument();
+  expect(within(result).getByText(exactly("notes.txt: empty (0 B)"))).toBeInTheDocument(); // within the place
+  expect(within(result).getByText(exactly("locked.pdf: password protected"))).toBeInTheDocument();
+  expect(within(result).getByText(exactly("HR: permission denied"))).toBeInTheDocument();
   const scan = fetch.mock.calls.find(([input]) => String(input) === "/api/scan")!;
   expect(JSON.parse(String(scan[1]?.body))).toEqual({ path: "/shares/team", name: "Team site" }); // kind as before
 });
@@ -81,7 +81,7 @@ test("empty, unreadable and unopened items are called out with their reasons", a
 test("the kind bar has a text legend, not only colours", async () => {
   serve(storage({ "/api/places": { body: [TEAM] } }));
   render(<StorageView />);
-  const row = (await screen.findByRole("rowheader", { name: "Team site" })).closest("tr")!;
+  const row = (await screen.findByRole("rowheader", { name: /^Team site/ })).closest("tr")!;
   expect(within(row).getByText("Shared site")).toBeInTheDocument();
   expect(within(row).getByText(exactly("Recordings 3.0 GB"))).toBeInTheDocument();
   expect(within(row).getByText(exactly("PDFs 400.0 MB"))).toBeInTheDocument();
@@ -124,10 +124,10 @@ test("the two scenarios use the report's numbers", async () => {
     },
   }));
   render(<StorageView />);
-  expect(await screen.findByText(exactly("Only remove duplicates: 300.0 B saved (30.0%)"))).toBeInTheDocument();
-  expect(screen.getByText(exactly("Also replace recordings with their smaller versions: 780.0 B saved (78.0%)")))
-    .toBeInTheDocument();
-  expect(screen.getByText(/Slimstore's own data/)).toHaveTextContent("20.0 B");
+  expect(await screen.findByText(exactly("Only remove duplicates: frees 300.0 B (30.0%)"))).toBeInTheDocument();
+  expect(screen.getByText(exactly("Also replace recordings with their smaller versions: frees 800.0 B (80.0%)")))
+    .toBeInTheDocument(); // more clean-up never frees less
+  expect(screen.getByText(/includes Slimstore's own data/)).toHaveTextContent("20.0 B");
 });
 
 test("when Slimstore's own data outweighs what clean-up frees, nothing is called saved", async () => {
@@ -141,7 +141,40 @@ test("when Slimstore's own data outweighs what clean-up frees, nothing is called
   }));
   render(<StorageView />);
   expect(await screen.findByText(exactly("No space saved yet: 251.3 KB more than before"))).toBeInTheDocument();
-  expect(screen.getByText(exactly("Only remove duplicates: 2.6 KB saved (0.2%)"))).toBeInTheDocument();
-  expect(screen.getByText(exactly("Also replace recordings with their smaller versions: no space saved, 251.3 KB more")))
+  expect(screen.getByText(exactly("Only remove duplicates: frees 2.6 KB (0.2%)"))).toBeInTheDocument();
+  expect(screen.getByText(exactly("Also replace recordings with their smaller versions: frees 2.6 KB (0.2%)")))
     .toBeInTheDocument();
+});
+
+test("the places table says which folder each place is", async () => {
+  serve(storage({ "/api/places": { body: [TEAM] } }));
+  render(<StorageView />);
+  const row = (await screen.findByRole("rowheader", { name: /Team site/ })).closest("tr")!;
+  expect(within(row).getByText("/shares/team")).toBeInTheDocument();
+});
+
+test("duplicate copies show their path within their place", async () => {
+  const home = { ...TEAM, name: "Home drive", root: "/home", kind: "personal_drive", flagged: [] };
+  serve(storage({
+    "/api/places": { body: [home, { ...TEAM, root: "/team" }] },
+    "/api/duplicates": { body: [group(1)], total: 1 },
+  }));
+  render(<StorageView />);
+  const card = (await screen.findByRole("heading", { name: "Deck 1.pdf" })).closest("li")!;
+  await waitFor(() => expect(within(card).getAllByText("Deck 1.pdf")).toHaveLength(2)); // the heading and the kept copy
+  expect(within(card).getByText("Deck 1 (1).pdf")).toBeInTheDocument();
+  expect(within(card).getByText("Deck 1 (1).pdf").closest("[title]")).toHaveAttribute("title", "/home/Deck 1 (1).pdf");
+});
+
+test("a scan's callouts can show every file", async () => {
+  const many = Array.from({ length: 25 }, (_, i) => ({ path: `/shares/team/empty ${i + 1}.txt`, state: "empty", note: null }));
+  serve((url, init) => url.pathname === "/api/scan" ? { body: { ...SCANNED, empty: 25 } }
+    : storage({ "/api/places": { body: [{ ...TEAM, flagged: many }] } })(url, init));
+  render(<StorageView />);
+  await scanFolder("/shares/team", "Team site");
+  const result = await screen.findByRole("region", { name: "Last scan" });
+  expect(await within(result).findByText("empty 20.txt")).toBeInTheDocument();
+  expect(within(result).queryByText("empty 21.txt")).toBeNull();
+  await userEvent.setup().click(within(result).getByRole("button", { name: "Show all 25" }));
+  expect(within(result).getByText("empty 25.txt")).toBeInTheDocument();
 });

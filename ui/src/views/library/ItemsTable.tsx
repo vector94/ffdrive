@@ -1,18 +1,26 @@
-import { useState } from "react";
-import { failureText, messageOf, sendJson, type DeleteReply, type LibraryItem } from "../../api/client";
+import { useRef, useState } from "react";
+import { messageOf, sendJson, type DeleteReply, type LibraryItem } from "../../api/client";
+import { Failure } from "../../components/Failure";
 import { Message } from "../../components/Notice";
 import { Path } from "../../components/Path";
 import { Section } from "../../components/Section";
-import { clock, count, percent, placesText, size } from "../../lib/format";
+import { announceChange, useChanges } from "../../lib/changes";
+import { clock, count, folderOf, percent, placesText, size } from "../../lib/format";
 import { DANGER, SECONDARY } from "../../lib/styles";
 import { usePages } from "../../lib/usePages";
 
-/** The processed files, 50 at a time: open one to read it, or delete Slimstore's results for it. */
+/** The processed files, 50 at a time: open one to read it, or delete Slimstore's results for it. When files finish
+ * or change, the rows shown so far are loaded again in place. */
 export function ItemsTable() {
-  const { rows: items, total, busy, error, more, setRows, setTotal } = usePages<LibraryItem>("/api/items", 50);
+  const { rows: items, total, busy, error, more, refresh, setRows, setTotal } =
+    usePages<LibraryItem>("/api/items", 50, (item) => item.id);
+  useChanges(refresh);
   const [asking, setAsking] = useState<number | null>(null); // the file whose delete is being confirmed
   const [deleting, setDeleting] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const deleteButtons = useRef(new Map<number, HTMLButtonElement>());
+  const said = useRef<HTMLParagraphElement>(null);
 
   async function remove(item: LibraryItem) {
     setDeleting(true);
@@ -22,6 +30,9 @@ export function ItemsTable() {
       setRows((shown) => shown.filter((other) => other.id !== item.id));
       setTotal((was) => (was === null ? was : was - 1));
       setAsking(null);
+      setDone(`Deleted Slimstore's results for ${item.name}. The file itself is untouched.`);
+      setTimeout(() => said.current?.focus()); // the keyboard stays near the list, not at the top of the page
+      announceChange();
     } catch (failure) {
       setRefused(messageOf(failure));
     } finally {
@@ -29,15 +40,23 @@ export function ItemsTable() {
     }
   }
 
-  function ask(id: number | null) {
+  function ask(id: number) {
     setAsking(id);
     setRefused(null);
+    setDone(null);
+  }
+
+  function keep(id: number) {
+    setAsking(null);
+    setRefused(null);
+    deleteButtons.current.get(id)?.focus(); // back where the question started
   }
 
   const files = (n: number) => (n === 1 ? "file" : "files");
   return (
     <Section title="Files">
-      {error ? <p className="mb-3 text-bad">{failureText("The library", error)}</p> : null}
+      {error ? <Failure what="The library" error={error} className="mb-3" /> : null}
+      <p ref={said} role="status" tabIndex={-1} className={done ? "mb-3 text-sm" : "sr-only"}>{done ?? ""}</p>
       {total === 0 && (
         <p className="text-muted">Nothing here yet. Recordings and PDFs appear here once they are processed.</p>
       )}
@@ -59,7 +78,11 @@ export function ItemsTable() {
             <tbody>
               {items.map((item) => (
                 <Row key={item.id} item={item} asking={asking === item.id} deleting={deleting} refused={refused}
-                  onAsk={ask} onDelete={remove} />
+                  onAsk={ask} onKeep={keep} onDelete={remove}
+                  deleteButton={(button) => {
+                    if (button) deleteButtons.current.set(item.id, button);
+                    else deleteButtons.current.delete(item.id);
+                  }} />
               ))}
             </tbody>
           </table>
@@ -81,13 +104,15 @@ export function ItemsTable() {
   );
 }
 
-function Row({ item, asking, deleting, refused, onAsk, onDelete }: {
+function Row({ item, asking, deleting, refused, onAsk, onKeep, onDelete, deleteButton }: {
   item: LibraryItem;
   asking: boolean;
   deleting: boolean;
   refused: string | null;
-  onAsk: (id: number | null) => void;
+  onAsk: (id: number) => void;
+  onKeep: (id: number) => void;
   onDelete: (item: LibraryItem) => void;
+  deleteButton: (button: HTMLButtonElement | null) => void;
 }) {
   const recording = item.kind === "recording";
   const length = recording
@@ -100,7 +125,7 @@ function Row({ item, asking, deleting, refused, onAsk, onDelete }: {
       <tr className="border-b border-line align-top">
         <td className="py-3 pr-4">
           <a href={`#/library/${item.id}`} className="font-medium hover:text-cobalt hover:underline">{item.name}</a>
-          <div className="mt-0.5 text-xs"><Path path={item.path} className="text-muted" /></div>
+          <div className="mt-0.5 text-xs" title={item.path}><Path path={folderOf(item.path)} className="text-muted" /></div>
         </td>
         <td className="py-3 pr-4">{placesText(item.places) || "–"}</td>
         <td className="py-3 pr-4 whitespace-nowrap">{recording ? "Recording" : "PDF"}</td>
@@ -110,7 +135,8 @@ function Row({ item, asking, deleting, refused, onAsk, onDelete }: {
         <td className="py-3 pr-4 text-right whitespace-nowrap tabular-nums">{saved}</td>
         <td className="py-2.5 text-right whitespace-nowrap">
           <a href={`#/library/${item.id}`} aria-label={`Open ${item.name}`} className={SECONDARY}>Open</a>{" "}
-          <button type="button" onClick={() => onAsk(item.id)} aria-label={`Delete ${item.name}`} className={SECONDARY}>
+          <button type="button" ref={deleteButton} onClick={() => onAsk(item.id)} aria-label={`Delete ${item.name}`}
+            className={SECONDARY}>
             Delete
           </button>
         </td>
@@ -124,7 +150,7 @@ function Row({ item, asking, deleting, refused, onAsk, onDelete }: {
                 <button type="button" onClick={() => onDelete(item)} disabled={deleting} className={DANGER}>
                   Delete results
                 </button>
-                <button type="button" onClick={() => onAsk(null)} className={SECONDARY} autoFocus>Keep</button>
+                <button type="button" onClick={() => onKeep(item.id)} className={SECONDARY} autoFocus>Keep</button>
               </div>
               {refused && (
                 <p role="alert" className="mt-2 text-bad"><Message text={refused} /></p>

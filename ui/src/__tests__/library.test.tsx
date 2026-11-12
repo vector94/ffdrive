@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test } from "vitest";
 import { LibraryView } from "../views/LibraryView";
@@ -84,4 +84,104 @@ test("adding a folder says what was queued and what was skipped", async () => {
   await user.click(screen.getByRole("button", { name: "Add" }));
   expect(await screen.findByText("1 file queued. Not processed yet (other file types): notes.docx.")).toBeInTheDocument();
   expect(fetch).toHaveBeenCalledWith("/api/add", expect.objectContaining({ body: JSON.stringify({ path: "/talks" }) }));
+});
+
+const job = (id: number, name: string, status: string, extra: object = {}) => ({
+  id, name, path: `/talks/${name}`, kind: "recording", status, step: status === "working" ? "speech" : null,
+  message: "", size_before: null, size_after: null, fraction: null, detail: "", started: null, finished: null, ...extra,
+});
+
+test("a failed job says what happened plainly, with the details folded away", async () => {
+  serve(library({ "/api/jobs": { body: [job(1, "broken.mp4", "failed", {
+    step: "check", message: "this file could not be read as a recording: it may be damaged, or still being copied",
+    detail: "moov atom not found", started: 1, finished: 1,
+  })] } }));
+  render(<LibraryView />);
+  const row = (await screen.findByText("broken.mp4")).closest("li")!;
+  expect(row).toHaveTextContent("This file could not be read as a recording: it may be damaged, or still being copied");
+  expect(within(row).getByText("Details")).toBeInTheDocument();
+  expect(within(row).queryByRole("progressbar")).toBeNull(); // nothing is moving any more
+});
+
+test("running jobs come first, and finished ones take one line", async () => {
+  serve(library({ "/api/jobs": { body: [
+    job(1, "done.mp4", "done", { size_before: 1000, size_after: 100, started: 1, finished: 11 }),
+    job(2, "working.mp4", "working"), job(3, "waiting.mp4", "waiting"),
+    job(4, "failed.mp4", "failed", { message: "processing stopped because of an unexpected problem" }),
+  ] } }));
+  render(<LibraryView />);
+  const panel = await screen.findByRole("region", { name: "Processing" });
+  const names = within(panel).getAllByText(/\.mp4$/).map((name) => name.textContent);
+  expect(names).toEqual(["working.mp4", "waiting.mp4", "failed.mp4", "done.mp4"]);
+  const done = within(panel).getByText("done.mp4").closest("li")!;
+  expect(within(done).queryByRole("progressbar")).toBeNull();
+  expect(within(done).queryByRole("list", { name: "Steps" })).toBeNull();
+  expect(done).toHaveTextContent("1.0 KB → 100.0 B");
+});
+
+test("a file's folder shows under its name, with its full path on hover", async () => {
+  serve(library({ "/api/items": { body: [recording(1)], total: 1 } }));
+  render(<LibraryView />);
+  const folder = await screen.findByText("/talks");
+  expect(folder.closest("[title]")).toHaveAttribute("title", "/talks/Talk 1.mp4");
+});
+
+test("after Keep, the keyboard is back on the row's Delete button", async () => {
+  serve(library({ "/api/items": { body: [pdf(1)], total: 1 } }));
+  const user = userEvent.setup();
+  render(<LibraryView />);
+  await user.click(await screen.findByRole("button", { name: "Delete Roadmap.pdf" }));
+  await user.click(screen.getByRole("button", { name: "Keep" }));
+  expect(screen.getByRole("button", { name: "Delete Roadmap.pdf" })).toHaveFocus();
+});
+
+test("a delete says what it removed and what stays", async () => {
+  let kept = [recording(1), recording(2)];
+  serve((url, init) => {
+    if (init?.method === "DELETE") {
+      kept = kept.filter((item) => `/api/items/${item.id}` !== url.pathname);
+      return { body: { deleted: 1 } };
+    }
+    return library({ "/api/items": { body: kept, total: kept.length } })(url, init);
+  });
+  const user = userEvent.setup();
+  render(<LibraryView />);
+  await user.click(await screen.findByRole("button", { name: "Delete Talk 1.mp4" }));
+  await user.click(screen.getByRole("button", { name: "Delete results" }));
+  const said = await screen.findByText("Deleted Slimstore's results for Talk 1.mp4. The file itself is untouched.");
+  expect(said).toHaveFocus(); // the keyboard does not fall back to the top of the page
+  expect(screen.queryByRole("button", { name: "Delete Talk 1.mp4" })).toBeNull();
+});
+
+test("a finished job keeps the pages already shown, and an open question open", async () => {
+  let calls = 0;
+  const fetch = serve((url, init) => {
+    if (url.pathname === "/api/jobs") {
+      calls += 1;
+      return { body: [job(1, "Lecture.mp4", calls < 3 ? "working" : "done", { size_before: 10, size_after: 1 })] };
+    }
+    if (url.pathname !== "/api/items") return library()(url, init);
+    const offset = Number(url.searchParams.get("offset")), limit = Number(url.searchParams.get("limit"));
+    return { body: Array.from({ length: Math.min(limit, 120 - offset) }, (_, i) => recording(offset + i + 1)), total: 120 };
+  });
+  const user = userEvent.setup();
+  render(<LibraryView />);
+  await screen.findByText("50 of 120 files");
+  await user.click(screen.getByRole("button", { name: "Show more" }));
+  await screen.findByText("100 of 120 files");
+  await user.click(screen.getByRole("button", { name: "Delete Talk 1.mp4" }));
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/items?limit=100&offset=0", expect.anything()),
+    { timeout: 4000 });
+  expect(await screen.findByText("100 of 120 files")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Delete results" })).toBeInTheDocument();
+});
+
+test("uploading with no file chosen says so by the upload, and choosing one clears it", async () => {
+  serve(library());
+  const user = userEvent.setup();
+  render(<LibraryView />);
+  await user.click(screen.getByRole("button", { name: "Upload" }));
+  expect(screen.getByText("Choose files to upload first.")).toBeInTheDocument();
+  await user.upload(screen.getByLabelText("Or upload files"), new File(["x"], "talk.mp4", { type: "video/mp4" }));
+  expect(screen.queryByText("Choose files to upload first.")).toBeNull();
 });

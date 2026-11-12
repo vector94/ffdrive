@@ -1,21 +1,24 @@
-import { type DuplicateGroupReply, failureText } from "../../api/client";
+import type { DuplicateGroupReply } from "../../api/client";
+import { Failure } from "../../components/Failure";
 import { Path } from "../../components/Path";
 import { Section } from "../../components/Section";
-import { count, size } from "../../lib/format";
+import { count, size, within } from "../../lib/format";
 import { SECONDARY } from "../../lib/styles";
 import { usePages } from "../../lib/usePages";
 
-/** Identical files across the scanned places, 25 groups at a time. In each group the kept copy comes first. */
-export function DuplicateGroups() {
-  const { rows: groups, total, busy, error, more } = usePages<DuplicateGroupReply>("/api/duplicates", 25);
+/** Identical files across the scanned places, 25 groups at a time. In each group the kept copy comes first, and
+ * each copy shows its path within its place (`roots`: each place's folder, by name). */
+export function DuplicateGroups({ roots }: { roots: Map<string, string> }) {
+  const { rows: groups, total, busy, error, more } =
+    usePages<DuplicateGroupReply>("/api/duplicates", 25, (group) => group.sha256);
   const groupsOf = (n: number) => (n === 1 ? "group" : "groups");
   return (
     <Section title="Duplicates">
-      {error ? <p className="mb-3 text-bad">{failureText("The duplicates", error)}</p> : null}
+      {error ? <Failure what="The duplicates" error={error} className="mb-3" /> : null}
       {total === 0 && <p className="text-muted">No identical files across the scanned places.</p>}
       <ul className="grid gap-3">
         {groups.map((group) => (
-          <Group key={group.sha256} group={group} />
+          <Group key={group.sha256} group={group} roots={roots} />
         ))}
       </ul>
       {!!total && (
@@ -36,7 +39,7 @@ export function DuplicateGroups() {
   );
 }
 
-function Group({ group }: { group: DuplicateGroupReply }) {
+function Group({ group, roots }: { group: DuplicateGroupReply; roots: Map<string, string> }) {
   const name = group.keep.path.split(/[\\/]/).pop() || group.keep.path;
   return (
     <li className="rounded-md border border-line bg-surface px-4 py-3">
@@ -54,9 +57,9 @@ function Group({ group }: { group: DuplicateGroupReply }) {
                 <span className="rounded bg-cobalt-soft px-1.5 py-px text-xs font-semibold text-cobalt">Kept</span>
               )}
             </span>
-            <span className="min-w-0">
+            <span className="min-w-0" title={copy.path}>
               <span className="mr-2 font-medium">{copy.place_name}</span>
-              <Path path={copy.path} className="text-muted" />
+              <Path path={within(roots.get(copy.place_name), copy.path)} className="text-muted" />
             </span>
           </li>
         ))}

@@ -175,7 +175,8 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
         except KeyError:
             raise HTTPException(404, "not in the library") from None
         except SourceInUseError as e:
-            raise HTTPException(409, f"recordings still show its pages: {', '.join(e.users)}") from None
+            raise HTTPException(409, f"recordings still show its pages: {', '.join(e.users)}; delete them first") \
+                from None
         return {"deleted": item_id}
 
     @app.get("/api/slides/{slide_id}/image")
@@ -225,13 +226,15 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
             raise HTTPException(409, why_not_scanned(e)) from None
         except OSError as e:  # no such folder, or one that cannot be opened
             raise HTTPException(400, why_not_scanned(e)) from None
-        return _scan_reply(report)
+        return _scan_reply(report) | {"root": Inventory(cat).place_roots()[report.place_name]}
 
     @app.get("/api/places", response_model=list[PlaceTotals])
     def places(cat: Catalogue = Depends(catalogue)):
         inventory = Inventory(cat)
         files = inventory.files(PRESENT_STATES)
-        return _place_totals(inventory.places(), files)  # a place forgotten between the two reads is left out
+        roots = inventory.place_roots()
+        return [place | {"root": roots.get(place["name"], "")}  # a place forgotten between the reads is left out
+                for place in _place_totals(inventory.places(), files)]
 
     @app.delete("/api/places/{name:path}", response_model=ForgetReply)  # :path: a name may hold "/"
     def forget(name: str, cat: Catalogue = Depends(catalogue)):

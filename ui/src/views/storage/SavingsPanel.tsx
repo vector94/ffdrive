@@ -1,4 +1,5 @@
-import { failureText, type SavingsReply } from "../../api/client";
+import type { SavingsReply } from "../../api/client";
+import { Failure } from "../../components/Failure";
 import { Section } from "../../components/Section";
 import { barWidths } from "../../lib/bars";
 import { percent, size } from "../../lib/format";
@@ -8,7 +9,7 @@ export function SavingsPanel({ savings, error }: { savings: SavingsReply | undef
   return (
     <Section title="Savings">
       {error ? (
-        <p className="text-bad">{failureText("The savings", error)}</p>
+        <Failure what="The savings" error={error} />
       ) : !savings ? (
         <p className="text-muted">Loading…</p>
       ) : !savings.before_bytes ? (
@@ -18,11 +19,6 @@ export function SavingsPanel({ savings, error }: { savings: SavingsReply | undef
       )}
     </Section>
   );
-}
-
-/** Space saved, with its share of before; a loss, when Slimstore's own data outweighs what is freed, is not a saving. */
-function saving(bytes: number, before: number): string {
-  return bytes >= 0 ? `${size(bytes)} saved (${percent(bytes / before)})` : `no space saved, ${size(-bytes)} more`;
 }
 
 function Report({ savings }: { savings: SavingsReply }) {
@@ -53,19 +49,25 @@ function Report({ savings }: { savings: SavingsReply }) {
       </p>
       <div>
         <h3 className="font-medium">Two ways to clean up</h3>
+        <p className="mt-0.5 text-sm text-muted">The space each frees in the scanned places, before Slimstore's own data.</p>
         <ul className="mt-2 grid gap-1.5 text-sm tabular-nums">
           <li>
-            <span className="font-medium">Only remove duplicates:</span> {saving(duplicates, before)}
+            <span className="font-medium">Only remove duplicates:</span> {frees(duplicates, before)}
           </li>
           <li>
             <span className="font-medium">Also replace recordings with their smaller versions:</span>{" "}
-            {saving(saved, before)}
+            {frees(duplicates + smaller, before)}
           </li>
         </ul>
       </div>
       <p className="text-sm text-muted">Only the scanned places count. Files added in the app are left out.</p>
     </div>
   );
+}
+
+/** What a way to clean up frees, with its share of before. More clean-up never frees less. */
+function frees(bytes: number, before: number): string {
+  return `frees ${size(bytes)} (${percent(bytes / before)})`;
 }
 
 function Bar({ label, bytes, width, tone }: { label: string; bytes: number; width: number; tone: string }) {

@@ -160,16 +160,44 @@ def test_deleting_removes_the_results_but_never_the_files(samples, client, tmp_p
     pdf, rec = items(client, "pdf")[0], items(client, "recording")[0]
     refused = client.delete(f"/api/items/{pdf['id']}")
     assert refused.status_code == 409 and "Kick off.mp4" in refused.json()["detail"]
+    assert refused.json()["detail"].endswith("delete them first")  # what to do about it
     assert client.delete(f"/api/items/{rec['id']}").status_code == 200
     assert client.delete(f"/api/items/{pdf['id']}").status_code == 200
     assert client.get("/api/items").json() == []
     assert (folder / "Kick off.mp4").exists() and (folder / "Roadmap.pdf").exists()
 
 
-def test_a_file_that_cannot_be_read_shows_why(samples, client):
+def test_a_file_that_cannot_be_read_says_so_plainly_with_the_details_apart(samples, client):
     client.post("/api/add", json={"path": str(samples.broken)})
     job = wait(client)[0]
-    assert job["status"] == "failed" and job["message"].startswith("cannot open")
+    assert job["status"] == "failed"
+    assert job["message"] == "this file could not be read as a recording: it may be damaged, or still being copied"
+    assert job["detail"] and str(samples.broken) not in job["message"]  # the reader's own words, kept apart
+
+
+def test_a_job_that_loses_the_database_says_how_to_start_it(client, samples, monkeypatch):
+    def lost(*args, **kwargs):
+        raise psycopg.OperationalError('connection to server at "127.0.0.1", port 5433 failed: server closed it')
+    monkeypatch.setattr("slimstore.web.jobs.process_recording", lost)
+    client.post("/api/add", json={"path": str(samples.video)})
+    job = wait(client)[0]
+    assert (job["status"], job["message"]) == ("failed", UNREACHABLE)
+    assert "server closed it" not in job["detail"]  # never the driver's own words, which can hold connection details
+
+
+def test_an_unexpected_failure_is_said_plainly_with_the_details_apart(client, samples, monkeypatch):
+    monkeypatch.setattr("slimstore.web.jobs.process_recording", lambda *a, **kw: 1 / 0)
+    client.post("/api/add", json={"path": str(samples.video)})
+    job = wait(client)[0]
+    assert job["message"] == "processing stopped because of an unexpected problem"
+    assert job["detail"] == "ZeroDivisionError: division by zero"
+
+
+def test_places_say_which_folder_they_are(client, samples, tmp_path):
+    team = place_with(tmp_path / "team", samples.pdf)
+    scanned = client.post("/api/scan", json={"path": str(team), "name": "Team site"}).json()
+    assert scanned["root"] == str(team.resolve())
+    assert [place["root"] for place in client.get("/api/places").json()] == [str(team.resolve())]
 
 
 def test_a_path_that_does_not_exist_is_refused(client, tmp_path):
@@ -297,7 +325,8 @@ def test_a_scan_replies_with_its_report(client, samples, locked_pdf, tmp_path):
     finally:
         (team / "HR").chmod(0o700)
     pdf, locked = samples.pdf.stat().st_size, locked_pdf.stat().st_size
-    assert reply == {"place_id": reply["place_id"], "place_name": "Team site", "files": 4, "new": 4, "changed": 0,
+    assert reply == {"place_id": reply["place_id"], "place_name": "Team site", "root": str(team.resolve()),
+                     "files": 4, "new": 4, "changed": 0,
                      "removed": 0, "empty": 1, "unreadable": 1, "total_bytes": pdf + locked + 7,
                      "by_kind": {"pdf": {"files": 2, "bytes": pdf + locked}, "other": {"files": 2, "bytes": 7}},
                      "unopened_folders": [{"path": str((team / "HR").resolve()), "reason": "Permission denied"}]}
@@ -312,9 +341,10 @@ def test_places_give_each_place_its_totals_and_its_flagged_files_by_name(client,
     pdf, locked = samples.pdf.stat().st_size, locked_pdf.stat().st_size
     places = client.get("/api/places").json()
     assert places == [
-        {"name": "Personal drive", "kind": "folder", "files": 1, "bytes": pdf,
+        {"name": "Personal drive", "root": str(home.resolve()), "kind": "folder", "files": 1, "bytes": pdf,
          "by_kind": {"pdf": {"files": 1, "bytes": pdf}}, "empty": 0, "unreadable": 0, "flagged": []},
-        {"name": "Team site", "kind": "shared_site", "files": 4, "bytes": pdf + locked + 7,
+        {"name": "Team site", "root": str(team.resolve()), "kind": "shared_site", "files": 4,
+         "bytes": pdf + locked + 7,
          "by_kind": {"pdf": {"files": 2, "bytes": pdf + locked}, "other": {"files": 2, "bytes": 7}},
          "empty": 1, "unreadable": 1, "flagged": [  # by path, each with why (8.8)
              {"path": str((team / "Locked roadmap.pdf").resolve()), "state": "unreadable",
@@ -328,8 +358,9 @@ def test_places_list_a_scanned_place_with_no_files_but_never_the_apps(client, ca
     cat.add_source("pdf", tmp_path / "added.pdf", 10, "ab" * 32)  # a file added in the app: not storage
     empty = place_with(tmp_path / "empty")  # only .DS_Store, which a scan leaves out
     assert client.post("/api/scan", json={"path": str(empty), "name": "Empty share"}).json()["files"] == 0
-    assert client.get("/api/places").json() == [{"name": "Empty share", "kind": "folder", "files": 0, "bytes": 0,
-                                                 "by_kind": {}, "empty": 0, "unreadable": 0, "flagged": []}]
+    assert client.get("/api/places").json() == [{"name": "Empty share", "root": str(empty.resolve()),
+                                                 "kind": "folder", "files": 0, "bytes": 0, "by_kind": {}, "empty": 0,
+                                                 "unreadable": 0, "flagged": []}]
 
 
 def test_forgetting_a_place_forgets_its_files_but_never_touches_them(client, tmp_path):

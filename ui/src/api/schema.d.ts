@@ -518,6 +518,8 @@ export interface components {
             kind: "shared_site" | "personal_drive" | "recording_platform" | "folder";
             /** Name */
             name: string;
+            /** Root */
+            root: string;
             /** Unreadable */
             unreadable: number;
         };
@@ -597,6 +599,8 @@ export interface components {
             place_name: string;
             /** Removed */
             removed: number;
+            /** Root */
+            root: string;
             /** Total Bytes */
             total_bytes: number;
             /** Unopened Folders */

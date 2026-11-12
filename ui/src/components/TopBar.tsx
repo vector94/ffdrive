@@ -1,6 +1,7 @@
 import { LoaderCircle } from "lucide-react";
 import { getJson, type Health, type JobReply, type SavingsReply } from "../api/client";
 import { barWidths } from "../lib/bars";
+import { useChanges } from "../lib/changes";
 import { percent, size } from "../lib/format";
 import { healthState, type HealthState } from "../lib/health";
 import { usePolling, type Polled } from "../lib/usePolling";
@@ -29,7 +30,9 @@ export function TopBar({ health }: { health: Polled<Health> }) {
 
 /** Before and after for the scanned storage, as two bars: the whole, and what is left. */
 function SavingsPill() {
-  const { data } = usePolling((signal) => getJson<SavingsReply>("/api/savings", { signal }).then((r) => r.data), 10_000);
+  const { data, reload } = usePolling(
+    (signal) => getJson<SavingsReply>("/api/savings", { signal }).then((r) => r.data), 10_000);
+  useChanges(reload); // a scan, a delete or a finished file shows here at once
   if (!data) return null;
   if (data.before_bytes === 0) return <a href="#/storage" className={PILL}>Nothing scanned yet</a>;
   const [before, after] = barWidths(data.before_bytes, data.after_bytes, 6);

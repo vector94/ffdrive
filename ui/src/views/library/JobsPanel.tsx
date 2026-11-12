@@ -7,35 +7,52 @@ const RECORDING_STEPS = ["check", "speech", "slides", "link", "package"];
 export const STEP_NAMES: Record<string, string> = {
   check: "Check", speech: "Speech to text", slides: "Slides", link: "Link", package: "Package", pages: "Pages",
 };
+const ORDER: Record<JobReply["status"], number> = { working: 0, waiting: 1, failed: 2, done: 3 };
 
-/** The files being processed: each step, a bar, the share done, what is happening now and the time it took. */
+/** The files being processed: what runs now first, then what waits, what failed, and one line for each that is
+ * done. A file at work shows each step, a bar, the share done, what is happening and the time it has taken. */
 export function JobsPanel({ jobs }: { jobs: JobReply[] }) {
   if (!jobs.length) return null;
+  const ordered = [...jobs].sort((a, b) => ORDER[a.status] - ORDER[b.status] || a.id - b.id);
   return (
     <Section title="Processing">
-      <ul className="grid gap-3">
-        {jobs.map((job) => (
-          <Job key={job.id} job={job} />
-        ))}
+      <ul className="grid gap-2">
+        {ordered.map((job) => (job.status === "done" ? <Done key={job.id} job={job} /> : <Job key={job.id} job={job} />))}
       </ul>
     </Section>
+  );
+}
+
+function Done({ job }: { job: JobReply }) {
+  return (
+    <li className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 rounded-md border border-line bg-surface px-4 py-2 text-sm">
+      <span className="flex min-w-0 items-center gap-2">
+        <Check aria-hidden="true" className="size-4 shrink-0 text-good" />
+        <span className="font-medium break-all" title={job.path}>{job.name}</span>
+      </span>
+      <span className="text-muted tabular-nums">
+        {stateText(job)}
+        {job.started !== null && job.finished !== null && `, took ${clock(job.finished - job.started)}`}
+      </span>
+    </li>
   );
 }
 
 function Job({ job }: { job: JobReply }) {
   const steps = job.kind === "pdf" ? ["pages"] : RECORDING_STEPS;
   const current = job.step ? steps.indexOf(job.step) : -1;
-  const share = job.status === "done" ? 100 : job.fraction === null ? null : Math.floor(job.fraction * 100);
+  const failed = job.status === "failed";
+  const share = job.fraction === null ? null : Math.floor(job.fraction * 100);
   return (
     <li className="rounded-md border border-line bg-surface px-4 py-3">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <p className="font-medium break-all" title={job.path}>{job.name}</p>
-        <p className={`text-sm ${job.status === "failed" ? "text-bad" : "text-muted"}`}>{stateText(job)}</p>
+        {!failed && <p className="text-sm text-muted">{stateText(job)}</p>}
       </div>
+      {failed && <p className="mt-1 text-sm text-bad">{stateText(job)}</p>}
       <ol aria-label="Steps" className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[13px]">
         {steps.map((step, i) => {
-          const state = job.status === "done" || i < current
-            ? "done" : i === current ? (job.status === "failed" ? "failed" : "now") : "later";
+          const state = i < current ? "done" : i === current ? (failed ? "failed" : job.status === "working" ? "now" : "later") : "later";
           return (
             <li key={step} aria-current={state === "now" ? "step" : undefined}
               className={`flex items-center gap-1 ${state === "now" ? "font-semibold text-cobalt" : state === "failed" ? "font-semibold text-bad" : state === "done" ? "text-ink" : "text-muted"}`}>
@@ -49,14 +66,16 @@ function Job({ job }: { job: JobReply }) {
           );
         })}
       </ol>
-      {job.status !== "waiting" && (
+      {job.status === "working" && (
         <div role="progressbar" aria-label={job.name} aria-valuemin={0} aria-valuemax={100}
-          aria-valuenow={share ?? undefined} className="mt-2 h-1.5 overflow-hidden rounded-full bg-line">
-          <div
-            className={`h-full rounded-full ${job.status === "failed" ? "bg-bad" : "bg-cobalt"} ${
-              share === null ? "w-1/3 animate-pulse motion-reduce:animate-none" : ""}`}
-            style={share === null ? undefined : { width: `${share}%` }}
-          />
+          aria-valuenow={share ?? undefined} aria-valuetext={share === null ? "working" : `${share}%`}
+          className="mt-2 h-1.5 overflow-hidden rounded-full bg-line">
+          {share === null ? (
+            // how far is not known for this step: a calm full-width pulse, never a part-filled bar
+            <div className="h-full w-full rounded-full bg-cobalt/35 animate-pulse motion-reduce:animate-none" />
+          ) : (
+            <div className="h-full rounded-full bg-cobalt" style={{ width: `${share}%` }} />
+          )}
         </div>
       )}
       <p className="mt-1.5 flex flex-wrap gap-x-4 text-sm text-muted tabular-nums">
@@ -64,6 +83,12 @@ function Job({ job }: { job: JobReply }) {
           <span key={part}>{part}</span>
         ))}
       </p>
+      {failed && job.detail && (
+        <details className="mt-1 text-sm">
+          <summary className="cursor-pointer text-muted">Details</summary>
+          <pre className="mt-1 font-mono text-xs whitespace-pre-wrap break-all text-muted">{job.detail}</pre>
+        </details>
+      )}
     </li>
   );
 }

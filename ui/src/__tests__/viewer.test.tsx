@@ -1,8 +1,11 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
+import { scrollIntoContainer } from "../lib/scroll";
 import { ViewerView } from "../views/viewer/ViewerView";
 import { serve, type Route } from "./serve";
+
+vi.mock("../lib/scroll", () => ({ scrollIntoContainer: vi.fn() }));
 
 const slide = (id: number, page: number | null, text: string) => ({
   id, text, image: `/api/slides/${id}/image`, source: page ? { pdf: "Roadmap.pdf", page } : { picture: true },
@@ -151,4 +154,37 @@ test("a recording where nothing was found still shows its Check panel", async ()
   expect(await screen.findByText("Nothing was found in this recording.")).toBeInTheDocument();
   await user.click(screen.getByRole("tab", { name: "Check" }));
   expect(await screen.findByText(/slide area 224, 78 to 733, 461/)).toBeInTheDocument(); // why, when it matters most
+});
+
+test("a section where nothing was said says so", async () => {
+  serve(lecture());
+  render(<ViewerView id={7} t={0} />);
+  expect(await screen.findByText("Nothing was said while this was on screen.")).toBeInTheDocument();
+});
+
+test("a new time in the address moves the open recording there", async () => {
+  serve(lecture());
+  const { rerender } = render(<ViewerView id={7} t={0} />);
+  const strip = await filmstrip();
+  rerender(<ViewerView id={7} t={1000} />);
+  expect(within(strip).getByRole("button", { current: true })).toHaveTextContent("16:00–18:20");
+});
+
+test("each tab names a panel that is there", async () => {
+  serve(lecture());
+  render(<ViewerView id={7} t={null} />);
+  for (const tab of await screen.findAllByRole("tab")) {
+    expect(document.getElementById(tab.getAttribute("aria-controls")!)).not.toBeNull();
+  }
+});
+
+test("clicking a sentence does not scroll the transcript away from it", async () => {
+  serve(lecture());
+  const user = userEvent.setup();
+  render(<ViewerView id={7} t={null} />);
+  const sentence = await screen.findByRole("button", { name: /Back to the launch plan/ });
+  vi.mocked(scrollIntoContainer).mockClear();
+  await user.click(sentence);
+  const panels = vi.mocked(scrollIntoContainer).mock.calls.map(([element]) => element?.getAttribute("role"));
+  expect(panels).not.toContain("tabpanel"); // the filmstrip may move; the list just clicked stays put
 });

@@ -1,4 +1,5 @@
-import { failureText, type LogEntry, type Section } from "../../api/client";
+import type { LogEntry, Section } from "../../api/client";
+import { Failure } from "../../components/Failure";
 import { STEP_NAMES } from "../library/JobsPanel";
 
 const STEPS = ["check", "speech", "slides", "link", "package"];
@@ -9,7 +10,7 @@ export function CheckPanel({ log, error, section }: {
   error: unknown;
   section: Section | null; // none when nothing was found
 }) {
-  if (error) return <p className="text-sm text-bad">{failureText("The log", error)}</p>;
+  if (error) return <Failure what="The log" error={error} className="text-sm" />;
   if (!log) return <p className="text-sm text-muted">Loading…</p>;
   if (!log.length) {
     return (

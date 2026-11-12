@@ -24,6 +24,7 @@ class UnopenedFolder(BaseModel):
 class ScanReply(BaseModel):
     place_id: int
     place_name: str
+    root: str  # the place's folder, as stored: the paths of its files start with it
     files: int
     new: int
     changed: int
@@ -44,6 +45,7 @@ class FlaggedFile(BaseModel):
 
 class PlaceTotals(BaseModel):
     name: str
+    root: str  # its folder
     kind: PlaceKind
     files: int
     bytes: int

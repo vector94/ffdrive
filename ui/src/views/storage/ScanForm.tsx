@@ -1,11 +1,12 @@
 import { FileLock, FileX, FolderLock, LoaderCircle, type LucideIcon } from "lucide-react";
 import { useId, useState, type FormEvent } from "react";
+import { SECONDARY } from "../../lib/styles";
 import { messageOf, sendJson, type FlaggedFile, type PlaceKind, type ScanReply } from "../../api/client";
 import { Field } from "../../components/Field";
 import { Message } from "../../components/Notice";
 import { Path } from "../../components/Path";
 import { Section } from "../../components/Section";
-import { count, size } from "../../lib/format";
+import { count, size, within } from "../../lib/format";
 import { PRIMARY } from "../../lib/styles";
 
 const KINDS: { value: PlaceKind | ""; label: string }[] = [
@@ -16,7 +17,7 @@ const KINDS: { value: PlaceKind | ""; label: string }[] = [
   { value: "folder", label: "Folder" },
 ];
 
-const INPUT = "w-full rounded-md border border-line bg-surface px-3 py-2 text-[15px] placeholder:text-muted/70";
+const INPUT = "w-full rounded-md border border-line bg-surface px-3 py-2 text-[15px] placeholder:text-muted";
 
 /** Scans a folder as a place. The server reads and counts what it holds, and changes nothing in it. */
 export function ScanForm({ onScanned }: { onScanned: (reply: ScanReply) => void }) {
@@ -81,7 +82,7 @@ export function ScanForm({ onScanned }: { onScanned: (reply: ScanReply) => void 
   );
 }
 
-const SHOWN = 20; // the first items of a long list; the rest are counted
+const SHOWN = 20; // the first items of a long list; "Show all" shows the rest
 
 /** The last scan in one line, then the files and folders it could not use, each with why. */
 export function LastScan({ reply, flagged }: { reply: ScanReply; flagged: FlaggedFile[] }) {
@@ -95,23 +96,26 @@ export function LastScan({ reply, flagged }: { reply: ScanReply; flagged: Flagge
           `(new ${count(reply.new)}, changed ${count(reply.changed)}, removed ${count(reply.removed)})`}
       </p>
       <div className="mt-4 grid gap-3">
-        <Callout Icon={FileX} title="Empty files" total={reply.empty}
+        <Callout Icon={FileX} title="Empty files" total={reply.empty} root={reply.root}
           items={empty.map((file) => [file.path, file.note ?? "empty (0 B)"])} />
-        <Callout Icon={FileLock} title="Files that cannot be read" total={reply.unreadable}
+        <Callout Icon={FileLock} title="Files that cannot be read" total={reply.unreadable} root={reply.root}
           items={unreadable.map((file) => [file.path, file.note ?? "cannot be read"])} />
         <Callout Icon={FolderLock} title="Folders that could not be opened" total={reply.unopened_folders.length}
-          items={reply.unopened_folders.map((folder) => [folder.path, folder.reason])} />
+          root={reply.root} items={reply.unopened_folders.map((folder) => [folder.path, folder.reason])} />
       </div>
     </Section>
   );
 }
 
-function Callout({ Icon, title, total, items }: {
+/** Files or folders a scan could not use, each by its path within the place and with why; long lists fold. */
+function Callout({ Icon, title, total, root, items }: {
   Icon: LucideIcon;
   title: string;
   total: number;
+  root: string;
   items: [path: string, reason: string][];
 }) {
+  const [all, setAll] = useState(false);
   if (!total && !items.length) return null;
   return (
     <div className="rounded-md border border-line bg-surface px-4 py-3">
@@ -120,13 +124,17 @@ function Callout({ Icon, title, total, items }: {
         {`${title}: ${count(Math.max(total, items.length))}`}
       </p>
       <ul className="mt-2 grid gap-1 text-sm">
-        {items.slice(0, SHOWN).map(([path, reason]) => (
-          <li key={path}>
-            <Path path={path} />: <span className="text-muted">{reason}</span>
+        {(all ? items : items.slice(0, SHOWN)).map(([path, reason]) => (
+          <li key={path} title={path}>
+            <Path path={within(root, path)} />: <span className="text-muted">{reason}</span>
           </li>
         ))}
-        {items.length > SHOWN && <li className="text-muted">{`and ${count(items.length - SHOWN)} more`}</li>}
       </ul>
+      {items.length > SHOWN && !all && (
+        <button type="button" onClick={() => setAll(true)} className={`${SECONDARY} mt-2`}>
+          {`Show all ${count(items.length)}`}
+        </button>
+      )}
     </div>
   );
 }

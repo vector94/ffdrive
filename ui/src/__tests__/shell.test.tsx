@@ -1,7 +1,8 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import App from "../App";
+import { announceChange } from "../lib/changes";
 import { serve as serveRoutes } from "./serve";
 
 type Replies = Record<string, { status?: number; body: unknown }>;
@@ -99,7 +100,7 @@ test("parts that could not load in an outage load again once the database is bac
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const stopped = "cannot reach the database at 127.0.0.1:5433; start it with `docker compose up -d postgres`";
   const place = {
-    name: "Team site", kind: "shared_site", files: 2, bytes: 5_000, by_kind: { pdf: { files: 2, bytes: 5_000 } },
+    name: "Team site", root: "/team", kind: "shared_site", files: 2, bytes: 5_000, by_kind: { pdf: { files: 2, bytes: 5_000 } },
     empty: 0, unreadable: 0, flagged: [],
   };
   let up = false;
@@ -121,5 +122,31 @@ test("parts that could not load in an outage load again once the database is bac
   await act(async () => {
     await vi.advanceTimersByTimeAsync(5_000); // the health light's next look
   });
-  expect(await screen.findByRole("rowheader", { name: "Team site" })).toBeInTheDocument();
+  expect(await screen.findByRole("rowheader", { name: /^Team site/ })).toBeInTheDocument();
+});
+
+test("the savings pill updates as soon as storage changes", async () => {
+  const fetch = vi.fn(async (input: RequestInfo | URL) => {
+    const path = new URL(String(input), "http://127.0.0.1").pathname;
+    const body = (RUNNING as Record<string, { body: unknown }>)[path]?.body ?? [];
+    return new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
+  });
+  vi.stubGlobal("fetch", fetch);
+  render(<App />);
+  await screen.findByRole("link", { name: /saved/ });
+  const asked = () => fetch.mock.calls.filter(([input]) => String(input) === "/api/savings").length;
+  const before = asked();
+  act(() => announceChange());
+  await waitFor(() => expect(asked()).toBeGreaterThan(before));
+});
+
+test("moving to another view puts the keyboard on its heading", async () => {
+  serve(RUNNING);
+  render(<App />);
+  await screen.findByRole("heading", { level: 1, name: "Library" });
+  act(() => {
+    window.location.hash = "#/storage";
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Storage" })).toHaveFocus());
 });

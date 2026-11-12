@@ -40,3 +40,16 @@ const COUNT = new Intl.NumberFormat("en");
 export function count(n: number): string {
   return COUNT.format(n);
 }
+
+/** The folder a file is in: its path without the name. */
+export function folderOf(path: string): string {
+  const cut = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  return cut > 0 ? path.slice(0, cut) : path;
+}
+
+/** A path as seen from inside a folder, such as a place's root; the whole path when it is not inside it. */
+export function within(root: string | undefined, path: string): string {
+  if (!root) return path;
+  const base = root.replace(/[\\/]+$/, "");
+  return path.startsWith(`${base}/`) || path.startsWith(`${base}\\`) ? path.slice(base.length + 1) : path;
+}

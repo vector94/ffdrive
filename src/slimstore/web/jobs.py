@@ -8,12 +8,20 @@ import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+import psycopg
+
 from slimstore.catalogue import Catalogue
-from slimstore.db import DatabaseUnavailable
+from slimstore.db import DatabaseUnavailable, unreachable_message
 from slimstore.kinds import kind_of
 from slimstore.pdfs import UnreadablePdfError, add_pdf
 from slimstore.pipeline import Transcriber, process_recording
 from slimstore.probe import UnreadableMediaError
+
+
+# What a failed job says, in plain words; the technical reason goes into its detail, for those who want it.
+NOT_A_RECORDING = "this file could not be read as a recording: it may be damaged, or still being copied"
+NOT_A_PDF = "this PDF could not be read: it may be damaged or password-protected"
+UNEXPECTED = "processing stopped because of an unexpected problem"
 
 
 def find_files(folder: Path) -> tuple[list[Path], list[Path]]:
@@ -91,12 +99,18 @@ class JobQueue:
                     self._run(job, catalogue, progress)
                 finally:
                     catalogue.close()
-            except (UnreadableMediaError, UnreadablePdfError) as e:
-                self._set(job, status="failed", message=f"cannot open: {e.reason}", finished=time.time())
+            except UnreadableMediaError as e:
+                self._set(job, status="failed", message=NOT_A_RECORDING, detail=e.reason, finished=time.time())
+            except UnreadablePdfError as e:
+                self._set(job, status="failed", message=NOT_A_PDF, detail=e.reason, finished=time.time())
             except DatabaseUnavailable as e:
-                self._set(job, status="failed", message=str(e), finished=time.time())
+                self._set(job, status="failed", message=str(e), detail="", finished=time.time())
+            except psycopg.OperationalError:  # it stopped answering mid-way: never the driver's own words
+                self._set(job, status="failed", message=unreachable_message(self.database_url), detail="",
+                          finished=time.time())
             except Exception as e:  # shown on the page; the queue carries on with the next file
-                self._set(job, status="failed", message=f"{type(e).__name__}: {e}", finished=time.time())
+                self._set(job, status="failed", message=UNEXPECTED, detail=f"{type(e).__name__}: {e}",
+                          finished=time.time())
 
     def _run(self, job: Job, catalogue: Catalogue, progress) -> None:
         if job.kind == "pdf":

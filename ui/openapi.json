@@ -667,6 +667,10 @@
             "title": "Name",
             "type": "string"
           },
+          "root": {
+            "title": "Root",
+            "type": "string"
+          },
           "unreadable": {
             "title": "Unreadable",
             "type": "integer"
@@ -674,6 +678,7 @@
         },
         "required": [
           "name",
+          "root",
           "kind",
           "files",
           "bytes",
@@ -879,6 +884,10 @@
             "title": "Removed",
             "type": "integer"
           },
+          "root": {
+            "title": "Root",
+            "type": "string"
+          },
           "total_bytes": {
             "title": "Total Bytes",
             "type": "integer"
@@ -898,6 +907,7 @@
         "required": [
           "place_id",
           "place_name",
+          "root",
           "files",
           "new",
           "changed",

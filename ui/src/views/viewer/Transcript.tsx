@@ -9,7 +9,14 @@ export function Transcript({ sections, selected, onSelect }: {
 }) {
   const said = sections.flatMap((section, index) => section.sentences.map((sentence) => ({ sentence, index })));
   if (!said.length) return <p className="text-sm text-muted">Nothing was said, or the recording has no sound.</p>;
+  const quiet = (sections[selected]?.sentences.length ?? 0) === 0;
   return (
+    <>
+    {quiet && (
+      <p className="mb-2 rounded border border-line bg-surface px-2 py-1.5 text-sm text-muted">
+        Nothing was said while this was on screen.
+      </p>
+    )}
     <ol className="grid gap-0.5">
       {said.map(({ sentence, index }, i) => {
         const here = index === selected;
@@ -31,5 +38,6 @@ export function Transcript({ sections, selected, onSelect }: {
         );
       })}
     </ol>
+    </>
   );
 }

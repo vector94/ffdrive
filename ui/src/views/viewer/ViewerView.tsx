@@ -1,8 +1,7 @@
 import { ArrowLeft } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import {
-  ApiError, failureText, getJson, type Document, type LogEntry, type RecordingDocument,
-} from "../../api/client";
+import { ApiError, getJson, type Document, type LogEntry, type RecordingDocument } from "../../api/client";
+import { Failure } from "../../components/Failure";
 import { clock, count, placesText, size } from "../../lib/format";
 import { scrollIntoContainer } from "../../lib/scroll";
 import { usePolling } from "../../lib/usePolling";
@@ -21,7 +20,8 @@ export function ViewerView({ id, t }: { id: number; t: number | null }) {
     return (
       <div>
         <Back />
-        <p className="mt-4 text-bad">{missing ? "This file is not in the library." : failureText("This file", doc.error)}</p>
+        {missing ? <p className="mt-4 text-bad">This file is not in the library.</p>
+          : <Failure what="This file" error={doc.error} className="mt-4" />}
       </div>
     );
   }
@@ -50,7 +50,7 @@ function Header({ doc }: { doc: Document }) {
   return (
     <header className="mb-6">
       <Back />
-      <h1 className="mt-2 text-[22px] font-semibold tracking-tight break-all">{doc.name}</h1>
+      <h1 tabIndex={-1} className="mt-2 text-[22px] font-semibold tracking-tight break-all">{doc.name}</h1>
       <p className="mt-1 flex flex-wrap gap-x-5 gap-y-1 text-sm text-muted tabular-nums">
         {from && <span>{from === "Quick upload" ? from : `From ${from}`}</span>}
         {item.kind === "recording" ? (
@@ -81,11 +81,28 @@ function RecordingViewer({ doc, t }: { doc: RecordingDocument; t: number | null 
   const log = usePolling(
     (signal) => getJson<LogEntry[]>(`/api/items/${doc.id}/log`, { signal }).then((r) => r.data), 0, false);
   const ids = useId();
-  const panel = useRef<HTMLDivElement>(null);
-  useEffect(() => scrollIntoContainer(panel.current), [selected, tab, log.data]); // its first sentence or entry
+  const transcriptPanel = useRef<HTMLDivElement>(null);
+  const checkPanel = useRef<HTMLDivElement>(null);
+  const fromTranscript = useRef(false); // a sentence was clicked: its list stays where it is
+  useEffect(() => {
+    if (tab !== "transcript") return;
+    if (fromTranscript.current) {
+      fromTranscript.current = false; // a sentence was clicked: its list stays where it is
+      return;
+    }
+    scrollIntoContainer(transcriptPanel.current); // the section's first sentence
+  }, [selected, tab]);
+  useEffect(() => {
+    if (tab === "check") scrollIntoContainer(checkPanel.current); // the section's own entry in the log
+  }, [selected, tab, log.data]);
 
-  const select = useCallback((index: number) => {
+  useEffect(() => {
+    if (t !== null) setSelected(sectionAt(sections, t)); // a new time in the address, such as a link
+  }, [t, sections]);
+
+  const select = useCallback((index: number, from?: "transcript") => {
     if (index < 0 || index >= sections.length) return;
+    fromTranscript.current = from === "transcript";
     setSelected(index);
     // the address opens this section again; rounded up, so it still falls inside it
     history.replaceState(null, "", `#/library/${doc.id}?t=${Math.ceil(sections[index].start * 10) / 10}`);
@@ -136,13 +153,14 @@ function RecordingViewer({ doc, t }: { doc: RecordingDocument; t: number | null 
             </button>
           ))}
         </div>
-        <div ref={panel} role="tabpanel" id={`${ids}-${tab}-panel`} aria-labelledby={`${ids}-${tab}-tab`} tabIndex={0}
+        <div ref={transcriptPanel} role="tabpanel" id={`${ids}-transcript-panel`}
+          aria-labelledby={`${ids}-transcript-tab`} tabIndex={0} hidden={tab !== "transcript"}
           className="mt-3 lg:max-h-[calc(100vh-16rem)] lg:overflow-y-auto lg:pr-1">
-          {tab === "transcript" ? (
-            <Transcript sections={sections} selected={selected} onSelect={select} />
-          ) : (
-            <CheckPanel log={log.data} error={log.error} section={sections[selected] ?? null} />
-          )}
+          <Transcript sections={sections} selected={selected} onSelect={(index) => select(index, "transcript")} />
+        </div>
+        <div ref={checkPanel} role="tabpanel" id={`${ids}-check-panel`} aria-labelledby={`${ids}-check-tab`}
+          tabIndex={0} hidden={tab !== "check"} className="mt-3 lg:max-h-[calc(100vh-16rem)] lg:overflow-y-auto lg:pr-1">
+          <CheckPanel log={log.data} error={log.error} section={sections[selected] ?? null} />
         </div>
       </aside>
     </div>
