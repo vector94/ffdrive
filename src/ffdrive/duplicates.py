@@ -23,8 +23,9 @@ KEEP_ORDER: tuple[PlaceKind, ...] = ("shared_site", "recording_platform", "folde
 def find_duplicates(catalogue: Catalogue) -> list[DuplicateGroup]:
     """Groups of two or more active files with the same content, outside the app's place, the largest extra size first.
 
-    文件按内容指纹分组；没有内容指纹的文件（还没有算，或者内容读不出来）按字节的 SHA-256 分组。字节相同的文件
-    共用一个内容，所以总在同一组。A group's copies are in keep order, so the first one is kept. Groups with the
+    Files are grouped by their content fingerprint; one with none (not made yet, or its content cannot be read) by the
+    SHA-256 of its bytes. Files with the same bytes share one content, so they are always in one group. A group's
+    copies are in keep order, so the first one is kept. Groups with the
     same extra size come by the kept copy's content id. Empty files, files that could not be read, and binned or
     removed files are never copies.
     """
@@ -37,7 +38,8 @@ def find_duplicates(catalogue: Catalogue) -> list[DuplicateGroup]:
 
 
 def _content_key(row: FileRow) -> tuple[str, str]:
-    """一个文件按什么分组：内容指纹和算它的方法；没有内容指纹时是字节的 SHA-256。"""
+    """What a file is grouped by: its content fingerprint and the method that made it; without one, the SHA-256 of its
+    bytes."""
     if row.content_sha256 is not None:
         return row.content_method, row.content_sha256
     return METHODS["bytes"], row.sha256

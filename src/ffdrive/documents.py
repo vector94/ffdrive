@@ -37,10 +37,10 @@ from ffdrive.probe import sha256_of
 from ffdrive.scan import document_details
 from ffdrive.text import ocr_text
 
-RENDER_WIDTH = 960  # 页面图片的宽度：指纹、查看，以及和录像截图比较，都用这个尺寸
-PICTURE_PAGES = IMAGE_TYPES | {".cbz"}  # 每一页本身就是一张图片：文字靠 OCR 读出，不再另取嵌入图片
-LIBREOFFICE_TIMEOUT_S = 600  # 一个 Office 文件转成 PDF 最多用这么久，超过就失败
-# 按扩展名指定 LibreOffice 的导入过滤器：不指定时，它会把损坏的文件当成纯文本照样转换
+RENDER_WIDTH = 960  # a page picture's width, for its fingerprint, the viewer, and matching a recording's frames
+PICTURE_PAGES = IMAGE_TYPES | {".cbz"}  # each page is a picture: its text is read by OCR, with no figures taken
+LIBREOFFICE_TIMEOUT_S = 600  # the longest LibreOffice may take to turn a file into a PDF; then it fails
+# LibreOffice's import filter for each ending: without one, it converts a damaged file as if it were plain text
 LIBREOFFICE_FILTERS = {".docx": "MS Word 2007 XML", ".odt": "writer8", ".xlsx": "Calc MS Excel 2007 XML",
                        ".odp": "impress8"}
 KINDS = ("document", "image")  # what this module adds; PDFs and decks have pipelines of their own
@@ -58,7 +58,8 @@ ODF_NOWHERE = f"../{NOWHERE}".encode()
 
 
 class UnreadableDocumentError(Exception):
-    """按页读取的文件打不开：损坏、有密码，或者 LibreOffice 转换不了。`reason` 是给人看的原因。"""
+    """A document or picture that cannot be opened: damaged, password-protected, or LibreOffice cannot convert it.
+    `reason` says why, for people."""
 
     def __init__(self, path: Path, reason: str):
         super().__init__(f"{path}: {reason}")
@@ -75,9 +76,10 @@ class DocumentReport:
 
 def process_document(path: Path, *, catalogue: Catalogue, data_dir: Path, out_dir: Path,
                      progress: Callable[[float], None] | None = None) -> DocumentReport:
-    """处理一个按页读取的文件（PDF、文档、图片）：每一页进 catalogue，再写出它的包。
+    """Process a document or a picture: each page goes into the catalogue, then its package is written.
 
-    同样内容的文件不管叫什么名字只处理一次，包用它第一次加入时的名字。`progress` 收到已读页数的比例。
+    The same content is processed once, whatever the file is called, and its package keeps the name it was first
+    added under. `progress` gets the share of pages read.
     """
     path, data_dir, out_dir = Path(path).resolve(), Path(data_dir).resolve(), Path(out_dir).resolve()
     sha256 = sha256_of(path)
@@ -91,18 +93,18 @@ def process_document(path: Path, *, catalogue: Catalogue, data_dir: Path, out_di
 
 def add_document(catalogue: Catalogue, path: Path, *, data_dir: Path,
                  progress: Callable[[float], None] | None = None) -> list[int]:
-    """把按页读取的文件逐页加入 catalogue，返回各页的幻灯片 id，按页序。
+    """Add a document or a picture to the catalogue page by page, and return the pages' slide ids in page order.
 
-    内容已经在 catalogue 里的文件，不管叫什么名字，什么都不加。打不开或者中途出错的文件也什么都不加，并抛出
-    UnreadableDocumentError 或者让它停下的那个错误。
+    A file whose content is in the catalogue already, under any name, adds nothing. Nor does a file that cannot be
+    opened or fails partway: it raises UnreadableDocumentError, or the error that stopped it.
     """
-    path = Path(path).resolve()  # 存绝对路径，指向某一页的指针从哪个文件夹都能用
+    path = Path(path).resolve()  # stored absolute, so a pointer to one of its pages works from any folder
     return catalogue.slides_of_source(_add(catalogue, path, sha256_of(path), Path(data_dir).resolve(), progress))
 
 
 def _add(catalogue: Catalogue, path: Path, sha256: str, data_dir: Path,
          progress: Callable[[float], None] | None) -> int:
-    """加入一个文件的所有页并返回它的内容 id；已经加入过的内容直接返回它的 id。"""
+    """Add every page of a file and return its content id; a content added before just returns its id."""
     known = catalogue.find_source_by_sha256(sha256)
     if known is not None:
         return known
@@ -110,14 +112,14 @@ def _add(catalogue: Catalogue, path: Path, sha256: str, data_dir: Path,
     if kind not in KINDS:
         raise ValueError(f"{path.name} is not a document or picture")
     suffix = path.suffix.lower()
-    with open_document(path, data_dir=data_dir) as doc, catalogue.transaction():  # 所有页一起加入，或者一页都不加
+    with open_document(path, data_dir=data_dir) as doc, catalogue.transaction():  # all pages, or none
         source_id = catalogue.add_source(kind, path, path.stat().st_size, sha256, document_details(path, kind))
         for number in range(1, doc.page_count + 1):
             page = _load_page(doc, number, path)
             picture = render_page(page, RENDER_WIDTH)
             text = ocr_text(_at_own_size(page)) if suffix in PICTURE_PAGES else page.get_text()
             catalogue.add_slide(source_id, phash_of(picture), text, page_number=number)
-            if suffix in OFFICE_TYPES:  # 查看时就不必再让 LibreOffice 转换一次
+            if suffix in OFFICE_TYPES:  # so the viewer need not have LibreOffice convert it again
                 _save_png(picture, page_picture(data_dir, sha256, number))
             if kind == "document" and suffix not in PICTURE_PAGES:
                 for block in _embedded_pictures(page):
@@ -130,10 +132,11 @@ def _add(catalogue: Catalogue, path: Path, sha256: str, data_dir: Path,
 
 
 def open_document(path: Path, *, data_dir: Path) -> pymupdf.Document:
-    """把按页读取的文件打开成一页一页。
+    """Open a document or a picture as its pages.
 
-    Office 文件先由 LibreOffice 在 data_dir 的工作文件夹里转成 PDF；PyMuPDF 读不了 WebP，所以 WebP 先由 Pillow
-    转成 PNG；其余的由 PyMuPDF 直接打开。打不开或者有密码时抛出 UnreadableDocumentError。
+    LibreOffice first turns an Office or OpenDocument file into a PDF, in data_dir's working folder; PyMuPDF cannot
+    read WebP, so Pillow first turns a WebP picture into PNG; PyMuPDF opens every other file itself. Raises
+    UnreadableDocumentError when it cannot be opened or is password-protected.
     """
     suffix = path.suffix.lower()
     try:
@@ -152,7 +155,7 @@ def open_document(path: Path, *, data_dir: Path) -> pymupdf.Document:
 
 
 def _load_page(doc: pymupdf.Document, number: int, path: Path) -> pymupdf.Page:
-    """第 `number` 页。MuPDF 打开图片时还不解码，读这一页时才发现格式不对，这时就是文件损坏了。"""
+    """Page `number`. MuPDF decodes a picture only when its page is read, so a damaged picture shows up here."""
     try:
         return doc.load_page(number - 1)
     except pymupdf.mupdf.FzErrorFormat as error:
@@ -160,10 +163,10 @@ def _load_page(doc: pymupdf.Document, number: int, path: Path) -> pymupdf.Page:
 
 
 def _converted_to_pdf(path: Path, data_dir: Path) -> bytes:
-    """LibreOffice 把一个 Office 文件转成的 PDF。
+    """The PDF LibreOffice turns an Office or OpenDocument file into.
 
-    每次转换用自己的文件夹和自己的 LibreOffice 用户配置，转换完整个删掉：用户正开着的 LibreOffice 如果和转换
-    共用配置，转换会什么也不写就结束。
+    Each conversion has a folder and a LibreOffice profile of its own, removed whole afterwards: one shared with a
+    LibreOffice the user has open makes the conversion end without writing anything.
     """
     soffice = find_soffice()
     if soffice is None:
@@ -178,7 +181,7 @@ def _converted_to_pdf(path: Path, data_dir: Path) -> bytes:
              f"--infilter={LIBREOFFICE_FILTERS[path.suffix.lower()]}", "--convert-to", "pdf", "--outdir", str(folder),
              str(source)],
             capture_output=True, text=True, timeout=LIBREOFFICE_TIMEOUT_S)
-        if "source file could not be loaded" in result.stderr:  # 损坏，或者有密码
+        if "source file could not be loaded" in result.stderr:  # damaged, or password-protected
             raise UnreadableDocumentError(path, "LibreOffice cannot open it: it may be damaged or password-protected")
         result.check_returncode()
         return (folder / f"{source.stem}.pdf").read_bytes()
@@ -233,7 +236,7 @@ def _offline_odf_copy(document: Path, dest: Path) -> bool:
 
 
 def _webp_as_png(path: Path) -> bytes:
-    """一张 WebP 图片无损转成的 PNG。"""
+    """A WebP picture as a PNG, losslessly."""
     out = io.BytesIO()
     try:
         with Image.open(path) as image:
@@ -244,18 +247,20 @@ def _webp_as_png(path: Path) -> bytes:
 
 
 def _at_own_size(page: pymupdf.Page) -> np.ndarray:
-    """图片页按图片本身的像素宽度画出来，OCR 才能看清小字。"""
+    """A picture page drawn at the picture's own width in pixels, so OCR can read small text."""
     return render_page(page, max(info["width"] for info in page.get_image_info()))
 
 
 def _embedded_pictures(page: pymupdf.Page) -> list[dict]:
-    """页面上嵌入的图片：每张带着原始字节（image）、格式（ext）、像素尺寸和页面上的位置（bbox）。"""
+    """The pictures embedded in a page, each with its bytes (image), its format (ext), its size in pixels and where it
+    sits on the page (bbox)."""
     blocks = page.get_text("dict", flags=pymupdf.TEXT_PRESERVE_IMAGES)["blocks"]
     return [block for block in blocks if block["type"] == 1]
 
 
 def _save_figure(block: dict, folder: Path) -> Path:
-    """把一张嵌入图片按原来的格式存下来，文件名是它内容的 SHA-256，所以同样的图片只存一份。"""
+    """Store an embedded picture in its own format, named by the SHA-256 of its bytes, so the same picture is stored
+    once."""
     path = folder / f"{hashlib.sha256(block['image']).hexdigest()}.{block['ext']}"
     if not path.exists():
         folder.mkdir(parents=True, exist_ok=True)
@@ -264,7 +269,8 @@ def _save_figure(block: dict, folder: Path) -> Path:
 
 
 def page_picture_of(source: SourceRecord, page_number: int, data_dir: Path) -> Path:
-    """一页的图片，第一次要用时画出来，存在 data/pages 里。Office 文件转换一次，就把所有页都画出来。"""
+    """A page's picture, drawn the first time it is needed and kept in data/pages. An Office file is converted once
+    and all its pages drawn."""
     cached = page_picture(data_dir, source.sha256, page_number)
     if cached.exists():
         return cached

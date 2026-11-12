@@ -97,7 +97,7 @@ class PackageMeta:
 @dataclass(frozen=True)
 class SourceRecord:
     id: int
-    kind: str  # pdf、document、image 或 recording
+    kind: str  # pdf, pptx, document, image or recording
     path: Path
     size_bytes: int
     sha256: str
@@ -105,15 +105,15 @@ class SourceRecord:
 
 @dataclass(frozen=True)
 class FigureRecord:
-    """文档某一页上嵌入的一张图片。同样的图片在 `image_path` 只存一份。"""
+    """A picture embedded in a page of a document. The same picture is stored once, at `image_path`."""
 
     id: int
     content_id: int
     page_number: int
     image_path: Path
-    width: int  # 图片本身的像素尺寸
+    width: int  # the picture's own size in pixels
     height: int
-    bbox: tuple[float, float, float, float]  # 页面上的位置，单位是 point
+    bbox: tuple[float, float, float, float]  # where it sits on the page, in points
 
 
 @dataclass(frozen=True)
@@ -140,7 +140,7 @@ class FileRow:
     date_source: str = "unknown"  # metadata (inside the file), filename, file_mtime (its modified time) or unknown
     content_method: str | None = None  # the content fingerprint's method and version; None: not made yet
     content_sha256: str | None = None  # the content fingerprint; None: not made yet, or the content cannot be read
-    left_out: tuple[tuple[str, str | None], ...] = ()  # the fields the fingerprint leaves out, with their values, by name
+    left_out: tuple[tuple[str, str | None], ...] = ()  # the fields the fingerprint leaves out, and values, by name
     media_info: dict[str, Any] | None = None  # sizes, length, embedded pictures read when scanning; None: not read yet
     importance: float | None = None  # how important the file is, from 0 to 1; None: not known
 
@@ -182,11 +182,12 @@ class LogEntry:
 
 @dataclass(frozen=True)
 class DuplicateGroup:
-    """两个或更多内容完全相同的活动文件：字节相同，或者内容指纹相同。
+    """Two or more active files with exactly the same content: the same bytes, or the same content fingerprint.
 
-    `copies` are in keep order, so `copies[0]` is `keep`. `content_id`、`sha256` 和 `size_bytes` 是保留的那一份的。
-    `extra_bytes` 是其余几份一共占的空间。`match` 是 "same bytes"（每一份的字节都相同）或者 "same content"；
-    `differs_in` 是几份之间值不同的、内容指纹去掉的字段，按名字排序。
+    `copies` are in keep order, so `copies[0]` is `keep`. `content_id`, `sha256` and `size_bytes` are the kept copy's.
+    `extra_bytes` is the space the other copies take together. `match` is "same bytes" (every copy's bytes are the
+    same) or "same content"; `differs_in` names the fields the content fingerprint leaves out whose values differ
+    between the copies, in name order.
     """
 
     content_id: int

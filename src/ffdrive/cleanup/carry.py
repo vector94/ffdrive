@@ -16,23 +16,25 @@ from ffdrive.kinds import content_kind
 from ffdrive.probe import sha256_of
 from ffdrive.readable import size
 
-DEFAULT_WAIT = {"delete": timedelta(days=7), "downgrade": timedelta(days=30)}  # 批准到执行之间默认等多久
+# How long an approved mark waits before it is carried out, unless the admin gives a day
+DEFAULT_WAIT = {"delete": timedelta(days=7), "downgrade": timedelta(days=30)}
 
 
 def approve(catalogue: Catalogue, ids: list[int], by_whom: str, now: datetime,
             due_at: datetime | None = None) -> list[Mark]:
-    """批准这些提议，到 `due_at` 执行；没有给日期时，删除等 7 天，降级等 30 天。全部批准，或者一个都不批准。"""
+    """Approve these proposals, to be carried out on `due_at`; without a day, a deletion waits 7 days and a downgrade
+    30. All of them are approved, or none."""
     return _change(catalogue, ids, "proposed", "approved", by_whom, lambda mark: {
         "approved_by": by_whom, "approved_at": now, "due_at": due_at or now + DEFAULT_WAIT[mark.action]})
 
 
 def decline(catalogue: Catalogue, ids: list[int], by_whom: str) -> list[Mark]:
-    """拒绝这些提议；同一个内容的同一件事以后不再提出。"""
+    """Decline these proposals: the same thing is never proposed again for the same content."""
     return _change(catalogue, ids, "proposed", "declined", by_whom, lambda mark: {})
 
 
 def cancel(catalogue: Catalogue, ids: list[int], by_whom: str, now: datetime) -> list[Mark]:
-    """在执行以前取消已经批准的标记。"""
+    """Cancel approved marks before they are carried out."""
     return _change(catalogue, ids, "approved", "cancelled", by_whom, lambda mark: {"finished_at": now})
 
 
@@ -87,7 +89,7 @@ def _carry_out(catalogue: Catalogue, mark: Mark, data_dir: Path, now: datetime) 
     after moving the file into the bin, before recording it, is picked up where it stopped."""
     if mark.file_id is None:
         raise CannotDowngrade("its place was forgotten since it was marked")
-    if mark.action == "delete" and deletes_only_copy(mark):  # N1.1, checked again: a mark from before the rule never runs
+    if mark.action == "delete" and deletes_only_copy(mark):  # N1.1 again: a mark from before the rule never runs
         raise CannotDowngrade(ONLY_COPY)
     binned = bin_file(data_dir, mark)
     resumed = not mark.path.exists() and binned.is_file() and _is_the_file_marked(binned, mark)
@@ -121,7 +123,8 @@ def _carry_out(catalogue: Catalogue, mark: Mark, data_dir: Path, now: datetime) 
         if not resumed:
             move(mark.path, binned)
         _binned(catalogue, mark, "replaced", binned, now, placed=placed)
-        return {"outcome": f"replaced by {placed.name}; the recording is in the bin", "freed_bytes": before - package[1]}
+        return {"outcome": f"replaced by {placed.name}; the recording is in the bin",
+                "freed_bytes": before - package[1]}
     return _smaller_in_place(catalogue, mark, data_dir, before, now)
 
 

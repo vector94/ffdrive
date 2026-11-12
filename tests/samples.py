@@ -321,13 +321,13 @@ def _ffmpeg(*args: object) -> None:
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *map(str, args)], check=True)
 
 
-# --- 按页读取的新文件类型的样例 ------------------------------------------------------------------
+# --- samples of the new file types read page by page ---------------------------------------------
 
-DOCUMENTS_VERSION = "1"  # 改了下面的样例以后加一，缓存的样例才会重新生成
+DOCUMENTS_VERSION = "1"  # add one after changing the samples below, so the cached samples are made again
 
 TITLE = "Launch plan"
 BODY = "The launch moves to the second quarter."
-CHART_SIZE = (320, 200)  # 嵌在 Report 各个版本里的那张图，像素
+CHART_SIZE = (320, 200)  # the chart embedded in every version of Report, in pixels
 # An XPS file carries the font of its text: Arial on macOS, else DejaVu Sans, which LibreOffice brings on Linux
 XPS_FONTS = (Path("/System/Library/Fonts/Supplemental/Arial.ttf"), Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"))
 XPS_FONT = next((font for font in XPS_FONTS if font.exists()), None)
@@ -335,10 +335,10 @@ XPS_FONT = next((font for font in XPS_FONTS if font.exists()), None)
 
 @dataclass(frozen=True)
 class DocumentSet:
-    files: dict[str, Path]  # 每个新扩展名一个样例，键是扩展名，比如 ".docx"；每个样例都有 TITLE 这几个字
-    page_two: Path  # Roadmap.pdf 第 2 页画成的 PNG，录像里的第 2 页能和它对上
-    chart: Path  # 嵌在 Report 各个版本里的那张图
-    broken: dict[str, Path]  # 内容是随机字节的 .png、.docx 和 .epub
+    files: dict[str, Path]  # a sample per new extension, keyed by extension like ".docx"; each has the words of TITLE
+    page_two: Path  # page 2 of Roadmap.pdf drawn as a PNG; page 2 in the recording matches it
+    chart: Path  # the chart embedded in every version of Report
+    broken: dict[str, Path]  # a .png, a .docx and an .epub made of random bytes
 
 
 def _document_set(dest: Path) -> DocumentSet:
@@ -354,12 +354,12 @@ def _document_set(dest: Path) -> DocumentSet:
 
 
 def make_documents(dest: Path, pdf: Path) -> DocumentSet:
-    """在 `dest` 里生成每种新文件类型的样例；这一版已经生成过就直接用。
+    """Create a sample of every new file type in `dest`, or reuse them if this version already made them.
 
-    Office 文件和 EPUB 由 LibreOffice 生成，MOBI 由 Calibre 的 ebook-convert 从 EPUB 转出来。这台机器上没有能写
-    XPS 的工具，所以 XPS 由这里按格式写出它的几个 XML 部分。
+    LibreOffice makes the Office files and the EPUB; Calibre's ebook-convert turns the EPUB into the MOBI. No tool on
+    this machine can write XPS, so the XPS is written here: its few XML parts, as the format lays them out.
     """
-    dest = dest.resolve()  # LibreOffice 的用户配置要用绝对路径的 file URI
+    dest = dest.resolve()  # LibreOffice's user profile needs a file URI with an absolute path
     dest.mkdir(parents=True, exist_ok=True)
     documents = _document_set(dest)
     marker = dest / f".done-v{DOCUMENTS_VERSION}"
@@ -432,7 +432,7 @@ def _add_mobi(files: dict[str, Path]) -> None:
 
 
 def _picture(title: str, line: str) -> Image.Image:
-    """白底黑字的一张图，字大得让 OCR 读得清。"""
+    """A picture of black text on white, in letters large enough for OCR to read clearly."""
     picture = Image.new("RGB", (1000, 400), "white")
     draw = ImageDraw.Draw(picture)
     draw.text((40, 100), title, fill="black", font_size=72)
@@ -447,7 +447,8 @@ def _report_html(chart_uri: str, line: str) -> str:
 
 
 def _write_xps(path: Path) -> None:
-    """一页的 XPS：内容类型、指向文档序列的关系、文档序列、文档、页面和页面用的字体。"""
+    """A one-page XPS: the content types, the relationship pointing to the document sequence, the document sequence,
+    the document, the page and the font the page uses."""
     xps = "http://schemas.microsoft.com/xps/2005/06"
     with zipfile.ZipFile(path, "w") as z:
         z.writestr("[Content_Types].xml",
@@ -479,7 +480,7 @@ def _write_xps(path: Path) -> None:
 
 
 def _soffice(work: Path, *args: object) -> None:
-    """LibreOffice 在没有窗口的模式下转换，用 work 里自己的用户配置。"""
+    """A LibreOffice conversion with no window, using its own user profile in `work`."""
     from ffdrive.pptx import find_soffice
 
     subprocess.run([find_soffice(), f"-env:UserInstallation={(work / 'profile').as_uri()}", "--headless",

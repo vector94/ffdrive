@@ -101,7 +101,7 @@ def test_proposals_use_scanned_media_info_without_reprobing_disk_and_leave_large
     process_document(team / "Report.docx", catalogue=cat, data_dir=tmp_path / "data", out_dir=tmp_path / "out")
     inventory = Inventory(cat)
     for row in inventory.files(("active",)):
-        inventory.set_importance(row.id, 0.2)  # 重要程度低的大文件才提出降级
+        inventory.set_importance(row.id, 0.2)  # a downgrade is proposed only for large files of low importance
 
     def forbidden(*_args, **_kwargs):
         raise AssertionError("find_proposals should read dimensions from scanned media_info, not disk")

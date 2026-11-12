@@ -1,3 +1,3 @@
--- 每个文件的重要程度，从 0（不重要）到 1（很重要）。大文件拿它来比较：低于 0.5 的才提出降级，
--- 0.5 及以上的留着不动。NULL 表示还没有算出来，这样的大文件不提出降级。
+-- How important each file is, from 0 (not at all) to 1 (very). A large file is proposed for a downgrade only below
+-- 0.5; from 0.5 up it is left alone. NULL: not known yet, and such a large file is not proposed for a downgrade.
 ALTER TABLE files ADD COLUMN importance REAL CHECK (importance >= 0 AND importance <= 1);

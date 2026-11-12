@@ -6,14 +6,16 @@ import sys
 from datetime import UTC, date, datetime, time
 from pathlib import Path
 
-# 这个模块由 ffdrive 命令在启动时导入，所以顶部只导入轻的东西；清理的其余部分在命令里导入。
+# The ffdrive command imports this module when it starts, so only light modules are imported at the top; the rest of
+# clean-up is imported inside the commands.
 
 STATUSES = ("proposed", "approved", "done", "failed", "cancelled", "declined", "withdrawn", "restored")
-STEPS = (1440, 1080, 720, 480, 360)  # 缩小的尺寸，和 cleanup.media.STEPS 一样；这里不导入，命令启动时只导入轻的东西
+STEPS = (1440, 1080, 720, 480, 360)  # as cleanup.media.STEPS, not imported: the start stays light
 
 
 def add_parser(commands) -> None:
-    """ffdrive cleanup 和它的子命令。命令行里每一件事都由管理员自己指定：批准、拒绝和取消都要写出标记的编号。"""
+    """ffdrive cleanup and its commands. On the command line the admin names everything: approving, declining and
+    cancelling each take the marks' numbers."""
     cleanup = commands.add_parser("cleanup", help="propose, approve and carry out deletions and downgrades")
     sub = cleanup.add_subparsers(dest="cleanup_command", required=True)
     propose = sub.add_parser("propose", help="find what could go or be made smaller in the scanned places")
@@ -51,7 +53,7 @@ def add_parser(commands) -> None:
 
 
 def _add_what(command) -> None:
-    """要做的事：删除、缩小，或者只留文字。"""
+    """What to do: delete, shrink, or keep only the text."""
     what = command.add_mutually_exclusive_group(required=True)
     what.add_argument("--delete", action="store_true",
                       help="delete it: a copy whose content another copy keeps, or an empty file; the only copy of "

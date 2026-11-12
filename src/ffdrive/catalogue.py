@@ -49,7 +49,7 @@ _dumps = partial(json.dumps, default=_plain)
 
 
 class SourceInUseError(Exception):
-    """按页读取的文件（PDF、文档、图片），只要还有处理过的录像指向它的页，就不能先于这些录像删除。"""
+    """A file read page by page cannot be removed before the processed recordings that show its pages."""
 
     def __init__(self, source_id: int, users: list[str]):
         super().__init__(f"used by {', '.join(users)}")
@@ -386,14 +386,14 @@ class Catalogue:
 
     def add_figure(self, content_id: int, page_number: int, image_path: Path, width: int, height: int,
                    bbox: tuple[float, float, float, float]) -> int:
-        """记下文档某一页上嵌入的一张图片和它在页面上的位置。"""
+        """Remember a picture embedded in a document's page, and where it sits on the page."""
         return self._conn.execute(
             "INSERT INTO figures (content_id, page_number, image_path, width, height, bbox) "
             "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
             (content_id, page_number, str(image_path), width, height, list(bbox))).fetchone()[0]
 
     def figures_of(self, content_id: int) -> list[FigureRecord]:
-        """一个文件的嵌入图片，按页，同一页里按找到的顺序。"""
+        """A file's embedded pictures, by page, and on a page in the order they were found."""
         rows = self._conn.execute(
             "SELECT id, content_id, page_number, image_path, width, height, bbox FROM figures "
             "WHERE content_id = %s ORDER BY page_number, id", (content_id,)).fetchall()

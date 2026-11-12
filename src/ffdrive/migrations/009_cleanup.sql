@@ -6,16 +6,16 @@ CREATE TABLE cleanup_marks (
     file_id         BIGINT REFERENCES files(id) ON DELETE SET NULL,
     path            TEXT NOT NULL,
     place_name      TEXT NOT NULL,
-    sha256          CHAR(64),                            -- 标记时的字节 SHA-256；执行前再算一次，必须相同
+    sha256          CHAR(64),                            -- of the bytes when marked; checked again before carrying out
     size_bytes      BIGINT NOT NULL,
     action          TEXT NOT NULL CHECK (action IN ('delete', 'downgrade')),
     level           TEXT CHECK (level IN ('A', 'B', 'C')),  -- named as in the requirements; see cleanup/marks.py
     target          INTEGER CHECK (target IN (1440, 1080, 720, 480, 360)),  -- the size level C shrinks to
-    keep_file_id    BIGINT REFERENCES files(id) ON DELETE SET NULL,          -- 删除一份副本时保留的那一份
+    keep_file_id    BIGINT REFERENCES files(id) ON DELETE SET NULL,          -- the copy kept when a copy is deleted
     keep_path       TEXT,
     why             TEXT NOT NULL CHECK (why IN ('copy', 'empty', 'large', 'unchanged', 'admin')),
-    reason          TEXT NOT NULL,                       -- 给管理员看的原因
-    effects         TEXT NOT NULL,                       -- 执行以后失去什么、留下什么
+    reason          TEXT NOT NULL,                       -- why, for the admin
+    effects         TEXT NOT NULL,                       -- what is lost, and what stays, once carried out
     freed_bytes     BIGINT NOT NULL,
     freed_estimated BOOLEAN NOT NULL,                    -- level C's space is only known once made: an estimate
     status          TEXT NOT NULL CHECK (status IN ('proposed', 'approved', 'done', 'failed', 'cancelled',
@@ -24,14 +24,15 @@ CREATE TABLE cleanup_marks (
     proposed_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
     approved_by     TEXT,
     approved_at     TIMESTAMPTZ,
-    due_at          TIMESTAMPTZ,                         -- 批准以后执行的日期
+    due_at          TIMESTAMPTZ,                         -- the day to carry it out, once approved
     finished_at     TIMESTAMPTZ,
-    outcome         TEXT                                 -- 执行的结果，或者没有执行的原因
+    outcome         TEXT                                 -- how it went, or why it was not carried out
 );
 CREATE UNIQUE INDEX cleanup_one_open_mark ON cleanup_marks (file_id) WHERE status IN ('proposed', 'approved');
 CREATE INDEX cleanup_due ON cleanup_marks (due_at) WHERE status = 'approved';
 
--- 每个标记的每一步：提出、批准、拒绝、取消、撤回、执行、失败，谁做的，什么时候（N1.4）
+-- Every step of each mark: proposed, approved, declined, cancelled, withdrawn, carried out, failed, restored, purged;
+-- who did it, and when (N1.4)
 CREATE TABLE cleanup_history (
     id      BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     mark_id BIGINT NOT NULL REFERENCES cleanup_marks(id),

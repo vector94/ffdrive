@@ -20,18 +20,18 @@ from ffdrive.models import DuplicateGroup, FileRow
 from ffdrive.package import SUFFIX, package_level, package_sha256
 from ffdrive.readable import size
 
-FFDRIVE = "ffdrive"  # 由 ffdrive 自己提出的标记，proposed_by 写这个
-UNCHANGED_DAYS = 365  # 这么久没有改过的文件，看起来不再重要
-LEAVE_ALONE_FROM = 0.5  # 重要程度到这个数的大文件留着不动，低于它的提出降级
-ENOUGH_SAVED = 0.25  # 录像缩小一级至少要省下文件的这么多，不然只留文字和幻灯片
-PROCESSING_STEPS = ("speech", "slides", "package")  # 录像的包通过检查时，这几步都已完成
+FFDRIVE = "ffdrive"  # what proposed_by says for a mark ffdrive proposed itself
+UNCHANGED_DAYS = 365  # a file not changed for this long looks no longer important
+LEAVE_ALONE_FROM = 0.5  # a large file of at least this importance is left alone; below it, a downgrade is proposed
+ENOUGH_SAVED = 0.25  # a recording shrunk one size must save at least this share, or its smaller version replaces it
+PROCESSING_STEPS = ("speech", "slides", "package")  # these are all done when a recording's package passes its check
 # N1.1: the tool never deletes the only copy of any information. An empty file holds none, so it may go.
 ONLY_COPY = "it is the only copy of its content: ffdrive never deletes it"
 LAST_COPY = "every other copy is already marked for deletion, so it is the last one: ffdrive never deletes it"
 
 
 class MarkRefused(Exception):
-    """管理员要做的标记不能做。`reason` 是给人看的原因。"""
+    """A mark the admin asks for cannot be made. `reason` says why, for people."""
 
     def __init__(self, reason: str):
         super().__init__(reason)
@@ -45,8 +45,9 @@ class RefreshReport(NamedTuple):
 
 
 def checked_package(catalogue: Catalogue, content_id: int | None, sha256: str | None) -> tuple[Path, int] | None:
-    """这个内容通过检查的包和它的大小，没有时给 None。检查：包是这个文件做的（manifest 里的 SHA-256 相同），
-    manifest 里提到的每张图片都在；录像的处理每一步都已完成（N1.6）。"""
+    """This content's package that passes its check, and its size; None when there is none. The check: the package
+    was made from this file (the SHA-256 in its manifest is the same), every picture the manifest names is there,
+    and for a recording every processing step is done (N1.6)."""
     if content_id is None or sha256 is None:
         return None
     found = catalogue.package_of(content_id)
@@ -67,9 +68,11 @@ def checked_package(catalogue: Catalogue, content_id: int | None, sha256: str | 
 
 def find_proposals(catalogue: Catalogue, now: datetime, unchanged_days: int = UNCHANGED_DAYS,
                    large_bytes: dict[str, int] = LARGE_BYTES) -> list[Proposal]:
-    """ffdrive 对扫描过的地点提出的每一件事：删除不保留的完全相同的副本和空文件，把重要程度低的大文件和很久没改的
-    文件降级。重复组里的每一份，包括保留的那一份，都只在重复组里处理，不提出降级。只读文件，什么都不改（N1.5）。
-    读不出来的文件从不提出（8.8）。`large_bytes` 是每类文件算作大文件的大小。"""
+    """Everything ffdrive proposes for the scanned places: delete the exact copies not kept, and empty files;
+    downgrade large files of low importance and files not changed for a long time. Every copy in a duplicate group,
+    the one kept too, is dealt with in its group only and never proposed for a downgrade. It only reads files and
+    changes nothing (N1.5). A file that cannot be read is never proposed (8.8). `large_bytes` is the size from which
+    a file of each kind counts as large."""
     proposals: list[Proposal] = []
     grouped: set[int] = set()
     for group in find_duplicates(catalogue):
@@ -88,8 +91,9 @@ def find_proposals(catalogue: Catalogue, now: datetime, unchanged_days: int = UN
 
 def refresh_proposals(catalogue: Catalogue, now: datetime, unchanged_days: int = UNCHANGED_DAYS,
                       large_bytes: dict[str, int] = LARGE_BYTES) -> RefreshReport:
-    """把 ffdrive 的提议换成最新的：新的加上，还成立的换上最新的数字，不再成立的撤回。管理员自己的标记、已经
-    批准的标记和被拒绝过的事都不动。"""
+    """Bring ffdrive's proposals up to date: add the new ones, give those that still hold the latest numbers, and
+    withdraw those that no longer hold. The admin's own marks, approved marks and things declined before are left
+    alone."""
     marks = Marks(catalogue)
     proposals = find_proposals(catalogue, now, unchanged_days, large_bytes)
     added = updated = withdrawn = 0
@@ -99,12 +103,12 @@ def refresh_proposals(catalogue: Catalogue, now: datetime, unchanged_days: int =
         for proposal in proposals:
             kept = open_marks.get(proposal.keep_file_id)
             if marks.declined(proposal) or (kept is not None and kept.action == "delete"):
-                continue  # 拒绝过的事不再提出；保留的那一份自己被标记删除时，不提出删除这一份
+                continue  # declined before, or the copy to keep is itself marked for deletion: not proposed
             wanted.add(proposal.file_id)
             existing = open_marks.get(proposal.file_id)
             if existing is not None and (existing.status != "proposed" or existing.proposed_by != FFDRIVE
                                          or existing.changed_by is not None):
-                continue  # 已经批准的、管理员自己的、管理员改过的标记都不动
+                continue  # approved marks, the admin's own marks and marks the admin changed are left alone
             if existing is not None and (existing.action, existing.level, existing.target) == (
                     proposal.action, proposal.level, proposal.target):
                 marks.refresh(existing.id, proposal)
@@ -127,7 +131,7 @@ def refresh_proposals(catalogue: Catalogue, now: datetime, unchanged_days: int =
 
 
 def file_at(catalogue: Catalogue, path: Path) -> FileRow:
-    """扫描过的地点里这个路径上的文件。"""
+    """The file at this path in a scanned place."""
     wanted = Path(path).expanduser().resolve()
     row = next((r for r in Inventory(catalogue).files(("active", "empty", "unreadable")) if r.path == wanted), None)
     if row is None:
@@ -137,8 +141,8 @@ def file_at(catalogue: Catalogue, path: Path) -> FileRow:
 
 def admin_proposal(catalogue: Catalogue, path: Path, action: str, level: str | None, target: int | None,
                    now: datetime) -> Proposal:
-    """管理员自己要做的一件事，先检查能不能做：每个级别只给做得出来的文件；一个文件只有一个未结束的标记。删除唯一的
-    一份只有管理员自己可以选，影响里说清楚内容从此没有了（N1.1）。"""
+    """Something the admin wants done, checked first: a level only for a file it can be made from, and only one
+    unfinished mark per file. Deleting the only copy, or the last copy not marked for deletion, is refused (N1.1)."""
     row = file_at(catalogue, path)
     if row.state == "unreadable":
         raise MarkRefused(f"it cannot be read ({row.note}); the admin decides about it outside ffdrive")
@@ -170,8 +174,9 @@ def deletes_only_copy(mark: Proposal | Mark) -> bool:
 
 
 def mark_choices(catalogue: Catalogue, mark_id: int) -> tuple[Mark, list[Proposal]]:
-    """一个还在提议中的标记可以改成的每一件事：删除，以及这个文件做得出来、能省下空间的每个降级级别和尺寸；现在的这
-    一件也在里面。标记不存在时抛出 KeyError。"""
+    """Everything a mark that is still proposed can be changed to: deleting the file, and every level and size of
+    downgrade this file can be made into that saves space; what the mark is now is among them. Raises KeyError when
+    there is no such mark."""
     marks = Marks(catalogue)
     mark = marks.get(mark_id)
     if mark.status != "proposed":
@@ -188,15 +193,15 @@ def mark_choices(catalogue: Catalogue, mark_id: int) -> tuple[Mark, list[Proposa
         for level, target in levels:
             proposal = _level(catalogue, row, level, target, mark.why, [mark.reason])
             if not isinstance(proposal, str) and proposal.freed_bytes > 0:
-                # 一份副本改成降级以后还属于它的重复组：保留的那一份不变
+                # a copy changed to a downgrade still belongs to its duplicate group: the copy kept stays the same
                 found.append(replace(proposal, keep_file_id=mark.keep_file_id, keep_path=mark.keep_path))
     return mark, found
 
 
 def change_mark(catalogue: Catalogue, mark_id: int, action: str, level: str | None, target: int | None,
                 by_whom: str, now: datetime) -> Mark:
-    """管理员把一个还在提议中的标记改成另一件事。级别 C 没有给尺寸时，降到比它现在小的第一级。改过的标记 ffdrive
-    重新提议时不再动。"""
+    """The admin changes a mark that is still proposed to something else. Level C with no size given goes down to
+    the first size below the file's. ffdrive leaves a changed mark alone when it proposes again."""
     with catalogue.transaction():
         mark, found = mark_choices(catalogue, mark_id)
         if action == "downgrade" and level == "C" and target is None:
@@ -237,9 +242,11 @@ def _empty_proposal(row: FileRow, why: str) -> Proposal:
 
 def _downgrade(catalogue: Catalogue, row: FileRow, now: datetime, unchanged_days: int,
                large_bytes: dict[str, int]) -> Proposal | None:
-    """一个文件该做的降级，没有时给 None。很久没改的和重要程度低于 LEAVE_ALONE_FROM 的大文件才降级；重要程度够高
-    或者还没有算出来的大文件留着不动。录像先缩小一级（B）；缩小不了，或者省下的不到文件的 ENOUGH_SAVED，才只留文字和
-    幻灯片（A）。文档只留文字和图片（A'）。大的图片和 PDF 缩小一级（B）。"""
+    """The downgrade a file should get, or None. Only files not changed for a long time, and large files of
+    importance below LEAVE_ALONE_FROM, are downgraded; a large file important enough, or whose importance is not
+    worked out yet, is left alone. A recording is first shrunk one size (C); only if it cannot be, or that saves less
+    than ENOUGH_SAVED of the file, is it replaced by its smaller version (A or B). A document is left alone. Large
+    pictures and PDFs are shrunk one size (C)."""
     kind = content_kind(row.path)
     unchanged = row.modified_at is not None and now - row.modified_at >= timedelta(days=unchanged_days)
     large = (is_large(row.size_bytes, kind, large_bytes) and row.importance is not None
@@ -265,8 +272,9 @@ def _downgrade(catalogue: Catalogue, row: FileRow, now: datetime, unchanged_days
 
 def _level(catalogue: Catalogue, row: FileRow, level: str | None, target: int | None, why: str,
            reasons: list[str]) -> Proposal | str:
-    """把一个文件降到 `level` 的提议；做不出来时给原因。级别 C 没有给尺寸时，降到比它现在小的第一级。
-    有扫描时记下的 `media_info` 就直接用，不再去磁盘上读文件。给人看的话里不说级别的名字，只说做什么。"""
+    """The proposal to downgrade a file to `level`, or why it cannot be done. Level C with no size given goes down to
+    the first size below the file's. When the scan recorded `media_info`, that is used and the file is not read from
+    disk again. The words for people never name the level; they say what it does."""
     kind = content_kind(row.path)
     reason = "; ".join(reasons)
 
@@ -329,11 +337,12 @@ def _level(catalogue: Catalogue, row: FileRow, level: str | None, target: int | 
             freed = sum(_scaled(stored, chosen, short_px) for short_px, stored in pairs if short_px > chosen)
             return proposal(f"Pictures larger than {chosen}p are scaled down; every page, its text and its drawings "
                             "stay.", freed, True, chosen)
-    except (CannotDowngrade, OSError, pymupdf.FileDataError) as error:  # OSError: Pillow 读不出的图片也是
+    except (CannotDowngrade, OSError, pymupdf.FileDataError) as error:  # OSError: also a picture Pillow cannot read
         return f"it cannot be read: {getattr(error, 'reason', error)}"
     return f"only recordings, pictures and PDFs can be shrunk, not {kind} files"
 
 
 def _scaled(size_bytes: int, target: int, current: int) -> int:
-    """缩小以后大约省下的字节：大小大致和像素数成正比。只是估计，做出来以后记下真正的数字。"""
+    """About how many bytes shrinking saves: the size is roughly in proportion to the number of pixels. Only an
+    estimate: the real number is recorded once it is done."""
     return round(size_bytes * (1 - (target / current) ** 2))

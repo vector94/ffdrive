@@ -617,7 +617,7 @@ export interface paths {
         };
         /**
          * Tree Files
-         * @description 一个文件夹直接放着的文件，从大到小，一页；X-Total-Count 是一共有多少个。
+         * @description One page of the files directly in a folder, the largest first; X-Total-Count says how many there are.
          */
         get: operations["tree_files_api_tree_files_get"];
         put?: never;
@@ -799,7 +799,7 @@ export interface components {
         };
         /**
          * ChoiceReply
-         * @description 一个提议可以改成的一件事。删除唯一的一份从来不在里面（N1.1）。
+         * @description One thing a proposal can be changed to. Deleting the only copy is never among them (N1.1).
          */
         ChoiceReply: {
             /**
@@ -947,7 +947,7 @@ export interface components {
         };
         /**
          * DuplicateProposalsReply
-         * @description 一组完全相同的文件：保留的那一份，和提出删除的其余几份。
+         * @description A group of exact copies: the one kept, and the others, proposed for deletion.
          */
         DuplicateProposalsReply: {
             /** Copies */
@@ -1184,7 +1184,7 @@ export interface components {
         };
         /**
          * MarkReply
-         * @description 一个清理标记：对一个文件要做的事、为什么、做了以后的影响和省下的空间，以及它走到了哪一步。
+         * @description A clean-up mark: what to do to a file and why, its effects and the space it frees, and how far it has got.
          */
         MarkReply: {
             /**
@@ -1360,7 +1360,8 @@ export interface components {
         };
         /**
          * ProposalsReply
-         * @description 还在提议中的标记分成三组：重复组（大的在前，一样大时份数多的在前）、降级（文件大的在前）、空文件。
+         * @description The marks still proposed, in three groups: duplicate groups (the largest first, and of the same size, the one
+         *     with most copies first), downgrades (the largest file first) and empty files.
          */
         ProposalsReply: {
             /** Downgrades */

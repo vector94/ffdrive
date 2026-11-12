@@ -8,7 +8,7 @@ from psycopg.types.json import Jsonb
 
 from ffdrive.catalogue import Catalogue
 
-OPEN = ("proposed", "approved")  # 还没有结束的标记；每个文件最多一个
+OPEN = ("proposed", "approved")  # marks not finished yet; at most one per file
 # A downgrade's level, named as in the requirements: A and B replace a recording with its smaller version, which keeps
 # the text and slides (A) and also the sound (B); C keeps the file in its own format, smaller: a video at a lower
 # resolution, a picture with fewer pixels, a PDF with smaller pictures. People only ever see what it does, in plain
@@ -33,19 +33,19 @@ class CleanupRefused(Exception):
 
 @dataclass(frozen=True)
 class Proposal:
-    """对一个文件提出的一件事：删除它，或者把它降到某个级别。"""
+    """One thing proposed for a file: delete it, or downgrade it to a level."""
 
     file_id: int
     path: Path
     place_name: str
     sha256: str | None
     size_bytes: int
-    action: str  # delete 或 downgrade
+    action: str  # delete or downgrade
     level: str | None  # A, B or C (see KEPT); None for a deletion
     target: int | None  # the size level C shrinks to, such as 720
-    keep_file_id: int | None  # 删除一份副本时保留的那一份
+    keep_file_id: int | None  # the copy kept, when a copy is deleted
     keep_path: Path | None
-    why: str  # copy、empty、large、unchanged 或 admin
+    why: str  # copy, empty, large, unchanged or admin
     reason: str
     effects: str
     freed_bytes: int
@@ -78,17 +78,17 @@ class Mark:
     due_at: datetime | None
     finished_at: datetime | None
     outcome: str | None
-    changed_by: str | None  # 管理员改过这个提议时是谁；ffdrive 重新提议时不再动改过的标记
+    changed_by: str | None  # the admin who changed this proposal; ffdrive leaves it alone when proposing again
     changed_at: datetime | None
 
     @property
     def what(self) -> str:
-        """这件事用平常的话说：删除，或者降到哪个级别。"""
+        """What it does, in plain words: delete, or which level it downgrades to."""
         return describe(self.action, self.level, self.target)
 
 
 def describe(action: str, level: str | None, target: int | None) -> str:
-    """一件事用平常的话说："delete"、"shrink to 720p"、"keep only the text and slides" 这样。"""
+    """A thing to do, in plain words, such as "delete", "shrink to 720p" or "keep only the text and slides"."""
     if action == "delete":
         return "delete"
     if level == "C":
@@ -106,7 +106,7 @@ class HistoryEntry:
 
 
 class Marks:
-    """清理标记和它们的历史，存在 catalogue 的数据库里。清理的 SQL 都在这里。"""
+    """Clean-up marks and their history, kept in the catalogue's database. The SQL for them is here."""
 
     def __init__(self, catalogue: Catalogue):
         self._conn = catalogue.connection
@@ -125,7 +125,7 @@ class Marks:
         return mark
 
     def refresh(self, mark_id: int, proposal: Proposal) -> None:
-        """一个还在提议中的标记换上最新的原因、影响和空间。"""
+        """Give a mark that is still proposed the latest reason, effects and space freed."""
         self._conn.execute(
             "UPDATE cleanup_marks SET sha256 = %s, size_bytes = %s, keep_file_id = %s, keep_path = %s, reason = %s, "
             "effects = %s, freed_bytes = %s, freed_estimated = %s WHERE id = %s AND status = 'proposed'",
@@ -134,7 +134,8 @@ class Marks:
              proposal.freed_bytes, proposal.freed_estimated, mark_id))
 
     def change(self, mark: Mark, proposal: Proposal, by_whom: str, now: datetime) -> Mark:
-        """管理员把一个还在提议中的标记改成另一件事：删除或者降到某个级别和尺寸。原因留着，影响和空间换成新的。"""
+        """The admin changes a mark that is still proposed to something else: delete, or downgrade to a level and
+        size. The reason stays; the effects and the space freed are replaced."""
         self._conn.execute(
             "UPDATE cleanup_marks SET action = %s, level = %s, target = %s, keep_file_id = %s, keep_path = %s, "
             "effects = %s, freed_bytes = %s, freed_estimated = %s, changed_by = %s, changed_at = %s "
@@ -153,46 +154,46 @@ class Marks:
         return _mark(row)
 
     def open_marks(self) -> dict[int, Mark]:
-        """每个有未结束标记的文件，按文件 id。"""
+        """The unfinished mark of every file that has one, by file id."""
         rows = self._conn.execute(f"SELECT {_COLUMNS} FROM cleanup_marks WHERE status = ANY(%s) AND file_id IS NOT NULL",
                                   (list(OPEN),)).fetchall()
         return {mark.file_id: mark for mark in map(_mark, rows)}
 
     def orphaned_proposals(self, by_whom: str) -> list[Mark]:
-        """地点被忘掉以后，不再对应任何文件、还在提议中的标记。"""
+        """Marks still proposed that belong to no file any more, after their place was forgotten."""
         rows = self._conn.execute(
             f"SELECT {_COLUMNS} FROM cleanup_marks WHERE status = 'proposed' AND proposed_by = %s AND file_id IS NULL "
             "ORDER BY id", (by_whom,)).fetchall()
         return [_mark(row) for row in rows]
 
     def all(self, statuses: tuple[str, ...] | None = None) -> list[Mark]:
-        """标记，最新的在前；可以只要某几种状态的。"""
+        """The marks, the newest first; optionally only those in some statuses."""
         rows = self._conn.execute(
             f"SELECT {_COLUMNS} FROM cleanup_marks WHERE (%s::text[] IS NULL OR status = ANY(%s)) ORDER BY id DESC",
             (list(statuses) if statuses else None, list(statuses) if statuses else None)).fetchall()
         return [_mark(row) for row in rows]
 
     def kept_files(self, file_ids: set[int]) -> dict[int, tuple[str, int]]:
-        """删除副本时保留的那几份文件现在所在的地点和大小，按文件 id。"""
+        """The place and size, as they are now, of the copies kept when other copies are deleted, by file id."""
         rows = self._conn.execute("SELECT f.id, p.name, f.size_bytes FROM files f JOIN places p ON p.id = f.place_id "
                                   "WHERE f.id = ANY(%s)", (list(file_ids),)).fetchall()
         return {file_id: (place, size_bytes) for file_id, place, size_bytes in rows}
 
     def declined(self, proposal: Proposal) -> bool:
-        """管理员是否已经拒绝过同一个内容的同一件事；拒绝过的不再提出。"""
+        """Whether the admin already declined the same thing for the same content; if so, it is not proposed again."""
         return self._conn.execute(
             "SELECT 1 FROM cleanup_marks WHERE status = 'declined' AND path = %s AND sha256 IS NOT DISTINCT FROM %s "
             "AND action = %s AND level IS NOT DISTINCT FROM %s AND target IS NOT DISTINCT FROM %s LIMIT 1",
             (str(proposal.path), proposal.sha256, proposal.action, proposal.level, proposal.target)).fetchone() is not None
 
     def due(self, now: datetime) -> list[Mark]:
-        """已经批准、到了日期的标记，日期早的在前。"""
+        """Approved marks whose day has come, the earliest first."""
         rows = self._conn.execute(f"SELECT {_COLUMNS} FROM cleanup_marks WHERE status = 'approved' AND due_at <= %s "
                                   "ORDER BY due_at, id", (now,)).fetchall()
         return [_mark(row) for row in rows]
 
     def set_status(self, mark_id: int, status: str, by_whom: str, detail: dict | None = None, **fields) -> None:
-        """改变一个标记的状态，同时写进历史。`fields` 是同时要改的列，比如 due_at。"""
+        """Change a mark's status, noted in its history. `fields` are columns to change with it, such as due_at."""
         names = ["status", *fields]
         self._conn.execute(f"UPDATE cleanup_marks SET {', '.join(f'{n} = %s' for n in names)} WHERE id = %s",
                            (status, *fields.values(), mark_id))
@@ -208,7 +209,8 @@ class Marks:
         return [HistoryEntry(*row) for row in rows]
 
     def take_run_lock(self) -> bool:
-        """在这个连接上拿住执行清理的锁；另一个进程正在执行时给 False，不等待。"""
+        """Take the lock for carrying out clean-up, on this connection. Gives False at once, without waiting, when
+        another process is carrying it out."""
         return self._conn.execute("SELECT pg_try_advisory_lock(hashtext('ffdrive-cleanup'))").fetchone()[0]
 
     def release_run_lock(self) -> None:

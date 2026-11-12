@@ -15,7 +15,7 @@ const mark = (id: number, extra: object = {}) => ({
 
 type Copy = ReturnType<typeof mark>;
 
-/** 一个重复组：保留的那一份和提出删除的几份。 */
+/** A duplicate group: the copy kept and the copies proposed for deletion. */
 const group = (keep: string, copies: Copy[], extra: object = {}) => ({
   keep_path: `/team/${keep}`, keep_place: "Team site", size_bytes: 1_200_000, files: 1 + copies.length, copies,
   freed_bytes: copies.reduce((sum, copy) => sum + copy.freed_bytes, 0), ...extra,
@@ -198,7 +198,7 @@ test("the admin changes a proposal: the choices show what each frees, none delet
     await waitFor(() => expect(screen.queryByRole("group", { name: "Change what happens to Talk.mp4" })).toBeNull());
     const sent = fetch.mock.calls.find(([input]) => String(input).endsWith("/api/cleanup/marks/7/change"));
     expect(JSON.parse(String(sent?.[1]?.body))).toEqual({ action: "downgrade", level: "C", target: 360 });
-    expect(document.body.textContent).not.toMatch(/level/i); // 给人看的话里没有级别的名字
+    expect(document.body.textContent).not.toMatch(/level/i); // the text shown to people never names a level
   });
 
 const inBin = (extra: object = {}) => ({

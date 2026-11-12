@@ -19,11 +19,12 @@ VIDEO_ENCODERS = {".mp4": ["-c:v:0", "libx264", "-crf", "23", "-preset", "medium
                   ".webm": ["-c:v:0", "libvpx-vp9", "-crf", "33", "-b:v:0", "0"]}
 JPEG_QUALITY = 90
 PDF_JPEG_QUALITY = 85
-DURATION_TOLERANCE_S = 0.5  # 重新编码以后，时长最多差这么多
+DURATION_TOLERANCE_S = 0.5  # after encoding again, the length may differ by this much at most
 
 
 class CannotDowngrade(Exception):
-    """这个文件做不出所要的级别，或者做出来的结果没有通过检查。`reason` 是给人看的原因。"""
+    """The file cannot be brought to the level asked for, or what was made did not pass its check. `reason` says
+    why, for people."""
 
     def __init__(self, reason: str):
         super().__init__(reason)
@@ -44,7 +45,7 @@ def step_below(size: int) -> int | None:
 
 
 def video_size(path: Path) -> VideoSize | None:
-    """录像画面的宽和高、时长和声音流的个数；只有声音的录像给 None。"""
+    """A recording's picture width and height, length and number of sound streams; None when it has only sound."""
     found = _probe(path)
     pictures = [s for s in found["streams"] if s.get("codec_type") == "video"
                 and not s.get("disposition", {}).get("attached_pic")]
@@ -68,7 +69,7 @@ def picture_size(path: Path) -> tuple[int, int]:
 
 
 def pdf_pictures(path: Path) -> list[tuple[int, int, int, int]]:
-    """PDF 里的每张图片：xref、像素宽、像素高、存储的字节数；同一张图片只列一次。"""
+    """Every picture in a PDF: its xref, width and height in pixels, and stored bytes; each picture only once."""
     found: dict[int, tuple[int, int, int, int]] = {}
     with pymupdf.open(path) as doc:
         for page in doc:
@@ -79,7 +80,8 @@ def pdf_pictures(path: Path) -> list[tuple[int, int, int, int]]:
 
 
 def smaller_video(src: Path, dst: Path, target: int) -> None:
-    """把录像的画面缩到 `target` 的高，宽按比例；声音和字幕照原样复制。做出来以后检查高、时长和声音流。"""
+    """Scale a recording's picture down to a height of `target`, the width in proportion; the sound and the subtitles
+    are copied as they are. What was made is then checked: its height, length and sound streams."""
     encoder = VIDEO_ENCODERS.get(src.suffix.lower())
     if encoder is None:
         raise CannotDowngrade(f"ffdrive cannot shrink {src.suffix} recordings")
@@ -99,7 +101,8 @@ def smaller_video(src: Path, dst: Path, target: int) -> None:
 
 
 def smaller_picture(src: Path, dst: Path, target: int) -> None:
-    """把图片缩到较短的一边为 `target`，每一帧都缩，格式、颜色配置和 EXIF 照旧。"""
+    """Scale a picture down so that its shorter side is `target`, every frame of it; its format, colour profile and
+    EXIF stay as they were."""
     with Image.open(src) as image:
         width, height = image.size
         scale = target / min(width, height)
@@ -124,8 +127,9 @@ def smaller_picture(src: Path, dst: Path, target: int) -> None:
 
 
 def smaller_pdf(src: Path, dst: Path, target: int) -> None:
-    """把 PDF 里较短的一边大于 `target` 的图片缩到 `target`；照片仍是 JPEG，其余的是 PNG。文字、矢量图和页面不变：
-    做出来以后检查页数和每一页的文字。"""
+    """Scale the pictures in a PDF whose shorter side is larger than `target` down to `target`; photos stay JPEG, the
+    others become PNG. The text, the drawings and the pages stay the same: the number of pages and each page's text
+    are checked afterwards."""
     with pymupdf.open(src) as doc:
         done: set[int] = set()
         for page in doc:
@@ -153,8 +157,9 @@ def smaller_pdf(src: Path, dst: Path, target: int) -> None:
 
 
 def place_package(package: Path, original: Path) -> Path:
-    """把一个包复制到原文件所在的文件夹，以原文件命名，比如 Kick off.mp4 旁边的 Kick off.ffdrive；这个名字已经有
-    别的东西时，名字后面加上序号。先复制成隐藏的文件夹，检查每个文件的大小，再改成正式的名字。"""
+    """Copy a package, a recording's smaller version, into the original file's folder, named after the file, such
+    as Kick off.ffdrive next to Kick off.mp4; when something else has that name already, a number is added after
+    the name. It is copied as a hidden folder first, and gets its real name once every file's size is checked."""
     from ffdrive.package import SUFFIX
 
     destination = original.parent / f"{original.stem}{SUFFIX}"

@@ -25,16 +25,16 @@ Status = Literal["proposed", "approved", "done", "failed", "cancelled", "decline
 
 
 class MarkReply(BaseModel):
-    """一个清理标记：对一个文件要做的事、为什么、做了以后的影响和省下的空间，以及它走到了哪一步。"""
+    """A clean-up mark: what to do to a file and why, its effects and the space it frees, and how far it has got."""
     id: int
     path: str
     place_name: str
     action: Literal["delete", "downgrade"]
     level: Literal["A", "B", "C"] | None
     target: int | None
-    what: str  # 这件事用平常的话说，比如 "shrink to 720p"；级别的名字不给人看
+    what: str  # what it does in plain words, such as "shrink to 720p"; people never see the level's name
     keep_path: str | None
-    size_bytes: int  # 标记时文件的大小
+    size_bytes: int  # the file's size when it was marked
     why: Literal["copy", "empty", "large", "unchanged", "admin"]
     reason: str
     effects: str
@@ -48,12 +48,12 @@ class MarkReply(BaseModel):
     due_at: datetime | None
     finished_at: datetime | None
     outcome: str | None
-    changed_by: str | None  # 管理员改过这个提议时是谁
+    changed_by: str | None  # the admin who changed this proposal, if one did
     changed_at: datetime | None
 
 
 class ChoiceReply(BaseModel):
-    """一个提议可以改成的一件事。删除唯一的一份从来不在里面（N1.1）。"""
+    """One thing a proposal can be changed to. Deleting the only copy is never among them (N1.1)."""
     action: Literal["delete", "downgrade"]
     level: Literal["A", "B", "C"] | None
     target: int | None
@@ -61,19 +61,19 @@ class ChoiceReply(BaseModel):
     effects: str
     freed_bytes: int
     freed_estimated: bool
-    current: bool  # 提议现在就是这一件
+    current: bool  # this is what the proposal is now
 
 
 class ChangeRequest(BaseModel):
     action: Literal["delete", "downgrade"]
     level: Literal["A", "B", "C"] | None = None
-    target: Literal[1440, 1080, 720, 480, 360] | None = None  # 缩小时没有给，就缩小一级
+    target: Literal[1440, 1080, 720, 480, 360] | None = None  # not given when shrinking: shrink one size
 
 
 class DuplicateProposalsReply(BaseModel):
-    """一组完全相同的文件：保留的那一份，和提出删除的其余几份。"""
+    """A group of exact copies: the one kept, and the others, proposed for deletion."""
     keep_path: str
-    keep_place: str | None  # None：保留的那一份已经不在扫描过的地点里
+    keep_place: str | None  # None: the copy kept is no longer in a scanned place
     size_bytes: int
     files: int
     copies: list[MarkReply]
@@ -81,7 +81,8 @@ class DuplicateProposalsReply(BaseModel):
 
 
 class ProposalsReply(BaseModel):
-    """还在提议中的标记分成三组：重复组（大的在前，一样大时份数多的在前）、降级（文件大的在前）、空文件。"""
+    """The marks still proposed, in three groups: duplicate groups (the largest first, and of the same size, the one
+    with most copies first), downgrades (the largest file first) and empty files."""
     duplicates: list[DuplicateProposalsReply]
     downgrades: list[MarkReply]
     empty: list[MarkReply]
@@ -98,11 +99,11 @@ class MarkIds(BaseModel):
 
 
 class ApproveRequest(MarkIds):
-    due_on: date | None = None  # 没有给时，删除等 7 天，降级等 30 天
+    due_on: date | None = None  # left out: a deletion waits 7 days, a downgrade 30
 
 
 class MarkRequest(BaseModel):
-    path: str  # 扫描过的地点里的一个文件
+    path: str  # a file in a scanned place
     action: Literal["delete", "downgrade"]
     level: Literal["A", "B", "C"] | None = None
     target: Literal[1440, 1080, 720, 480, 360] | None = None
@@ -165,7 +166,7 @@ class CleanupStatsReply(BaseModel):
 
 
 def cleanup_router(catalogue: Callable[[], Iterator[Catalogue]], data_dir: Path) -> APIRouter:
-    """清理的 API。界面把提议默认全部选上；这里只做界面要求的事。"""
+    """The clean-up API. The page selects every proposal by default; this only does what the page asks for."""
     router = APIRouter(prefix="/api/cleanup")
     me = getpass.getuser()
 
@@ -291,7 +292,8 @@ def _reply(mark: Mark) -> dict:
 
 
 class CleanupRunner:
-    """应用开着的时候，每隔 `every_s` 秒执行一次到了日期的标记。数据库连不上，或者另一个进程正在执行时，等下一次。"""
+    """While the app runs, carries out the marks whose day has come, every `every_s` seconds. When the database
+    cannot be reached, or another process is carrying them out, it waits for the next time."""
 
     def __init__(self, database_url: str, data_dir: Path, every_s: float):
         self.database_url, self.data_dir, self.every_s = database_url, data_dir, every_s
@@ -316,7 +318,7 @@ class CleanupRunner:
             return
         try:
             run_due(catalogue, self.data_dir, datetime.now(UTC), getpass.getuser())
-        except (CleanupRefused, psycopg.OperationalError):  # 另一个进程正在执行，或者数据库中途停了
+        except (CleanupRefused, psycopg.OperationalError):  # another run is going on, or the database stopped midway
             pass
         finally:
             catalogue.close()

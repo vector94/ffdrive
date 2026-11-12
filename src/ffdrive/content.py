@@ -18,47 +18,51 @@ from PIL import Image, ImageSequence, UnidentifiedImageError
 
 from ffdrive.kinds import IMAGE_TYPES, RECORDING_TYPES
 
-# 每个文件的内容指纹：对文件内容的固定形式取 SHA-256，只去掉保存或下载时会变的字段。文件格式也算在指纹里，
-# 所以 PNG 只会和 PNG 相同。这个模块由扫描器调用，不能加载 OpenCV。
+# Each file's content fingerprint: the SHA-256 of a fixed form of its content, leaving out only the fields that change
+# when a file is saved or downloaded. The format counts too, so a PNG is only ever the same as a PNG. The scanner
+# calls this module, so it must not load OpenCV.
 
 METHODS = {"pdf": "pdf-objects-1", "office": "office-parts-1", "odf": "odf-parts-1", "epub": "epub-parts-1",
            "zip": "zip-parts-1", "pixels": "pixels-1", "streams": "streams-1", "bytes": "bytes"}
-CURRENT_METHODS = frozenset(METHODS.values())  # 存下的方法不在这里面，就要重新计算
+CURRENT_METHODS = frozenset(METHODS.values())  # a fingerprint made by any other method is made again
 
-OFFICE_TYPES = {".docx", ".pptx", ".xlsx", ".xps"}  # OPC 包：零件和它们之间的关系
+OFFICE_TYPES = {".docx", ".pptx", ".xlsx", ".xps"}  # OPC packages: parts and the relationships between them
 ODF_TYPES = {".odt", ".odp"}
 
-# --- 去掉的字段，每种格式一张表 ---------------------------------------------------------------------
+# --- the fields left out, a list for each format ------------------------------------------------------
 
-PDF_INFO_LEFT_OUT = ("/CreationDate", "/ModDate", "/Producer", "/Creator")  # 文档信息字典里的
-PDF_LEFT_OUT_ANYWHERE = ("/Metadata", "/LastModified", "/PieceInfo")  # XMP、修改时间、保存它的程序的私有数据
+PDF_INFO_LEFT_OUT = ("/CreationDate", "/ModDate", "/Producer", "/Creator")  # in the document information dictionary
+# Anywhere in a PDF: XMP metadata, the time it was changed, and private data of the program that saved it
+PDF_LEFT_OUT_ANYWHERE = ("/Metadata", "/LastModified", "/PieceInfo")
 OFFICE_CORE_LEFT_OUT = ("created", "modified", "lastModifiedBy", "lastPrinted", "revision")  # docProps/core.xml
 OFFICE_APP_LEFT_OUT = ("Application", "AppVersion", "TotalTime", "Pages", "Words", "Characters",
                        "CharactersWithSpaces", "Lines", "Paragraphs", "Slides", "Notes", "HiddenSlides",
                        "MMClips")  # docProps/app.xml
 ODF_META_LEFT_OUT = ("creation-date", "date", "editing-duration", "editing-cycles", "generator",
-                     "document-statistic", "print-date", "printed-by", "creator")  # meta.xml；creator 是最后编辑的人
-ODF_PARTS_LEFT_OUT = ("settings.xml", "Thumbnails/thumbnail.png")  # 窗口和光标设置，保存时画的预览
-EPUB_LEFT_OUT = ("date", "dcterms:modified")  # OPF 文件 metadata 里的
-PICTURE_KEPT = ("icc_profile", "transparency", "gamma", "chromaticity", "srgb", "loop", "background")  # 影响显示的
+                     "document-statistic", "print-date", "printed-by", "creator")  # meta.xml; creator: the last editor
+ODF_PARTS_LEFT_OUT = ("settings.xml", "Thumbnails/thumbnail.png")  # window and cursor settings; the saved preview
+EPUB_LEFT_OUT = ("date", "dcterms:modified")  # in the OPF file's metadata
+# The settings that change how a picture looks: kept
+PICTURE_KEPT = ("icc_profile", "transparency", "gamma", "chromaticity", "srgb", "loop", "background")
 
 _CORE_RELATIONSHIP = "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties"
 _APP_RELATIONSHIPS = ("http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties",
                       "http://purl.oclc.org/ooxml/officeDocument/relationships/extendedProperties")
 _THUMBNAIL_RELATIONSHIP = "http://schemas.openxmlformats.org/package/2006/relationships/metadata/thumbnail"
 _PDF_GENERAL_FILTERS = {"/FlateDecode", "/Fl", "/LZWDecode", "/LZW", "/ASCII85Decode", "/A85", "/ASCIIHexDecode",
-                        "/AHx", "/RunLengthDecode", "/RL"}  # 只是压缩方式，解码以后比较
-_PDF_PACKING_KEYS = ("/Length", "/Filter", "/DecodeParms", "/DL")  # 解码以后的流不再需要这些
-_ORIENTATION = 274  # EXIF 的 Orientation 标签
+                        "/AHx", "/RunLengthDecode", "/RL"}  # only ways of packing: compared once decoded
+_PDF_PACKING_KEYS = ("/Length", "/Filter", "/DecodeParms", "/DL")  # a decoded stream needs these no more
+_ORIENTATION = 274  # EXIF's Orientation tag
 
 
 @dataclass(frozen=True)
 class ContentFingerprint:
-    """一个文件的内容指纹。`sha256` 为 None 时内容读不出来，`note` 说明原因，这个文件只按字节比较。"""
+    """A file's content fingerprint. `sha256` is None when the content cannot be read: `note` says why, and the file
+    is only compared by its bytes."""
 
     method: str
     sha256: str | None
-    left_out: dict[str, str | None] = field(default_factory=dict)  # 去掉的字段和它们的值，相同的文件之间比较用
+    left_out: dict[str, str | None] = field(default_factory=dict)  # the fields left out and their values
     note: str | None = None
 
 
@@ -69,7 +73,7 @@ class _Unreadable(Exception):
 
 
 class _Digest:
-    """按顺序写入的各部分，每部分带长度，所以拼接方式不会让两种内容得到同样的 SHA-256。"""
+    """Parts written in order, each with its length, so no two contents can get the same SHA-256 by how they join."""
 
     def __init__(self):
         self._hash = hashlib.sha256()
@@ -81,7 +85,7 @@ class _Digest:
             self._hash.update(data)
 
     def put_stream(self, label: str, chunks: Iterable[bytes]) -> None:
-        """长度事先不知道的一段，比如 ffmpeg 的输出；只用在最后一段。"""
+        """A part whose length is not known beforehand, such as ffmpeg's output; only ever the last part."""
         self.put(label)
         for chunk in chunks:
             self._hash.update(chunk)
@@ -91,7 +95,7 @@ class _Digest:
 
 
 def method_for(path: Path) -> str:
-    """这个文件用哪种方法算内容指纹，按扩展名。"""
+    """The method that makes this file's content fingerprint, by its ending."""
     suffix = path.suffix.lower()
     if suffix == ".pdf":
         return METHODS["pdf"]
@@ -111,7 +115,7 @@ def method_for(path: Path) -> str:
 
 
 def content_fingerprint(path: Path, byte_sha256: str) -> ContentFingerprint:
-    """文件的内容指纹。没有保存时字段的格式，内容指纹就是字节的 SHA-256。"""
+    """A file's content fingerprint. For a format with no fields set on saving, it is the SHA-256 of the bytes."""
     method = method_for(path)
     if method == METHODS["bytes"]:
         return ContentFingerprint(method, byte_sha256)
@@ -121,13 +125,13 @@ def content_fingerprint(path: Path, byte_sha256: str) -> ContentFingerprint:
         _READERS[method](path, digest, left_out)
     except _Unreadable as error:
         return ContentFingerprint(method, None, note=error.reason)
-    except OSError as error:  # 扫描以后文件变得打不开
+    except OSError as error:  # it can no longer be opened since it was scanned
         return ContentFingerprint(method, None, note=f"cannot be read: {error.strerror or error}")
     return ContentFingerprint(method, digest.hexdigest(), left_out)
 
 
 def _value(value: object) -> str | None:
-    """去掉的字段的值，存成 JSON：短的文字照原样，其余的存它的 SHA-256。"""
+    """A left-out field's value as kept in JSON: short text as it is, anything else as its SHA-256."""
     if value is None:
         return None
     if isinstance(value, bytes):
@@ -139,7 +143,8 @@ def _value(value: object) -> str | None:
 # --- PDF ----------------------------------------------------------------------------------------------
 
 def _pdf(path: Path, digest: _Digest, left_out: dict) -> None:
-    """从文档的根和文档信息字典出发，按固定顺序写下能到达的每个对象；对象编号和文件布局不算。"""
+    """Write every object reachable from the document's root and its information dictionary, in a fixed order; object
+    numbers and the file's layout do not count."""
     try:
         pdf = pikepdf.open(path)
     except pikepdf.PasswordError as error:
@@ -164,7 +169,7 @@ class _PdfWalker:
     def __init__(self, digest: _Digest, info_objgen: tuple[int, int] | None):
         self.digest = digest
         self.info_objgen = info_objgen
-        self.numbers: dict[tuple[int, int], int] = {}  # 间接对象 -> 第一次到达它的顺序号
+        self.numbers: dict[tuple[int, int], int] = {}  # an indirect object -> the order it was first reached in
         self.queue: deque = deque()
         self.left_out: dict[str, str | None] = {}
         self._left_digests: dict[str, _Digest] = {}
@@ -174,7 +179,8 @@ class _PdfWalker:
         self._drain()
 
     def walk_info(self, info: pikepdf.Object) -> None:
-        """文档信息字典里留下的字段；一个字段都没留下时什么都不写，和没有这个字典一样。"""
+        """The fields kept from the document information dictionary; when none is left, nothing is written, as if there
+        were no dictionary."""
         keys = [str(key) for key in info.keys()]
         if all(key in PDF_INFO_LEFT_OUT or key in PDF_LEFT_OUT_ANYWHERE for key in keys):
             for key in keys:
@@ -236,10 +242,10 @@ class _PdfWalker:
         filters = obj.get("/Filter")
         names = ([str(f) for f in filters] if isinstance(filters, pikepdf.Array)
                  else [] if filters is None else [str(filters)])
-        if all(name in _PDF_GENERAL_FILTERS for name in names):  # 只是压缩：比较解码以后的数据
+        if all(name in _PDF_GENERAL_FILTERS for name in names):  # only packing: the decoded data are compared
             self.dictionary(obj, skip=_PDF_PACKING_KEYS)
             self.digest.put("data", obj.read_bytes())
-        else:  # JPEG、JPEG 2000、JBIG2 等图片：按存储的样子比较，过滤器也留着
+        else:  # pictures such as JPEG, JPEG 2000, JBIG2: compared as stored, filters kept
             self.dictionary(obj, skip=("/Length",))
             self.digest.put("data", obj.read_raw_bytes())
 
@@ -248,12 +254,12 @@ class _PdfWalker:
         if info:
             self.left_out[name] = None if value is None else _value(str(value))
             return
-        part = self._left_digests.setdefault(name, _Digest())  # 这一类去掉的东西合在一起记一个 SHA-256
+        part = self._left_digests.setdefault(name, _Digest())  # what is left out of this kind is kept as one SHA-256
         _PdfWalker(part, None).walk(value)
         self.left_out[name] = f"sha256:{part.hexdigest()}"
 
 
-# --- zip 包：Office、ODF、EPUB、CBZ ---------------------------------------------------------------
+# --- zip packages: Office, ODF, EPUB, CBZ -------------------------------------------------------------
 
 def _open_zip(path: Path) -> zipfile.ZipFile:
     try:
@@ -277,13 +283,15 @@ def _parse(data: bytes) -> ET.Element:
 
 
 def _canonical(element: ET.Element) -> bytes:
-    """一个元素的规范形式。前缀改写成 n0、n1……，所以结果不受原来的前缀，也不受这个进程里别的代码在
-    ElementTree 登记过的前缀影响：同一个文件在哪个进程里算，指纹都一样。"""
+    """An element's canonical form. Prefixes are written n0, n1 and so on, so neither the original prefixes nor those
+    other code in this process registered with ElementTree change it: a file gets the same fingerprint in any
+    process."""
     return ET.canonicalize(ET.tostring(element, encoding="unicode"), rewrite_prefixes=True).encode()
 
 
 def _canonical_xml(data: bytes) -> bytes:
-    """一个 XML 部分的规范形式：属性顺序、空元素的写法、前缀名这类等价的写法变成一样，元素里的文字照原样。"""
+    """An XML part's canonical form: equal ways of writing it, such as the order of attributes, how an empty element is
+    written and the prefixes' names, become the same; the text in its elements stays as it is."""
     try:
         return ET.canonicalize(from_file=io.BytesIO(data), rewrite_prefixes=True).encode()
     except ET.ParseError as error:
@@ -295,7 +303,8 @@ def _local(tag: str) -> str:
 
 
 def _sorted_children(data: bytes, drop: Callable[[ET.Element], bool]) -> bytes:
-    """根元素和它的子元素，子元素按规范形式排序；顺序没有意义的列表（内容类型、关系、清单）用这个。"""
+    """The root element and its children, sorted by their canonical form: for lists whose order means nothing (content
+    types, relationships, manifests)."""
     root = _parse(data)
     kept = sorted(_canonical(child) for child in root if not drop(child))
     head = json.dumps([root.tag, sorted(root.attrib.items())]).encode()
@@ -304,8 +313,9 @@ def _sorted_children(data: bytes, drop: Callable[[ET.Element], bool]) -> bytes:
 
 def _without(data: bytes, parent_of: Callable[[ET.Element], ET.Element], left_names: tuple[str, ...],
              left_out: dict) -> bytes | None:
-    """去掉属性列表里的保存时字段，把去掉的值记下。空的属性（没有文字、属性和子元素，比如 <Template/>）和没有
-    这个属性一样，也去掉。一个属性都没剩下时给 None，就像这个部分不存在。"""
+    """Remove the fields set on saving from a list of properties, keeping the values removed. An empty property (no
+    text, attributes or children, such as <Template/>) is the same as none, so it goes too. None when no property is
+    left, as if the part were not there."""
     root = _parse(data)
     parent = parent_of(root)
     kept = 0
@@ -321,13 +331,14 @@ def _without(data: bytes, parent_of: Callable[[ET.Element], ET.Element], left_na
 
 
 def _office(path: Path, digest: _Digest, left_out: dict) -> None:
-    """OPC 包（DOCX、PPTX、XLSX、XPS）：每个零件按名字排序（名字不分大小写），XML 零件取规范形式。"""
+    """An OPC package (DOCX, PPTX, XLSX, XPS): each part in order of its name (letter case aside), XML parts in their
+    canonical form."""
     with _open_zip(path) as archive:
         names = {info.filename.casefold(): info.filename for info in archive.infolist() if not info.is_dir()}
         if "[content_types].xml" not in names or "_rels/.rels" not in names:
             raise _Unreadable("cannot be read: not an Office file, or damaged")
         relationships = _parse(_read(archive, names["_rels/.rels"]))
-        special = {}  # 零件名（小写，不带开头的 /）-> 它是哪一种保存时零件
+        special = {}  # a part's name (lower case, no leading /) -> which kind of part written on saving it is
         for rel in relationships:
             kind = {_CORE_RELATIONSHIP: "core", _THUMBNAIL_RELATIONSHIP: "thumbnail",
                     **{t: "app" for t in _APP_RELATIONSHIPS}}.get(rel.get("Type", ""))
@@ -344,7 +355,7 @@ def _office(path: Path, digest: _Digest, left_out: dict) -> None:
         def dropped_type(e: ET.Element) -> bool:
             if _local(e.tag) == "Override":
                 return e.get("PartName", "").lstrip("/").casefold() in special
-            return e.get("Extension", "").casefold() not in used  # 只有去掉的零件用到的扩展名
+            return e.get("Extension", "").casefold() not in used  # an ending only the parts left out use
 
         for key in sorted(names):
             data = _read(archive, names[key])
@@ -374,7 +385,8 @@ def _is_xml(content_type: str) -> bool:
 
 
 def _odf(path: Path, digest: _Digest, left_out: dict) -> None:
-    """ODF 包（ODT、ODP）：每个文件按名字排序，XML 文件取规范形式，meta.xml 去掉保存时字段。"""
+    """An ODF package (ODT, ODP): each file in name order, XML files in their canonical form, meta.xml without the
+    fields set on saving."""
     with _open_zip(path) as archive:
         names = sorted(info.filename for info in archive.infolist() if not info.is_dir())
         if "mimetype" not in names or "META-INF/manifest.xml" not in names:
@@ -398,7 +410,7 @@ def _odf(path: Path, digest: _Digest, left_out: dict) -> None:
 
 
 def _office_meta(root: ET.Element) -> ET.Element:
-    """meta.xml 里装着属性的 office:meta 元素。"""
+    """The office:meta element of meta.xml, which holds the properties."""
     meta = next((child for child in root if _local(child.tag) == "meta"), None)
     if meta is None:
         raise _Unreadable("cannot be read: meta.xml has no office:meta")
@@ -406,7 +418,8 @@ def _office_meta(root: ET.Element) -> ET.Element:
 
 
 def _epub(path: Path, digest: _Digest, left_out: dict) -> None:
-    """EPUB：每个文件按名字排序，XML 文件取规范形式，OPF 文件的 metadata 去掉修改日期。"""
+    """An EPUB: each file in name order, XML files in their canonical form, and the OPF file's metadata without the
+    dates changed."""
     with _open_zip(path) as archive:
         names = sorted(info.filename for info in archive.infolist() if not info.is_dir())
         if "META-INF/container.xml" not in names:
@@ -444,16 +457,18 @@ def _epub_package(data: bytes, left_out: dict) -> bytes:
 
 
 def _zip(path: Path, digest: _Digest, left_out: dict) -> None:
-    """CBZ：里面的每个文件按名字排序，按原样的字节比较；zip 自己的顺序、压缩和时间不算。"""
+    """A CBZ: each file in it in name order, compared by its bytes as they are; the zip's own order, packing and times
+    do not count."""
     with _open_zip(path) as archive:
         for name in sorted(info.filename for info in archive.infolist() if not info.is_dir()):
             digest.put("part", name, _read(archive, name))
 
 
-# --- 图片 ---------------------------------------------------------------------------------------------
+# --- pictures -----------------------------------------------------------------------------------------
 
 def _pixels(path: Path, digest: _Digest, left_out: dict) -> None:
-    """图片：格式、每一帧的模式、尺寸、调色板、像素和时长，以及影响显示的设置和 EXIF 的方向。"""
+    """A picture: its format, and each frame's mode, size, palette, pixels and duration, with the settings that change
+    how it looks and EXIF's orientation."""
     try:
         with Image.open(path) as image:
             digest.put("format", image.format, "orientation", str(image.getexif().get(_ORIENTATION)))
@@ -469,11 +484,12 @@ def _pixels(path: Path, digest: _Digest, left_out: dict) -> None:
         raise _Unreadable("not a picture, or damaged") from error
 
 
-# --- 录像 ---------------------------------------------------------------------------------------------
+# --- recordings ---------------------------------------------------------------------------------------
 
 def _streams(path: Path, digest: _Digest, left_out: dict) -> None:
-    """录像：容器的格式名、每个流的设置（不含标签）和它的附加数据的哈希、章节，以及 ffmpeg 不重新编码时
-    每个数据包的流、时间、大小和数据的哈希。容器和流的标签都去掉。"""
+    """A recording: its container's format name, each stream's settings (not its tags) and a hash of its extra data,
+    its chapters, and for each packet, as ffmpeg copies it without encoding again, its stream, times, size and a hash
+    of its data. The tags of the container and of the streams are left out."""
     probe = subprocess.run(["ffprobe", "-v", "error", "-show_format", "-show_streams", "-show_chapters",
                             "-show_data_hash", "sha256", "-of", "json", str(path)], capture_output=True, text=True)
     if probe.returncode != 0:

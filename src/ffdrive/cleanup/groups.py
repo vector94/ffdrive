@@ -9,28 +9,29 @@ from ffdrive.cleanup.marks import Mark, Marks
 
 @dataclass(frozen=True)
 class DuplicateProposals:
-    """一组完全相同的文件：保留的那一份，和提出删除的其余几份。"""
+    """A group of exact copies: the one kept, and the others, proposed for deletion."""
 
     keep_path: Path
-    keep_place: str | None  # 保留的那一份所在的地点；None：它已经不在扫描过的地点里
-    size_bytes: int  # 一份的大小，几份里最大的那个
-    files: int  # 保留的那一份加上提出删除的几份
-    copies: list[Mark]  # 提出删除（或者管理员改成降级）的几份，按地点和路径排列
+    keep_place: str | None  # the place the copy kept is in; None: it is no longer in a scanned place
+    size_bytes: int  # the size of one copy, the largest of them
+    files: int  # the copy kept plus the copies proposed for deletion
+    copies: list[Mark]  # the copies proposed for deletion (or changed to a downgrade by the admin), by place and path
     freed_bytes: int
 
 
 @dataclass(frozen=True)
 class ProposalGroups:
-    """清理页面上还在提议中的标记，分成三组，都直接从数据库里的标记读出来。"""
+    """The marks still proposed on the clean-up page, in three groups, all read straight from the marks in the
+    database."""
 
-    duplicates: list[DuplicateProposals]  # 大的在前，一样大时份数多的在前
-    downgrades: list[Mark]  # 文件大的在前
-    empty: list[Mark]  # 按路径排列
+    duplicates: list[DuplicateProposals]  # the largest first, and of the same size, the one with most copies first
+    downgrades: list[Mark]  # the largest file first
+    empty: list[Mark]  # by path
 
 
 def proposal_groups(catalogue: Catalogue) -> ProposalGroups:
-    """把还在提议中的标记分组：副本的标记按保留的那一份分成重复组，降级的标记一组，删除空文件的标记一组。管理员改过
-    的标记留在原来的组里。"""
+    """Group the marks still proposed: marks on copies into duplicate groups by the copy kept, downgrades in one
+    group, and deletions of empty files in another. A mark the admin changed stays in the group it was in."""
     marks = Marks(catalogue)
     proposed = marks.all(("proposed",))
     kept = marks.kept_files({mark.keep_file_id for mark in proposed if mark.keep_file_id is not None})
@@ -40,9 +41,9 @@ def proposal_groups(catalogue: Catalogue) -> ProposalGroups:
     for mark in proposed:
         if mark.why == "empty" or (mark.action == "delete" and mark.sha256 is None):
             empty.append(mark)
-        elif mark.keep_path is not None:  # 一份副本，删除它或者管理员改成了降级：都还在它的重复组里
+        elif mark.keep_path is not None:  # a copy to delete, or one the admin changed to downgrade: still in its group
             by_keep.setdefault(mark.keep_path, []).append(mark)
-        else:  # 降级，或者管理员把降级改成了删除唯一的一份
+        else:  # a downgrade, or one the admin changed to deleting the only copy before that was refused
             downgrades.append(mark)
 
     duplicates = []

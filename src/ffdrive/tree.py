@@ -102,8 +102,9 @@ def place_trees(catalogue: Catalogue, *, max_files: int = MAX_DIRECT_FILES) -> l
 
 
 def folder_files(catalogue: Catalogue, place: str, path: str, limit: int, offset: int) -> tuple[list[FileLeaf], int]:
-    """一个地点里某个文件夹（`path` 相对于地点的文件夹，"" 是地点本身）直接放着的文件，从大到小，一页；以及一共有
-    多少个。树里每个文件夹只带最大的几个文件，其余的从这里一页一页地取。地点不存在时抛出 UnknownPlaceError。"""
+    """One page of the files directly in a folder of a place (`path` is relative to the place's folder, "" the place
+    itself), the largest first; and how many there are in all. The tree holds only each folder's largest files: the
+    rest come from here, a page at a time. Raises UnknownPlaceError for a place that does not exist."""
     inventory = Inventory(catalogue)
     roots = inventory.place_roots()
     if place not in roots:

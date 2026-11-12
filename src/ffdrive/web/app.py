@@ -385,7 +385,7 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
     @app.get("/api/tree/files", response_model=list[FileLeafReply])
     def tree_files(response: Response, place: str, path: str = "", limit: int = Query(50, ge=1, le=500),
                    offset: int = Query(0, ge=0), cat: Catalogue = Depends(catalogue)):
-        """一个文件夹直接放着的文件，从大到小，一页；X-Total-Count 是一共有多少个。"""
+        """One page of the files directly in a folder, the largest first; X-Total-Count says how many there are."""
         try:
             files, total = folder_files(cat, place, path, limit, offset)
         except UnknownPlaceError as e:

@@ -31,7 +31,7 @@ def fingerprint(path: Path):
 
 
 def same(a: Path, b: Path) -> bool:
-    """两个文件的内容指纹是否相同；两个都必须算得出来。"""
+    """Whether two files have the same content fingerprint; both must have one."""
     first, second = fingerprint(a), fingerprint(b)
     assert first.sha256 and second.sha256, (first.note, second.note)
     return first.sha256 == second.sha256
@@ -43,8 +43,9 @@ def local(tag: str) -> str:
 
 def repack(src: Path, dst: Path, change=None, add=(), first: str | None = None,
            compression=zipfile.ZIP_DEFLATED) -> Path:
-    """把 zip 按相反的顺序、用另一种压缩重新打包。`change(name, data)` 给出新的字节，给 None 时去掉这个文件；
-    `add` 加入新文件；`first` 是必须放在最前面、不压缩的文件，比如 ODF 和 EPUB 的 mimetype。"""
+    """Pack a zip again in reverse order, with another compression. `change(name, data)` gives the new bytes, or None
+    to leave the file out; `add` adds new files; `first` is the file that must come first, uncompressed, such as the
+    mimetype of ODF and EPUB."""
     with zipfile.ZipFile(src) as archive:
         items = [(info.filename, archive.read(info.filename)) for info in archive.infolist()]
     if change is not None:
@@ -59,7 +60,7 @@ def repack(src: Path, dst: Path, change=None, add=(), first: str | None = None,
 
 
 def edit_part(part: str, edit):
-    """给 repack 用：只改名为 `part` 的 XML 文件，`edit(root)` 原地修改它的元素树。"""
+    """For repack: change only the XML file named `part`, where `edit(root)` changes its element tree in place."""
     def change(name: str, data: bytes) -> bytes:
         if name != part:
             return data
@@ -70,7 +71,7 @@ def edit_part(part: str, edit):
 
 
 def set_child(parent: ET.Element, namespace: str, name: str, text: str) -> None:
-    """把名为 `name` 的子元素的文字改成 `text`；没有这个子元素时加上一个。"""
+    """Set the text of the child element named `name` to `text`; add that child when there is none."""
     child = next((c for c in parent if local(c.tag) == name), None)
     if child is None:
         child = ET.SubElement(parent, f"{{{namespace}}}{name}")
@@ -97,7 +98,7 @@ def saved_with_pikepdf(src: Path, dst: Path, change=None, **options) -> Path:
 
 
 def made_pdf(path: Path, text: str, field_value: str | None = None) -> Path:
-    """用 PyMuPDF 新做一个一页的 PDF；它自己的创建时间、修改时间和 ID 每次都不同。"""
+    """Make a new one-page PDF with PyMuPDF, which gives it a new creation time, change time and ID every time."""
     doc = pymupdf.open()
     page = doc.new_page()
     page.insert_text((72, 72), text, fontsize=20)
@@ -192,7 +193,7 @@ def test_a_pdf_that_cannot_be_opened_has_a_note_and_no_fingerprint(locked_pdf, t
     assert (fingerprint(broken).sha256, fingerprint(broken).note) == (None, "not a PDF, or damaged")
 
 
-# --- DOCX、PPTX、XLSX、XPS ------------------------------------------------------------------------
+# --- DOCX, PPTX, XLSX, XPS ----------------------------------------------------------------------------
 
 def test_an_office_file_packed_again_has_the_same_content(documents, tmp_path):
     for suffix in (".docx", ".pptx", ".xlsx", ".xps"):
@@ -272,7 +273,7 @@ def test_an_office_file_with_one_more_character_is_different(documents, tmp_path
 
 def deck(path: Path, notes: str = "Mention the pilot team.", hidden: bool = False,
          modified: datetime = datetime(2026, 11, 12, 10, 0, 0)) -> Path:
-    """用 python-pptx 做一个两页的演示文稿，第二页可以藏起来。"""
+    """Make a two-slide deck with python-pptx; the second slide can be hidden."""
     presentation = Presentation()
     for title in ("Launch plan", "Budget"):
         slide = presentation.slides.add_slide(presentation.slide_layouts[1])
@@ -325,7 +326,7 @@ def test_an_office_file_that_cannot_be_read_has_a_note(documents):
     assert found.sha256 is None and found.note.startswith("cannot be read")
 
 
-# --- ODT、ODP ------------------------------------------------------------------------------------
+# --- ODT, ODP -----------------------------------------------------------------------------------------
 
 def odf_meta(field: str, text: str):
     namespace = DC if field in ("date", "creator", "title") else ODF_META
@@ -382,7 +383,7 @@ def test_an_opendocument_with_one_more_character_is_different(documents, tmp_pat
     assert not same(original, changed)
 
 
-# --- EPUB、CBZ ------------------------------------------------------------------------------------
+# --- EPUB, CBZ ----------------------------------------------------------------------------------------
 
 def package_name(epub: Path) -> str:
     with zipfile.ZipFile(epub) as archive:
@@ -422,7 +423,7 @@ def test_a_comic_packed_again_has_the_same_content_and_one_with_another_page_doe
     assert not same(original, changed)
 
 
-# --- 图片 ---------------------------------------------------------------------------------------------
+# --- pictures -----------------------------------------------------------------------------------------
 
 def picture() -> Image.Image:
     image = Image.new("RGB", (64, 48), "white")
@@ -447,7 +448,7 @@ def test_a_jpeg_with_another_exif_date_has_the_same_content_and_another_orientat
         path = tmp_path / name
         shutil.copyfile(tmp_path / "photo.jpg", path)
         piexif.insert(piexif.dump({"0th": {piexif.ImageIFD.DateTime: date, piexif.ImageIFD.Orientation: orientation}}),
-                      str(path))  # 不重新编码，只换 EXIF
+                      str(path))  # only the EXIF is replaced; the picture is not encoded again
         return path
     first = with_exif("a.jpg", b"2026:11:12 10:00:00", 1)
     assert same(first, with_exif("b.jpg", b"2030:12:31 23:59:59", 1)) and "exif" in fingerprint(first).left_out
@@ -481,7 +482,7 @@ def test_a_picture_that_cannot_be_read_has_a_note(documents):
         None, "not a picture, or damaged")
 
 
-# --- 录像 ---------------------------------------------------------------------------------------------
+# --- recordings ---------------------------------------------------------------------------------------
 
 def test_a_recording_with_another_title_or_creation_time_has_the_same_content(samples, tmp_path):
     ffmpeg("-i", samples.video, "-map", "0", "-c", "copy", tmp_path / "copy.mp4")
@@ -505,7 +506,7 @@ def test_a_recording_that_cannot_be_read_has_a_note(samples):
         None, "cannot be read as a recording")
 
 
-# --- 其余的文件 ---------------------------------------------------------------------------------------
+# --- other files --------------------------------------------------------------------------------------
 
 def test_a_text_file_is_compared_byte_for_byte(documents):
     found = fingerprint(documents.files[".txt"])

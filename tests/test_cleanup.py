@@ -27,17 +27,17 @@ from ffdrive.scan import scan_place
 
 NOW = datetime(2026, 11, 12, 12, 0, tzinfo=UTC)
 LONG_AGO = NOW - timedelta(days=400)
-EVERY_SIZE = {"recording": 1, "image": 1, "pdf": 1}  # 每个录像、图片和 PDF 都算大文件
+EVERY_SIZE = {"recording": 1, "image": 1, "pdf": 1}  # every recording, picture and PDF counts as large
 
 
 def aged(*paths: Path) -> None:
-    """让文件看起来 400 天没有改过。"""
+    """Make the files look as if they have not changed in 400 days."""
     for path in paths:
         os.utime(path, (LONG_AGO.timestamp(), LONG_AGO.timestamp()))
 
 
 def rated(cat: Catalogue, importance: float | None, *names: str) -> None:
-    """记下扫描过的文件的重要程度；没有给名字时记下每一个文件的。"""
+    """Record the importance of the scanned files named, or of every file when no name is given."""
     inventory = Inventory(cat)
     for row in inventory.files(("active",)):
         if not names or row.path.name in names:
@@ -49,7 +49,7 @@ def by_path(proposals) -> dict[str, object]:
 
 
 def video(path: Path, size: str = "1920x1080", seconds: int = 4) -> Path:
-    """一段画面一直在动、带声音的录像，用高画质编码，缩小以后一定变小。"""
+    """A recording with sound whose picture keeps moving, encoded at high quality: shrunk, it is always smaller."""
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"testsrc2=size={size}:rate=25",
                     "-f", "lavfi", "-i", "sine=frequency=440", "-t", str(seconds), "-c:v", "libx264", "-crf", "16",
                     "-c:a", "aac", "-shortest", str(path)], check=True)
@@ -57,7 +57,7 @@ def video(path: Path, size: str = "1920x1080", seconds: int = 4) -> Path:
 
 
 def picture(path: Path, size=(4000, 3000), **options) -> Path:
-    """线条组成的图：缩小以后的 PNG 反而可能更大。"""
+    """A picture made of lines: once shrunk, the PNG may even be larger."""
     image = Image.new("RGB", size, "white")
     draw = ImageDraw.Draw(image)
     for x in range(0, size[0], 50):
@@ -67,7 +67,7 @@ def picture(path: Path, size=(4000, 3000), **options) -> Path:
 
 
 def photo(path: Path, size=(4000, 3000)) -> Path:
-    """像照片一样有噪点的图：缩小以后一定变小。"""
+    """A picture with noise, like a photo: shrunk, it is always smaller."""
     noise = Image.effect_noise(size, 60)
     Image.merge("RGB", (noise, Image.linear_gradient("L").resize(size), noise.transpose(Image.Transpose.FLIP_LEFT_RIGHT))
                 ).save(path)
@@ -84,7 +84,7 @@ def pdf_with_picture(path: Path, picture_path: Path) -> Path:
     return path
 
 
-# --- 提议 ---------------------------------------------------------------------------------------------
+# --- proposals ----------------------------------------------------------------------------------------
 
 def test_copies_not_kept_and_empty_files_are_proposed_for_deletion(cat, samples, tmp_path):
     team = place_with(tmp_path / "team", samples.pdf)
@@ -117,7 +117,7 @@ def test_an_old_recording_is_shrunk_first_and_an_old_document_is_never_replaced_
     assert "Report.docx" not in found  # its text and pictures alone would lose its pages as they are (7.2, 11.3)
 
 
-@pytest.mark.parametrize("height", [360, 400])  # 360p 不能再缩小；400p 缩到 360p 只省下大约 19%
+@pytest.mark.parametrize("height", [360, 400])  # 360p cannot be shrunk further; 400p to 360p saves only about 19%
 def test_an_old_recording_that_cannot_be_shrunk_enough_keeps_only_its_text_and_slides_once_processed(cat, samples,
                                                                                                   tmp_path, height):
     team = tmp_path / "team"
@@ -127,7 +127,7 @@ def test_an_old_recording_that_cannot_be_shrunk_enough_keeps_only_its_text_and_s
                     "-c:v", "libx264", str(small)], check=True)
     aged(small)
     scan_place(cat, team, name="Team site", kind="shared_site")
-    assert find_proposals(cat, NOW) == []  # 还没有处理过，不能只留文字和幻灯片
+    assert find_proposals(cat, NOW) == []  # not processed yet, so it cannot keep only its text and slides
     recording = process_recording(small, catalogue=cat, data_dir=tmp_path / "data", out_dir=tmp_path / "out")
     [text] = find_proposals(cat, NOW)
     assert (text.level, text.why, text.freed_bytes, text.freed_estimated) == (
@@ -229,7 +229,7 @@ def test_proposing_again_keeps_marks_withdraws_what_no_longer_applies_and_never_
     assert [m.status for m in Marks(cat).all()] == ["declined", "withdrawn"]
 
 
-# --- 管理员自己的标记 -------------------------------------------------------------------------------------
+# --- the admin's own marks ----------------------------------------------------------------------------
 
 def test_the_only_copy_is_never_proposed_and_can_never_be_marked_for_deletion(cat, samples, tmp_path):  # N1.1
     team = place_with(tmp_path / "team", samples.pdf)
@@ -309,7 +309,7 @@ def test_a_file_that_cannot_be_read_is_never_marked(cat, locked_pdf, tmp_path):
         admin_proposal(cat, team / locked_pdf.name, "delete", None, None, NOW)
 
 
-# --- 管理员改提议 --------------------------------------------------------------------------------------
+# --- the admin changing a proposal --------------------------------------------------------------------
 
 def test_the_admin_changes_a_shrink_to_a_smaller_size_but_never_to_deleting_the_only_copy(cat, tmp_path):
     team = tmp_path / "team"
@@ -329,7 +329,7 @@ def test_the_admin_changes_a_shrink_to_a_smaller_size_but_never_to_deleting_the_
         "shrink to 360p", "proposed", "anna", NOW)
     assert smaller.reason == mark.reason and smaller.freed_bytes > mark.freed_bytes
     assert smaller.effects.startswith("The picture is scaled down from 1600p to 360p")
-    assert refresh_proposals(cat, NOW, large_bytes=EVERY_SIZE) == (0, 0, 0)  # 管理员改过的提议不再动
+    assert refresh_proposals(cat, NOW, large_bytes=EVERY_SIZE) == (0, 0, 0)  # changed by the admin, so left alone
     assert Marks(cat).get(mark.id).target == 360
 
     with pytest.raises(MarkRefused, match="^site.png cannot be changed to delete; it can be changed to shrink to 1440p"):
@@ -374,11 +374,11 @@ def test_a_change_the_file_cannot_take_or_to_a_mark_that_is_not_proposed_is_refu
         mark_choices(cat, mark.id + 1000)
 
 
-# --- 批准、拒绝、取消 ---------------------------------------------------------------------------------
+# --- approving, declining, cancelling -----------------------------------------------------------------
 
 @pytest.fixture
 def proposed(cat, samples, tmp_path):
-    """一个删除副本的提议和一个降级的提议，按动作。"""
+    """A proposal to delete a copy and a proposal to downgrade, keyed by action."""
     team = place_with(tmp_path / "team", samples.pdf)
     home = place_with(tmp_path / "home", samples.pdf_copy)
     video(home / "talk.mp4", size="1280x720", seconds=2)
@@ -416,7 +416,7 @@ def test_an_approved_mark_can_be_cancelled_before_its_day(cat, proposed, tmp_pat
     assert (tmp_path / "home" / "Roadmap (1).pdf").exists()
 
 
-# --- 执行 ---------------------------------------------------------------------------------------------
+# --- carrying out -------------------------------------------------------------------------------------
 
 def test_nothing_is_carried_out_before_its_day(cat, proposed, tmp_path):
     approve(cat, [proposed["delete"].id], "anna", NOW)
@@ -588,7 +588,7 @@ def test_only_one_run_at_a_time(cat, db, proposed, tmp_path):
         other.close()
 
 
-# --- 命令行 --------------------------------------------------------------------------------------------
+# --- the command line ---------------------------------------------------------------------------------
 
 def test_the_command_line_proposes_then_needs_each_id_to_approve_and_carries_out_what_is_due(db, samples, tmp_path,
                                                                                               capsys):

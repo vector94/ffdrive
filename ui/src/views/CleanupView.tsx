@@ -14,8 +14,8 @@ import { usePolling } from "../lib/usePolling";
 
 type Said = { text: string; problem: boolean } | null;
 
-/** 清理：ffdrive 的提议分成重复组、降级和空文件三组，默认全部选上，管理员取消不想做的几项再批准；批准的事到了
- * 日期由 ffdrive 执行。 */
+/** Clean-up: ffdrive's proposals in three groups (duplicates, downgrades and empty files), all selected by default;
+ * the admin unticks the ones not wanted, then approves. ffdrive carries out what is approved when its day comes. */
 export function CleanupView() {
   const marks = usePolling((signal) => getJson<MarkReply[]>("/api/cleanup/marks", { signal }).then((r) => r.data), 10_000);
   const groups = usePolling((signal) => getJson<ProposalsReply>("/api/cleanup/proposals", { signal }).then((r) => r.data),
@@ -280,7 +280,8 @@ function DaysForm({ days }: { days: BinDays }) {
   );
 }
 
-/** 清理统计：选中的提议和已批准等待执行的标记处理多少个文件后预计释放多少空间，以及已经执行完的结果。 */
+/** Clean-up statistics: the space the selected proposals and the approved marks waiting for their day would free,
+ * across how many files; and the results of what is already carried out. */
 function StatsPanel({ stats, loaded, proposed, selected, waiting, done }: {
   stats: CleanupStatsReply | undefined;
   loaded: boolean;
@@ -354,7 +355,7 @@ const STATES: Record<MarkReply["status"], string> = {
 };
 const DAYS = "w-28 rounded-md border border-line bg-surface px-3 py-2 text-[15px] tabular-nums";
 
-/** 提议里的一组，带一行说明这一组怎么排列。 */
+/** One group of the proposals, with a line that says how the group is ordered. */
 function Group({ title, note, children }: { title: string; note: string; children: React.ReactNode }) {
   const id = useId();
   return (
@@ -366,7 +367,7 @@ function Group({ title, note, children }: { title: string; note: string; childre
   );
 }
 
-/** 一组完全相同的文件：保留的那一份在最上面，下面是提出删除的每一份。 */
+/** A group of identical files: the copy kept at the top, and below it each copy proposed for deletion. */
 function DuplicateGroup({ group, children }: {
   group: DuplicateProposalsReply;
   children: (mark: MarkReply) => React.ReactNode;
@@ -390,7 +391,7 @@ function DuplicateGroup({ group, children }: {
   );
 }
 
-/** 一个提议的勾选框，默认选上。 */
+/** A proposal's checkbox, ticked by default. */
 function Tick({ mark, unticked, toggle }: { mark: MarkReply; unticked: Set<number>; toggle: (id: number) => void }) {
   return (
     <input type="checkbox" checked={!unticked.has(mark.id)} onChange={() => toggle(mark.id)}
@@ -398,11 +399,11 @@ function Tick({ mark, unticked, toggle }: { mark: MarkReply; unticked: Set<numbe
   );
 }
 
-/** 一个标记：文件、要做的事、为什么、影响、省下的空间，以及日期或结果。 */
+/** A mark: the file, what is to be done, why, the effects, the space it frees, and its day or its outcome. */
 function Mark({ mark, heading: Heading = "h3", changeable = false, children }: {
   mark: MarkReply;
   heading?: "h3" | "h4" | "h5";
-  changeable?: boolean; // 还在提议中的标记，管理员可以改成别的事
+  changeable?: boolean; // while the mark is still proposed, the admin can change it to something else
   children?: React.ReactNode;
 }) {
   const [changing, setChanging] = useState(false);
@@ -505,7 +506,7 @@ const day = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "n
 const files = (n: number) => `${count(n)} ${n === 1 ? "file" : "files"}`;
 const bytesOf = (marks: MarkReply[]) => marks.reduce((sum, mark) => sum + mark.freed_bytes, 0);
 
-/** 选上的几项一共省下的空间；有一项是估计时，说"大约"。 */
+/** The space the selected items free together; it says "about" when one of them is an estimate. */
 function freed(marks: MarkReply[]): string {
   const total = bytesOf(marks);
   return `${marks.some((mark) => mark.freed_estimated) && total > 0 ? "about " : ""}${size(total)}`;

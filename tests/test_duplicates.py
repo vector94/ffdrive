@@ -120,7 +120,7 @@ def test_every_kind_of_place_has_its_turn_in_the_keep_order():
 
 
 def saved_again(src: Path, dst: Path) -> Path:
-    """同一个 PDF 再存一次，只换了修改日期和保存它的程序。"""
+    """The same PDF saved again; only its change date and the program that saved it differ."""
     with pikepdf.open(src) as pdf:
         pdf.docinfo["/ModDate"] = "D:20301231235959"
         pdf.docinfo["/Producer"] = "Another program"

@@ -7,7 +7,7 @@ import { count, size } from "../../lib/format";
 
 const ALL_PLACES = "__all__";
 const MAX_RINGS = 3;
-const MORE_PAGE = 50; // 列表里每次多取的文件个数
+const MORE_PAGE = 50; // how many more files the list fetches each time
 const MIN_SLICE_RAD = 0.022; // ~1.25°: smaller items merge into a single "Smaller items" arc like DaisyDisk
 
 const KIND_META: Record<ContentKind, { label: string; fill: string; swatch: string }> = {
@@ -53,7 +53,7 @@ interface BreakdownEntry {
   isFolder: boolean;
   drillTo: FocusTarget | null;
   subtitle: string;
-  loadMore?: boolean; // 还没有列出的较小文件；点一下再取一页
+  loadMore?: boolean; // smaller files not listed yet; a click fetches one more page
 }
 
 export function FolderMap({
@@ -98,7 +98,7 @@ export function FolderMap({
     [current, resolvedFocus, trees],
   );
 
-  // 当前文件夹里树没有带上的较小文件，按文件夹记下已经取到的几页；重新扫描以后清空
+  // Smaller files of the current folder the tree left out: pages fetched so far, by folder. A new scan clears them.
   const [more, setMore] = useState<Record<string, FileLeafReply[]>>({});
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreError, setMoreError] = useState<string | null>(null);
@@ -609,8 +609,9 @@ function buildSunburst(
   return out;
 }
 
-/** 当前文件夹里的一切，从大到小：子文件夹、树带上的文件，以及已经多取到的较小文件。还有没列出的文件时，最后一行
- * 写着还剩几个、多大，点一下再取一页。 */
+/** Everything in the current folder, largest first: subfolders, the files in the tree, and the smaller files fetched
+ * so far. While some files are not listed yet, the last row says how many are left and how large; a click fetches
+ * one more page. */
 function buildBreakdown(
   root: FolderNodeReply,
   focus: FocusTarget,

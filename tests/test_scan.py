@@ -431,7 +431,7 @@ def test_the_scanner_never_loads_opencv():
 
 
 def fingerprints(cat) -> dict[str, tuple]:
-    """每个内容的字节 SHA-256 -> （方法，内容指纹，内容读不出来的原因）。"""
+    """The SHA-256 of each content's bytes -> (method, content fingerprint, why the content cannot be read)."""
     return {sha: (method, content, note) for sha, method, content, note in cat.connection.execute(
         "SELECT sha256, content_method, content_sha256, content_note FROM contents")}
 

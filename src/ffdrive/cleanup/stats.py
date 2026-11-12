@@ -10,7 +10,7 @@ from ffdrive.models import PRESENT_STATES
 
 @dataclass(frozen=True)
 class StageStats:
-    """清理某一步的文件数和省下的空间。"""
+    """How many files a stage of clean-up holds, and the space they free."""
 
     files: int
     freed_bytes: int
@@ -19,7 +19,8 @@ class StageStats:
 
 @dataclass(frozen=True)
 class CleanupStats:
-    """清理处理多少个文件后预计释放的存储空间、清理后的剩余空间，以及已经执行完的结果。"""
+    """The storage clean-up is expected to free, across how many files, what is left after it, and what was carried
+    out."""
 
     scanned_files: int
     before_bytes: int
@@ -34,7 +35,8 @@ class CleanupStats:
 
 
 def cleanup_stats(catalogue: Catalogue) -> CleanupStats:
-    """扫描过的存储现在占多少、待清理的标记（提议中和已批准等待执行的）处理多少个文件后预计释放多少空间，以及已执行完的统计。"""
+    """What the scanned storage takes now; the space the marks still to come (proposed, or approved and waiting for
+    their day) are expected to free, across how many files; and what was carried out."""
     present = Inventory(catalogue).files(PRESENT_STATES)
     present_by_id = {row.id: row for row in present}
     all_marks = Marks(catalogue).all()
@@ -47,7 +49,7 @@ def cleanup_stats(catalogue: Catalogue) -> CleanupStats:
             continue
         if mark.level == "C" and mark.file_id in present_by_id and mark.file_id not in adjusted_b:
             row = present_by_id[mark.file_id]
-            if row.sha256 == mark.sha256:  # 缩小以后还没有重新扫描：按缩小后的大小算
+            if row.sha256 == mark.sha256:  # shrunk, not scanned since: counted at its new size
                 before_bytes -= min(row.size_bytes, max(0, mark.freed_bytes))
                 adjusted_b.add(mark.file_id)
         elif mark.level in REPLACING and mark.outcome and mark.outcome.startswith("replaced by "):

@@ -7,8 +7,8 @@ import { SECONDARY } from "../../lib/styles";
 import { usePages } from "../../lib/usePages";
 
 /** Identical files across the scanned places, 25 groups at a time. In each group the kept copy comes first, and
- * each copy shows its path within its place (`roots`: each place's folder, by name). 每组说明它的几份是字节完全
- * 相同，还是内容相同、只有保存时的字段不同，以及哪些字段不同。 */
+ * each copy shows its path within its place (`roots`: each place's folder, by name). Each group says whether its
+ * copies are identical byte for byte, or have the same content with only saving details different, and which ones. */
 export function DuplicateGroups({ roots }: { roots: Map<string, string> }) {
   const { rows: groups, total, busy, error, more } =
     usePages<DuplicateGroupReply>("/api/duplicates", 25, (group) => group.sha256);
@@ -40,7 +40,7 @@ export function DuplicateGroups({ roots }: { roots: Map<string, string> }) {
   );
 }
 
-/** 这一组的几份为什么算作同一个文件，用平常的话说。 */
+/** Why the copies in this group count as one file, in everyday words. */
 export function matchText(group: DuplicateGroupReply): string {
   if (group.match === "same bytes") return "Identical, byte for byte.";
   if (!group.differs_in.length) return "The same content, stored differently.";

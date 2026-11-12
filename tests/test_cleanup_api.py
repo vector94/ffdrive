@@ -12,7 +12,7 @@ LOCAL = "http://127.0.0.1"
 
 @pytest.fixture
 def folders(samples, tmp_path):
-    """Team site 里的 Roadmap.pdf，个人盘里它的副本和一个空文件。"""
+    """Roadmap.pdf in Team site; its copy and an empty file in Personal drive."""
     team = place_with(tmp_path / "team", samples.pdf)
     home = place_with(tmp_path / "home", samples.pdf_copy)
     (home / "empty.txt").touch()

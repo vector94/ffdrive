@@ -4,14 +4,15 @@ ALTER TABLE contents DROP CONSTRAINT contents_kind_check;
 ALTER TABLE contents ADD CONSTRAINT contents_kind_check
     CHECK (kind IN ('pdf', 'pptx', 'document', 'image', 'recording', 'other'));
 
--- 文档里嵌入的图片：同样的图片只存一个文件，每一行记录它出现在哪个文件的哪一页、页面上的哪个位置
+-- The pictures embedded in documents: the same picture is stored as one file, and each row says on which page of
+-- which file it appears, and where on the page
 CREATE TABLE figures (
     id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     content_id  BIGINT NOT NULL REFERENCES contents(id),
     page_number INTEGER NOT NULL,
     image_path  TEXT NOT NULL,
-    width       INTEGER NOT NULL,                       -- 图片本身的像素宽度
+    width       INTEGER NOT NULL,                       -- the picture's own width in pixels
     height      INTEGER NOT NULL,
-    bbox        DOUBLE PRECISION[] NOT NULL             -- 页面上的位置 x0, y0, x1, y1，单位是 point
+    bbox        DOUBLE PRECISION[] NOT NULL             -- where it sits on the page: x0, y0, x1, y1, in points
 );
 CREATE INDEX figures_by_content ON figures (content_id, page_number, id);
