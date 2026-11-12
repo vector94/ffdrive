@@ -41,6 +41,12 @@ export function count(n: number): string {
   return COUNT.format(n);
 }
 
+/** How many pages a PDF has, or slides a PowerPoint deck has, such as "1 page" or "12 slides". */
+export function pagesText(kind: "pdf" | "pptx", n: number): string {
+  const one = kind === "pptx" ? "slide" : "page";
+  return `${count(n)} ${n === 1 ? one : `${one}s`}`;
+}
+
 /** The folder a file is in: its path without the name. */
 export function folderOf(path: string): string {
   const cut = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));

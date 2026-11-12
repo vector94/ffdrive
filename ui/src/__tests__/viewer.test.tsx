@@ -8,8 +8,8 @@ import { serve, type Route } from "./serve";
 vi.mock("../lib/scroll", () => ({ scrollIntoContainer: vi.fn() }));
 
 const slide = (id: number, page: number | null, text: string, partly_read = false) => ({
-  id, text, image: `/api/slides/${id}/image`, source: page ? { pdf: "Roadmap.pdf", page } : { picture: true },
-  partly_read,
+  id, text, image: `/api/slides/${id}/image`, source: page ? { pdf: "Roadmap.pdf", page, kind: "pdf" } : { picture: true },
+  partly_read, notes: "",
 });
 const said = (start: number, text: string, unsure = false) => ({ start, end: start + 4, text, unsure, speaker: null });
 const section = (start: number, end: number, kind: string, shown: object | null, sentences: object[] = []) => ({
@@ -125,8 +125,8 @@ test("the header says where the recording came from, its length and its sizes", 
 test("a PDF shows its pages in order with their text", async () => {
   const doc = {
     kind: "pdf", id: 3, name: "Roadmap.pdf", pages: [
-      { page: 1, slide_id: 1, text: "Kickoff", image: "/api/slides/1/image" },
-      { page: 2, slide_id: 2, text: "Launch plan", image: "/api/slides/2/image" },
+      { page: 1, slide_id: 1, text: "Kickoff", notes: "", image: "/api/slides/1/image" },
+      { page: 2, slide_id: 2, text: "Launch plan", notes: "", image: "/api/slides/2/image" },
     ],
     item: { kind: "pdf", id: 3, name: "Roadmap.pdf", path: "/decks/Roadmap.pdf", size_before: 2639, places: [], pages: 2 },
   };
@@ -204,4 +204,32 @@ test("a slide only partly read says so, under the picture and in the filmstrip",
   const [first, second] = within(await filmstrip()).getAllByRole("button");
   expect(first).toHaveTextContent("Partly read");
   expect(second).not.toHaveTextContent("Partly read");
+});
+
+test("a PowerPoint deck shows its slides in order, and its header counts slides", async () => {
+  const doc = {
+    kind: "pptx", id: 4, name: "Radio review.pptx", pages: [
+      { page: 1, slide_id: 5, text: "Radio 4490", notes: "", image: "/api/slides/5/image" },
+      { page: 2, slide_id: 6, text: "Thermal budget", notes: "", image: "/api/slides/6/image" },
+    ],
+    item: { kind: "pptx", id: 4, name: "Radio review.pptx", path: "/decks/Radio review.pptx", size_before: 48_200,
+      places: [], pages: 2 },
+  };
+  serve((url) => (url.pathname === "/api/items/4" ? { body: doc } : undefined));
+  render(<ViewerView id={4} t={null} />);
+  const slides = await screen.findAllByRole("article");
+  expect(slides.map((one) => within(one).getByRole("heading").textContent)).toEqual(["Slide 1", "Slide 2"]);
+  expect(within(slides[0]).getByRole("img", { name: "Slide 1" })).toBeInTheDocument();
+  const header = screen.getByRole("heading", { level: 1, name: "Radio review.pptx" }).closest("header")!;
+  expect(header).toHaveTextContent("2 slides");
+});
+
+test("a slide a recording shows from a deck names the deck and the slide", async () => {
+  const fromDeck = { ...slide(9, 3, "Radio 4490"), source: { pdf: "Radio review.pptx", page: 3, kind: "pptx" } };
+  serve(lecture());
+  const doc = { ...LECTURE, sections: [section(0, 60, "slide", fromDeck)] };
+  serve((url) => (url.pathname === "/api/items/7" ? { body: doc } : url.pathname === "/api/items/7/log" ? { body: [] }
+    : undefined));
+  render(<ViewerView id={7} t={null} />);
+  expect(within(await filmstrip()).getByText("PowerPoint: Radio review.pptx, slide 3")).toBeInTheDocument();
 });

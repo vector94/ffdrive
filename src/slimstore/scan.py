@@ -1,4 +1,4 @@
-"""Scanning a place: every file in its folder, with its owner, dates, revision and fingerprint.
+"""Scanning a place: every file in its folder, with its owner, dates, revision, document number and fingerprint.
 
 Scanning only reads. Nothing in the folder is changed, moved or deleted.
 """
@@ -9,16 +9,19 @@ import os
 import pwd
 import re
 import stat
+import zipfile
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from xml.etree import ElementTree
 
 import pymupdf
 
 from slimstore.catalogue import Catalogue
 from slimstore.inventory import Inventory, PlaceRefused
-from slimstore.kinds import content_kind
+from slimstore.kinds import LOCKED_OR_OLD_DECK, NOT_A_DECK, OLD_OFFICE, content_kind
 from slimstore.models import PRESENT_STATES, FileRow, PlaceKind, ScanReport
 from slimstore.probe import sha256_of
 
@@ -26,6 +29,17 @@ _REVISION = re.compile(
     r"(?<![a-z0-9])rev(?:ision)?(?:[ ._-]([a-z0-9]{1,3})|([a-z]|\d{1,3}))(?![a-z0-9])"
     r"|[ _-]v(\d+(?:\.\d+)?)(?![a-z0-9])|(?<![a-z0-9])(r\d+[a-z])(?![a-z0-9])",
     re.IGNORECASE)
+
+# A document number in Ericsson's decimal form, such as "1/155 19-FGC 101 0490": in a file name "_" stands for "/" and
+# for spaces. Written in full or not at all: a product name such as "RBS-6000" is no document number.
+_DOC_NUMBER = re.compile(r"(?<![\d/])(?:(\d{1,4})[/_])?(\d{3}(?:[ _]?\d{1,2})?)-([A-Z]{3})[ _](\d{3})(?:[ _](\d{1,4}))?"
+                         r"(?!\d)")
+_CODE = re.compile(r"[A-Z]{2,5}-\d{3,6}")  # such as "ERS-4490": counts only as a whole property field
+_NAME_DATE = re.compile(r"(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)")  # 2026-01-20
+_PDF_DATE = re.compile(r"(?:D:)?(\d{4})(\d{2})?(\d{2})?(\d{2})?(\d{2})?(\d{2})?(?:(Z)|([+-])(\d{2})'?(\d{2})?)?")
+_PPTX_PROPERTIES = "docProps/core.xml"
+_MAX_PROPERTIES_BYTES = 1 << 20  # a deck's properties are a few hundred bytes; more is not read
+_XML = {"dc": "http://purl.org/dc/elements/1.1/", "dcterms": "http://purl.org/dc/terms/"}
 
 BEHIND_A_FOLDER = "its folder cannot be opened"  # a file seen earlier inside a folder that can no longer be opened
 
@@ -36,6 +50,55 @@ def revision_from_name(name: str) -> str | None:
     """The revision a file's name gives, such as B for "Roadmap rev B.pdf", or None. The extension is left out."""
     match = _REVISION.search(Path(name).stem)
     return next(group for group in match.groups() if group).upper() if match else None
+
+
+def pdf_date(raw: str | None) -> datetime | None:
+    """A date as a PDF writes it, such as "D:20260315110000+01'00'", in UTC; None when blank or not a real date. A date
+    without its time zone is taken as UTC."""
+    match = _PDF_DATE.match((raw or "").strip())
+    if match is None:
+        return None
+    year, month, day, hour, minute, second, zulu, sign, tz_hours, tz_minutes = match.groups()
+    try:
+        moment = datetime(int(year), int(month or 1), int(day or 1), int(hour or 0), int(minute or 0),
+                          int(second or 0), tzinfo=UTC)
+    except ValueError:  # such as month 13
+        return None
+    if sign and not zulu:
+        offset = timedelta(hours=int(tz_hours), minutes=int(tz_minutes or 0))
+        moment -= offset if sign == "+" else -offset
+    return moment
+
+
+def resolve_doc_date(meta_date: datetime | None, name: str, mtime: datetime | None) -> tuple[datetime | None, str]:
+    """A document's own date and where it came from: the date inside the file ("metadata"), else a date written
+    YYYY-MM-DD in its name ("filename"), else its modified time ("file_mtime"), which a copy or a sync can change.
+    Without any of them, (None, "unknown")."""
+    if meta_date is not None:
+        return meta_date, "metadata"
+    for match in _NAME_DATE.finditer(Path(name).stem):
+        try:
+            return datetime(*map(int, match.groups()), tzinfo=UTC), "filename"
+        except ValueError:  # such as 2026-13-40
+            continue
+    return (mtime, "file_mtime") if mtime is not None else (None, "unknown")
+
+
+def doc_number_from_name_or_meta(name: str, subject: str | None = None) -> str | None:
+    """The document number a file's name or a property field gives, written the usual way, or None.
+
+    Ericsson's decimal form counts anywhere in the name or the field, such as "1_155 19-FGC 101 0490 Rev B.pdf"
+    ("1/155 19-FGC 101 0490"); the language suffix ("Uen") is left out. A short code such as "ERS-4490" counts only
+    when it is the whole field, never in a name, where it is more often a product's name.
+    """
+    for text in (Path(name).stem, subject or ""):
+        match = _DOC_NUMBER.search(text)
+        if match:
+            prefix, decimal, letters, first, second = match.groups()
+            return (f"{prefix + '/' if prefix else ''}{decimal.replace('_', ' ')}-{letters} {first}"
+                    f"{' ' + second if second else ''}")
+    code = (subject or "").strip()
+    return code if _CODE.fullmatch(code) else None
 
 
 def scan_place(catalogue: Catalogue, root: Path, *, name: str, kind: PlaceKind | None = None) -> ScanReport:
@@ -125,24 +188,45 @@ def _entries(folder: Path, names: list[str]) -> list[tuple[Path, os.stat_result]
     return entries
 
 
+@dataclass(frozen=True)
+class _Inside:
+    """What a document says about itself in its properties, or why it cannot be opened."""
+
+    author: str | None = None
+    title: str | None = None
+    fields: tuple[str, ...] = ()  # property fields that may hold its document number, such as the subject
+    date: datetime | None = None  # its own date: when last changed, else when made
+    problem: str | None = None
+
+
 def _look_at(path: Path, st: os.stat_result, known: FileRow | None, inventory: Inventory) -> dict[str, Any]:
     """What to record about a file: its details, and its content unless it is empty or cannot be read."""
     details = _common_details(st) | {"revision": revision_from_name(path.name)}
     if st.st_size == 0:
-        return details | {"state": "empty"}
+        return details | _dated(path, _Inside(), details) | {"state": "empty"}
     if (known is not None and known.state != "removed" and known.note != BEHIND_A_FOLDER
-            and known.content_id is not None
+            and known.content_id is not None and known.date_source != "unknown"  # unknown: scanned before dates were
             and (known.size_bytes, known.modified_at) == (st.st_size, details["modified_at"])):
         return details | {"state": known.state, "note": known.note, "content_id": known.content_id,
-                          "author": known.author, "title": known.title}  # unchanged since the last scan: not read
+                          "author": known.author, "title": known.title, "doc_number": known.doc_number,
+                          "doc_date": known.doc_date, "date_source": known.date_source}  # unchanged: not read
     kind = content_kind(path)
     try:
         sha256 = sha256_of(path)
-        author, title, problem = _read_pdf(path) if kind == "pdf" else (None, None, None)
+        inside = _read_pdf(path) if kind == "pdf" else _read_pptx(path) if kind == "pptx" else _Inside()
     except OSError as error:
-        return details | {"state": "unreadable", "note": error.strerror or str(error)}
-    return details | {"state": "unreadable" if problem else "active", "note": problem, "author": author,
-                      "title": title, "content_id": inventory.upsert_content(sha256, kind, st.st_size)}
+        return details | _dated(path, _Inside(), details) | {"state": "unreadable",
+                                                            "note": error.strerror or str(error)}
+    return details | _dated(path, inside, details) | {
+        "state": "unreadable" if inside.problem else "active", "note": inside.problem, "author": inside.author,
+        "title": inside.title, "content_id": inventory.upsert_content(sha256, kind, st.st_size)}
+
+
+def _dated(path: Path, inside: _Inside, details: dict[str, Any]) -> dict[str, Any]:
+    """A file's document number, its own date and where that date came from."""
+    numbers = (doc_number_from_name_or_meta(path.name, field) for field in (*inside.fields, None))
+    doc_date, date_source = resolve_doc_date(inside.date, path.name, details["modified_at"])
+    return {"doc_number": next((n for n in numbers if n), None), "doc_date": doc_date, "date_source": date_source}
 
 
 def _common_details(st: os.stat_result) -> dict[str, Any]:
@@ -155,20 +239,62 @@ def _as_recorded(row: FileRow) -> dict[str, Any]:
     """A file's details as they were last recorded."""
     return {"size_bytes": row.size_bytes, "created_at": row.created_at, "modified_at": row.modified_at,
             "owner": row.owner, "state": row.state, "note": row.note, "content_id": row.content_id,
-            "author": row.author, "title": row.title, "revision": row.revision}
+            "author": row.author, "title": row.title, "revision": row.revision, "doc_number": row.doc_number,
+            "doc_date": row.doc_date, "date_source": row.date_source}
 
 
-def _read_pdf(path: Path) -> tuple[str | None, str | None, str | None]:
-    """A PDF's author and title, and why it cannot be opened if it cannot."""
+def _read_pdf(path: Path) -> _Inside:
+    """A PDF's author, title, subject and own date, or why it cannot be opened."""
     try:
         doc = pymupdf.open(path)
     except pymupdf.FileDataError:
-        return None, None, "not a PDF, or damaged"
+        return _Inside(problem="not a PDF, or damaged")
     with doc:
         if doc.needs_pass:
-            return None, None, "password-protected"
+            return _Inside(problem="password-protected")
         metadata = doc.metadata or {}
-        return _text(metadata.get("author")), _text(metadata.get("title")), None
+        subject = _text(metadata.get("subject"))
+        return _Inside(author=_text(metadata.get("author")), title=_text(metadata.get("title")),
+                       fields=(subject,) if subject else (),
+                       date=pdf_date(metadata.get("modDate")) or pdf_date(metadata.get("creationDate")))
+
+
+def _read_pptx(path: Path) -> _Inside:
+    """A PowerPoint deck's author, title, subject, identifier and own date from its properties, or why it cannot be
+    opened. Only the small properties part is read, never the slides."""
+    with path.open("rb") as file:
+        if file.read(len(OLD_OFFICE)) == OLD_OFFICE:
+            return _Inside(problem=LOCKED_OR_OLD_DECK)
+    try:
+        with zipfile.ZipFile(path) as deck:
+            names = set(deck.namelist())
+            if "ppt/presentation.xml" not in names:
+                return _Inside(problem=NOT_A_DECK)
+            if (_PPTX_PROPERTIES not in names
+                    or deck.getinfo(_PPTX_PROPERTIES).file_size > _MAX_PROPERTIES_BYTES):
+                return _Inside()
+            root = ElementTree.fromstring(deck.read(_PPTX_PROPERTIES))
+    except (zipfile.BadZipFile, ElementTree.ParseError, RuntimeError, ValueError, EOFError):
+        return _Inside(problem=NOT_A_DECK)  # RuntimeError: an encrypted member; EOFError: a cut-off file
+
+    def field(name: str) -> str | None:
+        element = root.find(name, _XML)
+        return _text(element.text) if element is not None else None
+
+    fields = tuple(value for value in (field("dc:subject"), field("dc:identifier")) if value)
+    return _Inside(author=field("dc:creator"), title=field("dc:title"), fields=fields,
+                   date=_w3c_date(field("dcterms:modified")) or _w3c_date(field("dcterms:created")))
+
+
+def _w3c_date(raw: str | None) -> datetime | None:
+    """A date as Office writes it in a deck's properties, such as "2026-02-01T09:30:00Z", in UTC; None if not one."""
+    try:
+        moment = datetime.fromisoformat(raw) if raw else None
+    except ValueError:
+        return None
+    if moment is None:
+        return None
+    return moment.replace(tzinfo=UTC) if moment.tzinfo is None else moment.astimezone(UTC)
 
 
 def _text(value: str | None) -> str | None:

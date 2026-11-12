@@ -1,0 +1,254 @@
+import os
+import shutil
+from datetime import UTC, datetime
+
+import cv2
+import pytesseract
+import pytest
+from pptx import Presentation
+from pptx.util import Inches
+
+from decks import make_pdf_with_meta, make_pptx
+from slimstore import scan
+from slimstore.inventory import Inventory
+from slimstore.kinds import LOCKED_OR_OLD_DECK, NOT_A_DECK
+from slimstore.match import find_or_add_slide
+from slimstore.probe import sha256_of
+from slimstore.pptx import UnreadableDeckError, add_pptx
+from slimstore.scan import doc_number_from_name_or_meta, pdf_date, resolve_doc_date, scan_place
+
+NEW_YEAR = 1_767_225_600  # 2026-01-01 00:00 UTC, in seconds since 1970
+
+
+# --- where each document's date comes from ----------------------------------------------------------------------------
+
+def test_scan_tracks_where_each_files_date_came_from(cat, tmp_path):   # Review Focus 1
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    make_pdf_with_meta(folder / "Roadmap Rev B.pdf", mod_date="D:20260315100000Z")
+    make_pdf_with_meta(folder / "2026-01-20 Notes.pdf")
+    make_pdf_with_meta(folder / "Sketch.pdf")
+    (folder / "todo.txt").write_text("call Anna")
+    for name in ("Sketch.pdf", "todo.txt"):
+        os.utime(folder / name, (NEW_YEAR, NEW_YEAR))
+    scan_place(cat, folder, name="Docs", kind="folder")
+    by_name = {f.path.name: (f.date_source, f.doc_date) for f in Inventory(cat).files()}
+    assert by_name == {"Roadmap Rev B.pdf": ("metadata", datetime(2026, 3, 15, 10, tzinfo=UTC)),
+                       "2026-01-20 Notes.pdf": ("filename", datetime(2026, 1, 20, tzinfo=UTC)),
+                       "Sketch.pdf": ("file_mtime", datetime(2026, 1, 1, tzinfo=UTC)),
+                       "todo.txt": ("file_mtime", datetime(2026, 1, 1, tzinfo=UTC))}
+
+
+def test_a_pdf_without_a_change_date_gives_its_creation_date(cat, tmp_path):
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    make_pdf_with_meta(folder / "Roadmap.pdf", creation_date="D:20251224080000Z")
+    scan_place(cat, folder, name="Docs")
+    [row] = Inventory(cat).files()
+    assert (row.date_source, row.doc_date) == ("metadata", datetime(2025, 12, 24, 8, tzinfo=UTC))
+
+
+def test_a_deck_gives_its_date_title_author_and_number_from_its_properties(cat, tmp_path):
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    make_pptx(folder / "Radio deck rev C.pptx", [("Radio 4490", ["Thermal"], "")], modified=datetime(2026, 2, 1, 9, 30),
+              title="Radio 4490 overview", author="Anna", subject="1/155 19-FGC 101 0490 Uen")
+    scan_place(cat, folder, name="Docs")
+    [row] = Inventory(cat).files()
+    assert (row.title, row.author, row.revision, row.doc_number) == (
+        "Radio 4490 overview", "Anna", "C", "1/155 19-FGC 101 0490")
+    assert (row.state, row.date_source, row.doc_date) == ("active", "metadata", datetime(2026, 2, 1, 9, 30, tzinfo=UTC))
+
+
+@pytest.mark.parametrize("content, why", [
+    (b"not a deck", NOT_A_DECK), (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + bytes(504), LOCKED_OR_OLD_DECK)])
+def test_a_deck_that_cannot_be_opened_is_flagged_and_keeps_its_fingerprint(cat, tmp_path, content, why):
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    (folder / "deck.pptx").write_bytes(content)
+    os.utime(folder / "deck.pptx", (NEW_YEAR, NEW_YEAR))
+    scan_place(cat, folder, name="Docs")
+    [row] = Inventory(cat).files(("unreadable",))
+    assert (row.note, row.content_id is not None, row.date_source) == (why, True, "file_mtime")
+
+
+def test_a_rescan_keeps_the_date_and_number_of_an_unchanged_file_without_reading_it(cat, tmp_path, monkeypatch):
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    make_pdf_with_meta(folder / "Roadmap.pdf", mod_date="D:20260315100000Z", subject="ERS-4490")
+    scan_place(cat, folder, name="Docs")
+    monkeypatch.setattr(scan, "_read_pdf", lambda path: pytest.fail("an unchanged file was read again"))
+    scan_place(cat, folder, name="Docs")
+    [row] = Inventory(cat).files()
+    assert (row.date_source, row.doc_date, row.doc_number) == (
+        "metadata", datetime(2026, 3, 15, 10, tzinfo=UTC), "ERS-4490")
+
+
+def test_a_file_recorded_before_dates_were_kept_is_read_again_once(cat, tmp_path):
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    make_pdf_with_meta(folder / "Roadmap.pdf", mod_date="D:20260315100000Z")
+    scan_place(cat, folder, name="Docs")
+    cat.connection.execute("UPDATE files SET doc_date = NULL, date_source = 'unknown'")  # as an older scan left it
+    scan_place(cat, folder, name="Docs")
+    [row] = Inventory(cat).files()
+    assert (row.date_source, row.doc_date) == ("metadata", datetime(2026, 3, 15, 10, tzinfo=UTC))
+
+
+@pytest.mark.parametrize("raw, expected", [
+    ("D:20260315100000Z", datetime(2026, 3, 15, 10, tzinfo=UTC)),
+    ("D:20260315110000+01'00'", datetime(2026, 3, 15, 10, tzinfo=UTC)),
+    ("D:20260315103000-05'30'", datetime(2026, 3, 15, 16, tzinfo=UTC)),
+    ("D:2026", datetime(2026, 1, 1, tzinfo=UTC)),
+    ("20260315", datetime(2026, 3, 15, tzinfo=UTC)),
+    ("D:20261345000000Z", None), ("", None), (None, None), ("yesterday", None)])
+def test_pdf_dates_are_read_in_utc(raw, expected):
+    assert pdf_date(raw) == expected
+
+
+MTIME = datetime(2026, 1, 1, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("meta, name, expected", [
+    (datetime(2026, 3, 15, 10, tzinfo=UTC), "2026-01-20 Notes.pdf", (datetime(2026, 3, 15, 10, tzinfo=UTC), "metadata")),
+    (None, "2026-01-20 Notes.pdf", (datetime(2026, 1, 20, tzinfo=UTC), "filename")),
+    (None, "Notes 2026-13-40.pdf", (MTIME, "file_mtime")),
+    (None, "Notes 20260120.pdf", (MTIME, "file_mtime")),
+    (None, "Notes.pdf", (MTIME, "file_mtime"))])
+def test_a_documents_date_comes_from_inside_it_then_its_name_then_its_modified_time(meta, name, expected):
+    assert resolve_doc_date(meta, name, MTIME) == expected
+
+
+def test_without_any_date_the_date_is_unknown():
+    assert resolve_doc_date(None, "Notes.pdf", None) == (None, "unknown")
+
+
+@pytest.mark.parametrize("name, subject, number", [
+    ("1_155 19-FGC 101 0490 Rev B.pdf", None, "1/155 19-FGC 101 0490"),
+    ("155 19-FGC 101 0490 Uen.pptx", None, "155 19-FGC 101 0490"),
+    ("1551-FGC_101_0490.pdf", None, "1551-FGC 101 0490"),
+    ("Roadmap.pdf", "1/155 19-FGC 101 0490 Uen", "1/155 19-FGC 101 0490"),
+    ("Roadmap.pdf", "ERS-4490", "ERS-4490"),
+    ("Roadmap.pdf", " ERS-4490 ", "ERS-4490"),
+    ("Roadmap.pdf", "ERS-4490 roadmap", None),   # a code inside a sentence is not written as a number
+    ("RBS-6000 intro.pdf", None, None),          # a product name, not a document number
+    ("Roadmap 2026-01-20.pdf", None, None),
+    ("Roadmap.pdf", None, None)])
+def test_doc_numbers_are_taken_only_when_written_in_full(name, subject, number):
+    assert doc_number_from_name_or_meta(name, subject) == number
+
+
+# --- PowerPoint decks -------------------------------------------------------------------------------------------------
+
+SLIDES = [("Radio 4490", ["Baseband uses chip X9", "Output 120 W"], "Check thermal margin before the review"),
+          ("Thermal budget", ["Fan speed 40%", "Heat sink rev C"], "")]
+
+
+@pytest.fixture
+def sample_pptx(tmp_path):
+    return make_pptx(tmp_path / "Radio 4490 review.pptx", SLIDES)
+
+
+def test_add_pptx_reads_slide_text_and_speaker_notes_even_without_soffice(cat, sample_pptx, tmp_path,
+                                                                          no_libreoffice):   # Review Focus 5
+    slide_ids = add_pptx(cat, sample_pptx, data_dir=tmp_path / "data")
+    assert len(slide_ids) == 2
+    first, second = (cat.get_slide(slide_id) for slide_id in slide_ids)
+    assert "Radio 4490" in first.text and "Check thermal margin" in first.notes and second.notes == ""
+    assert (first.page_number, second.page_number) == (1, 2)
+    deck = cat.source(first.origin_source_id)
+    assert (deck.kind, deck.path, deck.sha256) == ("pptx", sample_pptx.resolve(), sha256_of(sample_pptx))
+    [entry] = [e for e in cat.last_run_log(deck.id) if e.event == "text-only fallback"]
+    assert entry.step == "slides" and "LibreOffice is not installed" in entry.message
+
+
+def test_without_libreoffice_each_slide_is_drawn_from_its_text_in_the_decks_shape(cat, sample_pptx, tmp_path,
+                                                                                  no_libreoffice):
+    first, second = (cat.get_slide(i) for i in add_pptx(cat, sample_pptx, data_dir=tmp_path / "data"))
+    picture = cv2.imread(str(first.image_path))
+    assert first.image_path.parent == tmp_path / "data" / "slides"
+    assert picture.shape[:2] == (720, 960)  # a 4:3 deck, 960 pixels wide
+    assert "Radio 4490" in pytesseract.image_to_string(picture)  # drawn where it stands on the slide
+    assert first.phash != second.phash
+
+
+@pytest.mark.skipif(not shutil.which("soffice"), reason="needs LibreOffice")
+def test_with_libreoffice_each_slide_is_drawn_as_the_deck_shows_it_hidden_ones_too(cat, tmp_path):
+    deck = make_pptx(tmp_path / "Radio 4490 (review).pptx",
+                     [SLIDES[0], ("Hidden backup", ["Spare numbers"], ""), SLIDES[1]], hidden=(2,))
+    slides = [cat.get_slide(i) for i in add_pptx(cat, deck, data_dir=tmp_path / "data")]
+    assert [s.page_number for s in slides] == [1, 2, 3]
+    assert "Hidden backup" in slides[1].text and "Thermal budget" in slides[2].text
+    assert "Thermal budget" in pytesseract.image_to_string(cv2.imread(str(slides[2].image_path)))
+    log = {e.event: e for e in cat.last_run_log(slides[0].origin_source_id)}
+    assert "LibreOffice" in log["rendered"].message and "1 slide is hidden" in log["hidden"].message
+    assert "1 of 3 slides has speaker notes" in log["notes"].message
+
+
+def test_adding_the_same_deck_again_under_any_name_adds_nothing(cat, sample_pptx, tmp_path, no_libreoffice):
+    ids = add_pptx(cat, sample_pptx, data_dir=tmp_path / "data")
+    copy = shutil.copy(sample_pptx, tmp_path / "copy.pptx")
+    assert add_pptx(cat, copy, data_dir=tmp_path / "data") == ids and len(cat.sources()) == 1
+
+
+@pytest.mark.parametrize("content, why", [
+    (b"not a deck", NOT_A_DECK), (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + bytes(504), LOCKED_OR_OLD_DECK)])
+def test_a_deck_that_cannot_be_read_adds_nothing(cat, tmp_path, content, why):
+    bad = tmp_path / "bad.pptx"
+    bad.write_bytes(content)
+    with pytest.raises(UnreadableDeckError) as caught:
+        add_pptx(cat, bad, data_dir=tmp_path / "data")
+    assert caught.value.reason == why and cat.sources() == []
+
+
+def test_a_deck_that_fails_partway_adds_nothing_and_leaves_no_pictures(cat, sample_pptx, tmp_path, no_libreoffice,
+                                                                       monkeypatch):
+    real, calls = cat.add_slide, []
+
+    def failing(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 2:
+            raise RuntimeError("disk full")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(cat, "add_slide", failing)
+    with pytest.raises(RuntimeError):
+        add_pptx(cat, sample_pptx, data_dir=tmp_path / "data")
+    assert cat.sources() == [] and not any((tmp_path / "data" / "slides").glob("*"))
+
+
+def budget_deck(path):
+    """A slide whose footnote was added before its table and its group, so it is drawn first."""
+    deck = Presentation()
+    slide = deck.slides.add_slide(deck.slide_layouts[5])  # Title Only
+    slide.shapes.title.text = "Budget"
+    footnote = slide.shapes.add_textbox(Inches(1), Inches(6.5), Inches(4), Inches(0.5))
+    footnote.text_frame.text = "Footnote"
+    table = slide.shapes.add_table(2, 2, Inches(1), Inches(2), Inches(6), Inches(2)).table
+    for (row, column), text in {(0, 0): "Item", (0, 1): "Cost", (1, 0): "Fans", (1, 1): "120"}.items():
+        table.cell(row, column).text = text
+    group = slide.shapes.add_group_shape()
+    group.shapes.add_textbox(Inches(1), Inches(4.5), Inches(3), Inches(1)).text_frame.text = "Grouped note"
+    deck.save(path)
+    return path
+
+
+def test_a_slides_text_comes_title_first_then_top_to_bottom_with_tables_and_groups(cat, tmp_path, no_libreoffice):
+    [slide_id] = add_pptx(cat, budget_deck(tmp_path / "budget.pptx"), data_dir=tmp_path / "data")
+    assert cat.get_slide(slide_id).text.split("\n") == ["Budget", "Item | Cost", "Fans | 120", "Grouped note",
+                                                         "Footnote"]
+
+
+@pytest.mark.skipif(not shutil.which("soffice"), reason="needs LibreOffice")
+def test_with_libreoffice_a_slides_text_still_comes_top_to_bottom(cat, tmp_path):
+    [slide_id] = add_pptx(cat, budget_deck(tmp_path / "budget.pptx"), data_dir=tmp_path / "data")
+    assert cat.get_slide(slide_id).text.split() == ["Budget", "Item", "Cost", "Fans", "120", "Grouped", "note",
+                                                    "Footnote"]
+
+
+def test_a_recording_that_shows_a_deck_slide_says_it_came_from_the_deck(cat, sample_pptx, tmp_path, no_libreoffice):
+    first = cat.get_slide(add_pptx(cat, sample_pptx, data_dir=tmp_path / "data")[0])
+    talk = cat.add_source("recording", tmp_path / "talk.mp4", 1000, "0" * 64)
+    found = find_or_add_slide(cat, talk, cv2.imread(str(first.image_path)), first.text,
+                              slides_dir=tmp_path / "data" / "slides")
+    assert (found.slide_id, found.found) == (first.id, True) and found.reason.startswith("PowerPoint slide")

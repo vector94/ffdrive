@@ -22,7 +22,7 @@ from slimstore.catalogue import Catalogue, SourceInUseError
 from slimstore.duplicates import find_duplicates
 from slimstore.inventory import Inventory, PlaceRefused, ScanRunningError, UnknownPlaceError
 from slimstore.kinds import content_kind, kind_of
-from slimstore.library import (delete_results, item_row, list_items, page_picture, pdf_document,
+from slimstore.library import (delete_results, item_row, list_items, page_picture, deck_document,
                                recording_document)
 from slimstore.models import PRESENT_STATES, DuplicateGroup, FileRow, PlaceKind, SavingsReport, ScanReport
 from slimstore.pdfs import render_page
@@ -154,7 +154,7 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
             kind = cat.source(item_id).kind
         except KeyError:
             raise HTTPException(404, "not in the library") from None
-        document = pdf_document(cat, item_id) if kind == "pdf" else recording_document(cat, item_id)
+        document = deck_document(cat, item_id) if kind in ("pdf", "pptx") else recording_document(cat, item_id)
         return document | {"item": item_row(cat, item_id, out_dir)}  # for the viewer's header
 
     @app.get("/api/items/{item_id}/log", response_model=list[LogEntry])
@@ -175,7 +175,8 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
         except KeyError:
             raise HTTPException(404, "not in the library") from None
         except SourceInUseError as e:
-            raise HTTPException(409, f"recordings still show its pages: {', '.join(e.users)}; delete them first") \
+            shown = "slides" if cat.source(item_id).kind == "pptx" else "pages"
+            raise HTTPException(409, f"recordings still show its {shown}: {', '.join(e.users)}; delete them first") \
                 from None
         return {"deleted": item_id}
 

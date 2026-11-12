@@ -290,6 +290,29 @@ export interface components {
             /** Deleted */
             deleted: number;
         };
+        /**
+         * DocumentItem
+         * @description A PDF or a PowerPoint deck in the library.
+         */
+        DocumentItem: {
+            /** Id */
+            id: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "pdf" | "pptx";
+            /** Name */
+            name: string;
+            /** Pages */
+            pages: number;
+            /** Path */
+            path: string;
+            /** Places */
+            places: string[];
+            /** Size Before */
+            size_before: number;
+        };
         /** DuplicateGroupReply */
         DuplicateGroupReply: {
             /** Content Id */
@@ -385,7 +408,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "pdf" | "recording";
+            kind: "pdf" | "pptx" | "recording";
             /** Message */
             message: string;
             /** Name */
@@ -436,45 +459,30 @@ export interface components {
             /** Step */
             step: string;
         };
-        /** PdfDocument */
+        /**
+         * PdfDocument
+         * @description A PDF's pages, or a deck's slides.
+         */
         PdfDocument: {
             /** Id */
             id: number;
-            item: components["schemas"]["PdfItem"];
+            item: components["schemas"]["DocumentItem"];
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
              */
-            kind: "pdf";
+            kind: "pdf" | "pptx";
             /** Name */
             name: string;
             /** Pages */
             pages: components["schemas"]["PdfPage"][];
         };
-        /** PdfItem */
-        PdfItem: {
-            /** Id */
-            id: number;
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            kind: "pdf";
-            /** Name */
-            name: string;
-            /** Pages */
-            pages: number;
-            /** Path */
-            path: string;
-            /** Places */
-            places: string[];
-            /** Size Before */
-            size_before: number;
-        };
         /** PdfPage */
         PdfPage: {
             /** Image */
             image: string;
+            /** Notes */
+            notes: string;
             /** Page */
             page: number;
             /** Slide Id */
@@ -482,8 +490,16 @@ export interface components {
             /** Text */
             text: string;
         };
-        /** PdfSource */
+        /**
+         * PdfSource
+         * @description Where a slide shown in a recording came from: a PDF's page, or a deck's slide.
+         */
         PdfSource: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "pdf" | "pptx";
             /** Page */
             page: number;
             /** Pdf */
@@ -655,6 +671,8 @@ export interface components {
             id: number;
             /** Image */
             image: string;
+            /** Notes */
+            notes: string;
             /** Partly Read */
             partly_read: boolean;
             /** Source */
@@ -799,7 +817,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": (components["schemas"]["PdfItem"] | components["schemas"]["RecordingItem"])[];
+                    "application/json": (components["schemas"]["DocumentItem"] | components["schemas"]["RecordingItem"])[];
                 };
             };
             /** @description Validation Error */

@@ -2,7 +2,7 @@ import { ArrowLeft } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { ApiError, getJson, type Document, type LogEntry, type RecordingDocument } from "../../api/client";
 import { Failure } from "../../components/Failure";
-import { clock, count, placesText, size } from "../../lib/format";
+import { clock, pagesText, placesText, size } from "../../lib/format";
 import { scrollIntoContainer } from "../../lib/scroll";
 import { usePolling } from "../../lib/usePolling";
 import { CheckPanel } from "./CheckPanel";
@@ -12,7 +12,7 @@ import { sectionAt } from "./sections";
 import { SlideStage } from "./SlideStage";
 import { Transcript } from "./Transcript";
 
-/** One file, read in order: a recording as its sections in time, or a PDF as its pages. */
+/** One file, read in order: a recording as its sections in time, a PDF as its pages, or a deck as its slides. */
 export function ViewerView({ id, t }: { id: number; t: number | null }) {
   const doc = usePolling((signal) => getJson<Document>(`/api/items/${id}`, { signal }).then((r) => r.data), 0, false);
   if (doc.error) {
@@ -29,7 +29,7 @@ export function ViewerView({ id, t }: { id: number; t: number | null }) {
   return (
     <div>
       <Header doc={doc.data} />
-      {doc.data.kind === "pdf" ? <PdfPages doc={doc.data} /> : <RecordingViewer doc={doc.data} t={t} />}
+      {doc.data.kind === "recording" ? <RecordingViewer doc={doc.data} t={t} /> : <PdfPages doc={doc.data} />}
     </div>
   );
 }
@@ -62,7 +62,7 @@ function Header({ doc }: { doc: Document }) {
           </>
         ) : (
           <>
-            <span>{`${count(item.pages)} ${item.pages === 1 ? "page" : "pages"}`}</span>
+            <span>{pagesText(item.kind, item.pages)}</span>
             <span>{size(item.size_before)}</span>
           </>
         )}

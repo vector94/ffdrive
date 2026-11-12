@@ -11,7 +11,7 @@ from slimstore.models import PLACE_KINDS, FileRow, PlaceKind
 
 # Its columns are FileRow's fields, in order.
 _FILE = ("SELECT f.id, p.name, p.kind, f.path, f.size_bytes, f.owner, f.created_at, f.modified_at, f.state, f.note, "
-         "f.content_id, c.sha256, f.author, f.title, f.revision "
+         "f.content_id, c.sha256, f.author, f.title, f.revision, f.doc_number, f.doc_date, f.date_source "
          "FROM files f JOIN places p ON p.id = f.place_id LEFT JOIN contents c ON c.id = f.content_id")
 
 
@@ -113,17 +113,21 @@ class Inventory:
     def record_file(self, place_id: int, path: Path, *, size_bytes: int, created_at: datetime | None,
                     modified_at: datetime | None, owner: str | None, state: str, note: str | None = None,
                     content_id: int | None = None, author: str | None = None, title: str | None = None,
-                    revision: str | None = None) -> int:
+                    revision: str | None = None, doc_number: str | None = None, doc_date: datetime | None = None,
+                    date_source: str = "unknown") -> int:
         """Write down a file as just found, and return its id. A path the place had before keeps its id."""
         return self._conn.execute(
             "INSERT INTO files (place_id, path, size_bytes, created_at, modified_at, owner, state, note, content_id, "
-            "author, title, revision) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            "author, title, revision, doc_number, doc_date, date_source) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
             "ON CONFLICT (place_id, path) DO UPDATE SET size_bytes = EXCLUDED.size_bytes, "
             "created_at = EXCLUDED.created_at, modified_at = EXCLUDED.modified_at, owner = EXCLUDED.owner, "
             "state = EXCLUDED.state, note = EXCLUDED.note, content_id = EXCLUDED.content_id, "
-            "author = EXCLUDED.author, title = EXCLUDED.title, revision = EXCLUDED.revision RETURNING id",
+            "author = EXCLUDED.author, title = EXCLUDED.title, revision = EXCLUDED.revision, "
+            "doc_number = EXCLUDED.doc_number, doc_date = EXCLUDED.doc_date, date_source = EXCLUDED.date_source "
+            "RETURNING id",
             (place_id, str(path), size_bytes, created_at, modified_at, owner, state, note, content_id, author, title,
-             revision)).fetchone()[0]
+             revision, doc_number, doc_date, date_source)).fetchone()[0]
 
     def mark_missing(self, place_id: int, seen: set[Path]) -> int:
         """End a scan: every file of the place not in `seen` becomes removed, and the place notes the time.

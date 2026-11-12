@@ -59,6 +59,7 @@ class SlideRecord:
     use_count: int
     read_text: str | None = None  # the closer reading of a slide first seen in a recording; None for PDF pages
     unread_share: float | None = None  # how much of what is drawn on it read_text leaves out
+    notes: str = ""  # a deck slide's speaker notes
 
 
 @dataclass(frozen=True)
@@ -89,6 +90,9 @@ class FileRow:
     author: str | None
     title: str | None
     revision: str | None
+    doc_number: str | None = None  # a document number written in full in its name or properties
+    doc_date: datetime | None = None  # the document's own date, from where date_source says
+    date_source: str = "unknown"  # metadata (inside the file), filename, file_mtime (its modified time) or unknown
 
 
 @dataclass(frozen=True)

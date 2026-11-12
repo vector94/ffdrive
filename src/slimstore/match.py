@@ -106,15 +106,22 @@ def find_or_add_slide(catalogue: Catalogue, recording_id: int, image_bgr: np.nda
             continue
         if slide.page_number is None and (slide.image_path is None or not slide.image_path.exists()):
             # an earlier run stopped before this slide's picture was written: write it now
-            catalogue.set_slide_image(slide_id, _save_picture(image_bgr, slides_dir, slide_id))
-        origin = "PDF page" if slide.page_number is not None else "seen before"
+            catalogue.set_slide_image(slide_id, save_picture(image_bgr, slides_dir, slide_id))
+        origin = _origin(catalogue, slide)
         return MatchResult(slide_id, True, f"{origin}, {why}", distance, similarity)
     slide_id = catalogue.add_slide(recording_id, phash, text)
-    catalogue.set_slide_image(slide_id, _save_picture(image_bgr, slides_dir, slide_id))
+    catalogue.set_slide_image(slide_id, save_picture(image_bgr, slides_dir, slide_id))
     reading = read_closely(image_bgr)  # once per new slide: its words at double size, and what they leave out
     catalogue.set_reading(slide_id, reading.text, reading.unread_share)
     distance, similarity = nearest or (None, None)
     return MatchResult(slide_id, False, "new slide", distance, similarity, reading.unread_share)
+
+
+def _origin(catalogue: Catalogue, slide: SlideRecord) -> str:
+    """Where a slide found again came from, for the log: a PDF's page, a deck's slide, or an earlier recording."""
+    if slide.page_number is None:
+        return "seen before"
+    return "PowerPoint slide" if catalogue.source(slide.origin_source_id).kind == "pptx" else "PDF page"
 
 
 def _why_same(image_bgr: np.ndarray, text: str, slide: SlideRecord, distance: int) -> str | None:
@@ -144,7 +151,8 @@ def _nearly_identical(image_bgr: np.ndarray, stored: Path | None) -> bool:
     return (np.abs(a - b) > PIXEL_DELTA).mean() < NEARLY_IDENTICAL
 
 
-def _save_picture(image_bgr: np.ndarray, slides_dir: Path, slide_id: int) -> Path:
+def save_picture(image_bgr: np.ndarray, slides_dir: Path, slide_id: int) -> Path:
+    """Keep a slide's picture as a lossless WebP named after the slide, and give its path."""
     slides_dir.mkdir(parents=True, exist_ok=True)
     path = slides_dir / f"{slide_id}.webp"
     Image.fromarray(cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB)).save(path, format="WEBP", lossless=True)

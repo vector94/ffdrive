@@ -10,9 +10,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from conftest import place_with
+from decks import make_pptx
 from slimstore.db import connect
 from slimstore.models import Sentence
+from slimstore.kinds import NOT_A_DECK
 from slimstore.pdfs import add_pdf, render_page
+from slimstore.pptx import add_pptx
 from slimstore.web.app import create_app
 
 
@@ -515,3 +518,63 @@ def test_other_websites_cannot_make_the_app_act(client):  # a page elsewhere can
     own_page = client.post("/api/add", json={"path": "/nowhere"}, headers={"Origin": "http://127.0.0.1:8000"})
     assert own_page.status_code == 400  # this laptop's own page gets through, to the usual answer
     assert client.post("/api/add", json={"path": "/nowhere"}).status_code == 400  # and so does the command line
+
+
+DECK = [("Radio 4490", ["Baseband uses chip X9"], "Check thermal margin"), ("Thermal budget", ["Fan speed 40%"], "")]
+
+
+def test_a_deck_is_added_listed_and_read_slide_by_slide(client, tmp_path, no_libreoffice):
+    deck = make_pptx(tmp_path / "Radio review.pptx", DECK)
+    assert client.post("/api/add", json={"path": str(deck)}).json() == {"queued": ["Radio review.pptx"], "skipped": []}
+    [job] = wait(client)
+    assert (job["kind"], job["status"], job["step"], job["message"]) == ("pptx", "done", "slides", "2 slides")
+    [item] = items(client, "pptx")
+    assert (item["name"], item["pages"], item["places"]) == ("Radio review.pptx", 2, ["Added in the app"])
+    document = client.get(f"/api/items/{item['id']}").json()
+    assert document["kind"] == "pptx" and [p["notes"] for p in document["pages"]] == ["Check thermal margin", ""]
+    picture = client.get(document["pages"][0]["image"])
+    assert (picture.status_code, picture.headers["content-type"]) == (200, "image/webp")
+
+
+def test_decks_and_pdfs_are_processed_before_recordings(samples, client, tmp_path, no_libreoffice):
+    folder = folder_with(tmp_path, samples.video, samples.pdf)
+    make_pptx(folder / "Radio.pptx", DECK)
+    reply = client.post("/api/add", json={"path": str(folder)}).json()
+    assert reply["queued"][-1] == "Kick off.mp4" and sorted(reply["queued"][:2]) == ["Radio.pptx", "Roadmap.pdf"]
+
+
+def test_a_deck_can_be_uploaded(client, tmp_path, no_libreoffice):
+    deck = make_pptx(tmp_path / "Radio.pptx", DECK)
+    with deck.open("rb") as f:
+        reply = client.post("/api/upload", files=[("files", ("Radio.pptx", f, "application/octet-stream"))]).json()
+    assert reply["queued"] == ["Radio.pptx"] and wait(client)[0]["status"] == "done"
+
+
+def test_a_deck_that_cannot_be_read_says_so_plainly_with_the_details_apart(client, tmp_path):
+    bad = tmp_path / "broken.pptx"
+    bad.write_bytes(b"not a deck")
+    client.post("/api/add", json={"path": str(bad)})
+    [job] = wait(client)
+    assert (job["status"], job["detail"]) == ("failed", NOT_A_DECK)
+    assert job["message"] == ("this PowerPoint file could not be read: it may be damaged, password-protected or "
+                              "saved in an older format")
+
+
+def test_a_deck_whose_slides_a_recording_shows_cannot_be_deleted_and_says_slides(client, cat, tmp_path,
+                                                                                no_libreoffice):
+    from slimstore.models import ScreenKind, SlideSpan
+    ids = add_pptx(cat, make_pptx(tmp_path / "Radio.pptx", DECK), data_dir=tmp_path / "data")
+    talk = cat.add_source("recording", tmp_path / "talk.mp4", 1000, "0" * 64)
+    cat.add_span(talk, SlideSpan(ids[0], ScreenKind.SLIDE, 0.0, 5.0))
+    refused = client.delete(f"/api/items/{cat.get_slide(ids[0]).origin_source_id}")
+    assert (refused.status_code, refused.json()["detail"]) == (
+        409, "recordings still show its slides: talk.mp4; delete them first")
+
+
+def test_deleting_a_deck_removes_its_slide_pictures_but_never_the_deck(client, cat, tmp_path, no_libreoffice):
+    deck = make_pptx(tmp_path / "Radio.pptx", DECK)
+    ids = add_pptx(cat, deck, data_dir=tmp_path / "data")
+    pictures = [cat.get_slide(slide_id).image_path for slide_id in ids]
+    assert all(picture.exists() for picture in pictures)
+    assert client.delete(f"/api/items/{cat.get_slide(ids[0]).origin_source_id}").status_code == 200
+    assert not any(picture.exists() for picture in pictures) and deck.exists()

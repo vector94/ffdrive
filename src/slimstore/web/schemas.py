@@ -97,7 +97,7 @@ class JobReply(BaseModel):
     id: int
     name: str
     path: str
-    kind: Literal["pdf", "recording"]
+    kind: Literal["pdf", "pptx", "recording"]
     status: Literal["waiting", "working", "done", "failed"]
     step: str | None
     message: str
@@ -109,14 +109,16 @@ class JobReply(BaseModel):
     finished: float | None
 
 
-class PdfItem(BaseModel):
-    kind: Literal["pdf"]
+class DocumentItem(BaseModel):
+    """A PDF or a PowerPoint deck in the library."""
+
+    kind: Literal["pdf", "pptx"]
     id: int
     name: str
     path: str
     size_before: int
     places: list[str]  # the places holding its files; "Added in the app" for files added in the app
-    pages: int
+    pages: int  # a PDF's pages, or a deck's slides
 
 
 class RecordingItem(BaseModel):
@@ -131,12 +133,15 @@ class RecordingItem(BaseModel):
     partly_read_slides: int  # slides it shows that are only partly read
 
 
-LibraryItem = Annotated[PdfItem | RecordingItem, Field(discriminator="kind")]
+LibraryItem = Annotated[DocumentItem | RecordingItem, Field(discriminator="kind")]
 
 
 class PdfSource(BaseModel):
-    pdf: str
+    """Where a slide shown in a recording came from: a PDF's page, or a deck's slide."""
+
+    pdf: str  # the file's name
     page: int
+    kind: Literal["pdf", "pptx"]
 
 
 class PictureSource(BaseModel):
@@ -149,6 +154,7 @@ class SlideInfo(BaseModel):
     image: str
     source: PdfSource | PictureSource
     partly_read: bool  # much of what is drawn on it is not in its text: a diagram, a picture, or tiny text
+    notes: str  # a deck slide's speaker notes; "" for none
 
 
 class SentenceReply(BaseModel):
@@ -177,18 +183,21 @@ class RecordingDocument(BaseModel):
 
 
 class PdfPage(BaseModel):
-    page: int
+    page: int  # a PDF's page, or a deck's slide
     slide_id: int
     text: str
+    notes: str  # a deck slide's speaker notes; "" for none
     image: str
 
 
 class PdfDocument(BaseModel):
-    kind: Literal["pdf"]
+    """A PDF's pages, or a deck's slides."""
+
+    kind: Literal["pdf", "pptx"]
     id: int
     name: str
     pages: list[PdfPage]
-    item: PdfItem
+    item: DocumentItem
 
 
 Document = Annotated[RecordingDocument | PdfDocument, Field(discriminator="kind")]

@@ -34,6 +34,8 @@ def main(argv: list[str] | None = None) -> int:
         catalogue = Catalogue.open(args.db)
         if args.command == "pdf":
             return _pdf_add(catalogue, args.paths)
+        if args.command == "pptx":
+            return _pptx_add(catalogue, args.paths, args.data)
         if args.command == "scan":
             return _scan(catalogue, args)
         if args.command == "forget":
@@ -62,6 +64,11 @@ def _parser() -> argparse.ArgumentParser:
     pdf_commands = pdf.add_subparsers(dest="pdf_command", required=True)
     add = pdf_commands.add_parser("add", help="add the pages of PDF files to the catalogue as slides")
     add.add_argument("paths", nargs="+", type=Path, metavar="PATH")
+    pptx = commands.add_parser("pptx", help="work with PowerPoint decks")
+    pptx_commands = pptx.add_subparsers(dest="pptx_command", required=True)
+    add_deck = pptx_commands.add_parser("add", help="add the slides of PowerPoint decks (.pptx) to the catalogue, "
+                                                     "with their speaker notes")
+    add_deck.add_argument("paths", nargs="+", type=Path, metavar="PATH")
     process = commands.add_parser("process", help="make the smaller version of a recording")
     process.add_argument("path", type=Path, metavar="PATH")
     process.add_argument("--out", type=Path, help="folder for the packages (default: <data>/out)")
@@ -95,6 +102,27 @@ def _pdf_add(catalogue: Catalogue, paths: list[Path]) -> int:
             known = catalogue.find_source_by_sha256(hashlib.sha256(path.read_bytes()).hexdigest()) is not None
             ids = add_pdf(catalogue, path)
         except (OSError, UnreadablePdfError) as e:
+            print(f"cannot open: {path}: {getattr(e, 'reason', None) or e.strerror or e}", file=sys.stderr)
+            status = 2
+            continue
+        print(f"{path.name}: already in the catalogue" if known else f"{path.name}: {len(ids)} slides added")
+    return status
+
+
+def _pptx_add(catalogue: Catalogue, paths: list[Path], data_dir: Path) -> int:
+    import shutil
+
+    from slimstore.pptx import UnreadableDeckError, add_pptx
+    from slimstore.probe import sha256_of
+
+    if shutil.which("soffice") is None:
+        print("LibreOffice is not installed: each slide's picture is drawn from its text", file=sys.stderr)
+    status = 0
+    for path in paths:
+        try:
+            known = catalogue.find_source_by_sha256(sha256_of(path)) is not None
+            ids = add_pptx(catalogue, path, data_dir=data_dir)
+        except (OSError, UnreadableDeckError) as e:
             print(f"cannot open: {path}: {getattr(e, 'reason', None) or e.strerror or e}", file=sys.stderr)
             status = 2
             continue

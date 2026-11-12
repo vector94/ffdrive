@@ -10,7 +10,8 @@ const INPUT = "w-full rounded-md border border-line bg-surface px-3 py-2 text-[1
 
 type Note = { text: string; problem: boolean } | null;
 
-/** Adds files to process, by their path on this computer or by upload. Recordings and PDFs are processed. */
+/** Adds files to process, by their path on this computer or by upload. Recordings, PDFs and PowerPoint decks are
+ * processed. */
 export function AddFiles({ onQueued }: { onQueued: () => void }) {
   const [path, setPath] = useState("");
   const [busy, setBusy] = useState(false);
@@ -56,8 +57,8 @@ export function AddFiles({ onQueued }: { onQueued: () => void }) {
   return (
     <Section title="Add files">
       <p className="mb-4 max-w-3xl text-sm text-muted">
-        Files stay where they are. Slimstore reads them and keeps what it makes in its own folder. PDFs go first, so
-        recordings can find their pages.
+        Files stay where they are. Slimstore reads them and keeps what it makes in its own folder. PDFs and PowerPoint
+        decks go first, so recordings can find their pages and slides.
       </p>
       <div className="grid gap-x-8 gap-y-5 lg:grid-cols-2">
         <form onSubmit={add}>
@@ -73,7 +74,7 @@ export function AddFiles({ onQueued }: { onQueued: () => void }) {
         <form onSubmit={upload}>
           <div className="flex items-end gap-3">
             <Field id={ids.files} label="Or upload files" className="min-w-0 flex-1">
-              <input id={ids.files} ref={chooser} type="file" multiple accept="video/*,audio/*,.pdf"
+              <input id={ids.files} ref={chooser} type="file" multiple accept="video/*,audio/*,.pdf,.pptx"
                 onChange={() => setUploadNote(null)}
                 className={`${INPUT} py-1.5 file:mr-3 file:rounded file:border-0 file:bg-cobalt-soft file:px-3 file:py-1 file:text-sm file:font-medium file:text-cobalt`} />
             </Field>

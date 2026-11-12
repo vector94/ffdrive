@@ -5,6 +5,7 @@ import psycopg
 import pytest
 
 from conftest import place_with
+from decks import make_pptx
 from slimstore.cli import main
 from slimstore.readable import size as readable
 
@@ -30,6 +31,23 @@ def test_pdf_add_reports_a_password_protected_pdf(db, locked_pdf, tmp_path, caps
     assert main(["--data", str(tmp_path / "data"), "pdf", "add", str(locked_pdf)]) == 2
     err = capsys.readouterr().err
     assert "cannot open" in err and "password" in err
+
+
+def test_pptx_add_adds_each_slide_and_reports_copies(db, tmp_path, capsys, no_libreoffice):
+    deck = make_pptx(tmp_path / "Radio.pptx", [("Radio 4490", ["Chip X9"], ""), ("Thermal", ["Fan 40%"], "")])
+    copy = tmp_path / "Radio (1).pptx"
+    copy.write_bytes(deck.read_bytes())
+    assert main(["--data", str(tmp_path / "data"), "pptx", "add", str(deck), str(copy)]) == 0
+    captured = capsys.readouterr()
+    assert "Radio.pptx: 2 slides added" in captured.out and "Radio (1).pptx: already in the catalogue" in captured.out
+    assert "LibreOffice is not installed" in captured.err
+
+
+def test_pptx_add_cannot_open_a_broken_file(db, tmp_path, capsys):
+    bad = tmp_path / "broken.pptx"
+    bad.write_bytes(b"not a deck")
+    assert main(["--data", str(tmp_path / "data"), "pptx", "add", str(bad)]) == 2
+    assert "cannot open" in capsys.readouterr().err
 
 
 def test_the_command_line_says_how_to_start_postgres(monkeypatch, capsys, tmp_path):

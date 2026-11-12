@@ -3,9 +3,11 @@ import hashlib
 import pytest
 
 from slimstore.catalogue import SourceInUseError
-from slimstore.library import delete_results, list_items, pdf_document, recording_document
-from slimstore.models import Sentence
+from decks import make_pptx
+from slimstore.library import deck_document, delete_results, list_items, recording_document
+from slimstore.models import ScreenKind, Sentence, SlideSpan
 from slimstore.pdfs import add_pdf
+from slimstore.pptx import add_pptx
 from slimstore.pipeline import process_recording
 
 
@@ -40,9 +42,8 @@ def test_a_recording_reads_as_its_sections_in_time_order(cat, samples, tmp_path)
     sections = recording_document(cat, rec)["sections"]
     assert [s["start"] for s in sections] == sorted(s["start"] for s in sections)
     shown = [(round(s["start"]), s["slide"]["source"]) for s in sections if s["kind"] == "slide"]
-    assert shown == [(0, {"pdf": "Roadmap.pdf", "page": 1}), (14, {"pdf": "Roadmap.pdf", "page": 2}),
-                     (24, {"pdf": "Roadmap.pdf", "page": 3}), (34, {"pdf": "Roadmap.pdf", "page": 4}),
-                     (44, {"pdf": "Roadmap.pdf", "page": 2}), (52, {"picture": True})]
+    page = lambda n: {"pdf": "Roadmap.pdf", "page": n, "kind": "pdf"}  # noqa: E731
+    assert shown == [(0, page(1)), (14, page(2)), (24, page(3)), (34, page(4)), (44, page(2)), (52, {"picture": True})]
     launch = next(s for s in sections if round(s["start"]) == 14)
     assert [x["text"] for x in launch["sentences"]] == ["The launch moves to the second quarter."]
 
@@ -56,7 +57,7 @@ def test_a_sentence_said_while_no_slide_shows_keeps_its_place(cat, samples, tmp_
 
 def test_a_pdf_reads_page_by_page(cat, samples, tmp_path):
     cat, ids, *_ = process(cat, samples, tmp_path, samples.video)
-    pages = pdf_document(cat, cat.get_slide(ids[0]).origin_source_id)["pages"]
+    pages = deck_document(cat, cat.get_slide(ids[0]).origin_source_id)["pages"]
     assert [p["page"] for p in pages] == [1, 2, 3, 4] and "Kickoff" in pages[0]["text"]
 
 
@@ -85,3 +86,41 @@ def test_a_sentence_with_no_length_sits_under_the_slide_on_screen(cat, samples, 
     cat, _, rec, *_ = process(cat, samples, tmp_path, samples.video, say((16.0, 16.0, "Sorry.")))
     section = next(s for s in recording_document(cat, rec)["sections"] if s["sentences"])
     assert section["kind"] == "slide" and round(section["start"]) == 14
+
+
+DECK = [("Radio 4490", ["Baseband uses chip X9"], "Check thermal margin"), ("Thermal budget", ["Fan speed 40%"], "")]
+
+
+def deck_shown_in_a_talk(cat, tmp_path):
+    """A deck, and a recording that shows its first slide for five seconds."""
+    ids = add_pptx(cat, make_pptx(tmp_path / "Radio.pptx", DECK), data_dir=tmp_path / "data")
+    talk = cat.add_source("recording", tmp_path / "talk.mp4", 1000, "0" * 64)
+    cat.add_span(talk, SlideSpan(ids[0], ScreenKind.SLIDE, 0.0, 5.0))
+    return ids, talk
+
+
+def test_a_deck_reads_slide_by_slide_with_its_speaker_notes(cat, tmp_path, no_libreoffice):
+    ids = add_pptx(cat, make_pptx(tmp_path / "Radio.pptx", DECK), data_dir=tmp_path / "data")
+    document = deck_document(cat, cat.get_slide(ids[0]).origin_source_id)
+    assert (document["kind"], document["name"]) == ("pptx", "Radio.pptx")
+    assert [(p["page"], p["notes"]) for p in document["pages"]] == [(1, "Check thermal margin"), (2, "")]
+    [row] = list_items(cat, tmp_path / "out")
+    assert (row["kind"], row["pages"]) == ("pptx", 2)
+
+
+def test_a_recording_that_shows_a_deck_slide_names_the_deck_and_the_slide(cat, tmp_path, no_libreoffice):
+    ids, talk = deck_shown_in_a_talk(cat, tmp_path)
+    [section] = recording_document(cat, talk)["sections"]
+    assert section["slide"]["source"] == {"pdf": "Radio.pptx", "page": 1, "kind": "pptx"}
+    assert section["slide"]["notes"] == "Check thermal margin"
+
+
+def test_a_deck_that_a_recording_shows_cannot_be_deleted_until_the_recording_is(cat, tmp_path, no_libreoffice):
+    ids, talk = deck_shown_in_a_talk(cat, tmp_path)
+    deck, data = cat.get_slide(ids[0]).origin_source_id, tmp_path / "data"
+    with pytest.raises(SourceInUseError):
+        delete_results(cat, deck, data_dir=data, out_dir=tmp_path / "out")
+    delete_results(cat, talk, data_dir=data, out_dir=tmp_path / "out")
+    delete_results(cat, deck, data_dir=data, out_dir=tmp_path / "out")
+    assert list_items(cat, tmp_path / "out") == [] and list((data / "slides").iterdir()) == []
+    assert (tmp_path / "Radio.pptx").exists()

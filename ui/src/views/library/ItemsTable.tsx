@@ -6,7 +6,7 @@ import { Message } from "../../components/Notice";
 import { Path } from "../../components/Path";
 import { Section } from "../../components/Section";
 import { announceChange, useChanges } from "../../lib/changes";
-import { clock, count, folderOf, percent, placesText, size } from "../../lib/format";
+import { clock, count, folderOf, pagesText, percent, placesText, size } from "../../lib/format";
 import { DANGER, SECONDARY } from "../../lib/styles";
 import { usePages } from "../../lib/usePages";
 
@@ -59,7 +59,7 @@ export function ItemsTable() {
       {error ? <Failure what="The library" error={error} className="mb-3" /> : null}
       <p ref={said} role="status" tabIndex={-1} className={done ? "mb-3 text-sm" : "sr-only"}>{done ?? ""}</p>
       {total === 0 && (
-        <p className="text-muted">Nothing here yet. Recordings and PDFs appear here once they are processed.</p>
+        <p className="text-muted">Nothing here yet. Recordings, PDFs and PowerPoint decks appear here once they are processed.</p>
       )}
       {!!total && (
         <div className="overflow-x-auto">
@@ -118,7 +118,7 @@ function Row({ item, asking, deleting, refused, onAsk, onKeep, onDelete, deleteB
   const recording = item.kind === "recording";
   const length = recording
     ? (item.duration_s === null ? "–" : clock(item.duration_s))
-    : `${count(item.pages)} ${item.pages === 1 ? "page" : "pages"}`;
+    : pagesText(item.kind, item.pages);
   const after = recording ? (item.size_after === null ? "–" : size(item.size_after)) : "Kept";
   const saved = recording && item.size_after !== null ? percent(1 - item.size_after / item.size_before) : "–";
   return (
@@ -135,7 +135,7 @@ function Row({ item, asking, deleting, refused, onAsk, onKeep, onDelete, deleteB
           )}
         </td>
         <td className="py-3 pr-4">{placesText(item.places) || "–"}</td>
-        <td className="py-3 pr-4 whitespace-nowrap">{recording ? "Recording" : "PDF"}</td>
+        <td className="py-3 pr-4 whitespace-nowrap">{recording ? "Recording" : item.kind === "pptx" ? "PowerPoint" : "PDF"}</td>
         <td className="py-3 pr-4 whitespace-nowrap tabular-nums">{length}</td>
         <td className="py-3 pr-4 text-right whitespace-nowrap tabular-nums">{size(item.size_before)}</td>
         <td className="py-3 pr-4 text-right whitespace-nowrap tabular-nums">{after}</td>

@@ -94,7 +94,7 @@ class Catalogue:
 
     # --- sources -------------------------------------------------------------------------------
 
-    def add_source(self, kind: Literal["pdf", "recording"], path: Path, size_bytes: int, sha256: str) -> int:
+    def add_source(self, kind: Literal["pdf", "pptx", "recording"], path: Path, size_bytes: int, sha256: str) -> int:
         """Add a file for processing and return its content id. The same content at two paths is one id."""
         with self.transaction():
             content_id = self._conn.execute(
@@ -162,11 +162,12 @@ class Catalogue:
         """Remove a file and everything processing it added to the catalogue.
 
         A slide another recording still shows stays, and passes to that recording. A PDF whose pages a
-        recording shows is refused with SourceInUseError. Returns the pictures of the slides removed.
+        recording shows, or a deck whose slides one shows, is refused with SourceInUseError. Returns the pictures of the
+        slides removed.
         """
         kind = self.source(source_id).kind
         users = self.users_of(source_id)
-        if kind == "pdf" and users:
+        if kind in ("pdf", "pptx") and users:
             raise SourceInUseError(source_id, [self.source_path(u).name for u in users])
         with self.transaction():
             self._give_back_uses(source_id)
@@ -229,12 +230,14 @@ class Catalogue:
     # --- slides --------------------------------------------------------------------------------
 
     def add_slide(self, origin_source_id: int, phash: int, text: str, page_number: int | None = None,
-                  image_path: Path | None = None) -> int:
+                  image_path: Path | None = None, notes: str = "") -> int:
+        """Add a slide and return its id. `page_number` is its page or slide number in a PDF or a deck; `notes` are a
+        deck slide's speaker notes."""
         slide_id = self._conn.execute(
-            "INSERT INTO slides (origin_content_id, page_number, image_path, phash, text) "
-            "VALUES (%s, %s, %s, %s, %s) RETURNING id",
+            "INSERT INTO slides (origin_content_id, page_number, image_path, phash, text, notes) "
+            "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
             (origin_source_id, page_number, str(image_path) if image_path else None, f"{phash:016x}",
-             text)).fetchone()[0]
+             text, notes)).fetchone()[0]
         self._fingerprints = None
         return slide_id
 
@@ -243,13 +246,13 @@ class Catalogue:
 
     def get_slide(self, slide_id: int) -> SlideRecord:
         row = self._conn.execute(
-            "SELECT id, origin_content_id, page_number, image_path, phash, text, use_count, read_text, unread_share "
-            "FROM slides WHERE id = %s", (slide_id,)).fetchone()
+            "SELECT id, origin_content_id, page_number, image_path, phash, text, use_count, read_text, unread_share, "
+            "notes FROM slides WHERE id = %s", (slide_id,)).fetchone()
         if row is None:
             raise KeyError(slide_id)
         return SlideRecord(id=row[0], origin_source_id=row[1], page_number=row[2],
                            image_path=Path(row[3]) if row[3] else None, phash=int(row[4], 16), text=row[5],
-                           use_count=row[6], read_text=row[7], unread_share=row[8])
+                           use_count=row[6], read_text=row[7], unread_share=row[8], notes=row[9])
 
     def set_reading(self, slide_id: int, read_text: str, unread_share: float) -> None:
         """Keep a slide's closer reading, and how much of what is drawn on it that reading leaves out."""

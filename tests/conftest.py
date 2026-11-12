@@ -29,6 +29,14 @@ def locked_pdf(samples, tmp_path):
     return path
 
 
+@pytest.fixture
+def no_libreoffice(monkeypatch):
+    """A laptop without LibreOffice: every other program is still found."""
+    real = shutil.which
+    monkeypatch.setattr(shutil, "which", lambda name, *args, **kwargs: None if name == "soffice"
+                        else real(name, *args, **kwargs))
+
+
 @pytest.fixture(scope="session")
 def test_database():
     """A throwaway database, made and migrated once per test run and dropped at the end. Returns its address."""

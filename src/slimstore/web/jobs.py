@@ -1,4 +1,4 @@
-"""The processing queue: one file at a time, in a background thread, PDFs before recordings."""
+"""The processing queue: one file at a time, in a background thread, PDFs and decks before recordings."""
 
 from __future__ import annotations
 
@@ -15,12 +15,14 @@ from slimstore.db import DatabaseUnavailable, unreachable_message
 from slimstore.kinds import kind_of
 from slimstore.pdfs import UnreadablePdfError, add_pdf
 from slimstore.pipeline import Transcriber, process_recording
+from slimstore.pptx import UnreadableDeckError, add_pptx
 from slimstore.probe import UnreadableMediaError
 
 
 # What a failed job says, in plain words; the technical reason goes into its detail, for those who want it.
 NOT_A_RECORDING = "this file could not be read as a recording: it may be damaged, or still being copied"
 NOT_A_PDF = "this PDF could not be read: it may be damaged or password-protected"
+NOT_A_DECK = "this PowerPoint file could not be read: it may be damaged, password-protected or saved in an older format"
 UNEXPECTED = "processing stopped because of an unexpected problem"
 
 
@@ -60,8 +62,8 @@ class JobQueue:
         self._worker: threading.Thread | None = None
 
     def add(self, paths: list[Path]) -> list[Job]:
-        """Queue files, PDFs first so recordings can match their pages."""
-        ordered = sorted(paths, key=lambda p: kind_of(p) != "pdf")
+        """Queue files, PDFs and decks first so recordings can match their pages and slides."""
+        ordered = sorted(paths, key=lambda p: kind_of(p) == "recording")
         with self._lock:
             added = [Job(len(self._jobs) + n + 1, p.name, str(p), kind_of(p)) for n, p in enumerate(ordered)]
             self._jobs.extend(added)
@@ -103,6 +105,8 @@ class JobQueue:
                 self._set(job, status="failed", message=NOT_A_RECORDING, detail=e.reason, finished=time.time())
             except UnreadablePdfError as e:
                 self._set(job, status="failed", message=NOT_A_PDF, detail=e.reason, finished=time.time())
+            except UnreadableDeckError as e:
+                self._set(job, status="failed", message=NOT_A_DECK, detail=e.reason, finished=time.time())
             except DatabaseUnavailable as e:
                 self._set(job, status="failed", message=str(e), detail="", finished=time.time())
             except psycopg.OperationalError:  # it stopped answering mid-way: never the driver's own words
@@ -118,6 +122,11 @@ class JobQueue:
             ids = add_pdf(catalogue, Path(job.path), progress=lambda f, job=job: self._set(job, fraction=f))
             self._set(job, status="done", message=f"{len(ids)} pages",
                       size_before=Path(job.path).stat().st_size)
+        elif job.kind == "pptx":
+            self._set(job, step="slides", fraction=0.0)
+            ids = add_pptx(catalogue, Path(job.path), data_dir=self.data_dir,
+                           progress=lambda f, job=job: self._set(job, fraction=f))
+            self._set(job, status="done", message=f"{len(ids)} slides", size_before=Path(job.path).stat().st_size)
         else:
             report = process_recording(Path(job.path), catalogue=catalogue, data_dir=self.data_dir,
                                        out_dir=self.out_dir, model_name=self.model_name,

@@ -98,6 +98,57 @@
         "title": "DeleteReply",
         "type": "object"
       },
+      "DocumentItem": {
+        "description": "A PDF or a PowerPoint deck in the library.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "pdf",
+              "pptx"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "pages": {
+            "title": "Pages",
+            "type": "integer"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "places": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Places",
+            "type": "array"
+          },
+          "size_before": {
+            "title": "Size Before",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "name",
+          "path",
+          "size_before",
+          "places",
+          "pages"
+        ],
+        "title": "DocumentItem",
+        "type": "object"
+      },
       "DuplicateGroupReply": {
         "properties": {
           "content_id": {
@@ -333,6 +384,7 @@
           "kind": {
             "enum": [
               "pdf",
+              "pptx",
               "recording"
             ],
             "title": "Kind",
@@ -483,16 +535,20 @@
         "type": "object"
       },
       "PdfDocument": {
+        "description": "A PDF's pages, or a deck's slides.",
         "properties": {
           "id": {
             "title": "Id",
             "type": "integer"
           },
           "item": {
-            "$ref": "#/components/schemas/PdfItem"
+            "$ref": "#/components/schemas/DocumentItem"
           },
           "kind": {
-            "const": "pdf",
+            "enum": [
+              "pdf",
+              "pptx"
+            ],
             "title": "Kind",
             "type": "string"
           },
@@ -518,57 +574,14 @@
         "title": "PdfDocument",
         "type": "object"
       },
-      "PdfItem": {
-        "properties": {
-          "id": {
-            "title": "Id",
-            "type": "integer"
-          },
-          "kind": {
-            "const": "pdf",
-            "title": "Kind",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "pages": {
-            "title": "Pages",
-            "type": "integer"
-          },
-          "path": {
-            "title": "Path",
-            "type": "string"
-          },
-          "places": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Places",
-            "type": "array"
-          },
-          "size_before": {
-            "title": "Size Before",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "kind",
-          "id",
-          "name",
-          "path",
-          "size_before",
-          "places",
-          "pages"
-        ],
-        "title": "PdfItem",
-        "type": "object"
-      },
       "PdfPage": {
         "properties": {
           "image": {
             "title": "Image",
+            "type": "string"
+          },
+          "notes": {
+            "title": "Notes",
             "type": "string"
           },
           "page": {
@@ -588,13 +601,23 @@
           "page",
           "slide_id",
           "text",
+          "notes",
           "image"
         ],
         "title": "PdfPage",
         "type": "object"
       },
       "PdfSource": {
+        "description": "Where a slide shown in a recording came from: a PDF's page, or a deck's slide.",
         "properties": {
+          "kind": {
+            "enum": [
+              "pdf",
+              "pptx"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
           "page": {
             "title": "Page",
             "type": "integer"
@@ -606,7 +629,8 @@
         },
         "required": [
           "pdf",
-          "page"
+          "page",
+          "kind"
         ],
         "title": "PdfSource",
         "type": "object"
@@ -1070,6 +1094,10 @@
             "title": "Image",
             "type": "string"
           },
+          "notes": {
+            "title": "Notes",
+            "type": "string"
+          },
           "partly_read": {
             "title": "Partly Read",
             "type": "boolean"
@@ -1095,7 +1123,8 @@
           "text",
           "image",
           "source",
-          "partly_read"
+          "partly_read",
+          "notes"
         ],
         "title": "SlideInfo",
         "type": "object"
@@ -1342,14 +1371,15 @@
                   "items": {
                     "discriminator": {
                       "mapping": {
-                        "pdf": "#/components/schemas/PdfItem",
+                        "pdf": "#/components/schemas/DocumentItem",
+                        "pptx": "#/components/schemas/DocumentItem",
                         "recording": "#/components/schemas/RecordingItem"
                       },
                       "propertyName": "kind"
                     },
                     "oneOf": [
                       {
-                        "$ref": "#/components/schemas/PdfItem"
+                        "$ref": "#/components/schemas/DocumentItem"
                       },
                       {
                         "$ref": "#/components/schemas/RecordingItem"
@@ -1436,6 +1466,7 @@
                   "discriminator": {
                     "mapping": {
                       "pdf": "#/components/schemas/PdfDocument",
+                      "pptx": "#/components/schemas/PdfDocument",
                       "recording": "#/components/schemas/RecordingDocument"
                     },
                     "propertyName": "kind"

@@ -30,8 +30,8 @@ def item_row(catalogue: Catalogue, source_id: int, out_dir: Path) -> dict:
 def _row(catalogue: Catalogue, src: SourceRecord, places: list[str], out_dir: Path, partly_read: int) -> dict:
     item = {"id": src.id, "name": src.path.name, "kind": src.kind, "path": str(src.path),
             "size_before": src.size_bytes, "places": places}
-    if src.kind == "pdf":
-        item["pages"] = len(catalogue.slides_of_source(src.id))
+    if src.kind in ("pdf", "pptx"):
+        item["pages"] = len(catalogue.slides_of_source(src.id))  # a deck's slides
     else:
         package = find_package(out_dir, src.path, src.sha256)
         manifest = json.loads((package / "manifest.json").read_text(encoding="utf-8")) if package else None
@@ -78,25 +78,26 @@ def recording_document(catalogue: Catalogue, recording_id: int) -> dict:
     return {"id": recording_id, "name": src.path.name, "kind": "recording", "sections": merged}
 
 
-def pdf_document(catalogue: Catalogue, pdf_id: int) -> dict:
-    """The PDF's pages in order, with their text."""
-    src = catalogue.source(pdf_id)
+def deck_document(catalogue: Catalogue, source_id: int) -> dict:
+    """A PDF's pages, or a deck's slides, in order, with their text and a deck slide's speaker notes."""
+    src = catalogue.source(source_id)
     pages = []
-    for slide_id in catalogue.slides_of_source(pdf_id):
+    for slide_id in catalogue.slides_of_source(source_id):
         slide = catalogue.get_slide(slide_id)
-        pages.append({"page": slide.page_number, "slide_id": slide_id, "text": slide.text,
+        pages.append({"page": slide.page_number, "slide_id": slide_id, "text": slide.text, "notes": slide.notes,
                       "image": f"/api/slides/{slide_id}/image"})
-    return {"id": pdf_id, "name": src.path.name, "kind": "pdf", "pages": pages}
+    return {"id": source_id, "name": src.path.name, "kind": src.kind, "pages": pages}
 
 
 def _slide(catalogue: Catalogue, slide_id: int) -> dict:
     slide = catalogue.get_slide(slide_id)
-    source = ({"pdf": catalogue.source_path(slide.origin_source_id).name, "page": slide.page_number}
-              if slide.page_number is not None else {"picture": True})
+    origin = catalogue.source(slide.origin_source_id) if slide.page_number is not None else None
+    source = ({"pdf": origin.path.name, "page": slide.page_number, "kind": origin.kind}  # a PDF's page or a deck's slide
+              if origin is not None else {"picture": True})
     partly = slide.unread_share is not None and slide.unread_share >= UNREAD_FLAG
     text = slide.read_text if slide.read_text is not None else slide.text  # the closer reading, where there is one
     return {"id": slide_id, "text": text, "image": f"/api/slides/{slide_id}/image", "source": source,
-            "partly_read": partly}
+            "partly_read": partly, "notes": slide.notes}
 
 
 def page_picture(data_dir: Path, sha256: str, page_number: int) -> Path:
@@ -108,7 +109,7 @@ def page_picture(data_dir: Path, sha256: str, page_number: int) -> Path:
 def delete_results(catalogue: Catalogue, source_id: int, *, data_dir: Path, out_dir: Path) -> None:
     """Remove everything Slimstore made from one file. The file itself is never touched.
 
-    Raises SourceInUseError for a PDF whose pages a processed recording shows.
+    Raises SourceInUseError for a PDF whose pages, or a deck whose slides, a processed recording shows.
     """
     src = catalogue.source(source_id)
     pages = ([catalogue.get_slide(slide_id).page_number for slide_id in catalogue.slides_of_source(source_id)]

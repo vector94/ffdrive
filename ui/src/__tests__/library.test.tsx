@@ -193,3 +193,38 @@ test("a recording with slides only partly read says how many, so it gets a look"
   expect(first).toHaveTextContent("2 slides only partly read");
   expect(second).not.toHaveTextContent("partly read");
 });
+
+const deck = (id: number, extra: object = {}) => ({
+  kind: "pptx", id, name: "Radio review.pptx", path: "/decks/Radio review.pptx", size_before: 48_200,
+  places: ["Added in the app"], pages: 12, ...extra,
+});
+
+test("a PowerPoint deck shows as one, with its slides counted", async () => {
+  serve(library({ "/api/items": { body: [deck(1), pdf(2, { pages: 1 })], total: 2 } }));
+  render(<LibraryView />);
+  const [, first, second] = await screen.findAllByRole("row");
+  expect(within(first).getByText("PowerPoint")).toBeInTheDocument();
+  expect(within(first).getByText("12 slides")).toBeInTheDocument();
+  expect(within(second).getByText("PDF")).toBeInTheDocument();
+  expect(within(second).getByText("1 page")).toBeInTheDocument();
+});
+
+test("a deck being read shows its one step, and says how many slides when done", async () => {
+  serve(library({
+    "/api/jobs": { body: [
+      job(1, "Radio review.pptx", "working", { kind: "pptx", step: "slides", fraction: 0.5 }),
+      job(2, "Thermal.pptx", "done", { kind: "pptx", step: "slides", message: "12 slides", size_before: 48_200 }),
+    ] },
+  }));
+  render(<LibraryView />);
+  const steps = await screen.findByRole("list", { name: "Steps" });
+  expect(within(steps).getAllByRole("listitem").map((step) => step.textContent)).toEqual(["Slides"]);
+  expect(await screen.findByText("Done: 12 slides")).toBeInTheDocument();
+});
+
+test("PowerPoint decks can be uploaded, and the page says decks go first", async () => {
+  serve(library());
+  render(<LibraryView />);
+  expect((await screen.findByLabelText("Or upload files")).getAttribute("accept")).toContain(".pptx");
+  expect(screen.getByText(/PDFs and PowerPoint decks go first/)).toBeInTheDocument();
+});
