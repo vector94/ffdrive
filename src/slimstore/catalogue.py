@@ -21,7 +21,7 @@ from slimstore.models import (PRESENT_STATES, FigureRecord, LinkedSentence, LogE
 APP_PLACE = "Added in the app"  # where files added through the app or `slimstore process` live; not storage
 
 TABLES = ("places", "contents", "files", "content_versions", "slides", "spans", "sentences", "steps", "process_log",
-          "figures")
+          "figures", "cleanup_marks", "cleanup_history")
 
 # A "source" is a content (one row per SHA-256) that was added for processing; its path is the one it was first added under.
 _SOURCE = "SELECT c.id, c.kind, c.added_path, c.size_bytes, c.sha256 FROM contents c WHERE c.added_for_processing"

@@ -6,6 +6,7 @@ import { HealthNotice, TopBar } from "./components/TopBar";
 import { useRecoveries } from "./lib/health";
 import { useRoute } from "./lib/route";
 import { usePolling } from "./lib/usePolling";
+import { CleanupView } from "./views/CleanupView";
 import { LibraryView } from "./views/LibraryView";
 import { StorageView } from "./views/StorageView";
 import { ViewerView } from "./views/viewer/ViewerView";
@@ -21,12 +22,14 @@ export default function App() {
     <div className="flex min-h-screen flex-col">
       <TopBar health={health} />
       <div className="flex flex-1 flex-col lg:flex-row">
-        <SideNav current={route.view === "storage" ? "storage" : "library"} />
+        <SideNav current={route.view === "item" ? "library" : route.view} />
         <main ref={main} key={recoveries} tabIndex={-1} className="min-w-0 flex-1 px-4 py-6 outline-none md:px-8 md:py-8">
           <HealthNotice health={health} />
           <CrashGuard key={where}>
             {route.view === "storage" ? (
               <StorageView />
+            ) : route.view === "cleanup" ? (
+              <CleanupView />
             ) : route.view === "item" ? (
               <ViewerView key={route.id} id={route.id} t={route.t} />
             ) : (

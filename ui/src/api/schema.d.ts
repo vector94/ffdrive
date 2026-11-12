@@ -21,6 +21,143 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cleanup/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve Marks */
+        post: operations["approve_marks_api_cleanup_approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cleanup/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel Marks */
+        post: operations["cancel_marks_api_cleanup_cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cleanup/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Decline Marks */
+        post: operations["decline_marks_api_cleanup_decline_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cleanup/marks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Marks */
+        get: operations["marks_api_cleanup_marks_get"];
+        put?: never;
+        /** Mark */
+        post: operations["mark_api_cleanup_marks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cleanup/marks/{mark_id}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** History */
+        get: operations["history_api_cleanup_marks__mark_id__history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cleanup/propose": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Propose */
+        post: operations["propose_api_cleanup_propose_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cleanup/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run */
+        post: operations["run_api_cleanup_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cleanup/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Stats */
+        get: operations["stats_api_cleanup_stats_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/duplicates": {
         parameters: {
             query?: never;
@@ -265,10 +402,37 @@ export interface components {
             /** Path */
             path: string;
         };
+        /** ApproveRequest */
+        ApproveRequest: {
+            /** Due On */
+            due_on?: string | null;
+            /** Ids */
+            ids: number[];
+        };
         /** Body_upload_api_upload_post */
         Body_upload_api_upload_post: {
             /** Files */
             files: string[];
+        };
+        /** CleanupStatsReply */
+        CleanupStatsReply: {
+            /** After Bytes */
+            after_bytes: number;
+            approved: components["schemas"]["StageStatsReply"];
+            /** Before Bytes */
+            before_bytes: number;
+            done: components["schemas"]["StageStatsReply"];
+            /** Files */
+            files: number;
+            /** Freed Bytes */
+            freed_bytes: number;
+            /** Freed Estimated */
+            freed_estimated: boolean;
+            proposed: components["schemas"]["StageStatsReply"];
+            /** Saved Share */
+            saved_share: number;
+            /** Scanned Files */
+            scanned_files: number;
         };
         /**
          * CopyReply
@@ -378,6 +542,22 @@ export interface components {
              */
             postgres: "ok" | "down";
         };
+        /** HistoryReply */
+        HistoryReply: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** By Whom */
+            by_whom: string;
+            /** Detail */
+            detail: {
+                [key: string]: unknown;
+            };
+            /** Event */
+            event: string;
+        };
         /** JobReply */
         JobReply: {
             /** Detail */
@@ -442,6 +622,85 @@ export interface components {
             run_id: string;
             /** Step */
             step: string;
+        };
+        /** MarkIds */
+        MarkIds: {
+            /** Ids */
+            ids: number[];
+        };
+        /**
+         * MarkReply
+         * @description 一个清理标记：对一个文件要做的事、为什么、做了以后的影响和省下的空间，以及它走到了哪一步。
+         */
+        MarkReply: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "delete" | "downgrade";
+            /** Approved At */
+            approved_at: string | null;
+            /** Approved By */
+            approved_by: string | null;
+            /** Due At */
+            due_at: string | null;
+            /** Effects */
+            effects: string;
+            /** Finished At */
+            finished_at: string | null;
+            /** Freed Bytes */
+            freed_bytes: number;
+            /** Freed Estimated */
+            freed_estimated: boolean;
+            /** Id */
+            id: number;
+            /** Keep Path */
+            keep_path: string | null;
+            /** Level */
+            level: ("A" | "A'" | "B") | null;
+            /** Outcome */
+            outcome: string | null;
+            /** Path */
+            path: string;
+            /** Place Name */
+            place_name: string;
+            /**
+             * Proposed At
+             * Format: date-time
+             */
+            proposed_at: string;
+            /** Proposed By */
+            proposed_by: string;
+            /** Reason */
+            reason: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "proposed" | "approved" | "done" | "failed" | "cancelled" | "declined" | "withdrawn";
+            /** Target */
+            target: number | null;
+            /** What */
+            what: string;
+            /**
+             * Why
+             * @enum {string}
+             */
+            why: "copy" | "empty" | "large" | "unchanged" | "admin";
+        };
+        /** MarkRequest */
+        MarkRequest: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "delete" | "downgrade";
+            /** Level */
+            level?: ("A" | "A'" | "B") | null;
+            /** Path */
+            path: string;
+            /** Target */
+            target?: (1440 | 1080 | 720 | 480 | 360) | null;
         };
         /** Page */
         Page: {
@@ -575,6 +834,15 @@ export interface components {
             /** Size Before */
             size_before: number;
         };
+        /** RefreshReply */
+        RefreshReply: {
+            /** Added */
+            added: number;
+            /** Updated */
+            updated: number;
+            /** Withdrawn */
+            withdrawn: number;
+        };
         /** SavingsReply */
         SavingsReply: {
             /** After Bytes */
@@ -673,6 +941,15 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** StageStatsReply */
+        StageStatsReply: {
+            /** Files */
+            files: number;
+            /** Freed Bytes */
+            freed_bytes: number;
+            /** Freed Estimated */
+            freed_estimated: boolean;
+        };
         /** UnopenedFolder */
         UnopenedFolder: {
             /** Path */
@@ -736,6 +1013,260 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approve_marks_api_cleanup_approve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApproveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarkReply"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_marks_api_cleanup_cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarkIds"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarkReply"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decline_marks_api_cleanup_decline_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarkIds"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarkReply"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    marks_api_cleanup_marks_get: {
+        parameters: {
+            query?: {
+                status?: ("proposed" | "approved" | "done" | "failed" | "cancelled" | "declined" | "withdrawn")[] | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarkReply"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mark_api_cleanup_marks_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarkRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarkReply"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    history_api_cleanup_marks__mark_id__history_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                mark_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryReply"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    propose_api_cleanup_propose_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RefreshReply"];
+                };
+            };
+        };
+    };
+    run_api_cleanup_run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarkReply"][];
+                };
+            };
+        };
+    };
+    stats_api_cleanup_stats_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CleanupStatsReply"];
                 };
             };
         };
