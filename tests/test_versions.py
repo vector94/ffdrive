@@ -1,3 +1,6 @@
+import threading
+import time
+
 import pytest
 
 from conftest import place_with
@@ -10,7 +13,8 @@ from slimstore.pptx import add_pptx
 from slimstore.probe import sha256_of
 from slimstore.savings import savings_report
 from slimstore.scan import scan_place
-from slimstore.versions import diff_versions, normalized_stem, related_to, revision_sort_key
+from slimstore.catalogue import Catalogue
+from slimstore.versions import diff_versions, normalized_stem, rebuild_version_links, related_to, revision_sort_key
 
 
 def add_pdf_doc(cat, path):
@@ -186,3 +190,75 @@ def test_slides_shown_in_several_files_are_reported_kept_once_without_changing_t
     assert report.by_cause["repeated slides"] == 2000  # two more showings of one 1000-byte picture, kept once
     assert report.saved_bytes == report.before_bytes - report.after_bytes
     assert report.by_cause["duplicates"] + report.by_cause["smaller versions"] == 0
+
+
+# --- corporate templates: footers, classification lines and page numbers are not what a slide says --------------------
+
+FOOTER = "Ericsson Internal | Page {n} | 1/155 19-FGC 101 0490 Uen | 2026-03-15"
+TALKS = ["Title: Radio 4490 overview", "Baseband: Radio 4490 uses chip X9 at 120W",
+         "Thermal design keeps the fan at 40 percent", "Roadmap for the second quarter"]
+
+
+def test_a_slide_inserted_at_the_front_leaves_the_rest_unchanged_despite_numbered_footers(cat, tmp_path):
+    old = add_pdf_doc(cat, make_deck(tmp_path / "Arch rev A.pdf", TALKS, FOOTER))
+    new = add_pdf_doc(cat, make_deck(tmp_path / "Arch rev B.pdf", ["Agenda for the design review"] + TALKS, FOOTER))
+    diff = diff_versions(cat, old, new)
+    assert [(d.change, d.older_page, d.newer_page) for d in diff] == [
+        ("added", None, 1), ("unchanged", 1, 2), ("unchanged", 2, 3), ("unchanged", 3, 4), ("unchanged", 4, 5)]
+    assert not [token for d in diff for token in d.word_tokens if token[0] != "same" and d.change != "added"]
+
+
+def test_a_shared_template_footer_never_pairs_two_different_slides(cat, tmp_path):
+    id_b = add_pdf_doc(cat, make_deck(tmp_path / "Architecture Rev B.pdf", REV_B, FOOTER))
+    id_c = add_pdf_doc(cat, make_deck(tmp_path / "Architecture Rev C.pdf", REV_C, FOOTER))
+    diff = diff_versions(cat, id_b, id_c)
+    assert [(d.change, d.older_page, d.newer_page) for d in diff] == [
+        ("unchanged", 1, 1), ("added", None, 2), ("changed", 2, 3), ("removed", 3, None)]
+    changed = diff[2].word_tokens
+    assert ("removed", "X9", True) in changed and not [t for t in changed if t[1] in ("2", "3")]
+
+
+def test_a_slide_reused_at_another_place_in_another_deck_is_shared_despite_page_numbers(cat, tmp_path):
+    arch = add_pdf_doc(cat, make_deck(tmp_path / "Architecture.pdf", TALKS, FOOTER))
+    sales = add_pdf_doc(cat, make_deck(tmp_path / "Sales deck.pdf", [
+        "Pricing for operators in 2027", "Support contracts and terms", TALKS[1]], FOOTER))
+    [shared] = related_to(cat, sales).shared_slides
+    assert (shared.content_id, shared.slides) == (arch, 1)
+
+
+# --- a recording's related files include the other recordings that show its slides -----------------------------------
+
+def test_two_recordings_that_show_the_same_slide_each_list_the_other(cat, tmp_path):
+    monday = cat.add_source("recording", tmp_path / "Monday.mp4", 1000, "m" * 64)
+    friday = cat.add_source("recording", tmp_path / "Friday.mp4", 1000, "f" * 64)
+    slide = cat.add_slide(monday, 0x1234, "Radio 4490 overview with chip X9")
+    cat.add_span(monday, SlideSpan(slide, ScreenKind.SLIDE, 0.0, 30.0))
+    cat.add_span(friday, SlideSpan(slide, ScreenKind.SLIDE, 60.0, 90.0))
+    assert [(s.content_id, s.slides) for s in related_to(cat, monday).shared_slides] == [(friday, 1)]
+    assert [(s.content_id, s.slides) for s in related_to(cat, friday).shared_slides] == [(monday, 1)]
+
+
+# --- two rebuilds of the version links at once ---------------------------------------------------------------------------
+
+def test_two_rebuilds_at_once_never_collide(cat, db, tmp_path):
+    for rev in ("A", "B", "C"):
+        add_pdf_doc(cat, make_deck(tmp_path / f"Spec rev {rev}.pdf", [f"Spec {rev} body text"]))
+    expected = links(cat)
+    other, errors = Catalogue.connect(db), []
+
+    def rebuild_meanwhile():
+        try:
+            rebuild_version_links(other)
+        except Exception as error:  # noqa: BLE001 - the test reports it
+            errors.append(error)
+
+    try:
+        with cat.transaction():
+            rebuild_version_links(cat)  # its changes not yet committed
+            meanwhile = threading.Thread(target=rebuild_meanwhile)
+            meanwhile.start()
+            time.sleep(0.5)  # the other rebuild is waiting now
+        meanwhile.join(timeout=20)
+    finally:
+        other.close()
+    assert errors == [] and links(cat) == expected

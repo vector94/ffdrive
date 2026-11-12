@@ -24,11 +24,15 @@ def make_pdf_with_meta(path: Path, *, mod_date: str | None = None, creation_date
     return path
 
 
-def make_deck(path: Path, pages: list[str]) -> Path:
-    """A 16:9 PDF with one slide per text, the text written large near the top."""
+def make_deck(path: Path, pages: list[str], footer: str | None = None) -> Path:
+    """A 16:9 PDF with one slide per text, the text written large near the top. `footer`, such as
+    "Ericsson Internal | Page {n}", is written small at the bottom of each slide, with its slide number."""
     with pymupdf.open() as doc:
-        for text in pages:
-            doc.new_page(width=960, height=540).insert_text((40, 120), text, fontsize=30)
+        for n, text in enumerate(pages, start=1):
+            page = doc.new_page(width=960, height=540)
+            page.insert_text((40, 120), text, fontsize=30)
+            if footer is not None:
+                page.insert_text((40, 520), footer.format(n=n), fontsize=11)
         doc.save(path)
     return path
 

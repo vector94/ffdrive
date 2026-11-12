@@ -35,6 +35,7 @@ Transcriber = Callable[[Path, str], list[Sentence]]
 Progress = Callable[..., None]  # progress(step, fraction=None, detail="")
 Log = Callable[..., None]  # log(step, event, message, data=None): one entry in the processing log
 STEPS = ("speech", "slides", "package")  # the steps whose results are kept, so a run that stops can resume
+LEVEL_RANK = {"A": 1, "B": 2, "C": 3}  # a level asked for is the least a package keeps: B keeps more than A
 LOGGED_AS = {"speech": ["speech"], "slides": ["slides"], "package": ["link", "package"]}  # each step's log entries
 
 
@@ -43,8 +44,11 @@ def process_recording(recording: Path, *, catalogue: Catalogue, data_dir: Path, 
                       transcriber: Transcriber = transcribe_isolated,
                       progress: Progress | None = None, level: PackageLevel = "A") -> PackageReport:
     """Make the smaller version of a recording: level A, or level B with the speech kept as sound. Raises
-    UnreadableMediaError for a file we cannot read. A recording processed before at another level only has its
-    package built again.
+    UnreadableMediaError for a file we cannot read.
+
+    The level is the least the package keeps. A recording processed before at a lower level only has its package
+    built again; one already at that level or higher keeps its package, so adding a Level B recording again without
+    asking for sound never takes its sound away. Only `force` builds it again from the start at the level asked for.
 
     `progress(step, fraction=None, detail="")` is told each step as it starts (check, speech, slides, link,
     package) and, for speech and slides, how far it has got: a fraction from 0 to 1 and a short text.
@@ -100,9 +104,10 @@ def process_recording(recording: Path, *, catalogue: Catalogue, data_dir: Path, 
     motion = catalogue.motion_warning(recording_id)
     if catalogue.step_done(recording_id, "package"):
         package_dir = package_dir_for(info, out_dir)
-        if package_sha256(package_dir) == info.sha256 and package_level(package_dir) == level:
-            return _remember(catalogue, recording_id, read_report(package_dir, info.size_bytes), level, motion)
-        # another level, or another --out: build it again from the results kept, and tell it again in the log
+        built = package_level(package_dir) if package_sha256(package_dir) == info.sha256 else None
+        if built is not None and LEVEL_RANK.get(built, 0) >= LEVEL_RANK[level]:  # never a step down
+            return _remember(catalogue, recording_id, read_report(package_dir, info.size_bytes), built, motion)
+        # a higher level, or another --out: build it again from the results kept, and tell it again in the log
         report("package")
         if resumed is not None:
             catalogue.clear_log(recording_id, run_id=resumed, steps=["package"])
@@ -133,7 +138,7 @@ def _package(catalogue: Catalogue, recording_id: int, info: MediaInfo, out_dir: 
     return package
 
 
-def _remember(catalogue: Catalogue, recording_id: int, report: PackageReport, level: PackageLevel,
+def _remember(catalogue: Catalogue, recording_id: int, report: PackageReport, level: str,
               motion: bool) -> PackageReport:
     """Record where the package is, how big, its level and whether it warns of motion; then hand the report back."""
     catalogue.set_package(recording_id, report.package_dir, report.after_bytes, level=level, motion_warning=motion)

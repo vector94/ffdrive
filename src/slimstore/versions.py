@@ -8,7 +8,9 @@ as "Slides v2.pdf", links nothing.
 
 The slides of two versions are paired by picture and words, never by page number, so inserted, removed and moved
 slides are found. Pairing uses the rules recordings are matched with (match.py) and then pairs each changed slide
-with its counterpart, such as a slide whose chip X9 became X10.
+with its counterpart, such as a slide whose chip X9 became X10. Words are compared without each file's template:
+the lines repeated on most of its slides once their numbers are set aside, such as "Ericsson Internal | Page 4", so
+a page number never reads as a changed number and a shared footer never pairs two different slides.
 
 Comparing slides needs the word and picture helpers, which load OpenCV; they are imported where they are used, so the
 scanner, which links versions after each scan, stays light.
@@ -32,12 +34,15 @@ UNCHANGED_DISTANCE = 4  # fingerprint bits: the same words drawn this close are 
 COUNTERPART_SHARE = 0.5  # share of words in common that makes a slide the changed counterpart of another
 COUNTERPART_DISTANCE = 14  # fingerprint bits: for slides with almost no words, the picture alone pairs them
 SHARED_DISTANCE = 6  # fingerprint bits: a slide this close, with the same words, is the same slide in another file
+TEMPLATE_SHARE = 0.6  # a line on this share of a file's slides is its template: a footer, a header, a page number
+MIN_TEMPLATE_SLIDES = 3  # with fewer slides, no line can be told apart as template
 GENERIC_NAMES = {"agenda", "copy", "deck", "doc", "document", "draft", "file", "final", "meeting", "minutes", "new",
                  "notes", "presentation", "report", "slide deck", "slides", "untitled"}
 
 _COPY_MARKS = re.compile(r"^\s*copy of\s+|\s*\(\d+\)\s*$|[\s_-]+copy(?:[\s_-]*\d+)?\s*$", re.IGNORECASE)
 _SEPARATORS = re.compile(r"[\s._-]+")
 _WORD = re.compile(r"[a-z0-9]+")
+_DIGITS = re.compile(r"\d+")
 _NUMBER_REVISION = re.compile(r"\d+(?:\.\d+)*")
 _R_STATE = re.compile(r"R(\d+)([A-Z]{1,2})")
 _PRELIMINARY = re.compile(r"P([A-Z])(\d+)")
@@ -167,13 +172,31 @@ def _documents(catalogue: Catalogue) -> dict[int, _Names]:
 
 
 def rebuild_version_links(catalogue: Catalogue) -> int:
-    """Write down which documents are versions of which, from scratch, and return how many links there are.
+    """Work out again which documents are versions of which, write down the links that changed, and return how many
+    links there are.
 
     Documents with a document number are grouped by it; the others by their name without revision and copy marks,
     unless that name is too common to tell documents apart. In each group, each version links to the one just before
     it, by revision; versions with the same revision are not linked to each other.
     """
-    documents = _documents(catalogue)
+    with catalogue.transaction():
+        # One rebuild at a time, whichever process runs it: the lock lasts until the caller's transaction ends, so a
+        # second rebuild waits, then reads what the first one wrote.
+        catalogue.connection.execute("SELECT pg_advisory_xact_lock(hashtext('slimstore-versions'))")
+        links = _version_links(_documents(catalogue))
+        written = set(catalogue.connection.execute("SELECT newer_id, older_id FROM content_versions").fetchall())
+        with catalogue.connection.cursor() as cursor:
+            if written - links:
+                cursor.executemany("DELETE FROM content_versions WHERE newer_id = %s AND older_id = %s",
+                                   sorted(written - links))
+            if links - written:
+                cursor.executemany("INSERT INTO content_versions (newer_id, older_id) VALUES (%s, %s) "
+                                   "ON CONFLICT DO NOTHING", sorted(links - written))
+    return len(links)
+
+
+def _version_links(documents: dict[int, _Names]) -> set[tuple[int, int]]:
+    """Which documents are versions of which, as (newer, older) links between neighbouring revisions."""
     parent: dict[object, object] = {}
 
     def root(item: object) -> object:
@@ -200,12 +223,7 @@ def rebuild_version_links(catalogue: Catalogue) -> int:
             ordered = sorted(levels)
             for older, newer in zip(ordered, ordered[1:]):
                 links |= {(n, o) for n in levels[newer] for o in levels[older]}
-    with catalogue.transaction():
-        catalogue.connection.execute("DELETE FROM content_versions")
-        for newer_id, older_id in sorted(links):
-            catalogue.connection.execute("INSERT INTO content_versions (newer_id, older_id) VALUES (%s, %s)",
-                                         (newer_id, older_id))
-    return len(links)
+    return links
 
 
 def version_order(catalogue: Catalogue, a: int, b: int) -> tuple[int, int]:
@@ -239,6 +257,7 @@ def diff_versions(catalogue: Catalogue, older_id: int, newer_id: int) -> list[Sl
 
     older = [catalogue.get_slide(i) for i in catalogue.slides_of_source(older_id)]
     newer = [catalogue.get_slide(i) for i in catalogue.slides_of_source(newer_id)]
+    said = _without_template(older) | _without_template(newer)  # slide id -> its words, its file's template left out
     paired: dict[int, tuple[int, Change]] = {}  # older index -> newer index and change
     taken: set[int] = set()
 
@@ -252,10 +271,10 @@ def diff_versions(catalogue: Catalogue, older_id: int, newer_id: int) -> list[Sl
     for i, a in enumerate(older):
         for j, b in enumerate(newer):
             distance = _distance(a, b)
-            verdict = same_words(a.text, b.text) if distance <= SEARCH_DISTANCE else False
+            verdict = same_words(said[a.id], said[b.id]) if distance <= SEARCH_DISTANCE else False
             if verdict or (verdict is None and distance <= SURE_DISTANCE):
                 same.append((distance, abs(i - j), i, j))
-    pair(same, lambda i, j: "unchanged" if Counter(words_of(older[i].text)) == Counter(words_of(newer[j].text))
+    pair(same, lambda i, j: "unchanged" if Counter(words_of(said[older[i].id])) == Counter(words_of(said[newer[j].id]))
          and _distance(older[i], newer[j]) <= UNCHANGED_DISTANCE else "changed")
 
     counterparts: list[tuple] = []
@@ -263,8 +282,8 @@ def diff_versions(catalogue: Catalogue, older_id: int, newer_id: int) -> list[Sl
         for j, b in enumerate(newer):
             if i in paired or j in taken:
                 continue
-            share, distance = words_in_common(a.text, b.text), _distance(a, b)
-            few_words = len(words_of(a.text)) < MIN_WORDS and len(words_of(b.text)) < MIN_WORDS
+            share, distance = words_in_common(said[a.id], said[b.id]), _distance(a, b)
+            few_words = len(words_of(said[a.id])) < MIN_WORDS and len(words_of(said[b.id])) < MIN_WORDS
             if (share is not None and share >= COUNTERPART_SHARE) or (few_words and distance <= COUNTERPART_DISTANCE):
                 counterparts.append((-(share or 0.0), distance, abs(i - j), i, j))
     pair(counterparts, lambda i, j: "changed")
@@ -276,15 +295,15 @@ def diff_versions(catalogue: Catalogue, older_id: int, newer_id: int) -> list[Sl
             i, change = by_newer[j]
             a = older[i]
             entries.append(((j, 0, 0), SlideDiffEntry(change, a.id, a.page_number, b.id, b.page_number,
-                                                      _tokens(_shown(a), _shown(b)))))
+                                                      _tokens(said[a.id], said[b.id]))))
         else:
             entries.append(((j, 0, 0), SlideDiffEntry("added", None, None, b.id, b.page_number,
-                                                      _tokens("", _shown(b)))))
+                                                      _tokens("", said[b.id]))))
     for i, a in enumerate(older):
         if i not in paired:
             follows = max((j for k, (j, _) in paired.items() if k < i), default=-1)
             entries.append(((follows, 1, i), SlideDiffEntry("removed", a.id, a.page_number, None, None,
-                                                            _tokens(_shown(a), ""))))
+                                                            _tokens(said[a.id], ""))))
     return [entry for _, entry in sorted(entries, key=lambda item: item[0])]
 
 
@@ -295,6 +314,24 @@ def _distance(a: SlideRecord, b: SlideRecord) -> int:
 def _shown(slide: SlideRecord) -> str:
     """The text the viewer shows for a slide: the closer reading where there is one."""
     return slide.read_text if slide.read_text is not None else slide.text
+
+
+def _line_shape(line: str) -> str:
+    """A line with its numbers set aside: "Ericsson Internal | Page 4" and "... Page 5" have the same shape."""
+    return " ".join(_DIGITS.sub("#", line.lower()).split())
+
+
+def _without_template(slides: list[SlideRecord]) -> dict[int, str]:
+    """Each slide's text, by slide id, without the lines its file repeats on most slides (a footer, a header, a
+    classification, a page number), compared once their numbers are set aside. A file of fewer than
+    MIN_TEMPLATE_SLIDES slides keeps every line: no line can be told apart as template."""
+    lines = {slide.id: [line.strip() for line in _shown(slide).splitlines() if line.strip()] for slide in slides}
+    template: set[str] = set()
+    if len(slides) >= MIN_TEMPLATE_SLIDES:
+        seen = Counter(shape for kept in lines.values() for shape in {_line_shape(line) for line in kept})
+        template = {shape for shape, count in seen.items() if count >= TEMPLATE_SHARE * len(slides)}
+    return {slide_id: "\n".join(line for line in kept if _line_shape(line) not in template)
+            for slide_id, kept in lines.items()}
 
 
 def _tokens(older_text: str, newer_text: str) -> list[Token]:
@@ -334,7 +371,11 @@ def related_to(catalogue: Catalogue, content_id: int) -> RelatedSummary:
         "JOIN slides ON slides.id = spans.slide_id JOIN contents c ON c.id = slides.origin_content_id "
         "WHERE spans.content_id = %(id)s AND slides.origin_content_id <> %(id)s AND c.kind = ANY(%(kinds)s) "
         "GROUP BY slides.origin_content_id"), content_id)
-    listed = {content_id} | {v.content_id for v in older + newer} | {s.content_id for s in showing + shown}
+    kind = _kind_and_name(catalogue, content_id)[0]
+    # A document lists the recordings that show it apart; for a recording, the other recordings showing its slides
+    # are files with the same slides.
+    listed = ({content_id} | {v.content_id for v in older + newer} | {s.content_id for s in shown}
+              | ({s.content_id for s in showing} if kind in DOCUMENT_KINDS else set()))
     return RelatedSummary(Inventory(catalogue).copies_of(content_id), older, newer, showing, shown,
                           _shared(catalogue, content_id, listed))
 
@@ -384,6 +425,14 @@ def _shared(catalogue: Catalogue, content_id: int, listed: set[int]) -> list[Sha
     own = catalogue.slides_of_source(content_id) + [row[0] for row in catalogue.connection.execute(
         "SELECT DISTINCT slide_id FROM spans WHERE content_id = %s AND slide_id IS NOT NULL", (content_id,))]
     holders: dict[int, set[int]] = defaultdict(set)  # other file -> its slides that are also this file's
+    said: dict[int, dict[int, str]] = {}  # file -> its slides' words, its template left out
+
+    def words(slide: SlideRecord) -> str:
+        if slide.origin_source_id not in said:
+            said[slide.origin_source_id] = _without_template(
+                [catalogue.get_slide(i) for i in catalogue.slides_of_source(slide.origin_source_id)])
+        return said[slide.origin_source_id].get(slide.id, _shown(slide))
+
     for slide_id in dict.fromkeys(own):
         slide = catalogue.get_slide(slide_id)
         for (other,) in catalogue.connection.execute(
@@ -394,7 +443,7 @@ def _shared(catalogue: Catalogue, content_id: int, listed: set[int]) -> list[Sha
             if match_id == slide_id:
                 continue
             match = catalogue.get_slide(match_id)
-            if match.origin_source_id != content_id and same_words(slide.text, match.text):
+            if match.origin_source_id != content_id and same_words(words(slide), words(match)):
                 holders[match.origin_source_id].add(slide_id)
     shared = []
     for other, slides in holders.items():

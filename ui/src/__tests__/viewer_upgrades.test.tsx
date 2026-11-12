@@ -78,6 +78,26 @@ test("choosing a slide or a sentence moves the sound there; following can be tur
   expect(within(await filmstrip()).getAllByRole("button")[1]).toHaveAttribute("aria-current", "true"); // stays put
 });
 
+test("a sentence that starts just before its slide keeps its slide on screen while the sound plays it", async () => {
+  const early = { start: 58, end: 68, text: "The launch moves to the second quarter.", unsure: false, speaker: null };
+  const doc = { ...TALK, sections: [TALK.sections[0], { ...TALK.sections[1], sentences: [early] }, TALK.sections[2]] };
+  serve((url) => (url.pathname === "/api/items/7" ? { body: doc } : url.pathname === "/api/items/7/log" ? { body: [] }
+    : undefined));
+  const user = userEvent.setup();
+  render(<ViewerView id={7} t={null} />);
+  const audio = player(await screen.findByRole("region", { name: "Watch with sound" }));
+  await user.click(screen.getByRole("button", { name: /The launch moves to the second quarter/ }));
+  expect(audio.currentTime).toBe(58); // the whole sentence is heard
+  for (const now of [58, 59.5, 61]) {
+    audio.currentTime = now;
+    fireEvent.timeUpdate(audio); // a browser says so even while paused, after a seek
+    expect(within(await filmstrip()).getAllByRole("button")[1]).toHaveAttribute("aria-current", "true");
+  }
+  audio.currentTime = 125;
+  fireEvent.timeUpdate(audio);
+  expect(within(await filmstrip()).getAllByRole("button")[2]).toHaveAttribute("aria-current", "true"); // follows on
+});
+
 test("a recording without sound shows no player", async () => {
   serve(talk({ has_audio: false, package_level: "A" }));
   render(<ViewerView id={7} t={null} />);

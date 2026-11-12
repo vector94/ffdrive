@@ -90,6 +90,17 @@ def test_asking_for_level_b_after_level_a_rebuilds_only_the_package(cat, samples
     assert (report.package_dir / "audio.opus").is_file() and manifest_of(report)["level"] == "B"
 
 
+def test_adding_a_level_b_recording_again_without_asking_for_sound_keeps_its_sound(cat, samples, tmp_path):
+    process(cat, samples.video, tmp_path, level="B")
+
+    def never(wav, model_name):
+        raise AssertionError("speech to text ran again")
+
+    report = process(cat, samples.video, tmp_path, transcriber=never)  # the default level: A
+    assert (report.package_dir / "audio.opus").is_file() and manifest_of(report)["level"] == "B"
+    assert cat.package_meta(cat.find_source_by_sha256(sha256_of(samples.video))).level == "B"
+
+
 def test_level_b_of_a_recording_without_sound_keeps_no_audio(cat, samples, tmp_path):
     report = process(cat, samples.video_no_audio, tmp_path, level="B", transcriber=lambda *_: [])
     assert "audio" not in manifest_of(report) and not (report.package_dir / "audio.opus").exists()

@@ -111,6 +111,9 @@ function RecordingViewer({ doc, t }: { doc: RecordingDocument; t: number | null 
   const transcriptPanel = useRef<HTMLDivElement>(null);
   const checkPanel = useRef<HTMLDivElement>(null);
   const fromTranscript = useRef(false); // a sentence was clicked: its list stays where it is
+  // A sentence chosen that starts before its section: from that start until the section begins, the sound is still
+  // playing that sentence, so its section stays on screen.
+  const leadIn = useRef<number | null>(null);
   useEffect(() => {
     if (tab !== "transcript") return;
     if (fromTranscript.current) {
@@ -133,6 +136,7 @@ function RecordingViewer({ doc, t }: { doc: RecordingDocument; t: number | null 
   const select = useCallback((index: number, from?: "transcript" | "sound", at?: number) => {
     if (index < 0 || index >= sections.length) return;
     fromTranscript.current = from === "transcript";
+    leadIn.current = from === "transcript" && at !== undefined && at < sections[index].start ? at : null;
     setSelected(index);
     // the address opens this section again; rounded up, so it still falls inside it
     history.replaceState(null, "", `#/library/${doc.id}?t=${timeParam(sections[index].start)}`);
@@ -141,6 +145,9 @@ function RecordingViewer({ doc, t }: { doc: RecordingDocument; t: number | null 
 
   function hear(seconds: number) {
     if (!follow) return;
+    const start = leadIn.current;
+    if (start !== null && seconds >= start && seconds < sections[selected].start) return; // the chosen sentence
+    leadIn.current = null;
     const index = sectionAt(sections, seconds);
     if (index !== selected) select(index, "sound");
   }
