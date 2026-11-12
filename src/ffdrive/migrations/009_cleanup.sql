@@ -8,15 +8,15 @@ CREATE TABLE cleanup_marks (
     sha256          CHAR(64),                            -- 标记时的字节 SHA-256；执行前再算一次，必须相同
     size_bytes      BIGINT NOT NULL,
     action          TEXT NOT NULL CHECK (action IN ('delete', 'downgrade')),
-    level           TEXT CHECK (level IN ('A', 'A''', 'B')),
-    target          INTEGER CHECK (target IN (1440, 1080, 720, 480, 360)),  -- 级别 B 降到的尺寸
+    level           TEXT CHECK (level IN ('A', 'B', 'C')),  -- named as in the requirements; see cleanup/marks.py
+    target          INTEGER CHECK (target IN (1440, 1080, 720, 480, 360)),  -- the size level C shrinks to
     keep_file_id    BIGINT REFERENCES files(id) ON DELETE SET NULL,          -- 删除一份副本时保留的那一份
     keep_path       TEXT,
     why             TEXT NOT NULL CHECK (why IN ('copy', 'empty', 'large', 'unchanged', 'admin')),
     reason          TEXT NOT NULL,                       -- 给管理员看的原因
     effects         TEXT NOT NULL,                       -- 执行以后失去什么、留下什么
     freed_bytes     BIGINT NOT NULL,
-    freed_estimated BOOLEAN NOT NULL,                    -- 级别 B 的空间要等做出来才知道，事先只是估计
+    freed_estimated BOOLEAN NOT NULL,                    -- level C's space is only known once made: an estimate
     status          TEXT NOT NULL CHECK (status IN ('proposed', 'approved', 'done', 'failed', 'cancelled',
                                                     'declined', 'withdrawn')),
     proposed_by     TEXT NOT NULL,

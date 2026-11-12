@@ -9,8 +9,9 @@ from pathlib import Path
 import pymupdf
 from PIL import Image, ImageSequence
 
-STEPS = (1440, 1080, 720, 480, 360)  # 级别 B 的尺寸：视频的高，图片较短的一边；360 是最小的
-# 级别 B 重新编码视频：每种容器用它常用的编码，声音和字幕照原样复制
+STEPS = (1440, 1080, 720, 480, 360)  # level C's sizes: a video's height, a picture's shorter side; 360 is the least
+# Level C encodes a video again with the usual encoder for its container; the sound and the subtitles are copied as
+# they are
 VIDEO_ENCODERS = {".mp4": ["-c:v:0", "libx264", "-crf", "23", "-preset", "medium", "-movflags", "+faststart"],
                   ".m4v": ["-c:v:0", "libx264", "-crf", "23", "-preset", "medium", "-movflags", "+faststart"],
                   ".mov": ["-c:v:0", "libx264", "-crf", "23", "-preset", "medium", "-movflags", "+faststart"],
@@ -38,7 +39,7 @@ class VideoSize:
 
 
 def step_below(size: int) -> int | None:
-    """比这个尺寸小的第一个级别 B 的尺寸；已经是 360 或更小时给 None。"""
+    """The first of level C's sizes below this one; None when it is 360 or less already."""
     return next((step for step in STEPS if step < size), None)
 
 

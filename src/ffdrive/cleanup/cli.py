@@ -51,19 +51,20 @@ def _add_what(command) -> None:
                       help="make the picture of a recording or a picture smaller, or the pictures in a PDF; SIZE is "
                            f"one of {', '.join(map(str, STEPS))} (default: one size smaller)")
     what.add_argument("--keep-text", action="store_true",
-                      help="keep only the text and slides of a processed recording, or the text and pictures of a "
-                           "processed document")
+                      help="replace a processed recording with its smaller version: its text and slides, and its "
+                           "sound when that was kept")
 
 
-def _chosen(args: argparse.Namespace, path: Path) -> tuple[str, str | None, int | None]:
-    """命令行上选的事，换成标记里的动作、级别和尺寸。"""
-    from ffdrive.kinds import content_kind
+def _chosen(catalogue, args: argparse.Namespace, path: Path) -> tuple[str, str | None, int | None]:
+    """What the command line asked for, as a mark's action, level and size. Keeping the text replaces a recording
+    with its smaller version, at the level that version keeps."""
+    from ffdrive.cleanup.propose import replacement_level
 
     if args.delete:
         return "delete", None, None
     if args.keep_text:
-        return "downgrade", "A" if content_kind(path) == "recording" else "A'", None
-    return "downgrade", "B", args.shrink or None
+        return "downgrade", replacement_level(catalogue, path), None
+    return "downgrade", "C", args.shrink or None
 
 
 def main(catalogue, args: argparse.Namespace) -> int:
@@ -87,7 +88,7 @@ def main(catalogue, args: argparse.Namespace) -> int:
         elif command == "list":
             _print(Marks(catalogue).all(tuple(args.status) if args.status else None))
         elif command == "mark":
-            proposal = admin_proposal(catalogue, args.path, *_chosen(args, args.path), now)
+            proposal = admin_proposal(catalogue, args.path, *_chosen(catalogue, args, args.path), now)
             _print([Marks(catalogue).add(proposal, me)])
         elif command == "choices":
             mark, found = mark_choices(catalogue, args.id)
@@ -100,7 +101,7 @@ def main(catalogue, args: argparse.Namespace) -> int:
                 print(f"    {proposal.effects}")
         elif command == "change":
             mark = Marks(catalogue).get(args.id)
-            _print([change_mark(catalogue, args.id, *_chosen(args, mark.path), me, now)])
+            _print([change_mark(catalogue, args.id, *_chosen(catalogue, args, mark.path), me, now)])
         elif command == "approve":
             due = datetime.combine(args.on, time(0), UTC) if args.on else None
             _print(approve(catalogue, args.ids, me, now, due))

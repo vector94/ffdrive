@@ -16,7 +16,7 @@ from ffdrive.cleanup.groups import proposal_groups
 from ffdrive.cleanup.marks import Marks, Proposal
 from ffdrive.cleanup.media import video_size
 from ffdrive.cleanup.propose import (MarkRefused, admin_proposal, change_mark, find_proposals, mark_choices,
-                                       refresh_proposals)
+                                       refresh_proposals, replacement_level)
 from ffdrive.cleanup.stats import StageStats, cleanup_stats
 from ffdrive.cli import main
 from ffdrive.documents import process_document
@@ -103,20 +103,18 @@ def test_copies_not_kept_and_empty_files_are_proposed_for_deletion(cat, samples,
     assert "Roadmap.pdf" not in found  # the kept copy is never proposed
 
 
-def test_an_old_recording_is_shrunk_first_and_an_old_processed_document_keeps_only_its_text(cat, samples, documents,
+def test_an_old_recording_is_shrunk_first_and_an_old_document_is_never_replaced_by_its_text(cat, samples, documents,
                                                                                             tmp_path):
     team = place_with(tmp_path / "team", samples.video_no_audio, documents.files[".docx"])
     aged(team / "no audio.mp4", team / "Report.docx")
     scan_place(cat, team, name="Team site", kind="shared_site")
-    document = process_document(team / "Report.docx", catalogue=cat, data_dir=tmp_path / "data",
-                                out_dir=tmp_path / "out")
+    process_document(team / "Report.docx", catalogue=cat, data_dir=tmp_path / "data", out_dir=tmp_path / "out")
     found = by_path(find_proposals(cat, NOW))
-    shrink, text = found["no audio.mp4"], found["Report.docx"]
+    shrink = found["no audio.mp4"]
     assert (shrink.action, shrink.level, shrink.target, shrink.why, shrink.freed_estimated) == (
-        "downgrade", "B", 480, "unchanged", True)  # 720p 的录像，没有处理过也能缩小
+        "downgrade", "C", 480, "unchanged", True)  # a 720p recording can be shrunk before it is processed
     assert shrink.reason == f"not changed since {LONG_AGO:%d %B %Y}"
-    assert (text.level, text.freed_bytes) == ("A'", document.package.before_bytes - document.package.after_bytes)
-    assert text.effects.startswith("Styles, layout and fonts are gone")
+    assert "Report.docx" not in found  # its text and pictures alone would lose its pages as they are (7.2, 11.3)
 
 
 @pytest.mark.parametrize("height", [360, 400])  # 360p 不能再缩小；400p 缩到 360p 只省下大约 19%
@@ -147,7 +145,7 @@ def test_large_videos_pictures_and_pdfs_are_proposed_one_step_down(cat, tmp_path
     rated(cat, 0.2)
     found = by_path(find_proposals(cat, NOW, large_bytes=EVERY_SIZE))
     assert {name: (p.level, p.target, p.freed_estimated) for name, p in found.items()} == {
-        "talk.mp4": ("B", 720, True), "photo.png": ("B", 1440, True), "report.pdf": ("B", 1440, True)}
+        "talk.mp4": ("C", 720, True), "photo.png": ("C", 1440, True), "report.pdf": ("C", 1440, True)}
     assert found["talk.mp4"].effects == ("The picture is scaled down from 1080p to 720p; the sound, the length and "
                                          "the subtitles stay.")
     assert found["talk.mp4"].reason.endswith(", and of low importance (0.20 of 1)")
@@ -290,12 +288,13 @@ def test_a_copy_whose_kept_copy_the_admin_marked_for_deletion_is_not_proposed(ca
 
 
 @pytest.mark.parametrize("name, level, target, refusal", [
-    ("audio only.m4a", "B", None, "only sound"),
+    ("audio only.m4a", "C", None, "only sound"),
     ("Kick off.mp4", "A", None, "processed first"),
-    ("Kick off.mp4", "A'", None, "only a document can be changed to keep only the text and pictures"),
-    ("Kick off.mp4", "B", 1080, "720p already"),
-    ("Roadmap.pdf", "B", 720, "no picture in it is larger"),
-    ("Roadmap.pdf", "C", None, "no downgrade called C")])
+    ("Kick off.mp4", "B", None, "processed first"),
+    ("Kick off.mp4", "C", 1080, "720p already"),
+    ("Roadmap.pdf", "C", 720, "no picture in it is larger"),
+    ("Roadmap.pdf", "A", None, "only a recording can be changed to keep only the text and slides"),
+    ("Roadmap.pdf", "A'", None, "no downgrade called A'")])
 def test_a_downgrade_a_file_cannot_take_is_refused(cat, samples, tmp_path, name, level, target, refusal):
     team = place_with(tmp_path / "team", samples.audio_only, samples.video, samples.pdf)
     scan_place(cat, team, name="Team site", kind="shared_site")
@@ -323,9 +322,9 @@ def test_the_admin_changes_a_shrink_to_a_smaller_size_but_never_to_deleting_the_
     assert mark.what == "shrink to 1440p"
     _, found = mark_choices(cat, mark.id)
     assert [(p.action, p.level, p.target) for p in found] == [
-        ("downgrade", "B", step) for step in (1440, 1080, 720, 480, 360)]  # never delete: it is the only copy (N1.1)
+        ("downgrade", "C", step) for step in (1440, 1080, 720, 480, 360)]  # never delete: it is the only copy (N1.1)
 
-    smaller = change_mark(cat, mark.id, "downgrade", "B", 360, "anna", NOW)
+    smaller = change_mark(cat, mark.id, "downgrade", "C", 360, "anna", NOW)
     assert (smaller.what, smaller.status, smaller.changed_by, smaller.changed_at) == (
         "shrink to 360p", "proposed", "anna", NOW)
     assert smaller.reason == mark.reason and smaller.freed_bytes > mark.freed_bytes
@@ -350,7 +349,7 @@ def test_a_copy_changed_to_shrink_stays_in_its_duplicate_group_and_can_go_back_t
     scan_place(cat, home, name="Personal drive", kind="personal_drive")
     refresh_proposals(cat, NOW)
     [mark] = Marks(cat).all(("proposed",))
-    shrunk = change_mark(cat, mark.id, "downgrade", "B", None, "anna", NOW)  # 没有给尺寸：缩小一级
+    shrunk = change_mark(cat, mark.id, "downgrade", "C", None, "anna", NOW)  # no size given: one size smaller
     assert (shrunk.what, shrunk.keep_path) == ("shrink to 1440p", (team / "site.png").resolve())
     [group] = proposal_groups(cat).duplicates
     assert [(m.path.name, m.action) for m in group.copies] == [("site (1).png", "downgrade")]
@@ -367,7 +366,7 @@ def test_a_change_the_file_cannot_take_or_to_a_mark_that_is_not_proposed_is_refu
     [mark] = Marks(cat).all(("proposed",))
     with pytest.raises(MarkRefused, match=r"^Roadmap \(1\)\.pdf cannot be changed to shrink to 720p; it can be "
                                           r"changed to delete$"):
-        change_mark(cat, mark.id, "downgrade", "B", 720, "anna", NOW)
+        change_mark(cat, mark.id, "downgrade", "C", 720, "anna", NOW)
     approve(cat, [mark.id], "anna", NOW)
     with pytest.raises(MarkRefused, match="is approved; only a proposed mark can be changed"):
         change_mark(cat, mark.id, "delete", None, None, "anna", NOW)
@@ -497,29 +496,44 @@ def test_an_empty_file_is_deleted(cat, tmp_path):
     assert not (team / "empty.txt").exists()
 
 
-def test_keeping_only_the_text_puts_the_package_in_the_files_place_and_deletes_the_file(cat, samples, documents,
-                                                                                         tmp_path):
-    team = place_with(tmp_path / "team", samples.video_no_audio, documents.files[".docx"])
-    aged(team / "no audio.mp4", team / "Report.docx")
+def test_keeping_only_the_text_puts_the_package_in_the_files_place_and_deletes_the_file(cat, samples, tmp_path):
+    team = place_with(tmp_path / "team", samples.video_no_audio)
+    aged(team / "no audio.mp4")
     scan_place(cat, team, name="Team site", kind="shared_site")
     data, out = tmp_path / "data", tmp_path / "out"
     process_recording(team / "no audio.mp4", catalogue=cat, data_dir=data, out_dir=out)
-    process_document(team / "Report.docx", catalogue=cat, data_dir=data, out_dir=out)
     refresh_proposals(cat, NOW)
-    marks = {m.path.name: m for m in Marks(cat).all(("proposed",))}
-    change_mark(cat, marks["no audio.mp4"].id, "downgrade", "A", None, "anna", NOW)  # 提议是缩小，管理员改成只留文字
-    approve(cat, [m.id for m in marks.values()], "anna", NOW)
-    done = run_due(cat, data, NOW + timedelta(days=30), "anna")
-    assert sorted(m.outcome for m in done) == ["replaced by Report.ffdrive", "replaced by no audio.ffdrive"]
-    assert sorted(p.name for p in team.iterdir() if not p.name.startswith(".")) == ["Report.ffdrive",
-                                                                                     "no audio.ffdrive"]
-    assert sorted(p.name for p in (team / "Report.ffdrive").iterdir()) == ["figures", "manifest.json", "slides",
-                                                                            "thumbnails"]
+    [mark] = Marks(cat).all(("proposed",))
+    change_mark(cat, mark.id, "downgrade", "A", None, "anna", NOW)  # proposed shrinking; the admin keeps only the text
+    approve(cat, [mark.id], "anna", NOW)
+    [done] = run_due(cat, data, NOW + timedelta(days=30), "anna")
+    assert done.outcome == "replaced by no audio.ffdrive"
+    assert sorted(p.name for p in team.iterdir() if not p.name.startswith(".")) == ["no audio.ffdrive"]
     assert {"figures", "manifest.json", "slides", "thumbnails"} <= {p.name for p in (team / "no audio.ffdrive").iterdir()}
-    assert len(list((team / "Report.ffdrive" / "figures").iterdir())) == 1  # the chart in the document
 
 
-def test_level_b_makes_a_video_a_picture_and_a_pdf_smaller_in_their_place(cat, tmp_path):
+def test_a_recording_whose_smaller_version_keeps_its_sound_is_replaced_at_level_b(cat, samples, tmp_path):
+    team = place_with(tmp_path / "team", samples.video)
+    aged(team / "Kick off.mp4")
+    scan_place(cat, team, name="Team site", kind="shared_site")
+    process_recording(team / "Kick off.mp4", catalogue=cat, data_dir=tmp_path / "data", out_dir=tmp_path / "out",
+                      transcriber=lambda wav, model_name: [], level="B")
+    refresh_proposals(cat, NOW)
+    [mark] = Marks(cat).all(("proposed",))
+    _, found = mark_choices(cat, mark.id)
+    replace = [p for p in found if p.level in ("A", "B")]
+    assert [p.level for p in replace] == ["B"]  # the level its smaller version keeps; not A, which needs processing again
+    assert replace[0].effects.startswith("The moving picture is gone; every sentence, every slide and the speech as "
+                                         "sound stay")
+    with pytest.raises(MarkRefused, match="cannot be changed to keep only the text and slides; it can be changed to "
+                                          "keep only the text, the slides and the sound"):
+        change_mark(cat, mark.id, "downgrade", "A", None, "anna", NOW)
+    assert replacement_level(cat, team / "Kick off.mp4") == "B"  # what the command line's --keep-text asks for
+    assert change_mark(cat, mark.id, "downgrade", "B", None, "anna", NOW).what == (
+        "keep only the text, the slides and the sound")
+
+
+def test_level_c_makes_a_video_a_picture_and_a_pdf_smaller_in_their_place(cat, tmp_path):
     team = tmp_path / "team"
     team.mkdir()
     talk = video(team / "talk.mp4")
@@ -635,7 +649,7 @@ def test_the_command_line_lists_what_a_proposal_can_become_and_changes_it(db, tm
     assert capsys.readouterr().out.startswith(f"#{mark_id} proposed: shrink to 720p, frees about ")
     assert main(["--data", data, "cleanup", "change", mark_id, "--keep-text"]) == 2
     assert capsys.readouterr().err == (
-        "refused: site.png cannot be changed to keep only the text and pictures; it can be changed to "
+        "refused: site.png cannot be changed to keep only the text and slides; it can be changed to "
         "shrink to 1440p, shrink to 1080p, shrink to 720p, shrink to 480p, shrink to 360p\n")
 
 

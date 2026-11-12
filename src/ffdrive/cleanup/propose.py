@@ -9,7 +9,7 @@ from typing import NamedTuple
 import pymupdf
 
 from ffdrive.catalogue import Catalogue
-from ffdrive.cleanup.marks import Mark, Marks, Proposal, describe
+from ffdrive.cleanup.marks import KEPT, REPLACING, Mark, Marks, Proposal, describe
 from ffdrive.cleanup.media import (STEPS, VIDEO_ENCODERS, CannotDowngrade, pdf_pictures, picture_size, step_below,
                                      video_size)
 from ffdrive.duplicates import find_duplicates
@@ -17,7 +17,7 @@ from ffdrive.inventory import Inventory
 from ffdrive.kinds import content_kind
 from ffdrive.large import LARGE_BYTES, MEDIA_INFO_VERSION, is_large
 from ffdrive.models import DuplicateGroup, FileRow
-from ffdrive.package import SUFFIX, package_sha256
+from ffdrive.package import SUFFIX, package_level, package_sha256
 from ffdrive.readable import size
 
 FFDRIVE = "ffdrive"  # 由 ffdrive 自己提出的标记，proposed_by 写这个
@@ -154,6 +154,15 @@ def admin_proposal(catalogue: Catalogue, path: Path, action: str, level: str | N
     return proposal
 
 
+def replacement_level(catalogue: Catalogue, path: Path) -> str:
+    """The level at which a recording would be replaced by its smaller version: the one that version keeps, A or B;
+    A when it has none yet, and the proposal then says it needs processing first."""
+    wanted = Path(path).expanduser().resolve()
+    row = next((r for r in Inventory(catalogue).files(("active",)) if r.path == wanted), None)
+    package = checked_package(catalogue, row.content_id, row.sha256) if row is not None else None
+    return (package_level(package[0]) or "A") if package is not None else "A"
+
+
 def deletes_only_copy(mark: Proposal | Mark) -> bool:
     """Whether a mark would delete the only copy of its content: a deletion of a file that is not empty, with no
     other copy kept. ffdrive never carries one out (N1.1); one can only exist if made before that rule."""
@@ -175,7 +184,7 @@ def mark_choices(catalogue: Catalogue, mark_id: int) -> tuple[Mark, list[Proposa
     delete = _delete(catalogue, row, marks.open_marks(), mark.why)
     found = [] if isinstance(delete, str) else [delete]  # never deleting the only copy (N1.1)
     if row.state == "active":
-        levels = [("A", None), ("A'", None), *(("B", step) for step in STEPS)]
+        levels = [*((level, None) for level in REPLACING), *(("C", step) for step in STEPS)]
         for level, target in levels:
             proposal = _level(catalogue, row, level, target, mark.why, [mark.reason])
             if not isinstance(proposal, str) and proposal.freed_bytes > 0:
@@ -186,12 +195,12 @@ def mark_choices(catalogue: Catalogue, mark_id: int) -> tuple[Mark, list[Proposa
 
 def change_mark(catalogue: Catalogue, mark_id: int, action: str, level: str | None, target: int | None,
                 by_whom: str, now: datetime) -> Mark:
-    """管理员把一个还在提议中的标记改成另一件事。级别 B 没有给尺寸时，降到比它现在小的第一级。改过的标记 ffdrive
+    """管理员把一个还在提议中的标记改成另一件事。级别 C 没有给尺寸时，降到比它现在小的第一级。改过的标记 ffdrive
     重新提议时不再动。"""
     with catalogue.transaction():
         mark, found = mark_choices(catalogue, mark_id)
-        if action == "downgrade" and level == "B" and target is None:
-            target = max((p.target for p in found if p.level == "B"), default=None)
+        if action == "downgrade" and level == "C" and target is None:
+            target = max((p.target for p in found if p.level == "C"), default=None)
         chosen = next((p for p in found if (p.action, p.level, p.target) == (action, level, target)), None)
         if chosen is None:
             raise MarkRefused(f"{mark.path.name} cannot be changed to {describe(action, level, target)}; it can be "
@@ -239,15 +248,13 @@ def _downgrade(catalogue: Catalogue, row: FileRow, now: datetime, unchanged_days
         [f"large: {size(row.size_bytes)}, and of low importance ({row.importance:.2f} of 1)"] if large else [])
     why = "large" if large else "unchanged"
     if kind == "recording" and reasons:
-        shrink = _level(catalogue, row, "B", None, why, reasons)
+        shrink = _level(catalogue, row, "C", None, why, reasons)
         if not isinstance(shrink, str) and shrink.freed_bytes >= ENOUGH_SAVED * row.size_bytes:
             return shrink
-        candidates = [("A", None)]
-    elif kind == "document" and reasons:
-        candidates = [("A'", None)]
+        candidates = [(level, None) for level in REPLACING]  # the one its smaller version keeps
     elif kind in ("image", "pdf") and large:
-        candidates = [("B", None)]
-    else:
+        candidates = [("C", None)]
+    else:  # a document is never replaced by its text and pictures alone: its pages would be lost (7.2, 11.3)
         return None
     for level, target in candidates:
         proposal = _level(catalogue, row, level, target, why, reasons)
@@ -258,7 +265,7 @@ def _downgrade(catalogue: Catalogue, row: FileRow, now: datetime, unchanged_days
 
 def _level(catalogue: Catalogue, row: FileRow, level: str | None, target: int | None, why: str,
            reasons: list[str]) -> Proposal | str:
-    """把一个文件降到 `level` 的提议；做不出来时给原因。级别 B 没有给尺寸时，降到比它现在小的第一级。
+    """把一个文件降到 `level` 的提议；做不出来时给原因。级别 C 没有给尺寸时，降到比它现在小的第一级。
     有扫描时记下的 `media_info` 就直接用，不再去磁盘上读文件。给人看的话里不说级别的名字，只说做什么。"""
     kind = content_kind(row.path)
     reason = "; ".join(reasons)
@@ -267,18 +274,20 @@ def _level(catalogue: Catalogue, row: FileRow, level: str | None, target: int | 
         return Proposal(row.id, row.path, row.place_name, row.sha256, row.size_bytes, "downgrade", level, chosen, None,
                         None, why, reason, effects, max(0, freed), estimated)
 
-    if level in ("A", "A'"):
-        wanted = "recording" if level == "A" else "document"
-        if kind != wanted:
-            return f"only a {wanted} can be changed to {describe('downgrade', level, None)}"
+    if level in REPLACING:
+        if kind != "recording":
+            return f"only a recording can be changed to {describe('downgrade', level, None)}"
         package = checked_package(catalogue, row.content_id, row.sha256)
         if package is None:
             return "it needs to be processed first, with a package that passes its check"
-        kept = "every sentence and every slide" if level == "A" else "the text of every page and its pictures"
-        gone = "The moving picture and the sound are" if level == "A" else "Styles, layout and fonts are"
+        kept_level = package_level(package[0]) or "A"  # a package from before levels were kept is level A
+        if kept_level != level:
+            return f"its smaller version keeps {KEPT[kept_level]}; process it again to keep {KEPT[level]}"
+        kept = "every sentence and every slide" if level == "A" else "every sentence, every slide and the speech as sound"
+        gone = "The moving picture and the sound are" if level == "A" else "The moving picture is"
         return proposal(f"{gone} gone; {kept} stay, in {row.path.stem}{SUFFIX} next to where the file was.",
                         row.size_bytes - package[1], False)
-    if level != "B":
+    if level != "C":
         return f"there is no downgrade called {level}"
     if target is not None and target not in STEPS:
         return f"a smaller size is one of {', '.join(f'{step}p' for step in STEPS)}"

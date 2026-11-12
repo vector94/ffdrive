@@ -9,8 +9,13 @@ from psycopg.types.json import Jsonb
 from ffdrive.catalogue import Catalogue
 
 OPEN = ("proposed", "approved")  # 还没有结束的标记；每个文件最多一个
-# 降级在给人看的话里只说做什么，不说 A、A'、B 这些名字；名字只在数据库里用
-KEEP_ONLY = {"A": "keep only the text and slides", "A'": "keep only the text and pictures"}
+# A downgrade's level, named as in the requirements: A and B replace a recording with its smaller version, which keeps
+# the text and slides (A) and also the sound (B); C keeps the file in its own format, smaller: a video at a lower
+# resolution, a picture with fewer pixels, a PDF with smaller pictures. People only ever see what it does, in plain
+# words; the letters are kept in the database.
+KEPT = {"A": "the text and slides", "B": "the text, the slides and the sound"}
+KEEP_ONLY = {level: f"keep only {kept}" for level, kept in KEPT.items()}
+REPLACING = tuple(KEPT)  # the levels that replace a recording with its smaller version
 
 _COLUMNS = ("id, file_id, path, place_name, sha256, size_bytes, action, level, target, keep_file_id, keep_path, why, "
             "reason, effects, freed_bytes, freed_estimated, status, proposed_by, proposed_at, approved_by, "
@@ -27,8 +32,8 @@ class Proposal:
     sha256: str | None
     size_bytes: int
     action: str  # delete 或 downgrade
-    level: str | None  # A、A' 或 B；删除时为 None
-    target: int | None  # 级别 B 降到的尺寸，比如 720
+    level: str | None  # A, B or C (see KEPT); None for a deletion
+    target: int | None  # the size level C shrinks to, such as 720
     keep_file_id: int | None  # 删除一份副本时保留的那一份
     keep_path: Path | None
     why: str  # copy、empty、large、unchanged 或 admin
@@ -77,7 +82,7 @@ def describe(action: str, level: str | None, target: int | None) -> str:
     """一件事用平常的话说："delete"、"shrink to 720p"、"keep only the text and slides" 这样。"""
     if action == "delete":
         return "delete"
-    if level == "B":
+    if level == "C":
         return f"shrink to {target}p" if target else "shrink one size"
     return KEEP_ONLY[level]
 

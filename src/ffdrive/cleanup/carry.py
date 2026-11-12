@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from ffdrive.catalogue import Catalogue
-from ffdrive.cleanup.marks import Mark, Marks
+from ffdrive.cleanup.marks import REPLACING, Mark, Marks
 from ffdrive.cleanup.media import CannotDowngrade, place_package, smaller_pdf, smaller_picture, smaller_video
 from ffdrive.cleanup.propose import ONLY_COPY, checked_package, deletes_only_copy
 from ffdrive.content import content_fingerprint
@@ -109,7 +109,7 @@ def _carry_out(catalogue: Catalogue, mark: Mark, data_dir: Path) -> dict:
         _removed(catalogue, mark, "deleted in clean-up")
         stays = f"; {mark.keep_path} stays" if mark.keep_path else ""
         return {"outcome": f"deleted{stays}", "freed_bytes": before}
-    if mark.level in ("A", "A'"):
+    if mark.level in REPLACING:
         row = next((r for r in Inventory(catalogue).files(("active",)) if r.id == mark.file_id), None)
         package = checked_package(catalogue, row.content_id if row else None, mark.sha256)
         if package is None:
@@ -118,7 +118,7 @@ def _carry_out(catalogue: Catalogue, mark: Mark, data_dir: Path) -> dict:
         mark.path.unlink()
         _removed(catalogue, mark, f"replaced by {placed.name} in clean-up")
         return {"outcome": f"replaced by {placed.name}", "freed_bytes": before - package[1]}
-    return _level_b(mark, data_dir, before)
+    return _smaller_in_place(mark, data_dir, before)
 
 
 def _check_kept(mark: Mark) -> None:
@@ -132,7 +132,7 @@ def _check_kept(mark: Mark) -> None:
         raise CannotDowngrade(f"the copy to keep no longer has the same content: {mark.keep_path}")
 
 
-def _level_b(mark: Mark, data_dir: Path, before: int) -> dict:
+def _smaller_in_place(mark: Mark, data_dir: Path, before: int) -> dict:
     """在 ffdrive 的工作文件夹里做出较小的一份，检查它，再把原文件换成它；原文件的名字和格式不变。"""
     work = data_dir / "work" / "cleanup" / str(mark.id)
     smaller = work / mark.path.name

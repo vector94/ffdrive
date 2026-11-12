@@ -684,7 +684,7 @@ export interface components {
              */
             action: "delete" | "downgrade";
             /** Level */
-            level?: ("A" | "A'" | "B") | null;
+            level?: ("A" | "B" | "C") | null;
             /** Target */
             target?: (1440 | 1080 | 720 | 480 | 360) | null;
         };
@@ -707,7 +707,7 @@ export interface components {
             /** Freed Estimated */
             freed_estimated: boolean;
             /** Level */
-            level: ("A" | "A'" | "B") | null;
+            level: ("A" | "B" | "C") | null;
             /** Target */
             target: number | null;
             /** What */
@@ -1106,7 +1106,7 @@ export interface components {
             /** Keep Path */
             keep_path: string | null;
             /** Level */
-            level: ("A" | "A'" | "B") | null;
+            level: ("A" | "B" | "C") | null;
             /** Outcome */
             outcome: string | null;
             /** Path */
@@ -1147,7 +1147,7 @@ export interface components {
              */
             action: "delete" | "downgrade";
             /** Level */
-            level?: ("A" | "A'" | "B") | null;
+            level?: ("A" | "B" | "C") | null;
             /** Path */
             path: string;
             /** Target */

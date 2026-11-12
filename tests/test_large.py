@@ -91,7 +91,7 @@ def test_scan_records_media_info_once_per_content_and_backfills_missing_rows(cat
     assert all(f.media_info is not None for f in Inventory(cat).files())
 
 
-def test_proposals_use_scanned_media_info_without_reprobing_disk_and_propose_large_documents(
+def test_proposals_use_scanned_media_info_without_reprobing_disk_and_leave_large_documents_alone(
     cat, samples, documents, tmp_path, monkeypatch
 ):
     team = place_with(tmp_path / "team", samples.video, documents.files[".docx"])
@@ -118,6 +118,6 @@ def test_proposals_use_scanned_media_info_without_reprobing_disk_and_propose_lar
             large_bytes={"recording": 1, "image": 1, "pdf": 1, "document": 1},
         )
     }
-    assert (found["Kick off.mp4"].level, found["Kick off.mp4"].target) == ("B", 480)
-    assert (found["poster.png"].level, found["poster.png"].target) == ("B", 1440)
-    assert (found["Report.docx"].level, found["Report.docx"].why) == ("A'", "large")
+    assert (found["Kick off.mp4"].level, found["Kick off.mp4"].target) == ("C", 480)
+    assert (found["poster.png"].level, found["poster.png"].target) == ("C", 1440)
+    assert "Report.docx" not in found  # never replaced by its text and pictures alone (7.2, 11.3)

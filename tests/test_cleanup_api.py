@@ -128,7 +128,7 @@ def test_the_page_lists_what_a_proposal_can_become_and_changes_it(db, folders, s
                             "effects": copy["effects"], "freed_bytes": copy["freed_bytes"], "freed_estimated": False,
                             "current": True}]
         refused = client.post(f"/api/cleanup/marks/{copy['id']}/change",
-                              json={"action": "downgrade", "level": "B", "target": 720})
+                              json={"action": "downgrade", "level": "C", "target": 720})
         assert (refused.status_code, refused.json()["detail"]) == (
             409, "Roadmap (1).pdf cannot be changed to shrink to 720p; it can be changed to delete")
         changed = client.post(f"/api/cleanup/marks/{copy['id']}/change", json={"action": "delete"}).json()

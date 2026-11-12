@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ffdrive.catalogue import Catalogue
-from ffdrive.cleanup.marks import Mark, Marks
+from ffdrive.cleanup.marks import REPLACING, Mark, Marks
 from ffdrive.inventory import Inventory
 from ffdrive.models import PRESENT_STATES
 
@@ -45,12 +45,12 @@ def cleanup_stats(catalogue: Catalogue) -> CleanupStats:
     for mark in all_marks:
         if mark.status != "done" or mark.file_id is None:
             continue
-        if mark.level == "B" and mark.file_id in present_by_id and mark.file_id not in adjusted_b:
+        if mark.level == "C" and mark.file_id in present_by_id and mark.file_id not in adjusted_b:
             row = present_by_id[mark.file_id]
             if row.sha256 == mark.sha256:  # 缩小以后还没有重新扫描：按缩小后的大小算
                 before_bytes -= min(row.size_bytes, max(0, mark.freed_bytes))
                 adjusted_b.add(mark.file_id)
-        elif mark.level in ("A", "A'") and mark.outcome and mark.outcome.startswith("replaced by "):
+        elif mark.level in REPLACING and mark.outcome and mark.outcome.startswith("replaced by "):
             placed = mark.path.parent / mark.outcome.removeprefix("replaced by ")
             prefix = f"{placed}/"
             if not any(str(row.path).startswith(prefix) for row in present) and placed.is_dir():

@@ -39,7 +39,7 @@ test("every proposal starts selected, estimated storage freed updates live, and 
     if (url.pathname === "/api/cleanup/proposals") return { body: proposals({
       duplicates: [group("Deck 1.pdf", [mark(1)]), group("Deck 2.pdf", [mark(2)])],
       downgrades: [mark(3, {
-        action: "downgrade", level: "B", target: 720, what: "shrink to 720p", why: "large",
+        action: "downgrade", level: "C", target: 720, what: "shrink to 720p", why: "large",
         reason: "large: 3.2 GB", effects: "The picture is scaled down from 1080p to 720p.", freed_estimated: true })],
     }) };
     if (url.pathname === "/api/cleanup/approve") return { body: JSON.parse(String(init?.body)).ids.map((id: number) => mark(id)) };
@@ -80,9 +80,9 @@ test("proposals show in a duplicate group with its kept file, a downgrade group 
           group("Deck 3.pdf", [mark(3)]),
         ],
         downgrades: [
-          mark(4, { path: "/team/Big.png", action: "downgrade", level: "B", target: 1440, size_bytes: 8_000_000,
+          mark(4, { path: "/team/Big.png", action: "downgrade", level: "C", target: 1440, size_bytes: 8_000_000,
             what: "shrink to 1440p", why: "large", keep_path: null }),
-          mark(5, { path: "/team/Small.png", action: "downgrade", level: "B", target: 1440, size_bytes: 6_000_000,
+          mark(5, { path: "/team/Small.png", action: "downgrade", level: "C", target: 1440, size_bytes: 6_000_000,
             what: "shrink to 1440p", why: "large", keep_path: null }),
         ],
         empty: [mark(6, { path: "/team/empty.txt", size_bytes: 0, freed_bytes: 0, why: "empty", keep_path: null,
@@ -166,7 +166,7 @@ test("finding proposals and carrying out what is due say what happened", async (
 
 test("the admin changes a proposal: the choices show what each frees, none deletes the only copy, and saving sends the choice",
   async () => {
-    const shrink = mark(7, { path: "/team/Talk.mp4", action: "downgrade", level: "B", target: 720, keep_path: null,
+    const shrink = mark(7, { path: "/team/Talk.mp4", action: "downgrade", level: "C", target: 720, keep_path: null,
       what: "shrink to 720p", why: "large", size_bytes: 900_000_000, freed_bytes: 500_000_000, freed_estimated: true,
       reason: "large: 900.0 MB, and of low importance (0.20 of 1)" });
     const fetch = serve((url, init) => {
@@ -174,9 +174,9 @@ test("the admin changes a proposal: the choices show what each frees, none delet
       if (url.pathname === "/api/cleanup/marks") return { body: [] };
       if (url.pathname === "/api/cleanup/proposals") return { body: proposals({ downgrades: [shrink] }) };
       if (url.pathname === "/api/cleanup/marks/7/choices") return { body: [ // the only copy: deleting is never offered
-        { action: "downgrade", level: "B", target: 720, what: "shrink to 720p", freed_bytes: 500_000_000,
+        { action: "downgrade", level: "C", target: 720, what: "shrink to 720p", freed_bytes: 500_000_000,
           freed_estimated: true, effects: "The picture is scaled down from 1080p to 720p.", current: true },
-        { action: "downgrade", level: "B", target: 360, what: "shrink to 360p", freed_bytes: 800_000_000,
+        { action: "downgrade", level: "C", target: 360, what: "shrink to 360p", freed_bytes: 800_000_000,
           freed_estimated: true, effects: "The picture is scaled down from 1080p to 360p.", current: false },
       ] };
       if (url.pathname === "/api/cleanup/marks/7/change") return { body: { ...shrink, ...JSON.parse(String(init?.body)),
@@ -197,6 +197,6 @@ test("the admin changes a proposal: the choices show what each frees, none delet
     await user.click(save);
     await waitFor(() => expect(screen.queryByRole("group", { name: "Change what happens to Talk.mp4" })).toBeNull());
     const sent = fetch.mock.calls.find(([input]) => String(input).endsWith("/api/cleanup/marks/7/change"));
-    expect(JSON.parse(String(sent?.[1]?.body))).toEqual({ action: "downgrade", level: "B", target: 360 });
+    expect(JSON.parse(String(sent?.[1]?.body))).toEqual({ action: "downgrade", level: "C", target: 360 });
     expect(document.body.textContent).not.toMatch(/level/i); // 给人看的话里没有级别的名字
   });

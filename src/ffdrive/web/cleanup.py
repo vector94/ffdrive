@@ -29,7 +29,7 @@ class MarkReply(BaseModel):
     path: str
     place_name: str
     action: Literal["delete", "downgrade"]
-    level: Literal["A", "A'", "B"] | None
+    level: Literal["A", "B", "C"] | None
     target: int | None
     what: str  # 这件事用平常的话说，比如 "shrink to 720p"；级别的名字不给人看
     keep_path: str | None
@@ -54,7 +54,7 @@ class MarkReply(BaseModel):
 class ChoiceReply(BaseModel):
     """一个提议可以改成的一件事。删除唯一的一份从来不在里面（N1.1）。"""
     action: Literal["delete", "downgrade"]
-    level: Literal["A", "A'", "B"] | None
+    level: Literal["A", "B", "C"] | None
     target: int | None
     what: str
     effects: str
@@ -65,7 +65,7 @@ class ChoiceReply(BaseModel):
 
 class ChangeRequest(BaseModel):
     action: Literal["delete", "downgrade"]
-    level: Literal["A", "A'", "B"] | None = None
+    level: Literal["A", "B", "C"] | None = None
     target: Literal[1440, 1080, 720, 480, 360] | None = None  # 缩小时没有给，就缩小一级
 
 
@@ -103,7 +103,7 @@ class ApproveRequest(MarkIds):
 class MarkRequest(BaseModel):
     path: str  # 扫描过的地点里的一个文件
     action: Literal["delete", "downgrade"]
-    level: Literal["A", "A'", "B"] | None = None
+    level: Literal["A", "B", "C"] | None = None
     target: Literal[1440, 1080, 720, 480, 360] | None = None
 
 
