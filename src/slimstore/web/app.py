@@ -292,7 +292,8 @@ def _group_reply(group: DuplicateGroup) -> dict:
     """A duplicate group as JSON: its copies in keep order, so the kept one comes first and is marked."""
     return {"content_id": group.content_id, "sha256": group.sha256, "size_bytes": group.size_bytes,
             "extra_bytes": group.extra_bytes, "keep": _copy_reply(group.keep),
-            "copies": [_copy_reply(row) | {"keep": row.id == group.keep.id} for row in group.copies]}
+            "copies": [_copy_reply(row) | {"keep": row.id == group.keep.id} for row in group.copies],
+            "match": group.match, "differs_in": group.differs_in}
 
 
 def _copy_reply(row: FileRow) -> dict:

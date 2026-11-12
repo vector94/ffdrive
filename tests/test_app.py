@@ -4,6 +4,7 @@ import threading
 import time
 
 import cv2
+import pikepdf
 import psycopg
 import pymupdf
 import pytest
@@ -472,7 +473,24 @@ def test_duplicates_give_each_copy_with_its_place_and_path_the_kept_one_first(cl
                    {"place_name": "Old files", "place_kind": "folder",
                     "path": str((tmp_path / "old/Roadmap.pdf").resolve()), "keep": False},
                    {"place_name": "Personal drive", "place_kind": "personal_drive",
-                    "path": str((tmp_path / "home/Roadmap (1).pdf").resolve()), "keep": False}]}
+                    "path": str((tmp_path / "home/Roadmap (1).pdf").resolve()), "keep": False}],
+        "match": "same bytes", "differs_in": []}
+
+
+def test_a_copy_saved_again_with_new_dates_is_a_duplicate_that_says_what_differs(client, samples, tmp_path):
+    saved_again = tmp_path / "Roadmap saved again.pdf"
+    with pikepdf.open(samples.pdf) as pdf:
+        pdf.docinfo["/ModDate"] = "D:20261112120000"
+        pdf.docinfo["/Producer"] = "pikepdf"
+        pdf.save(saved_again)
+    for folder, name, kind, pdf in (("team", "Team site", "shared_site", samples.pdf),
+                                    ("home", "Personal drive", "personal_drive", saved_again)):
+        client.post("/api/scan", json={"path": str(place_with(tmp_path / folder, pdf)), "name": name, "kind": kind})
+    [group] = client.get("/api/duplicates").json()
+    assert (group["match"], group["differs_in"]) == ("same content", ["ModDate", "Producer"])
+    assert [c["path"] for c in group["copies"]] == [str((tmp_path / "team/Roadmap.pdf").resolve()),
+                                                     str((tmp_path / "home/Roadmap saved again.pdf").resolve())]
+    assert group["extra_bytes"] == saved_again.stat().st_size != samples.pdf.stat().st_size
 
 
 def test_savings_leave_out_the_files_unless_asked(client, samples, tmp_path):

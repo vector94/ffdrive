@@ -17,6 +17,7 @@ from typing import Any
 import pymupdf
 
 from slimstore.catalogue import Catalogue
+from slimstore.content import CURRENT_METHODS, content_fingerprint
 from slimstore.inventory import Inventory, PlaceRefused
 from slimstore.kinds import content_kind
 from slimstore.models import PRESENT_STATES, FileRow, PlaceKind, ScanReport
@@ -133,6 +134,8 @@ def _look_at(path: Path, st: os.stat_result, known: FileRow | None, inventory: I
     if (known is not None and known.state != "removed" and known.note != BEHIND_A_FOLDER
             and known.content_id is not None
             and (known.size_bytes, known.modified_at) == (st.st_size, details["modified_at"])):
+        if known.content_method not in CURRENT_METHODS:  # 内容指纹还没有算，或者是旧方法算的
+            inventory.set_content_fingerprint(known.content_id, content_fingerprint(path, known.sha256))
         return details | {"state": known.state, "note": known.note, "content_id": known.content_id,
                           "author": known.author, "title": known.title}  # unchanged since the last scan: not read
     kind = content_kind(path)
@@ -141,8 +144,11 @@ def _look_at(path: Path, st: os.stat_result, known: FileRow | None, inventory: I
         author, title, problem = _read_pdf(path) if kind == "pdf" else (None, None, None)
     except OSError as error:
         return details | {"state": "unreadable", "note": error.strerror or str(error)}
+    content_id = inventory.upsert_content(sha256, kind, st.st_size)
+    if inventory.content_method(content_id) not in CURRENT_METHODS:  # 同样的字节已经算过就不再算
+        inventory.set_content_fingerprint(content_id, content_fingerprint(path, sha256))
     return details | {"state": "unreadable" if problem else "active", "note": problem, "author": author,
-                      "title": title, "content_id": inventory.upsert_content(sha256, kind, st.st_size)}
+                      "title": title, "content_id": content_id}
 
 
 def _common_details(st: os.stat_result) -> dict[str, Any]:

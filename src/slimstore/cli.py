@@ -170,7 +170,8 @@ def _duplicates(catalogue: Catalogue) -> int:
     if not groups:
         print("no duplicate files")
     for group in groups:
-        print(f"{group.keep.path.name}: {len(group.copies)} copies, {_size(group.extra_bytes)} extra")
+        how = (f"{group.match} (differs in {', '.join(group.differs_in)})" if group.differs_in else group.match)
+        print(f"{group.keep.path.name}: {len(group.copies)} copies, {_size(group.extra_bytes)} extra, {how}")
         for copy in group.copies:
             print(f"  {'keep' if copy == group.keep else 'copy'} {copy.place_name}: {copy.path}")
     return 0

@@ -100,6 +100,9 @@ class FileRow:
     author: str | None
     title: str | None
     revision: str | None
+    content_method: str | None  # 内容指纹的方法和版本；None：还没有算
+    content_sha256: str | None  # 内容指纹；None：还没有算，或者内容读不出来
+    left_out: tuple[tuple[str, str | None], ...]  # 内容指纹去掉的字段和它们的值，按名字排序
 
 
 @dataclass(frozen=True)
@@ -139,10 +142,11 @@ class LogEntry:
 
 @dataclass(frozen=True)
 class DuplicateGroup:
-    """Two or more active files with exactly the same content.
+    """两个或更多内容完全相同的活动文件：字节相同，或者内容指纹相同。
 
-    `copies` are in keep order, so `copies[0]` is `keep`. `extra_bytes` is what the other copies take:
-    `size_bytes` times one less than the number of copies.
+    `copies` are in keep order, so `copies[0]` is `keep`. `content_id`、`sha256` 和 `size_bytes` 是保留的那一份的。
+    `extra_bytes` 是其余几份一共占的空间。`match` 是 "same bytes"（每一份的字节都相同）或者 "same content"；
+    `differs_in` 是几份之间值不同的、内容指纹去掉的字段，按名字排序。
     """
 
     content_id: int
@@ -151,6 +155,8 @@ class DuplicateGroup:
     copies: list[FileRow]
     keep: FileRow
     extra_bytes: int
+    match: str
+    differs_in: list[str]
 
 
 @dataclass(frozen=True)

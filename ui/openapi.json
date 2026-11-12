@@ -111,12 +111,27 @@
             "title": "Copies",
             "type": "array"
           },
+          "differs_in": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Differs In",
+            "type": "array"
+          },
           "extra_bytes": {
             "title": "Extra Bytes",
             "type": "integer"
           },
           "keep": {
             "$ref": "#/components/schemas/CopyReply"
+          },
+          "match": {
+            "enum": [
+              "same bytes",
+              "same content"
+            ],
+            "title": "Match",
+            "type": "string"
           },
           "sha256": {
             "title": "Sha256",
@@ -133,7 +148,9 @@
           "size_bytes",
           "extra_bytes",
           "keep",
-          "copies"
+          "copies",
+          "match",
+          "differs_in"
         ],
         "title": "DuplicateGroupReply",
         "type": "object"

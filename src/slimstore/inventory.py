@@ -6,12 +6,15 @@ import os
 from datetime import datetime
 from pathlib import Path
 
+from psycopg.types.json import Jsonb
+
 from slimstore.catalogue import APP_PLACE, Catalogue
+from slimstore.content import ContentFingerprint
 from slimstore.models import PLACE_KINDS, FileRow, PlaceKind
 
 # Its columns are FileRow's fields, in order.
 _FILE = ("SELECT f.id, p.name, p.kind, f.path, f.size_bytes, f.owner, f.created_at, f.modified_at, f.state, f.note, "
-         "f.content_id, c.sha256, f.author, f.title, f.revision "
+         "f.content_id, c.sha256, f.author, f.title, f.revision, c.content_method, c.content_sha256, c.left_out "
          "FROM files f JOIN places p ON p.id = f.place_id LEFT JOIN contents c ON c.id = f.content_id")
 
 
@@ -110,6 +113,17 @@ class Inventory:
             row = self._conn.execute("SELECT id FROM contents WHERE sha256 = %s", (sha256,)).fetchone()
         return row[0]
 
+    def content_method(self, content_id: int) -> str | None:
+        """这个内容的内容指纹是用哪种方法算的；还没有算过时给 None。"""
+        return self._conn.execute("SELECT content_method FROM contents WHERE id = %s", (content_id,)).fetchone()[0]
+
+    def set_content_fingerprint(self, content_id: int, fingerprint: ContentFingerprint) -> None:
+        """记下一个内容的内容指纹、算它的方法、去掉的字段的值，以及内容读不出来的原因。"""
+        self._conn.execute(
+            "UPDATE contents SET content_sha256 = %s, content_method = %s, left_out = %s, content_note = %s "
+            "WHERE id = %s", (fingerprint.sha256, fingerprint.method, Jsonb(fingerprint.left_out), fingerprint.note,
+                              content_id))
+
     def record_file(self, place_id: int, path: Path, *, size_bytes: int, created_at: datetime | None,
                     modified_at: datetime | None, owner: str | None, state: str, note: str | None = None,
                     content_id: int | None = None, author: str | None = None, title: str | None = None,
@@ -168,7 +182,8 @@ class Inventory:
 
 
 def _file_row(row: tuple) -> FileRow:
-    return FileRow(*row[:3], Path(row[3]), *row[4:])
+    left_out = tuple(sorted((row[17] or {}).items()))
+    return FileRow(*row[:3], Path(row[3]), *row[4:17], left_out)
 
 
 def _refuse_overlap(root: Path, other: str, other_root: Path) -> None:

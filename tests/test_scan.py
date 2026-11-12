@@ -10,6 +10,7 @@ import pytest
 
 from conftest import place_with
 from slimstore import scan
+from slimstore.content import content_fingerprint
 from slimstore.db import connect
 from slimstore.inventory import Inventory, OverlappingPlaceError, PlaceRefused
 from slimstore.kinds import content_kind
@@ -418,3 +419,42 @@ def test_deleting_results_forgets_the_package_of_a_content_a_scanned_file_points
 def test_the_scanner_never_loads_opencv():
     code = "import sys, slimstore.scan; sys.exit('cv2' in sys.modules)"
     assert subprocess.run([sys.executable, "-c", code]).returncode == 0
+
+
+def fingerprints(cat) -> dict[str, tuple]:
+    """每个内容的字节 SHA-256 -> （方法，内容指纹，内容读不出来的原因）。"""
+    return {sha: (method, content, note) for sha, method, content, note in cat.connection.execute(
+        "SELECT sha256, content_method, content_sha256, content_note FROM contents")}
+
+
+def test_a_scan_stores_each_contents_fingerprint(cat, samples, documents, tmp_path):
+    folder = place_with(tmp_path / "team", samples.pdf, documents.files[".docx"], documents.broken[".png"],
+                        notes="minutes")
+    scan_place(cat, folder, name="Team site", kind="shared_site")
+    found = fingerprints(cat)
+    assert found[sha256_of(samples.pdf)][:2] == ("pdf-objects-1", content_fingerprint(samples.pdf, "").sha256)
+    assert found[sha256_of(documents.files[".docx"])][0] == "office-parts-1"
+    assert found[sha256_of(folder / "notes.txt")] == ("bytes", sha256_of(folder / "notes.txt"), None)
+    assert found[sha256_of(documents.broken[".png"])] == ("pixels-1", None, "not a picture, or damaged")
+    assert {row.state for row in Inventory(cat).files(("active", "unreadable"))} == {"active"}
+
+
+def test_a_second_scan_and_a_second_copy_compute_no_fingerprint_again(cat, samples, tmp_path, monkeypatch):
+    computed = []
+    real = scan.content_fingerprint
+    monkeypatch.setattr(scan, "content_fingerprint", lambda path, sha: computed.append(path.name) or real(path, sha))
+    team = place_with(tmp_path / "team", samples.pdf)
+    scan_place(cat, team, name="Team site", kind="shared_site")
+    scan_place(cat, team, name="Team site")
+    scan_place(cat, place_with(tmp_path / "home", samples.pdf_copy), name="Personal drive", kind="personal_drive")
+    assert computed == ["Roadmap.pdf"]
+
+
+@pytest.mark.parametrize("stored", [None, "pdf-objects-0"])
+def test_a_fingerprint_missing_or_made_by_an_older_method_is_made_at_the_next_scan(cat, samples, tmp_path, stored):
+    team = place_with(tmp_path / "team", samples.pdf)
+    scan_place(cat, team, name="Team site", kind="shared_site")
+    expected = fingerprints(cat)
+    cat.connection.execute("UPDATE contents SET content_method = %s, content_sha256 = NULL", (stored,))
+    scan_place(cat, team, name="Team site")  # the file is unchanged, so it is not read for its SHA-256
+    assert fingerprints(cat) == expected

@@ -296,9 +296,16 @@ export interface components {
             content_id: number;
             /** Copies */
             copies: components["schemas"]["GroupCopy"][];
+            /** Differs In */
+            differs_in: string[];
             /** Extra Bytes */
             extra_bytes: number;
             keep: components["schemas"]["CopyReply"];
+            /**
+             * Match
+             * @enum {string}
+             */
+            match: "same bytes" | "same content";
             /** Sha256 */
             sha256: string;
             /** Size Bytes */

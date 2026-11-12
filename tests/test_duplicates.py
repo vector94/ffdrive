@@ -1,5 +1,9 @@
 import os
 from datetime import UTC, datetime
+from pathlib import Path
+
+import pikepdf
+from PIL import Image
 
 from conftest import place_with
 from slimstore.duplicates import KEEP_ORDER, find_duplicates
@@ -113,3 +117,67 @@ def test_the_largest_extra_size_comes_first_then_the_content_found_first(cat, tm
 
 def test_every_kind_of_place_has_its_turn_in_the_keep_order():
     assert sorted(KEEP_ORDER) == sorted(PLACE_KINDS)
+
+
+def saved_again(src: Path, dst: Path) -> Path:
+    """同一个 PDF 再存一次，只换了修改日期和保存它的程序。"""
+    with pikepdf.open(src) as pdf:
+        pdf.docinfo["/ModDate"] = "D:20301231235959"
+        pdf.docinfo["/Producer"] = "Another program"
+        pdf.save(dst)
+    return dst
+
+
+def test_byte_copies_are_one_group_of_the_same_bytes(cat, samples, tmp_path):
+    scan_place(cat, place_with(tmp_path / "team", samples.pdf), name="Team site", kind="shared_site")
+    scan_place(cat, place_with(tmp_path / "home", samples.pdf_copy), name="Personal drive", kind="personal_drive")
+    [group] = find_duplicates(cat)
+    assert (group.match, group.differs_in) == ("same bytes", [])
+
+
+def test_a_copy_saved_again_with_new_dates_is_a_duplicate_that_says_what_differs(cat, samples, tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    again = saved_again(samples.pdf, home / "Roadmap saved again.pdf")
+    scan_place(cat, home, name="Personal drive", kind="personal_drive")
+    scan_place(cat, place_with(tmp_path / "team", samples.pdf), name="Team site", kind="shared_site")
+    [group] = find_duplicates(cat)
+    assert (group.match, group.differs_in) == ("same content", ["ModDate", "Producer"])
+    assert [(c.place_name, c.path.name) for c in group.copies] == [("Team site", "Roadmap.pdf"),
+                                                                   ("Personal drive", "Roadmap saved again.pdf")]
+    assert (group.content_id, group.sha256, group.size_bytes) == (
+        group.keep.content_id, sha256_of(samples.pdf), samples.pdf.stat().st_size)
+    assert group.extra_bytes == again.stat().st_size != samples.pdf.stat().st_size
+
+
+def test_copies_whose_content_cannot_be_read_are_still_matched_by_their_bytes(cat, documents, tmp_path):
+    for folder in ("team", "home"):
+        place_with(tmp_path / folder, documents.broken[".docx"])
+    scan_place(cat, tmp_path / "team", name="Team site", kind="shared_site")
+    scan_place(cat, tmp_path / "home", name="Personal drive", kind="personal_drive")
+    [group] = find_duplicates(cat)
+    assert (group.match, [c.state for c in group.copies]) == ("same bytes", ["active", "active"])
+    assert group.keep.content_sha256 is None
+
+
+def test_a_fingerprint_made_by_another_method_version_is_never_compared(cat, samples, tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    saved_again(samples.pdf, home / "Roadmap saved again.pdf")
+    scan_place(cat, home, name="Personal drive", kind="personal_drive")
+    scan_place(cat, place_with(tmp_path / "team", samples.pdf), name="Team site", kind="shared_site")
+    cat.connection.execute("UPDATE contents SET content_method = 'pdf-objects-0' WHERE sha256 = %s",
+                           (sha256_of(samples.pdf),))
+    assert find_duplicates(cat) == []
+
+
+def test_the_same_pixels_in_two_formats_are_not_a_duplicate(cat, documents, tmp_path):
+    folder = tmp_path / "team"
+    folder.mkdir()
+    with Image.open(documents.files[".png"]) as picture:
+        picture.save(folder / "chart.png", compress_level=1)
+        picture.save(folder / "chart again.png", compress_level=9)
+        picture.save(folder / "chart.bmp")
+    scan_place(cat, folder, name="Team site", kind="shared_site")
+    [group] = find_duplicates(cat)
+    assert (group.match, sorted(c.path.name for c in group.copies)) == ("same content", ["chart again.png", "chart.png"])

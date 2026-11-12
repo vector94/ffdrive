@@ -75,6 +75,8 @@ class DuplicateGroupReply(BaseModel):
     extra_bytes: int
     keep: CopyReply
     copies: list[GroupCopy]  # in keep order, the kept copy first
+    match: Literal["same bytes", "same content"]  # 每一份的字节都相同，或者只有保存时的字段不同
+    differs_in: list[str]  # 几份之间值不同的、内容指纹去掉的字段
 
 
 class FileSavingReply(BaseModel):

@@ -167,7 +167,7 @@ def test_duplicates_lists_each_group_with_the_copy_to_keep_first(db, samples, tm
     assert main(["duplicates"]) == 0
     size = samples.pdf.stat().st_size  # a few KB
     assert capsys.readouterr().out.splitlines() == [
-        f"Roadmap.pdf: 2 copies, {size / 1000:.1f} KB extra",
+        f"Roadmap.pdf: 2 copies, {size / 1000:.1f} KB extra, same bytes",
         f"  keep Team site: {(team / 'Roadmap.pdf').resolve()}",
         f"  copy Personal drive: {(home / 'Roadmap (1).pdf').resolve()}"]
 

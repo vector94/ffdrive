@@ -33,13 +33,28 @@ const SCANNED = {
   total_bytes: 3_400_000_000, by_kind: TEAM.by_kind,
   unopened_folders: [{ path: "/shares/team/HR", reason: "permission denied" }],
 };
-const group = (n: number) => ({
+const group = (n: number, extra: object = {}) => ({
   content_id: n, sha256: `sha-${n}`, size_bytes: 1_200_000, extra_bytes: 1_200_000,
   keep: { place_name: "Team site", place_kind: "shared_site", path: `/team/Deck ${n}.pdf` },
   copies: [
     { place_name: "Team site", place_kind: "shared_site", path: `/team/Deck ${n}.pdf`, keep: true },
     { place_name: "Home drive", place_kind: "personal_drive", path: `/home/Deck ${n} (1).pdf`, keep: false },
   ],
+  match: "same bytes", differs_in: [], ...extra,
+});
+
+test("each group says why its copies count as one file", async () => {
+  serve(storage({
+    "/api/duplicates": {
+      body: [group(1), group(2, { match: "same content", differs_in: ["ModDate", "Producer"] }),
+        group(3, { match: "same content" })],
+      total: 3,
+    },
+  }));
+  render(<StorageView />);
+  expect(await screen.findByText("Identical, byte for byte.")).toBeInTheDocument();
+  expect(screen.getByText("The same content; only saving details differ: ModDate, Producer.")).toBeInTheDocument();
+  expect(screen.getByText("The same content, stored differently.")).toBeInTheDocument();
 });
 
 async function scanFolder(path: string, name: string) {

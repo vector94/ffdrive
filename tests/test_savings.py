@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import pikepdf
 import pytest
 
 from conftest import place_with
@@ -93,6 +94,21 @@ def test_an_empty_catalogue_saves_nothing_without_error(cat, tmp_path):
     assert (r.before_bytes, r.saved_share, r.files) == (0, 0.0, [])
     assert r.by_cause == {"duplicates": 0, "smaller versions": 0}
     assert (r.own_data_bytes, r.after_bytes) == (0, 0)  # nothing scanned, so nothing of Slimstore's to weigh
+
+
+def test_a_copy_with_the_same_content_but_new_dates_saves_its_own_size(cat, samples, tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    with pikepdf.open(samples.pdf) as pdf:
+        pdf.docinfo["/ModDate"] = "D:20301231235959"
+        pdf.save(home / "Roadmap saved again.pdf")
+    scan_place(cat, place_with(tmp_path / "team", samples.pdf), name="Team site", kind="shared_site")
+    scan_place(cat, home, name="Personal drive", kind="personal_drive")
+    again = (home / "Roadmap saved again.pdf").stat().st_size
+    r = savings_report(cat, tmp_path / "data")
+    assert r.by_cause["duplicates"] == again != samples.pdf.stat().st_size
+    assert [(f.place_name, f.after_bytes, f.cause) for f in r.files] == [
+        ("Personal drive", 0, "duplicate"), ("Team site", samples.pdf.stat().st_size, "kept")]
 
 
 def test_files_added_through_the_app_are_not_storage(cat, samples, tmp_path):
