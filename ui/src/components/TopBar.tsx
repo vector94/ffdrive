@@ -1,5 +1,6 @@
 import { LoaderCircle } from "lucide-react";
 import { ApiError, getJson, type Health, type JobReply, type SavingsReply } from "../api/client";
+import { barWidths } from "../lib/bars";
 import { percent, size } from "../lib/format";
 import { usePolling, type Polled } from "../lib/usePolling";
 import { Message, Notice } from "./Notice";
@@ -30,19 +31,22 @@ function SavingsPill() {
   const { data } = usePolling((signal) => getJson<SavingsReply>("/api/savings", { signal }).then((r) => r.data), 10_000);
   if (!data) return null;
   if (data.before_bytes === 0) return <a href="#/storage" className={PILL}>Nothing scanned yet</a>;
-  const left = Math.min(100, Math.max(6, (data.after_bytes / data.before_bytes) * 100));
+  const [before, after] = barWidths(data.before_bytes, data.after_bytes, 6);
+  const saved = data.saved_share >= 0;
   return (
     <a href="#/storage" className={`${PILL} gap-2.5`}>
       <span aria-hidden="true" className="flex w-8 flex-col gap-[3px]">
-        <span className="h-1 w-full rounded-full bg-muted/40" />
-        <span className="h-1 rounded-full bg-cobalt" style={{ width: `${left}%` }} />
+        <span className="h-1 rounded-full bg-muted/40" style={{ width: `${before}%` }} />
+        <span className="h-1 rounded-full bg-cobalt" style={{ width: `${after}%` }} />
       </span>
       <span className="tabular-nums">
         {size(data.before_bytes)} <span aria-hidden="true">→</span>
         <span className="sr-only">to</span> {size(data.after_bytes)}
       </span>
       <span className="sr-only">, </span>
-      <span className="font-semibold text-cobalt tabular-nums">{percent(data.saved_share)} saved</span>
+      <span className={saved ? "font-semibold text-cobalt tabular-nums" : "text-muted"}>
+        {saved ? `${percent(data.saved_share)} saved` : "nothing saved yet"}
+      </span>
     </a>
   );
 }

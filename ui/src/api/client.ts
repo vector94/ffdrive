@@ -7,6 +7,11 @@ export type Health = Shapes["Health"];
 export type SavingsReply = Shapes["SavingsReply"];
 export type JobReply = Shapes["JobReply"];
 export type LibraryItem = Shapes["PdfItem"] | Shapes["RecordingItem"];
+export type PlaceTotals = Shapes["PlaceTotals"];
+export type PlaceKind = PlaceTotals["kind"];
+export type FlaggedFile = Shapes["FlaggedFile"];
+export type ScanReply = Shapes["ScanReply"];
+export type DuplicateGroupReply = Shapes["DuplicateGroupReply"];
 
 /** A failed call: the HTTP status (0 when the server cannot be reached) and the server's own message. */
 export class ApiError extends Error {
@@ -64,4 +69,9 @@ export async function sendJson<T>(
   const json = body === undefined ? {} : { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } };
   const reply = await call(path, { method, signal, ...json });
   return (await reply.json()) as T;
+}
+
+/** What to show for a failure: the server's own message, or the error's. */
+export function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

@@ -3,6 +3,7 @@ import { SideNav } from "./components/SideNav";
 import { HealthNotice, TopBar } from "./components/TopBar";
 import { useRoute } from "./lib/route";
 import { usePolling } from "./lib/usePolling";
+import { StorageView } from "./views/StorageView";
 
 export default function App() {
   const route = useRoute();
@@ -43,15 +44,6 @@ function ItemView({ id }: { id: number }) {
   return (
     <section className="max-w-3xl">
       <Title>{`File ${id}`}</Title>
-    </section>
-  );
-}
-
-function StorageView() {
-  return (
-    <section className="max-w-3xl">
-      <Title>Storage</Title>
-      <p className="mt-3 text-muted">Scanning only reads files. Nothing is moved or deleted.</p>
     </section>
   );
 }

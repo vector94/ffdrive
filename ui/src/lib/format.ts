@@ -1,5 +1,6 @@
 /** A size in powers of 1000 with one decimal, as on the command line: 1.0 GB. */
 export function size(bytes: number): string {
+  if (bytes < 0) return `-${size(-bytes)}`;
   const units = ["B", "KB", "MB", "GB", "TB"];
   let n = bytes;
   let unit = 0;
@@ -22,4 +23,11 @@ export function clock(seconds: number): string {
 /** A share, such as 0.967, as a percentage with one decimal: 96.7%. */
 export function percent(share: number): string {
   return `${(share * 100).toFixed(1)}%`;
+}
+
+const COUNT = new Intl.NumberFormat("en");
+
+/** A count with thousands separators: 1,204. */
+export function count(n: number): string {
+  return COUNT.format(n);
 }

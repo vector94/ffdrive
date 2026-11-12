@@ -1,0 +1,164 @@
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { expect, test, vi } from "vitest";
+import { StorageView } from "../views/StorageView";
+
+type Reply = { status?: number; body: unknown; total?: number };
+type Route = (url: URL, init?: RequestInit) => Reply | undefined;
+
+function serve(route: Route) {
+  const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const reply = route(new URL(String(input), "http://127.0.0.1"), init) ?? { status: 404, body: { detail: "Not Found" } };
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (reply.total !== undefined) headers["X-Total-Count"] = String(reply.total);
+    return new Response(JSON.stringify(reply.body), { status: reply.status ?? 200, headers });
+  });
+  vi.stubGlobal("fetch", fetch);
+  return fetch;
+}
+
+const NOTHING_SCANNED = {
+  before_bytes: 0, after_bytes: 0, saved_bytes: 0, saved_share: 0, by_cause: { duplicates: 0, "smaller versions": 0 },
+  own_data_bytes: 0,
+};
+
+/** The storage API with nothing scanned, except for the replies given. */
+function storage(replies: Record<string, Reply> = {}): Route {
+  const base: Record<string, Reply> = {
+    "/api/places": { body: [] },
+    "/api/duplicates": { body: [], total: 0 },
+    "/api/savings": { body: NOTHING_SCANNED },
+  };
+  return (url) => replies[url.pathname] ?? base[url.pathname];
+}
+
+/** The innermost element whose whole text is `text`, wherever the markup splits it. */
+const exactly = (text: string) => (_: string, element: Element | null) =>
+  element?.textContent === text && Array.from(element.children).every((child) => child.textContent !== text);
+
+const TEAM = {
+  name: "Team site", kind: "shared_site", files: 1204, bytes: 3_400_000_000,
+  by_kind: { recording: { files: 4, bytes: 3_000_000_000 }, pdf: { files: 1200, bytes: 400_000_000 } },
+  empty: 1, unreadable: 1,
+  flagged: [
+    { path: "/shares/team/notes.txt", state: "empty", note: null },
+    { path: "/shares/team/locked.pdf", state: "unreadable", note: "password protected" },
+  ],
+};
+const SCANNED = {
+  place_id: 1, place_name: "Team site", files: 1204, new: 1204, changed: 0, removed: 0, empty: 1, unreadable: 1,
+  total_bytes: 3_400_000_000, by_kind: TEAM.by_kind,
+  unopened_folders: [{ path: "/shares/team/HR", reason: "permission denied" }],
+};
+const group = (n: number) => ({
+  content_id: n, sha256: `sha-${n}`, size_bytes: 1_200_000, extra_bytes: 1_200_000,
+  keep: { place_name: "Team site", place_kind: "shared_site", path: `/team/Deck ${n}.pdf` },
+  copies: [
+    { place_name: "Team site", place_kind: "shared_site", path: `/team/Deck ${n}.pdf`, keep: true },
+    { place_name: "Home drive", place_kind: "personal_drive", path: `/home/Deck ${n} (1).pdf`, keep: false },
+  ],
+});
+
+async function scanFolder(path: string, name: string) {
+  const user = userEvent.setup();
+  await user.type(screen.getByLabelText("Folder to scan"), path);
+  await user.type(screen.getByLabelText("Name of the place"), name);
+  await user.click(screen.getByRole("button", { name: "Scan" }));
+}
+
+test("the page says scanning never moves or deletes anything", () => {
+  serve(storage());
+  render(<StorageView />);
+  expect(screen.getByText("Scanning only reads files. Nothing is moved or deleted.")).toBeInTheDocument();
+});
+
+test("a scan that overlaps a place shows the server's message", async () => {
+  const refusal = "the folder lies inside Team site, which is scanned already";
+  serve((url, init) => (url.pathname === "/api/scan" ? { status: 409, body: { detail: refusal } } : storage()(url, init)));
+  render(<StorageView />);
+  await scanFolder("/shares/team/projects", "Projects");
+  expect(await screen.findByRole("alert")).toHaveTextContent("The folder lies inside Team site, which is scanned already");
+});
+
+test("empty, unreadable and unopened items are called out with their reasons", async () => {
+  const fetch = serve((url, init) =>
+    url.pathname === "/api/scan" ? { body: SCANNED } : storage({ "/api/places": { body: [TEAM] } })(url, init));
+  render(<StorageView />);
+  await scanFolder("/shares/team", "Team site");
+  const result = await screen.findByRole("region", { name: "Last scan" });
+  expect(within(result).getByText(exactly("Team site: 1,204 files, 3.4 GB (new 1,204, changed 0, removed 0)")))
+    .toBeInTheDocument();
+  expect(within(result).getByText(exactly("/shares/team/notes.txt: empty (0 B)"))).toBeInTheDocument();
+  expect(within(result).getByText(exactly("/shares/team/locked.pdf: password protected"))).toBeInTheDocument();
+  expect(within(result).getByText(exactly("/shares/team/HR: permission denied"))).toBeInTheDocument();
+  const scan = fetch.mock.calls.find(([input]) => String(input) === "/api/scan")!;
+  expect(JSON.parse(String(scan[1]?.body))).toEqual({ path: "/shares/team", name: "Team site" }); // kind as before
+});
+
+test("the kind bar has a text legend, not only colours", async () => {
+  serve(storage({ "/api/places": { body: [TEAM] } }));
+  render(<StorageView />);
+  const row = (await screen.findByRole("rowheader", { name: "Team site" })).closest("tr")!;
+  expect(within(row).getByText("Shared site")).toBeInTheDocument();
+  expect(within(row).getByText(exactly("Recordings 3.0 GB"))).toBeInTheDocument();
+  expect(within(row).getByText(exactly("PDFs 400.0 MB"))).toBeInTheDocument();
+});
+
+test("duplicates come 25 at a time", async () => {
+  const fetch = serve((url, init) => {
+    if (url.pathname !== "/api/duplicates") return storage()(url, init);
+    const offset = Number(url.searchParams.get("offset"));
+    return { body: Array.from({ length: Math.min(25, 60 - offset) }, (_, i) => group(offset + i)), total: 60 };
+  });
+  const user = userEvent.setup();
+  render(<StorageView />);
+  expect(await screen.findByText("25 of 60 groups")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Show more" }));
+  expect(await screen.findByText("50 of 60 groups")).toBeInTheDocument();
+  expect(fetch).toHaveBeenCalledWith("/api/duplicates?limit=25&offset=25", expect.anything());
+});
+
+test("a group shows its size and extra space, and the kept copy first", async () => {
+  serve(storage({ "/api/duplicates": { body: [group(1)], total: 1 } }));
+  render(<StorageView />);
+  const card = (await screen.findByRole("heading", { name: "Deck 1.pdf" })).closest("li")!;
+  expect(within(card).getByText(exactly("2 copies of 1.2 MB, 1.2 MB extra"))).toBeInTheDocument();
+  const [kept, other] = within(within(card).getByRole("list")).getAllByRole("listitem");
+  expect(kept).toHaveTextContent("Kept");
+  expect(kept).toHaveTextContent("/team/Deck 1.pdf");
+  expect(other).not.toHaveTextContent("Kept");
+  expect(other).toHaveTextContent("/home/Deck 1 (1).pdf");
+  expect(screen.getByText("1 group")).toBeInTheDocument(); // all shown: no "1 of 1"
+});
+
+test("the two scenarios use the report's numbers", async () => {
+  serve(storage({
+    "/api/savings": {
+      body: {
+        before_bytes: 1000, after_bytes: 220, saved_bytes: 780, saved_share: 0.78,
+        by_cause: { duplicates: 300, "smaller versions": 500 }, own_data_bytes: 20,
+      },
+    },
+  }));
+  render(<StorageView />);
+  expect(await screen.findByText(exactly("Only remove duplicates: 300.0 B saved (30.0%)"))).toBeInTheDocument();
+  expect(screen.getByText(exactly("Also replace recordings with their smaller versions: 780.0 B saved (78.0%)")))
+    .toBeInTheDocument();
+  expect(screen.getByText(/Slimstore's own data/)).toHaveTextContent("20.0 B");
+});
+
+test("when Slimstore's own data outweighs what clean-up frees, nothing is called saved", async () => {
+  serve(storage({
+    "/api/savings": {
+      body: {
+        before_bytes: 1_504_078, after_bytes: 1_755_391, saved_bytes: -251_313, saved_share: -0.167,
+        by_cause: { duplicates: 2_639, "smaller versions": 0 }, own_data_bytes: 253_952,
+      },
+    },
+  }));
+  render(<StorageView />);
+  expect(await screen.findByText(exactly("No space saved yet: 251.3 KB more than before"))).toBeInTheDocument();
+  expect(screen.getByText(exactly("Only remove duplicates: 2.6 KB saved (0.2%)"))).toBeInTheDocument();
+  expect(screen.getByText(exactly("Also replace recordings with their smaller versions: no space saved, 251.3 KB more")))
+    .toBeInTheDocument();
+});

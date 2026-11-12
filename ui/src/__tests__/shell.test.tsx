@@ -84,3 +84,12 @@ test("every menu link is reachable with the Tab key", async () => {
   }
   expect(reached).toEqual(expect.arrayContaining(["Library", "Storage"]));
 });
+
+test("the savings pill never calls a loss a saving", async () => {
+  serve({ ...RUNNING, "/api/savings": { body: { ...SAVINGS, after_bytes: 1_200_000_000, saved_share: -0.149 } } });
+  render(<App />);
+  const pill = await screen.findByRole("link", { name: /nothing saved yet/ });
+  expect(pill).toHaveTextContent("1.0 GB");
+  expect(pill).toHaveTextContent("1.2 GB");
+  expect(pill).not.toHaveTextContent("%");
+});

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { clock, percent, size } from "../lib/format";
+import { clock, count, percent, size } from "../lib/format";
 
 test("sizes are in powers of 1000 with one decimal, as on the command line", () => {
   expect(size(1_044_000_000)).toBe("1.0 GB");
@@ -16,4 +16,13 @@ test("times are mm:ss, or h:mm:ss from one hour", () => {
 
 test("a share is a percentage with one decimal", () => {
   expect(percent(0.967)).toBe("96.7%");
+});
+
+test("counts have thousands separators", () => {
+  expect(count(1204)).toBe("1,204");
+  expect(count(7)).toBe("7");
+});
+
+test("a size below zero keeps its sign and its unit", () => {
+  expect(size(-251_313)).toBe("-251.3 KB");
 });
