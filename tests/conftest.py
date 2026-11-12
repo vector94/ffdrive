@@ -9,14 +9,16 @@ import pytest
 
 from samples import VERSION, SampleSet, make_samples
 from slimstore.catalogue import Catalogue
-from slimstore.db import DEFAULT_DATABASE_URL, DatabaseUnavailable, connect, migrate
+from psycopg.conninfo import conninfo_to_dict
+
+from slimstore.db import DatabaseUnavailable, connect, database_url, migrate
 
 
 @pytest.fixture(scope="session")
 def samples(request) -> SampleSet:
     """The generated sample files, cached between test runs in pytest's cache folder."""
-    if not shutil.which("ffmpeg") or not shutil.which("say"):
-        pytest.skip("the sample files need ffmpeg and macOS 'say'")
+    if not shutil.which("ffmpeg") or not (shutil.which("say") or shutil.which("espeak-ng")):
+        pytest.skip("the sample files need ffmpeg, and macOS 'say' or espeak-ng to speak their narration")
     return make_samples(request.config.cache.mkdir(f"slimstore-samples-v{VERSION}"))
 
 
@@ -31,17 +33,22 @@ def locked_pdf(samples, tmp_path):
 
 @pytest.fixture
 def no_libreoffice(monkeypatch):
-    """A laptop without LibreOffice: every other program is still found."""
+    """A laptop without LibreOffice, under any of its names or in any of its folders: every other program is found."""
     real = shutil.which
-    monkeypatch.setattr(shutil, "which", lambda name, *args, **kwargs: None if name == "soffice"
-                        else real(name, *args, **kwargs))
+
+    def which(name, *args, **kwargs):
+        lowered = str(name).lower()
+        return None if "soffice" in lowered or "libreoffice" in lowered else real(name, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, "which", which)
 
 
 @pytest.fixture(scope="session")
 def test_database():
-    """A throwaway database, made and migrated once per test run and dropped at the end. Returns its address."""
+    """A throwaway database, made and migrated once per test run and dropped at the end. Returns its address. It is
+    made on the server SLIMSTORE_DATABASE_URL names, else on the local Docker one."""
     name = f"slimstore_test_{os.getpid()}"
-    base, _, _ = DEFAULT_DATABASE_URL.rpartition("/")
+    base, _, _ = database_url().rpartition("/")
     try:
         admin = connect(f"{base}/postgres")
     except DatabaseUnavailable as error:
@@ -75,6 +82,13 @@ def cat(db):
     catalogue = Catalogue.open(db)
     yield catalogue
     catalogue.close()
+
+
+def unreachable(url: str) -> str:
+    """The plain message for the database at `url` when it cannot be reached, as the app and the command line say it."""
+    parts = conninfo_to_dict(url)
+    return (f"cannot reach the database at {parts.get('host', 'localhost')}:{parts.get('port', 5432)}; "
+            "start it with `docker compose up -d postgres`")
 
 
 def place_with(folder: Path, *files: Path, notes: str | None = None) -> Path:

@@ -281,9 +281,7 @@ def _blank_frame(out: Path) -> Path:
 def _segment(frame: Path, duration: float, narration: str, stem: Path) -> Path:
     out = stem.with_suffix(".mp4")
     if narration:
-        speech = stem.with_suffix(".aiff")
-        subprocess.run(["say", "-o", str(speech), narration], check=True)
-        audio_input = ["-i", speech]
+        audio_input = ["-i", _speak(narration, stem)]
     else:
         audio_input = ["-f", "lavfi", "-t", str(duration), "-i", "anullsrc=r=44100:cl=mono"]
     _ffmpeg(
@@ -296,6 +294,17 @@ def _segment(frame: Path, duration: float, narration: str, stem: Path) -> Path:
         out,
     )
     return out
+
+
+def _speak(narration: str, stem: Path) -> Path:
+    """The narration spoken: by macOS 'say', or by espeak-ng on Linux."""
+    if shutil.which("say"):
+        speech = stem.with_suffix(".aiff")
+        subprocess.run(["say", "-o", str(speech), narration], check=True)
+    else:
+        speech = stem.with_suffix(".wav")
+        subprocess.run(["espeak-ng", "-w", str(speech), narration], check=True)
+    return speech
 
 
 def _srt_time(seconds: float) -> str:

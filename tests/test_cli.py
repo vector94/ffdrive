@@ -4,7 +4,7 @@ import sys
 import psycopg
 import pytest
 
-from conftest import place_with
+from conftest import place_with, unreachable
 from decks import make_bloated_pdf, make_pptx
 from slimstore.cli import main
 from slimstore.readable import size as readable
@@ -104,8 +104,7 @@ def test_a_connection_lost_during_a_command_gives_the_plain_message(db, tmp_path
 
     monkeypatch.setattr("slimstore.scan.scan_place", lost)  # such as the database stopping during a long scan
     assert main(["--data", str(tmp_path / "data"), "scan", str(tmp_path), "--name", "Team site"]) == 2
-    assert capsys.readouterr().err == (
-        "cannot reach the database at 127.0.0.1:5433; start it with `docker compose up -d postgres`\n")
+    assert capsys.readouterr().err == unreachable(db) + "\n"
 
 
 def test_scan_lists_the_files_of_a_place(db, samples, tmp_path, capsys):

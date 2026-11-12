@@ -6,7 +6,6 @@ Scanning only reads. Nothing in the folder is changed, moved or deleted.
 from __future__ import annotations
 
 import os
-import pwd
 import re
 import stat
 import zipfile
@@ -24,6 +23,11 @@ from slimstore.inventory import Inventory, PlaceRefused
 from slimstore.kinds import LOCKED_OR_OLD_DECK, NOT_A_DECK, OLD_OFFICE, content_kind
 from slimstore.models import PRESENT_STATES, FileRow, PlaceKind, ScanReport
 from slimstore.probe import sha256_of
+
+try:
+    import pwd  # the computer's user names, on macOS and Linux
+except ImportError:  # Windows has none to look a file's owner up in
+    pwd = None
 
 _REVISION = re.compile(
     r"(?<![a-z0-9])rev(?:ision)?(?:[ ._-]([a-z0-9]{1,3})|([a-z]|\d{1,3}))(?![a-z0-9])"
@@ -318,8 +322,11 @@ def _text(value: str | None) -> str | None:
     return text.strip() or None
 
 
-def _owner(uid: int) -> str:
-    """The name of the user with this id, or the id itself when this computer does not know it."""
+def _owner(uid: int) -> str | None:
+    """The name of the user with this id, or the id itself when this computer does not know it; None on Windows, which
+    gives files no user id."""
+    if pwd is None:
+        return None
     try:
         return pwd.getpwuid(uid).pw_name
     except KeyError:

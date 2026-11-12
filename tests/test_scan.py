@@ -413,6 +413,13 @@ def test_deleting_results_forgets_the_package_of_a_content_a_scanned_file_points
     assert row.content_id == rec and cat.package_of(rec) is None
 
 
+def test_without_unix_user_names_as_on_windows_the_owner_is_left_unknown(cat, tmp_path, monkeypatch):
+    monkeypatch.setattr(scan, "pwd", None)
+    scan_place(cat, place_with(tmp_path / "team", notes="minutes"), name="Team site")
+    [row] = Inventory(cat).files()
+    assert row.owner is None and row.state == "active"
+
+
 def test_the_scanner_never_loads_opencv():
     code = "import sys, slimstore.scan; sys.exit('cv2' in sys.modules)"
     assert subprocess.run([sys.executable, "-c", code]).returncode == 0

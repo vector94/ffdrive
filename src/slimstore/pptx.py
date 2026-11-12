@@ -40,6 +40,10 @@ from slimstore.scan import document_details
 from slimstore.versions import rebuild_version_links
 
 CONVERT_TIMEOUT_S = 300  # LibreOffice gets this long to draw a deck before the text-only pictures are used
+SOFFICE_NAMES = ("soffice", "libreoffice")  # LibreOffice's command, as Homebrew and Linux packages name it
+SOFFICE_PLACES = ("/Applications/LibreOffice.app/Contents/MacOS/soffice",  # where its installers put it
+                  r"C:\Program Files\LibreOffice\program\soffice.exe",
+                  r"C:\Program Files (x86)\LibreOffice\program\soffice.exe")
 EMU_PER_POINT = 12700
 WIDESCREEN = (960.0, 540.0)  # points; for a deck that does not give its slide size
 TITLE_POINTS, BODY_POINTS, SMALLEST_POINTS = 36.0, 20.0, 6.0
@@ -261,35 +265,62 @@ def _page_text(page: pymupdf.Page) -> str:
     return "\n".join(line for line in lines if line)
 
 
+def find_soffice() -> str | None:
+    """LibreOffice's command: on the PATH, else where its installer puts it on macOS and Windows; None without it."""
+    for candidate in (*SOFFICE_NAMES, *SOFFICE_PLACES):
+        if found := shutil.which(candidate):
+            return found
+    return None
+
+
 def _to_pdf(deck: Path, folder: Path) -> tuple[Path | None, str | None]:
     """The deck drawn by LibreOffice as a PDF in `folder`, hidden slides too; or None and why not.
 
     LibreOffice runs with a profile of its own in the folder, so a LibreOffice window open on the laptop neither blocks
     it nor is changed by it.
     """
-    soffice = shutil.which("soffice")
+    soffice = find_soffice()
     if soffice is None:
         return None, "LibreOffice is not installed"
-    link = folder / "deck.pptx"  # a plain name, so the PDF's name is known whatever the deck is called
-    link.symlink_to(deck)
+    placed = _place_deck(deck, folder)
     command = [soffice, f"-env:UserInstallation={(folder / 'profile').as_uri()}", "--headless", "--norestore",
-               "--nolockcheck", "--convert-to", _HIDDEN_TOO, "--outdir", str(folder / "out"), str(link)]
+               "--nolockcheck", "--convert-to", _HIDDEN_TOO, "--outdir", str(folder / "out"), str(placed)]
     try:
         process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                   stderr=subprocess.DEVNULL, start_new_session=True)
+                                   stderr=subprocess.DEVNULL, start_new_session=hasattr(os, "killpg"))
     except OSError as error:
         return None, f"LibreOffice could not be started ({error.strerror or error})"
     try:
         process.wait(timeout=CONVERT_TIMEOUT_S)
     except subprocess.TimeoutExpired:
-        try:
-            os.killpg(process.pid, signal.SIGKILL)  # the whole group: soffice starts a program of its own
-        except ProcessLookupError:
-            pass
-        process.wait()
+        _stop(process)
         return None, f"LibreOffice took longer than {CONVERT_TIMEOUT_S // 60} minutes"
     pdf = folder / "out" / "deck.pdf"
     return (pdf, None) if pdf.is_file() and pdf.stat().st_size else (None, "LibreOffice could not convert it")
+
+
+def _place_deck(deck: Path, folder: Path) -> Path:
+    """The deck under a plain name in the folder, so the PDF LibreOffice writes has a known name, whatever the deck is
+    called: a link to it, or a copy where links cannot be made (Windows lets only administrators make them)."""
+    placed = folder / "deck.pptx"
+    try:
+        placed.symlink_to(deck)
+    except OSError:
+        shutil.copyfile(deck, placed)
+    return placed
+
+
+def _stop(process: subprocess.Popen) -> None:
+    """Stop LibreOffice and the program it starts of its own: its whole process group on macOS and Linux, its process
+    tree on Windows."""
+    try:
+        if hasattr(os, "killpg"):
+            os.killpg(process.pid, signal.SIGKILL)
+        else:
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True)
+    except ProcessLookupError:  # it ended meanwhile
+        pass
+    process.wait()
 
 
 def _log(catalogue: Catalogue, source_id: int, slides: list[DeckSlide], fallback_reason: str | None) -> None:

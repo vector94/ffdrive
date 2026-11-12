@@ -18,7 +18,8 @@ from slimstore.library import delete_results
 from slimstore.match import find_or_add_slide
 from slimstore.pdfs import add_pdf
 from slimstore.probe import sha256_of
-from slimstore.pptx import UnreadableDeckError, add_pptx
+from slimstore import pptx as decks
+from slimstore.pptx import UnreadableDeckError, add_pptx, find_soffice
 from slimstore.scan import doc_number_from_name_or_meta, pdf_date, resolve_doc_date, scan_place
 from slimstore.shrink_pdf import shrink_pdf
 
@@ -363,3 +364,43 @@ def test_deleting_a_pdfs_results_removes_its_smaller_copy_but_never_the_pdf(cat,
     report = shrink_pdf(cat, big_id, tmp_path / "out")
     delete_results(cat, big_id, data_dir=tmp_path / "data", out_dir=tmp_path / "out")
     assert not report.package_dir.exists() and big.exists()
+
+
+# --- LibreOffice on every platform -------------------------------------------------------------------------------------
+
+def test_libreoffice_is_found_by_its_linux_name_too(monkeypatch):
+    monkeypatch.setattr(shutil, "which", lambda name, *a, **k: "/usr/bin/libreoffice" if name == "libreoffice" else None)
+    assert find_soffice() == "/usr/bin/libreoffice"
+
+
+def test_libreoffice_is_found_where_its_windows_installer_puts_it(monkeypatch):
+    windows = r"C:\Program Files\LibreOffice\program\soffice.exe"
+    monkeypatch.setattr(shutil, "which", lambda name, *a, **k: name if name == windows else None)
+    assert find_soffice() == windows
+
+
+def test_a_deck_is_copied_for_libreoffice_where_links_cannot_be_made(tmp_path, monkeypatch):
+    deck = make_pptx(tmp_path / "Radio review.pptx", SLIDES)
+    (tmp_path / "work").mkdir()
+
+    def refused(self, target, target_is_directory=False):
+        raise OSError("symbolic links need an administrator on Windows")
+
+    monkeypatch.setattr(type(deck), "symlink_to", refused)
+    placed = decks._place_deck(deck, tmp_path / "work")
+    assert placed.name == "deck.pptx" and not placed.is_symlink() and placed.read_bytes() == deck.read_bytes()
+
+
+def test_libreoffice_is_stopped_with_everything_it_started_on_windows_too(monkeypatch):
+    calls = []
+
+    class Running:
+        pid = 4242
+
+        def wait(self):
+            calls.append("waited")
+
+    monkeypatch.delattr(decks.os, "killpg", raising=False)  # as on Windows
+    monkeypatch.setattr(decks.subprocess, "run", lambda command, **kwargs: calls.append(command))
+    decks._stop(Running())
+    assert calls == [["taskkill", "/F", "/T", "/PID", "4242"], "waited"]

@@ -124,12 +124,10 @@ def _pdf_add(catalogue: Catalogue, paths: list[Path], out_dir: Path) -> int:
 
 
 def _pptx_add(catalogue: Catalogue, paths: list[Path], data_dir: Path) -> int:
-    import shutil
-
-    from slimstore.pptx import UnreadableDeckError, add_pptx
+    from slimstore.pptx import UnreadableDeckError, add_pptx, find_soffice
     from slimstore.probe import sha256_of
 
-    if shutil.which("soffice") is None:
+    if find_soffice() is None:
         print("LibreOffice is not installed: each slide's picture is drawn from its text", file=sys.stderr)
     status = 0
     for path in paths:
