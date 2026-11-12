@@ -8,7 +8,7 @@ piece through.
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 
 from opensearchpy.exceptions import ConnectionError as SearchUnreachable
@@ -18,6 +18,7 @@ from ffdrive.embed import Embedder, EmbedderUnavailable
 from ffdrive.library import time_param
 from ffdrive.opensearch_index import IndexTarget
 from ffdrive.pieces import codes_of
+from ffdrive.scan import doc_number_from_name_or_meta
 from ffdrive.services import START_OPENSEARCH
 
 TOP_PER_LIST = 50  # to tune (Stage 3)
@@ -69,6 +70,12 @@ def search_pieces(catalogue: Catalogue, target: IndexTarget, embedder: Embedder 
     filters = filters or SearchFilters()
     allowed = sorted(set(principals) | {"*"})
     steps: list[dict] = []
+    places = _open_places(catalogue, allowed)
+    if filters.places is not None:  # a place the person may not open is never searched on, nor confirmed to exist
+        kept = [place for place in filters.places if place in places]
+        if not kept:
+            return SearchResult([], steps)
+        filters = replace(filters, places=kept)
     ranked = _query_index(target, embedder, query, allowed, filters, steps)
     started = time.monotonic()
     pieces = _pieces(catalogue, [piece_id for piece_id, _ in ranked])
@@ -98,7 +105,7 @@ def search_pieces(catalogue: Catalogue, target: IndexTarget, embedder: Embedder 
     steps.append({"step": "check", "detail": "versions and permissions checked again in the catalogue",
                   "dropped": dropped, "ms": round((time.monotonic() - started) * 1000)})
     pieces |= _pieces(catalogue, [pid for pid, _, _ in chosen if pid not in pieces])
-    return SearchResult([_hit(catalogue, pieces[pid], score, label) for pid, score, label in chosen], steps)
+    return SearchResult([_hit(catalogue, pieces[pid], score, label, places) for pid, score, label in chosen], steps)
 
 
 def where_of(hit: SearchHit) -> str:
@@ -116,6 +123,8 @@ def _query_index(target: IndexTarget, embedder: Embedder | None, query: str, all
                  filters: SearchFilters, steps: list[dict]) -> list[tuple[int, float]]:
     permitted = {"bool": {"filter": _filters(allowed, filters)}}
     codes = codes_of(query)
+    if number := doc_number_from_name_or_meta("", query):  # "1/155 19-FGC 101 0490" is one code, as on the pieces
+        codes.append(number.lower())
     words = {"bool": {"should": [{"match": {"resolved_text": query}}]
                       + ([{"terms": {"exact_codes": codes, "boost": CODE_BOOST}}] if codes else []),
                       "minimum_should_match": 1}}
@@ -185,6 +194,12 @@ def _open_contents(catalogue: Catalogue, content_ids: set[int], allowed: list[st
         (sorted(content_ids), allowed))}
 
 
+def _open_places(catalogue: Catalogue, allowed: list[str]) -> set[str]:
+    """The places the person may open: only these are named on a hit, or searched on."""
+    return {row[0] for row in catalogue.connection.execute(
+        "SELECT name FROM places WHERE acl_principals && %s::text[]", (allowed,))}
+
+
 def _open_pieces(catalogue: Catalogue, piece_ids: list[int], allowed: list[str]) -> set[int]:
     if not piece_ids:
         return set()
@@ -221,7 +236,7 @@ def _older_label(catalogue: Catalogue, piece: dict) -> str:
     return f"Older version: Rev {revision}" if revision else "Older version"
 
 
-def _hit(catalogue: Catalogue, piece: dict, score: float, older_version: str | None) -> SearchHit:
+def _hit(catalogue: Catalogue, piece: dict, score: float, older_version: str | None, open_places: set[str]) -> SearchHit:
     content_id = piece["content_id"]
     revision, _, _ = catalogue.document_dates(content_id).get(content_id, (None, None, "unknown"))
     recording = piece["kind"] == "recording"
@@ -230,7 +245,7 @@ def _hit(catalogue: Catalogue, piece: dict, score: float, older_version: str | N
     return SearchHit(
         piece_id=piece["id"], content_id=content_id, content_kind=piece["kind"],
         name=catalogue.source(content_id).path.name,
-        places=catalogue.place_names_by_content(content_id).get(content_id, []),
+        places=[p for p in catalogue.place_names_by_content(content_id).get(content_id, []) if p in open_places],
         page_number=piece["page_number"], start_s=piece["start_s"], end_s=piece["end_s"], slide_id=piece["slide_id"],
         slide_text=piece["slide_text"], spoken_text=piece["spoken_text"], revision=revision,
         source_date=piece["source_date"], date_source=piece["date_source"], older_version=older_version,

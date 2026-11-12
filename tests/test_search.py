@@ -2,7 +2,7 @@
 from fastapi.testclient import TestClient
 
 from conftest import NOWHERE, place_with
-from decks import REV_A, REV_B, REV_C, make_deck
+from decks import REV_A, REV_B, REV_C, make_deck, make_pdf_with_meta
 from ffdrive import embed
 from ffdrive.cli import main
 from ffdrive.embed import EmbedderUnavailable, HashEmbedder, embed_pending
@@ -53,7 +53,7 @@ def test_time_param_rounds_like_the_viewer():
 
 def test_a_user_allowed_few_files_still_gets_all_of_them(cat, tmp_path, os_target):
     words = [f"{a}{b}" for a in "bcdfghjklm" for b in ("ax", "ey", "iz", "ob", "uc", "yd")]  # 60 different words
-    handbook = make_deck(tmp_path / "HR handbook.pdf", [f"Launch plan for {w}" for w in words])
+    handbook = make_deck(tmp_path / "HR handbook.pdf", [f"Launch plan launch plan for {w}" for w in words])
     notes = make_deck(tmp_path / "Team notes.pdf", ["Launch plan for the team", "Launch plan dates", "Launch plan risks"])
     scanned(cat, tmp_path, "hr", handbook, principals=["hr"])
     scanned(cat, tmp_path, "open", notes)
@@ -151,3 +151,74 @@ def test_ffdrive_search_finds_a_pdf_added_from_the_command_line(cat, tmp_path, o
     capsys.readouterr()
     assert main(["--data", data, "search", "budget", "quarter", "two"]) == 0
     assert capsys.readouterr().out.splitlines()[0] == "1. Plan.pdf, page 3: Budget for quarter two"
+
+
+REV_A_SAME = ["Title: Radio 4490 draft", "Baseband: Radio 4490 uses chip X9 at 120W", "Legacy appendix"]  # as Rev B
+
+
+def test_a_slide_unchanged_in_between_still_gives_way_to_the_newest_revision(cat, tmp_path, os_target):
+    id_a = doc(cat, make_deck(tmp_path / "Architecture Rev A.pdf", REV_A_SAME))
+    id_b = doc(cat, make_deck(tmp_path / "Architecture Rev B.pdf", REV_B))
+    id_c = doc(cat, make_deck(tmp_path / "Architecture Rev C.pdf", REV_C))
+    ready(cat, os_target, tmp_path)
+    chip = where(search(cat, os_target, "chip X9 baseband"))
+    assert chip[0] == (id_c, 3)
+    assert not {(id_a, 2), (id_b, 2)} & set(chip)  # the X9 slide, kept in Rev B, changed in Rev C
+    legacy = search(cat, os_target, "Legacy appendix")
+    assert all(hit.content_id == id_c for hit in legacy.hits)  # Rev B kept it, Rev C dropped it
+
+
+def test_an_unchanged_slide_shows_once_from_the_newest_revision(cat, tmp_path, os_target):
+    for name, pages in (("Rev A", REV_A_SAME), ("Rev B", REV_B), ("Rev C", REV_C)):
+        doc(cat, make_deck(tmp_path / f"Architecture {name}.pdf", pages))
+    ready(cat, os_target, tmp_path)
+    titles = [hit for hit in search(cat, os_target, "Title Radio 4490").hits if hit.slide_text.startswith("Title")]
+    assert [hit.name for hit in titles] == ["Architecture Rev C.pdf"]
+
+
+def test_a_document_number_finds_its_document(cat, tmp_path, os_target):
+    numbered = doc(cat, make_pdf_with_meta(tmp_path / "Radio guide.pdf", subject="1/155 19-FGC 101 0490",
+                                           pages=("Radio overview", "Power budget", "Cooling plan")))
+    doc(cat, make_deck(tmp_path / "Other.pdf", ["Radio overview", "Power budget", "Cooling plan"]))
+    ready(cat, os_target, tmp_path)
+    hits = search(cat, os_target, "1/155 19-FGC 101 0490").hits
+    assert hits and hits[0].content_id == numbered
+
+
+def test_a_restricted_place_is_never_named_or_searchable_by_a_guest(cat, tmp_path, os_target):
+    pdf = make_deck(tmp_path / "Pay scales.pdf", ["Pay scales 2026", "Bonus rules"])
+    scanned(cat, tmp_path, "team", pdf)
+    scanned(cat, tmp_path, "HR layoffs 2027", pdf, principals=["hr"])
+    doc(cat, pdf)
+    ready(cat, os_target, tmp_path)
+    guest = search(cat, os_target, "pay scales")
+    assert guest.hits and all("HR layoffs 2027" not in hit.places for hit in guest.hits)
+    assert search(cat, os_target, "pay scales", filters=SearchFilters(places=["HR layoffs 2027"])).hits == []
+    hr = search(cat, os_target, "pay scales", principals=HR, filters=SearchFilters(places=["HR layoffs 2027"]))
+    assert hr.hits and "HR layoffs 2027" in hr.hits[0].places
+
+
+class Recording:
+    """An OpenSearch client that remembers every search body it is sent."""
+
+    def __init__(self, client):
+        self.client, self.bodies = client, []
+
+    def search(self, **kwargs):
+        self.bodies.append(kwargs["body"])
+        return self.client.search(**kwargs)
+
+
+def test_the_permission_filter_sits_inside_every_list_never_after(cat, tmp_path, os_target):
+    doc(cat, make_deck(tmp_path / "Plan.pdf", PLAN))
+    ready(cat, os_target, tmp_path)
+    spy = Recording(os_target.client)
+    search_pieces(cat, IndexTarget(spy, os_target.index, os_target.pipeline), HashEmbedder(), "budget",
+                  principals=GUEST)
+    [body] = spy.bodies
+    allowed = {"terms": {"allowed_principals": ["*", "guest"]}}
+    hybrid = body["query"]["hybrid"]
+    assert "post_filter" not in body
+    assert allowed in hybrid["filter"]["bool"]["filter"]
+    knn = [q["knn"] for q in hybrid["queries"] if "knn" in q]
+    assert len(knn) == 2 and all(allowed in list(clause.values())[0]["filter"]["bool"]["filter"] for clause in knn)

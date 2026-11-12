@@ -111,8 +111,8 @@ def test_a_newer_revision_marks_changed_and_removed_pieces_superseded(cat, tmp_p
     id_b = doc(cat, make_deck(tmp_path / "Architecture Rev B.pdf", REV_B))
     id_c = doc(cat, make_deck(tmp_path / "Architecture Rev C.pdf", REV_C))
     title_b, x9_b, legacy_b = cat.pieces_of(id_b)
-    x10_c = cat.pieces_of(id_c)[2]
-    assert (title_b.superseded_in, title_b.successor_id) == (None, None)
+    title_c, x10_c = cat.pieces_of(id_c)[0], cat.pieces_of(id_c)[2]
+    assert (title_b.superseded_in, title_b.successor_id) == (id_c, title_c.id)  # unchanged: its copy in Rev C
     assert (x9_b.superseded_in, x9_b.successor_id) == (id_c, x10_c.id)
     assert (legacy_b.superseded_in, legacy_b.successor_id) == (id_c, None)
     assert all(p.superseded_in is None for p in cat.pieces_of(id_c))

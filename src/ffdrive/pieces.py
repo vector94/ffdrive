@@ -117,14 +117,15 @@ def _write(catalogue: Catalogue, content_id: int, kind: str, drafts: list[_Draft
     revision, doc_date, date_source = catalogue.document_dates(content_id).get(content_id, (None, None, "unknown"))
     row = conn.execute("SELECT doc_number FROM files WHERE content_id = %s AND doc_number IS NOT NULL ORDER BY id "
                        "LIMIT 1", (content_id,)).fetchone()
-    doc_number = row[0].lower() if row else None
+    number = row[0] if row else None
+    doc_number = number.lower() if number else None
     subject = next((first for d in drafts if (first := _first_line(d.slide_text))), Path(name).stem)
     carried: list[str] = []  # a recording's codes said earlier, carried until a piece names its own
     ids = []
     for ordinal, draft in enumerate(drafts, start=1):
         own = codes_of(f"{draft.slide_text}\n{draft.spoken_text}")
         codes = sorted(set(own) | set(codes_of(subject)) | ({doc_number} if doc_number else set()))
-        header = _header(name, revision, doc_date, date_source, draft.slide_text, subject, carried)
+        header = _header(name, number, revision, doc_date, date_source, draft.slide_text, subject, carried)
         resolved = "\n".join(part for part in (header, draft.slide_text, draft.spoken_text) if part)
         ids.append(conn.execute(
             "INSERT INTO pieces (content_id, ordinal, slide_id, page_number, start_s, end_s, speaker, slide_text, "
@@ -137,9 +138,9 @@ def _write(catalogue: Catalogue, content_id: int, kind: str, drafts: list[_Draft
     return ids
 
 
-def _header(name: str, revision: str | None, doc_date, date_source: str, slide_text: str, subject: str,
-            carried: list[str]) -> str:
-    parts = [f"File: {name}"]
+def _header(name: str, number: str | None, revision: str | None, doc_date, date_source: str, slide_text: str,
+            subject: str, carried: list[str]) -> str:
+    parts = [f"File: {name}"] + ([f"Doc {number}"] if number else [])
     if revision:
         parts.append(f"Rev {revision}")
     if doc_date is not None:
@@ -162,8 +163,9 @@ def _first_line(text: str) -> str:
 def refresh_superseded(catalogue: Catalogue, content_ids: set[int] | None = None) -> int:
     """Mark again the document pieces a newer version changed or dropped, in the version groups of `content_ids`
     (every document when None). A document's next version is the nearest newer one that has pieces, walking past
-    revisions that were only scanned; of two at the same distance, the later dated, then the higher id. Queues the
-    pieces whose marks changed and returns how many there are."""
+    revisions that were only scanned; of two at the same distance, the later dated, then the higher id. A changed or
+    unchanged slide points at its copy there, so a slide kept in a revision in between still leads to the newest one,
+    and a removed slide is marked with no successor. Queues the pieces whose marks changed and returns how many."""
     conn = catalogue.connection
     newer_of: dict[int, set[int]] = defaultdict(set)
     neighbours: dict[int, set[int]] = defaultdict(set)
@@ -191,7 +193,7 @@ def refresh_superseded(catalogue: Catalogue, content_ids: set[int] | None = None
             newer_pieces = {p.slide_id: p.id for p in catalogue.pieces_of(newer)}
             for entry in diff_versions(catalogue, older, newer):
                 piece = pieces.get(entry.older_slide_id) if entry.older_slide_id is not None else None
-                if piece is not None and entry.change == "changed":
+                if piece is not None and entry.change in ("changed", "unchanged"):  # unchanged: its copy there
                     marks[piece.id] = (newer, newer_pieces.get(entry.newer_slide_id))
                 elif piece is not None and entry.change == "removed":
                     marks[piece.id] = (newer, None)
