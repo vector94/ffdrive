@@ -39,6 +39,7 @@ from ffdrive.match import save_picture
 from ffdrive.pdfs import render_page
 from ffdrive.probe import sha256_of
 from ffdrive.scan import document_details
+from ffdrive.pieces import rebuild_pieces
 from ffdrive.versions import rebuild_version_links
 
 CONVERT_TIMEOUT_S = 300  # LibreOffice gets this long to draw a deck before the text-only pictures are used
@@ -227,6 +228,7 @@ def add_pptx(catalogue: Catalogue, pptx_path: Path, *, data_dir: Path, render_wi
                     progress((index + 1) / len(slides))
             _log(catalogue, source_id, slides, fallback_reason)
             rebuild_version_links(catalogue)  # its name may make it a version of another document
+            rebuild_pieces(catalogue, source_id)  # searchable by its words at once
             return ids
     except BaseException:
         for picture in written:

@@ -4,7 +4,7 @@ import time
 import pytest
 
 from conftest import place_with
-from decks import make_deck, make_pdf_with_meta, make_pptx
+from decks import REV_B, REV_C, make_deck, make_pdf_with_meta, make_pptx
 from ffdrive.inventory import Inventory
 from ffdrive.models import ScreenKind, Sentence, SlideSpan
 from ffdrive.pdfs import add_pdf
@@ -25,8 +25,6 @@ def links(cat):
     return sorted(cat.connection.execute("SELECT newer_id, older_id FROM content_versions").fetchall())
 
 
-REV_B = ["Title: Radio 4490", "Baseband: Radio 4490 uses chip X9 at 120W", "Legacy appendix"]
-REV_C = ["Title: Radio 4490", "New thermal overview slide", "Baseband: Radio 4490 uses chip X10 at 115W"]
 
 
 # --- which files are versions of one document, and in what order -----------------------------------------------------

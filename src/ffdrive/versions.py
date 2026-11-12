@@ -192,6 +192,11 @@ def rebuild_version_links(catalogue: Catalogue) -> int:
             if links - written:
                 cursor.executemany("INSERT INTO content_versions (newer_id, older_id) VALUES (%s, %s) "
                                    "ON CONFLICT DO NOTHING", sorted(links - written))
+        touched = {content_id for pair in links ^ written for content_id in pair}
+        if touched:  # their pieces' superseded marks follow the links
+            from ffdrive.pieces import refresh_superseded  # here: pieces uses this module
+
+            refresh_superseded(catalogue, touched)
     return len(links)
 
 
@@ -257,7 +262,7 @@ def diff_versions(catalogue: Catalogue, older_id: int, newer_id: int) -> list[Sl
 
     older = [catalogue.get_slide(i) for i in catalogue.slides_of_source(older_id)]
     newer = [catalogue.get_slide(i) for i in catalogue.slides_of_source(newer_id)]
-    said = _without_template(older) | _without_template(newer)  # slide id -> its words, its file's template left out
+    said = without_template(older) | without_template(newer)  # slide id -> its words, its file's template left out
     paired: dict[int, tuple[int, Change]] = {}  # older index -> newer index and change
     taken: set[int] = set()
 
@@ -321,7 +326,7 @@ def _line_shape(line: str) -> str:
     return " ".join(_DIGITS.sub("#", line.lower()).split())
 
 
-def _without_template(slides: list[SlideRecord]) -> dict[int, str]:
+def without_template(slides: list[SlideRecord]) -> dict[int, str]:
     """Each slide's text, by slide id, without the lines its file repeats on most slides (a footer, a header, a
     classification, a page number), compared once their numbers are set aside. A file of fewer than
     MIN_TEMPLATE_SLIDES slides keeps every line: no line can be told apart as template."""
@@ -429,7 +434,7 @@ def _shared(catalogue: Catalogue, content_id: int, listed: set[int]) -> list[Sha
 
     def words(slide: SlideRecord) -> str:
         if slide.origin_source_id not in said:
-            said[slide.origin_source_id] = _without_template(
+            said[slide.origin_source_id] = without_template(
                 [catalogue.get_slide(i) for i in catalogue.slides_of_source(slide.origin_source_id)])
         return said[slide.origin_source_id].get(slide.id, _shown(slide))
 

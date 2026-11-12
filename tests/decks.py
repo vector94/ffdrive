@@ -13,6 +13,12 @@ from pptx import Presentation
 Slide = tuple[str, list[str], str]
 
 
+# Three revisions of one document: the baseband slide changes each time, Rev C adds a slide and drops the appendix.
+REV_A = ["Title: Radio 4490", "Baseband: Radio 4490 uses chip X8 at 125W", "Legacy appendix"]
+REV_B = ["Title: Radio 4490", "Baseband: Radio 4490 uses chip X9 at 120W", "Legacy appendix"]
+REV_C = ["Title: Radio 4490", "New thermal overview slide", "Baseband: Radio 4490 uses chip X10 at 115W"]
+
+
 def make_pdf_with_meta(path: Path, *, mod_date: str | None = None, creation_date: str | None = None,
                        subject: str | None = None, pages: tuple[str, ...] = ("Roadmap",)) -> Path:
     """A PDF with one line of text per page and only the dates and subject given in its properties."""

@@ -18,6 +18,7 @@ from pathlib import Path
 
 from ffdrive.area import SlideArea, find_slide_area
 from ffdrive.catalogue import Catalogue
+from ffdrive.pieces import rebuild_pieces
 from ffdrive.link import link, merge_adjacent
 from ffdrive.match import MatchResult, SlideCandidate, find_or_add_slide, iter_merge_builds
 from ffdrive.models import ScreenKind, Sentence, SlideSpan
@@ -103,6 +104,8 @@ def process_recording(recording: Path, *, catalogue: Catalogue, data_dir: Path, 
 
     motion = catalogue.motion_warning(recording_id)
     if catalogue.step_done(recording_id, "package"):
+        if not catalogue.pieces_of(recording_id):  # processed before pieces existed
+            rebuild_pieces(catalogue, recording_id)
         found = find_package(out_dir, info.path, info.sha256)  # under its ending, or the older one
         built = package_level(found) if found is not None else None
         if built is not None and LEVEL_RANK.get(built, 0) >= LEVEL_RANK[level] and package_complete(found):
@@ -122,6 +125,7 @@ def process_recording(recording: Path, *, catalogue: Catalogue, data_dir: Path, 
     on_slide = sum(1 for ls in linked if ls.slide_id is not None)
     log("link", "linked", _link_line(on_slide, len(linked)),
         {"sentences": len(linked), "linked": on_slide, "unlinked": len(linked) - on_slide})
+    rebuild_pieces(catalogue, recording_id)  # searchable by its words before the package is made
     report("package")
     package = _package(catalogue, recording_id, info, out_dir, log, level, motion)
     catalogue.mark_step_done(recording_id, "package")

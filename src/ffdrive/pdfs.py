@@ -15,6 +15,7 @@ import pymupdf
 from ffdrive.catalogue import Catalogue
 from ffdrive.fingerprint import phash_of
 from ffdrive.scan import document_details
+from ffdrive.pieces import rebuild_pieces
 from ffdrive.versions import rebuild_version_links
 
 
@@ -54,6 +55,7 @@ def add_pdf(catalogue: Catalogue, pdf_path: Path, render_width: int = 960,
                 if progress is not None:
                     progress(number / doc.page_count)
             rebuild_version_links(catalogue)  # its name may make it a version of another document
+            rebuild_pieces(catalogue, source_id)  # searchable by its words at once
             return ids
 
 

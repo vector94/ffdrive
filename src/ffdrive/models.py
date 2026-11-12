@@ -63,6 +63,28 @@ class SlideRecord:
 
 
 @dataclass(frozen=True)
+class PieceRecord:
+    """A piece: one slide and what was said with it, or one page or slide of a document."""
+
+    id: int
+    content_id: int
+    ordinal: int
+    slide_id: int | None
+    page_number: int | None  # the page or slide; for a recording, the shown slide's page in its document
+    start_s: float | None  # recordings
+    end_s: float | None
+    speaker: str | None
+    slide_text: str
+    spoken_text: str
+    resolved_text: str  # the context header, then the slide and spoken text
+    exact_codes: list[str]
+    source_date: datetime | None
+    date_source: str
+    superseded_in: int | None  # the newer version that changed or dropped this slide
+    successor_id: int | None  # the changed slide's piece in that version
+
+
+@dataclass(frozen=True)
 class PackageMeta:
     """A content's smaller version: where it is, its size, what kind it is, and whether it warns of motion."""
 

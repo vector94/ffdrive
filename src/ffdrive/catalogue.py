@@ -15,13 +15,17 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from ffdrive import db
-from ffdrive.models import (PRESENT_STATES, LinkedSentence, LogEntry, PackageMeta, ScreenKind, Sentence, SlideRecord,
+from ffdrive.models import (PRESENT_STATES, LinkedSentence, LogEntry, PackageMeta, PieceRecord, ScreenKind, Sentence,
+                            SlideRecord,
                               SlideSpan, SourceRecord)
 
 APP_PLACE = "Added in the app"  # where files added through the app or `ffdrive process` live; not storage
 
 TABLES = ("places", "contents", "files", "content_versions", "slides", "spans", "sentences", "steps", "process_log",
           "pieces", "piece_vectors", "outbox", "question_log")
+
+_PIECE = ("SELECT id, content_id, ordinal, slide_id, page_number, start_s, end_s, speaker, slide_text, spoken_text, "
+          "resolved_text, exact_codes, source_date, date_source, superseded_in, successor_id FROM pieces")
 
 # A "source" is a content (one row per SHA-256) that was added for processing; its path is the one it was first added under.
 _SOURCE = "SELECT c.id, c.kind, c.added_path, c.size_bytes, c.sha256 FROM contents c WHERE c.added_for_processing"
@@ -179,6 +183,10 @@ class Catalogue:
         if kind in ("pdf", "pptx") and users:
             raise SourceInUseError(source_id, [self.source_path(u).name for u in users])
         with self.transaction():
+            neighbours = {row[0] for row in self._conn.execute(
+                "SELECT newer_id FROM content_versions WHERE older_id = %s "
+                "UNION SELECT older_id FROM content_versions WHERE newer_id = %s", (source_id, source_id))}
+            self._drop_pieces(source_id)
             self._give_back_uses(source_id)
             for table in ("spans", "sentences", "steps", "process_log"):  # the log goes with the results
                 self._conn.execute(f"DELETE FROM {table} WHERE content_id = %s", (source_id,))
@@ -201,8 +209,31 @@ class Catalogue:
                 self._conn.execute("DELETE FROM content_versions WHERE newer_id = %s OR older_id = %s",
                                    (source_id, source_id))
                 self._conn.execute("DELETE FROM contents WHERE id = %s", (source_id,))
+            if neighbours:  # an older version this one superseded is no longer superseded by it
+                from ffdrive.pieces import refresh_superseded  # here: pieces uses this module
+
+                refresh_superseded(self, neighbours)
         self._fingerprints = None
         return [Path(p) for (p,) in gone if p]
+
+    def _drop_pieces(self, content_id: int) -> None:
+        """Delete a content's pieces, and queue their removal from the search index."""
+        from ffdrive.outbox import queue_removals  # here: outbox uses this module
+
+        queue_removals(self, [row[0] for row in self._conn.execute("SELECT id FROM pieces WHERE content_id = %s",
+                                                                   (content_id,))])
+        self._conn.execute("DELETE FROM pieces WHERE content_id = %s", (content_id,))
+
+    def pieces_of(self, content_id: int) -> list[PieceRecord]:
+        """A content's pieces, in order."""
+        return [PieceRecord(*row) for row in self._conn.execute(_PIECE + " WHERE content_id = %s ORDER BY ordinal",
+                                                                (content_id,))]
+
+    def get_piece(self, piece_id: int) -> PieceRecord:
+        row = self._conn.execute(_PIECE + " WHERE id = %s", (piece_id,)).fetchone()
+        if row is None:
+            raise KeyError(piece_id)
+        return PieceRecord(*row)
 
     def source_path(self, source_id: int) -> Path:
         return self.source(source_id).path
@@ -396,6 +427,7 @@ class Catalogue:
     def clear_recording_results(self, recording_id: int) -> None:
         """Undo everything processing this recording added, so it can be processed again."""
         with self.transaction():
+            self._drop_pieces(recording_id)
             self._give_back_uses(recording_id)
             self._conn.execute("DELETE FROM spans WHERE content_id = %s", (recording_id,))
             self._conn.execute("DELETE FROM sentences WHERE content_id = %s", (recording_id,))
