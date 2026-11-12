@@ -7,9 +7,11 @@ downloaded again (Roadmap (1).pdf), and a recording of a meeting where it was sh
 
 from __future__ import annotations
 
+import base64
 import random
 import shutil
 import subprocess
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -308,3 +310,156 @@ def _srt_time(seconds: float) -> str:
 
 def _ffmpeg(*args: object) -> None:
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *map(str, args)], check=True)
+
+
+# --- 按页读取的新文件类型的样例 ------------------------------------------------------------------
+
+DOCUMENTS_VERSION = "1"  # 改了下面的样例以后加一，缓存的样例才会重新生成
+
+TITLE = "Launch plan"
+BODY = "The launch moves to the second quarter."
+CHART_SIZE = (320, 200)  # 嵌在 Report 各个版本里的那张图，像素
+XPS_FONT = Path("/System/Library/Fonts/Supplemental/Arial.ttf")  # XPS 的文字要带字体文件
+
+
+@dataclass(frozen=True)
+class DocumentSet:
+    files: dict[str, Path]  # 每个新扩展名一个样例，键是扩展名，比如 ".docx"；每个样例都有 TITLE 这几个字
+    page_two: Path  # Roadmap.pdf 第 2 页画成的 PNG，录像里的第 2 页能和它对上
+    chart: Path  # 嵌在 Report 各个版本里的那张图
+    broken: dict[str, Path]  # 内容是随机字节的 .png、.docx 和 .epub
+
+
+def _document_set(dest: Path) -> DocumentSet:
+    names = {".png": "Picture.png", ".jpg": "Picture.jpg", ".jpeg": "Picture.jpeg", ".gif": "Picture.gif",
+             ".bmp": "Picture.bmp", ".tif": "Picture.tif", ".tiff": "Scan.tiff", ".webp": "Picture.webp",
+             ".txt": "Notes.txt", ".md": "Notes.md", ".html": "Report.html", ".htm": "Report.htm",
+             ".xhtml": "Report.xhtml", ".svg": "Diagram.svg", ".epub": "Report.epub", ".xps": "Report.xps",
+             ".fb2": "Report.fb2", ".mobi": "Report.mobi", ".cbz": "Comic.cbz", ".docx": "Report.docx",
+             ".pptx": "Roadmap.pptx", ".xlsx": "Budget.xlsx", ".odt": "Report.odt", ".odp": "Roadmap.odp"}
+    return DocumentSet(files={suffix: dest / name for suffix, name in names.items()},
+                       page_two=dest / "Roadmap page 2.png", chart=dest / "chart.png",
+                       broken={suffix: dest / f"broken{suffix}" for suffix in (".png", ".docx", ".epub")})
+
+
+def make_documents(dest: Path, pdf: Path) -> DocumentSet:
+    """在 `dest` 里生成每种新文件类型的样例；这一版已经生成过就直接用。
+
+    Office 文件和 EPUB 由 LibreOffice 生成，MOBI 由 Calibre 的 ebook-convert 从 EPUB 转出来。这台机器上没有能写
+    XPS 的工具，所以 XPS 由这里按格式写出它的几个 XML 部分。
+    """
+    dest = dest.resolve()  # LibreOffice 的用户配置要用绝对路径的 file URI
+    dest.mkdir(parents=True, exist_ok=True)
+    documents = _document_set(dest)
+    marker = dest / f".done-v{DOCUMENTS_VERSION}"
+    if marker.exists():
+        return documents
+    work = dest / "work"
+    work.mkdir(exist_ok=True)
+    files = documents.files
+
+    for suffix in (".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".webp"):
+        lossless = {"lossless": True} if suffix == ".webp" else {}
+        _picture(TITLE, f"Saved as {suffix[1:].upper()}").save(files[suffix], **lossless)
+    pages = [_picture(TITLE, "Page one"), _picture("Budget review", "Page two")]
+    pages[0].save(files[".tiff"], save_all=True, append_images=pages[1:])
+    with zipfile.ZipFile(files[".cbz"], "w") as comic:
+        for number, page in enumerate(pages, start=1):
+            page.save(work / f"{number:03}.png")
+            comic.write(work / f"{number:03}.png", f"{number:03}.png")
+    with pymupdf.open(pdf) as doc:
+        pix = doc[1].get_pixmap(matrix=pymupdf.Matrix(RENDER_W / PAGE_W, RENDER_W / PAGE_W), alpha=False)
+        Image.frombytes("RGB", (pix.width, pix.height), pix.samples).save(documents.page_two)
+
+    chart = Image.new("RGB", CHART_SIZE, "white")
+    ImageDraw.Draw(chart).rectangle([40, 80, 120, 190], fill=(40, 90, 200))
+    ImageDraw.Draw(chart).rectangle([180, 30, 260, 190], fill=(200, 90, 40))
+    chart.save(documents.chart)
+    inline = f"data:image/png;base64,{base64.b64encode(documents.chart.read_bytes()).decode()}"
+    files[".txt"].write_text(f"{TITLE}\n{BODY}\n")
+    files[".md"].write_text(f"# {TITLE}\n\nThe launch moves to the **second quarter**.\n")
+    files[".html"].write_text(_report_html(inline, "Saved as HTML."))
+    files[".htm"].write_text(_report_html(inline, "Saved as HTM."))
+    files[".xhtml"].write_text('<?xml version="1.0" encoding="utf-8"?>' + _report_html(inline, "Saved as XHTML.")
+                               .replace("<html>", '<html xmlns="http://www.w3.org/1999/xhtml">'))
+    files[".svg"].write_text('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="200">'
+                             f'<text x="20" y="70" font-size="40">{TITLE}</text>'
+                             f'<text x="20" y="140" font-size="24">{BODY}</text></svg>')
+    files[".fb2"].write_text(
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:l="http://www.w3.org/1999/xlink">'
+        f'<description><title-info><book-title>{TITLE}</book-title><lang>en</lang></title-info></description>'
+        f'<body><section><title><p>{TITLE}</p></title><p>{BODY}</p><image l:href="#chart.png"/>'
+        '<p>Saved as FB2.</p></section></body>'
+        f'<binary id="chart.png" content-type="image/png">{inline.split(",", 1)[1]}</binary></FictionBook>')
+    _write_xps(files[".xps"])
+
+    (work / "Report.html").write_text(_report_html(inline, "Saved by LibreOffice."))
+    (work / "Budget.csv").write_text(f"Plan,Budget\n{TITLE},120000\nSecond quarter,150000\n")
+    shutil.copyfile(pdf, work / "Roadmap.pdf")
+    _soffice(work, "--convert-to", "docx:MS Word 2007 XML", "--outdir", dest, work / "Report.html")
+    _soffice(work, "--convert-to", "odt", "--outdir", dest, work / "Report.html")
+    _soffice(work, "--convert-to", "epub", "--outdir", dest, files[".odt"])
+    _soffice(work, "--convert-to", "xlsx", "--outdir", dest, work / "Budget.csv")
+    _soffice(work, "--infilter=impress_pdf_import", "--convert-to", "pptx", "--outdir", dest, work / "Roadmap.pdf")
+    _soffice(work, "--convert-to", "odp", "--outdir", dest, files[".pptx"])
+    subprocess.run(["ebook-convert", files[".epub"], files[".mobi"]], check=True, capture_output=True)
+
+    for n, path in enumerate(documents.broken.values()):
+        path.write_bytes(random.Random(n + 1).randbytes(2048))
+    shutil.rmtree(work)
+    marker.write_text("ok\n")
+    return documents
+
+
+def _picture(title: str, line: str) -> Image.Image:
+    """白底黑字的一张图，字大得让 OCR 读得清。"""
+    picture = Image.new("RGB", (1000, 400), "white")
+    draw = ImageDraw.Draw(picture)
+    draw.text((40, 100), title, fill="black", font_size=72)
+    draw.text((40, 240), line, fill="black", font_size=48)
+    return picture
+
+
+def _report_html(chart_uri: str, line: str) -> str:
+    return (f"<html><head><title>{TITLE}</title></head><body><h1>{TITLE}</h1><p>{BODY}</p>"
+            f'<p><img src="{chart_uri}" width="{CHART_SIZE[0]}" height="{CHART_SIZE[1]}" alt="Budget chart"/></p>'
+            f"<p>{line}</p></body></html>")
+
+
+def _write_xps(path: Path) -> None:
+    """一页的 XPS：内容类型、指向文档序列的关系、文档序列、文档、页面和页面用的字体。"""
+    xps = "http://schemas.microsoft.com/xps/2005/06"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("[Content_Types].xml",
+                   '<?xml version="1.0" encoding="utf-8"?>'
+                   '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                   '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+                   '<Default Extension="fdseq" ContentType="application/vnd.ms-package.xps-fixeddocumentsequence+xml"/>'
+                   '<Default Extension="fdoc" ContentType="application/vnd.ms-package.xps-fixeddocument+xml"/>'
+                   '<Default Extension="fpage" ContentType="application/vnd.ms-package.xps-fixedpage+xml"/>'
+                   '<Default Extension="ttf" ContentType="application/vnd.ms-opentype"/></Types>')
+        z.writestr("_rels/.rels",
+                   '<?xml version="1.0" encoding="utf-8"?>'
+                   '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                   '<Relationship Id="R1" Type="http://schemas.microsoft.com/xps/2005/06/fixedrepresentation" '
+                   'Target="/FixedDocumentSequence.fdseq"/></Relationships>')
+        z.writestr("FixedDocumentSequence.fdseq", f'<FixedDocumentSequence xmlns="{xps}">'
+                                                  '<DocumentReference Source="/Documents/1/FixedDocument.fdoc"/>'
+                                                  '</FixedDocumentSequence>')
+        z.writestr("Documents/1/FixedDocument.fdoc", f'<FixedDocument xmlns="{xps}">'
+                                                     '<PageContent Source="/Documents/1/Pages/1.fpage"/>'
+                                                     '</FixedDocument>')
+        z.writestr("Documents/1/Pages/1.fpage",
+                   f'<FixedPage xmlns="{xps}" Width="816" Height="1056" xml:lang="en">'
+                   '<Glyphs FontUri="/Resources/Arial.ttf" FontRenderingEmSize="32" OriginX="48" OriginY="120" '
+                   f'Fill="#FF000000" UnicodeString="{TITLE}"/>'
+                   '<Glyphs FontUri="/Resources/Arial.ttf" FontRenderingEmSize="20" OriginX="48" OriginY="200" '
+                   f'Fill="#FF000000" UnicodeString="{BODY}"/></FixedPage>')
+        z.write(XPS_FONT, "Resources/Arial.ttf")
+
+
+def _soffice(work: Path, *args: object) -> None:
+    """LibreOffice 在没有窗口的模式下转换，用 work 里自己的用户配置。"""
+    subprocess.run(["soffice", f"-env:UserInstallation={(work / 'profile').as_uri()}", "--headless", *map(str, args)],
+                   check=True, capture_output=True, timeout=300)

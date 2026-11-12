@@ -97,3 +97,21 @@ def test_the_slide_is_found_inside_powerpoints_editing_view():
 
 def test_slide_area_of_the_editing_view_sample(samples):
     assert find_slide_area(samples.editing_view).box == pytest.approx((290, 130, 1010, 670), abs=8)
+
+
+def test_how_the_area_was_found_is_kept():
+    framed = slide_area_from_samples(editing_view_samples(), face_boxes=lambda f: [])
+    assert framed.how == "framed" and 0.25 <= framed.share <= 1  # the rectangle holds this share of the changes
+    still = slide_area_from_samples(meeting_samples(["Same"] * 10, webcam=False), face_boxes=lambda f: [])
+    assert still.how == "whole picture" and still.share is None
+
+
+def test_changes_with_no_frame_around_them_give_their_groups():
+    # a picture far wider than a slide, with nothing drawn around the text: no rectangle of a slide's proportions
+    samples = []
+    for text in TEXTS:
+        a = np.full((400, 1600, 3), 255, np.uint8)
+        cv2.putText(a, text, (500, 220), FONT, 2, (0, 0, 0), 4)
+        samples.append((a, a.copy()))
+    area = slide_area_from_samples(samples, face_boxes=lambda f: [])
+    assert area.how == "groups" and area.share is None

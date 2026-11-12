@@ -1,0 +1,166 @@
+from __future__ import annotations
+
+import argparse
+import getpass
+import sys
+from datetime import UTC, date, datetime, time
+from pathlib import Path
+
+# 这个模块由 slimstore 命令在启动时导入，所以顶部只导入轻的东西；清理的其余部分在命令里导入。
+
+STATUSES = ("proposed", "approved", "done", "failed", "cancelled", "declined", "withdrawn")
+STEPS = (1440, 1080, 720, 480, 360)  # 缩小的尺寸，和 cleanup.media.STEPS 一样；这里不导入，命令启动时只导入轻的东西
+
+
+def add_parser(commands) -> None:
+    """slimstore cleanup 和它的子命令。命令行里每一件事都由管理员自己指定：批准、拒绝和取消都要写出标记的编号。"""
+    cleanup = commands.add_parser("cleanup", help="propose, approve and carry out deletions and downgrades")
+    sub = cleanup.add_subparsers(dest="cleanup_command", required=True)
+    propose = sub.add_parser("propose", help="find what could go or be made smaller in the scanned places")
+    propose.add_argument("--unchanged-days", type=int, default=365,
+                         help="a file not changed for this many days seems no longer important (default: 365)")
+    listing = sub.add_parser("list", help="list the marks, the newest first")
+    listing.add_argument("--status", choices=STATUSES, action="append",
+                         help="only marks in this state; give it again for more states")
+    mark = sub.add_parser("mark", help="mark one scanned file yourself")
+    mark.add_argument("path", type=Path, metavar="PATH")
+    _add_what(mark)
+    choices = sub.add_parser("choices", help="list what a proposed mark can be changed to")
+    choices.add_argument("id", type=int, metavar="ID")
+    change = sub.add_parser("change", help="change a proposed mark to delete, or to another way of making it smaller")
+    change.add_argument("id", type=int, metavar="ID")
+    _add_what(change)
+    for name, words in (("approve", "approve proposed marks"), ("decline", "decline proposed marks"),
+                        ("cancel", "cancel approved marks before they are carried out")):
+        command = sub.add_parser(name, help=words)
+        command.add_argument("ids", type=int, nargs="+", metavar="ID")
+        if name == "approve":
+            command.add_argument("--on", type=date.fromisoformat, metavar="YYYY-MM-DD",
+                                 help="the day to carry them out (default: 7 days for a deletion, 30 for a downgrade)")
+    sub.add_parser("stats", help="show the estimated storage freed and how many files clean-up processes")
+    sub.add_parser("run", help="carry out every approved mark whose day has come")
+
+
+def _add_what(command) -> None:
+    """要做的事：删除、缩小，或者只留文字。"""
+    what = command.add_mutually_exclusive_group(required=True)
+    what.add_argument("--delete", action="store_true",
+                      help="delete it; for the only copy of its content, the content is gone for good")
+    what.add_argument("--shrink", type=int, choices=STEPS, nargs="?", const=0, metavar="SIZE",
+                      help="make the picture of a recording or a picture smaller, or the pictures in a PDF; SIZE is "
+                           f"one of {', '.join(map(str, STEPS))} (default: one size smaller)")
+    what.add_argument("--keep-text", action="store_true",
+                      help="keep only the text and slides of a processed recording, or the text and pictures of a "
+                           "processed document")
+
+
+def _chosen(args: argparse.Namespace, path: Path) -> tuple[str, str | None, int | None]:
+    """命令行上选的事，换成标记里的动作、级别和尺寸。"""
+    from slimstore.kinds import content_kind
+
+    if args.delete:
+        return "delete", None, None
+    if args.keep_text:
+        return "downgrade", "A" if content_kind(path) == "recording" else "A'", None
+    return "downgrade", "B", args.shrink or None
+
+
+def main(catalogue, args: argparse.Namespace) -> int:
+    from slimstore.cleanup.carry import CleanupRefused, approve, cancel, decline, run_due
+    from slimstore.cleanup.marks import Marks, describe
+    from slimstore.cleanup.propose import (MarkRefused, admin_proposal, change_mark, mark_choices, only_copy,
+                                           refresh_proposals)
+    from slimstore.cleanup.stats import cleanup_stats
+    from slimstore.readable import size
+
+    now = datetime.now(UTC)
+    me = getpass.getuser()
+    command = args.cleanup_command
+    try:
+        if command == "propose":
+            report = refresh_proposals(catalogue, now, args.unchanged_days)
+            print(f"{report.added} new, {report.updated} still standing, {report.withdrawn} withdrawn")
+            _print(Marks(catalogue).all(("proposed",)))
+            _print_headline(cleanup_stats(catalogue))
+        elif command == "stats":
+            _print_stats(cleanup_stats(catalogue))
+        elif command == "list":
+            _print(Marks(catalogue).all(tuple(args.status) if args.status else None))
+        elif command == "mark":
+            proposal = admin_proposal(catalogue, args.path, *_chosen(args, args.path), now)
+            _print([Marks(catalogue).add(proposal, me)])
+        elif command == "choices":
+            mark, found = mark_choices(catalogue, args.id)
+            print(f"#{mark.id} {mark.path.name} can be changed to:")
+            for proposal in found:
+                now_chosen = " (now)" if (proposal.action, proposal.level, proposal.target) == (
+                    mark.action, mark.level, mark.target) else ""
+                freed = f"{'about ' if proposal.freed_estimated else ''}{size(proposal.freed_bytes)}"
+                print(f"  {describe(proposal.action, proposal.level, proposal.target)}{now_chosen}, frees {freed}")
+                print(f"    {'WARNING: ' if only_copy(proposal) else ''}{proposal.effects}")
+        elif command == "change":
+            mark = Marks(catalogue).get(args.id)
+            _print([change_mark(catalogue, args.id, *_chosen(args, mark.path), me, now)])
+        elif command == "approve":
+            due = datetime.combine(args.on, time(0), UTC) if args.on else None
+            _print(approve(catalogue, args.ids, me, now, due))
+        elif command == "decline":
+            _print(decline(catalogue, args.ids, me))
+        elif command == "cancel":
+            _print(cancel(catalogue, args.ids, me, now))
+        else:
+            _print(run_due(catalogue, args.data, now, me))
+    except (MarkRefused, CleanupRefused) as refused:
+        print(f"refused: {refused.reason}", file=sys.stderr)
+        return 2
+    except KeyError as missing:
+        print(f"refused: no mark {missing.args[0]}", file=sys.stderr)
+        return 2
+    return 0
+
+
+def _print(marks) -> None:
+    from slimstore.readable import size
+
+    if not marks:
+        print("no marks")
+    for mark in marks:
+        freed = f"{'about ' if mark.freed_estimated else ''}{size(mark.freed_bytes)}"
+        due = f", on {mark.due_at:%d %b %Y}" if mark.due_at and mark.status == "approved" else ""
+        print(f"#{mark.id} {mark.status}{due}: {mark.what}, frees {freed}")
+        print(f"  {mark.place_name}: {mark.path}")
+        print(f"  why: {mark.reason}")
+        print(f"  effects: {mark.effects}")
+        if mark.outcome:
+            print(f"  outcome: {mark.outcome}")
+
+
+def _files(n: int) -> str:
+    return f"{n} file" if n == 1 else f"{n} files"
+
+
+def _stage_size(stage) -> str:
+    from slimstore.readable import size
+
+    return f"{'about ' if stage.freed_estimated and stage.freed_bytes else ''}{size(stage.freed_bytes)}"
+
+
+def _print_headline(stats) -> None:
+    from slimstore.readable import size
+
+    freed = f"{'about ' if stats.freed_estimated and stats.freed_bytes else ''}{size(stats.freed_bytes)}"
+    after = f"{'about ' if stats.freed_estimated and stats.freed_bytes else ''}{size(stats.after_bytes)}"
+    if stats.scanned_files == 0 and stats.done.files == 0:
+        detail = "nothing scanned yet"
+    elif stats.before_bytes > 0:
+        detail = f"{stats.saved_share:.1%} of {size(stats.before_bytes)}; {after} left after clean-up"
+    else:
+        detail = f"{size(stats.before_bytes)} scanned"
+    print(f"Estimated storage freed: {freed} across {_files(stats.files)} ({detail})")
+
+
+def _print_stats(stats) -> None:
+    _print_headline(stats)
+    print(f"  proposed: {_files(stats.proposed.files)}, {_stage_size(stats.proposed)}")
+    print(f"  approved, waiting for their day: {_files(stats.approved.files)}, {_stage_size(stats.approved)}")
+    print(f"  carried out: {_files(stats.done.files)}, {_stage_size(stats.done)}")

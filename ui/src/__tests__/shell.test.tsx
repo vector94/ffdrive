@@ -1,0 +1,156 @@
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { expect, test, vi } from "vitest";
+import App from "../App";
+import { announceChange } from "../lib/changes";
+import { serve as serveRoutes } from "./serve";
+
+type Replies = Record<string, { status?: number; body: unknown }>;
+
+function serve(replies: Replies) {
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const path = new URL(String(input), "http://127.0.0.1").pathname;
+    const reply = replies[path] ?? { status: 404, body: { detail: "Not Found" } };
+    return new Response(JSON.stringify(reply.body), {
+      status: reply.status ?? 200, headers: { "Content-Type": "application/json" },
+    });
+  }));
+}
+
+const SAVINGS = {
+  before_bytes: 1_044_000_000, after_bytes: 34_000_000, saved_bytes: 1_010_000_000, saved_share: 0.967,
+  by_cause: { duplicate: 1_010_000_000 }, own_data_bytes: 0,
+};
+const job = (id: number, status: string) => ({
+  id, name: `Talk ${id}.mp4`, path: `/talks/Talk ${id}.mp4`, kind: "recording", status, step: null, message: "",
+  size_before: null, size_after: null, fraction: null, detail: "", started: null, finished: null,
+});
+const RUNNING: Replies = {
+  "/api/health": { body: { postgres: "ok", message: "The database is running." } },
+  "/api/savings": { body: SAVINGS },
+  "/api/jobs": { body: [] },
+  "/api/items": { body: [] },
+  "/api/places": { body: [] },
+  "/api/tree": { body: [] },
+  "/api/duplicates": { body: [] },
+};
+
+test("the menu shows only the views that work", () => {
+  serve(RUNNING);
+  render(<App />);
+  const menu = screen.getByRole("navigation", { name: "Views" });
+  expect(within(menu).getAllByRole("link").map((link) => link.textContent)).toEqual(["Library", "Storage", "Clean-up"]);
+});
+
+test("a stopped database is explained, with the command", async () => {
+  const down = "cannot reach the database at 127.0.0.1:5433; start it with `docker compose up -d postgres`";
+  serve({
+    "/api/health": { body: { postgres: "down", message: down } },
+    "/api/savings": { status: 503, body: { detail: down } },
+    "/api/jobs": { body: [] },
+    "/api/items": { status: 503, body: { detail: down } },
+  });
+  render(<App />);
+  expect(await screen.findByText("docker compose up -d postgres")).toBeInTheDocument();
+  expect(screen.getByText("Database stopped")).toBeInTheDocument();
+});
+
+test("a stopped server is explained, with the command", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch"); }));
+  render(<App />);
+  expect(await screen.findByText("uv run slimstore app")).toBeInTheDocument();
+});
+
+test("the savings pill shows before, after and the share", async () => {
+  serve(RUNNING);
+  render(<App />);
+  const pill = await screen.findByRole("link", { name: /saved/ });
+  expect(pill).toHaveTextContent("1.0 GB");
+  expect(pill).toHaveTextContent("34.0 MB");
+  expect(pill).toHaveTextContent("96.7% saved");
+  expect(pill).toHaveAttribute("href", "#/storage");
+});
+
+test("files in progress are counted, and lead to the Library", async () => {
+  serve({ ...RUNNING, "/api/jobs": { body: [job(1, "working"), job(2, "waiting"), job(3, "done")] } });
+  render(<App />);
+  expect(await screen.findByRole("link", { name: "2 files in progress" })).toHaveAttribute("href", "#/library");
+});
+
+test("every menu link is reachable with the Tab key", async () => {
+  serve(RUNNING);
+  const user = userEvent.setup();
+  render(<App />);
+  await screen.findByRole("link", { name: /saved/ });
+  const reached: string[] = [];
+  for (let press = 0; press < 8; press++) {
+    await user.tab();
+    reached.push(document.activeElement?.textContent ?? "");
+  }
+  expect(reached).toEqual(expect.arrayContaining(["Library", "Storage"]));
+});
+
+test("the savings pill never calls a loss a saving", async () => {
+  serve({ ...RUNNING, "/api/savings": { body: { ...SAVINGS, after_bytes: 1_200_000_000, saved_share: -0.149 } } });
+  render(<App />);
+  const pill = await screen.findByRole("link", { name: /nothing saved yet/ });
+  expect(pill).toHaveTextContent("1.0 GB");
+  expect(pill).toHaveTextContent("1.2 GB");
+  expect(pill).not.toHaveTextContent("%");
+});
+
+test("parts that could not load in an outage load again once the database is back", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const stopped = "cannot reach the database at 127.0.0.1:5433; start it with `docker compose up -d postgres`";
+  const place = {
+    name: "Team site", root: "/team", kind: "shared_site", files: 2, bytes: 5_000, by_kind: { pdf: { files: 2, bytes: 5_000 } },
+    empty: 0, unreadable: 0, flagged: [],
+  };
+  let up = false;
+  serveRoutes((url) => {
+    if (url.pathname === "/api/health") {
+      return { body: up ? { postgres: "ok", message: "The database is running." } : { postgres: "down", message: stopped } };
+    }
+    if (url.pathname === "/api/jobs") return { body: [] };
+    if (!up) return { status: 503, body: { detail: stopped } };
+    if (url.pathname === "/api/places") return { body: [place] };
+    if (url.pathname === "/api/tree") return { body: [] };
+    if (url.pathname === "/api/duplicates") return { body: [], total: 0 };
+    if (url.pathname === "/api/savings") return { body: SAVINGS };
+    return undefined;
+  });
+  window.location.hash = "#/storage";
+  render(<App />);
+  expect(await screen.findByText(/The places cannot be shown until/)).toBeInTheDocument();
+  up = true;
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5_000); // the health light's next look
+  });
+  expect(await screen.findByRole("rowheader", { name: /^Team site/ })).toBeInTheDocument();
+});
+
+test("the savings pill updates as soon as storage changes", async () => {
+  const fetch = vi.fn(async (input: RequestInfo | URL) => {
+    const path = new URL(String(input), "http://127.0.0.1").pathname;
+    const body = (RUNNING as Record<string, { body: unknown }>)[path]?.body ?? [];
+    return new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
+  });
+  vi.stubGlobal("fetch", fetch);
+  render(<App />);
+  await screen.findByRole("link", { name: /saved/ });
+  const asked = () => fetch.mock.calls.filter(([input]) => String(input) === "/api/savings").length;
+  const before = asked();
+  act(() => announceChange());
+  await waitFor(() => expect(asked()).toBeGreaterThan(before));
+});
+
+test("moving to another view puts the keyboard on its heading", async () => {
+  serve(RUNNING);
+  render(<App />);
+  await screen.findByRole("heading", { level: 1, name: "Library" });
+  act(() => {
+    window.location.hash = "#/storage";
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Storage" })).toHaveFocus());
+});

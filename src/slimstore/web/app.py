@@ -3,48 +3,128 @@
 from __future__ import annotations
 
 import shutil
+from collections.abc import Iterator
+from contextlib import asynccontextmanager
+from dataclasses import asdict
+from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
-import cv2
-import pymupdf
-from fastapi import FastAPI, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+import psycopg
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from slimstore import db
 from slimstore.catalogue import Catalogue, SourceInUseError
-from slimstore.library import delete_results, list_items, pdf_document, recording_document
-from slimstore.pdfs import render_page
+from slimstore.cleanup.propose import refresh_proposals
+from slimstore.documents import page_picture, page_picture_of
+from slimstore.duplicates import find_duplicates
+from slimstore.inventory import Inventory, PlaceRefused, ScanRunningError, UnknownPlaceError
+from slimstore.kinds import PAGED_KINDS, content_kind, kind_of
+from slimstore.library import delete_results, item_row, list_items, paged_document, recording_document
+from slimstore.models import PRESENT_STATES, DuplicateGroup, FileRow, PlaceKind, SavingsReport, ScanReport
 from slimstore.pipeline import Transcriber
+from slimstore.savings import savings_report
+from slimstore.scan import scan_place, why_not_scanned
 from slimstore.transcribe import DEFAULT_MODEL, transcribe_isolated
-from slimstore.web.jobs import JobQueue, find_files, kind_of
+from slimstore.tree import folder_files, place_trees
+from slimstore.web.cleanup import CleanupRunner, cleanup_router
+from slimstore.web.jobs import JobQueue, find_files
+from slimstore.web.schemas import (AddReply, DeleteReply, Document, DuplicateGroupReply, FileLeafReply, ForgetReply,
+                                   Health, JobReply, LibraryItem, LogEntry, PlaceTotals, PlaceTreeReply, SavingsReply, ScanReply,
+                                   UploadReply)
 
-STATIC = Path(__file__).parent / "static"
+UI_BUILD = Path(__file__).parent / "ui_build"  # the React app, built from ui/ and committed
+LOCAL_NAMES = ["127.0.0.1", "localhost"]  # this laptop's own names, the only ones the app answers to
 
 
 class AddRequest(BaseModel):
     path: str
 
 
-def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL,
-               transcriber: Transcriber = transcribe_isolated) -> FastAPI:
-    data_dir, out_dir = Path(data_dir).resolve(), Path(out_dir).resolve()
-    db = data_dir / "catalogue.db"
-    Catalogue.open(db).close()  # create the catalogue before any request reads it
-    jobs = JobQueue(data_dir=data_dir, out_dir=out_dir, model_name=model_name, transcriber=transcriber)
-    app = FastAPI(title="Slimstore", docs_url=None, redoc_url=None)
-    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+class ScanRequest(BaseModel):
+    path: str
+    name: str
+    kind: PlaceKind | None = None  # left out: a new place is a folder, a known one keeps its kind
 
-    def catalogue() -> Catalogue:
-        return Catalogue.open(db)  # one connection per request: SQLite connections stay in their thread
+
+def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL,
+               transcriber: Transcriber = transcribe_isolated, database_url: str | None = None,
+               cleanup_every_s: float = 60.0) -> FastAPI:
+    data_dir, out_dir = Path(data_dir).resolve(), Path(out_dir).resolve()
+    url = database_url or db.database_url()
+    Catalogue.open(url).close()  # create the tables before any request reads them
+    jobs = JobQueue(data_dir=data_dir, out_dir=out_dir, model_name=model_name, transcriber=transcriber,
+                    database_url=url)
+    runner = CleanupRunner(url, data_dir, cleanup_every_s)  # 应用开着时，到了日期的清理标记由它执行
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        runner.start()
+        yield
+        runner.stop()
+
+    app = FastAPI(title="Slimstore", docs_url=None, redoc_url=None, lifespan=lifespan)
+    # Only this laptop's own names: a web page elsewhere could otherwise point its name at 127.0.0.1 (DNS rebinding).
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=LOCAL_NAMES)
+
+    @app.middleware("http")
+    async def only_this_laptops_pages(request: Request, call_next):
+        """A web page anywhere can make the browser post a form to 127.0.0.1 without asking first. So anything that
+        changes something must come from a page on this laptop. No Origin: not a page, such as the command line."""
+        origin = request.headers.get("origin")
+        if request.method not in ("GET", "HEAD", "OPTIONS") and origin is not None \
+                and urlsplit(origin).hostname not in LOCAL_NAMES:
+            return JSONResponse({"detail": "only pages on this laptop can change Slimstore"}, status_code=403)
+        return await call_next(request)
+    app.mount("/assets", StaticFiles(directory=UI_BUILD / "assets", check_dir=False), name="assets")
+
+    def catalogue() -> Iterator[Catalogue]:
+        cat = Catalogue.connect(url)  # one connection per request, closed when it ends; the tables exist already
+        try:
+            yield cat
+        finally:
+            cat.close()
+
+    app.include_router(cleanup_router(catalogue, data_dir))
+
+    @app.exception_handler(db.DatabaseUnavailable)
+    def database_unavailable(request: Request, error: db.DatabaseUnavailable) -> JSONResponse:
+        return JSONResponse({"detail": str(error)}, status_code=503)  # the plain message db.py builds
+
+    @app.exception_handler(psycopg.OperationalError)
+    def connection_lost(request: Request, error: psycopg.OperationalError) -> JSONResponse:
+        # The same plain message; never psycopg's own words, which can hold details of the connection.
+        return JSONResponse({"detail": db.unreachable_message(url)}, status_code=503)
 
     @app.get("/", include_in_schema=False)
     def page():
-        return FileResponse(STATIC / "index.html")
+        index = UI_BUILD / "index.html"
+        if not index.exists():  # a build that failed half-way leaves the folder empty
+            return PlainTextResponse("The app's page is not built: run npm --prefix ui ci && npm --prefix ui run build",
+                                     status_code=503)
+        return FileResponse(index, headers={"Cache-Control": "no-cache"})  # a new build shows on the next load
 
-    @app.post("/api/add")
+    @app.get("/api/health", response_model=Health)
+    def health():
+        """Whether the database answers; 200 either way, so the page can say how to start it."""
+        try:
+            db.connect(url).close()
+        except db.DatabaseUnavailable as error:
+            return Health(postgres="down", message=str(error))  # the plain message db.py builds
+        except (psycopg.Error, OSError):
+            return Health(postgres="down", message=db.unreachable_message(url))
+        return Health(postgres="ok", message="The database is running.")
+
+    @app.post("/api/add", response_model=AddReply)
     def add(request: AddRequest):
-        path = Path(request.path).expanduser()
+        try:
+            path = Path(request.path).expanduser()
+        except (RuntimeError, ValueError):  # "~name" for a user this computer does not know, or cannot look up
+            raise HTTPException(400, f"no such file or folder: {request.path}") from None
         if path.is_dir():
             found, skipped = find_files(path)
         elif path.is_file():
@@ -54,7 +134,7 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
         queued = jobs.add([p.resolve() for p in found])
         return {"queued": [job.name for job in queued], "skipped": [p.name for p in skipped]}
 
-    @app.post("/api/upload")
+    @app.post("/api/upload", response_model=UploadReply)
     def upload(files: list[UploadFile]):
         uploads = data_dir / "uploads"
         uploads.mkdir(parents=True, exist_ok=True)
@@ -73,38 +153,48 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
             saved.append(target)
         return {"queued": [job.name for job in jobs.add(saved)]}
 
-    @app.get("/api/jobs")
+    @app.get("/api/jobs", response_model=list[JobReply])
     def job_list():
         return jobs.snapshot()
 
-    @app.get("/api/items")
-    def library():
-        return list_items(catalogue(), out_dir)
+    @app.get("/api/items", response_model=list[LibraryItem])
+    def library(response: Response, limit: int | None = Query(None, ge=1), offset: int = Query(0, ge=0),
+                cat: Catalogue = Depends(catalogue)):
+        return _page(list_items(cat, out_dir), response, limit, offset)
 
-    @app.get("/api/items/{item_id}")
-    def document(item_id: int):
-        cat = catalogue()
+    @app.get("/api/items/{item_id}", response_model=Document)
+    def document(item_id: int, cat: Catalogue = Depends(catalogue)):
         try:
             kind = cat.source(item_id).kind
         except KeyError:
             raise HTTPException(404, "not in the library") from None
-        return pdf_document(cat, item_id) if kind == "pdf" else recording_document(cat, item_id)
+        document = paged_document(cat, item_id) if kind in PAGED_KINDS else recording_document(cat, item_id)
+        return document | {"item": item_row(cat, item_id, out_dir)}  # for the viewer's header
 
-    @app.delete("/api/items/{item_id}")
-    def delete(item_id: int):
+    @app.get("/api/items/{item_id}/log", response_model=list[LogEntry])
+    def processing_log(item_id: int, cat: Catalogue = Depends(catalogue)):
+        """The latest processing run's entries, in order; [] for a file processed before the log existed."""
+        try:
+            cat.source(item_id)
+        except KeyError:
+            raise HTTPException(404, "not in the library") from None
+        return [asdict(entry) for entry in cat.last_run_log(item_id)]
+
+    @app.delete("/api/items/{item_id}", response_model=DeleteReply)
+    def delete(item_id: int, cat: Catalogue = Depends(catalogue)):
         if jobs.busy():
             raise HTTPException(409, "wait until processing has finished")
         try:
-            delete_results(catalogue(), item_id, data_dir=data_dir, out_dir=out_dir)
+            delete_results(cat, item_id, data_dir=data_dir, out_dir=out_dir)
         except KeyError:
             raise HTTPException(404, "not in the library") from None
         except SourceInUseError as e:
-            raise HTTPException(409, f"recordings still show its pages: {', '.join(e.users)}") from None
+            raise HTTPException(409, f"recordings still show its pages: {', '.join(e.users)}; delete them first") \
+                from None
         return {"deleted": item_id}
 
     @app.get("/api/slides/{slide_id}/image")
-    def slide_image(slide_id: int):
-        cat = catalogue()
+    def slide_image(slide_id: int, cat: Catalogue = Depends(catalogue)):
         try:
             slide = cat.get_slide(slide_id)
         except KeyError:
@@ -113,16 +203,10 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
             return FileResponse(slide.image_path, media_type="image/webp")
         if slide.page_number is None:
             raise HTTPException(404, "no picture for this slide")
-        cached = data_dir / "pages" / f"{slide_id}.png"
-        if not cached.exists():
-            pdf = cat.source_path(slide.origin_source_id)
-            if not pdf.exists():
-                raise HTTPException(404, f"the PDF is gone: {pdf}")
-            with pymupdf.open(pdf) as doc:
-                picture = render_page(doc[slide.page_number - 1], 960)
-            cached.parent.mkdir(parents=True, exist_ok=True)
-            cached.write_bytes(cv2.imencode(".png", picture)[1].tobytes())
-        return FileResponse(cached, media_type="image/png")
+        source = cat.source(slide.origin_source_id)
+        if not page_picture(data_dir, source.sha256, slide.page_number).exists() and not source.path.exists():
+            raise HTTPException(404, f"the file is gone: {source.path}")
+        return FileResponse(page_picture_of(source, slide.page_number, data_dir), media_type="image/png")
 
     @app.get("/api/thumbnails/{name}")
     def thumbnail(name: str):
@@ -131,4 +215,130 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
             raise HTTPException(404, "no such thumbnail")
         return FileResponse(path, media_type="image/webp")
 
+    @app.post("/api/scan", response_model=ScanReply)
+    def scan(request: ScanRequest, cat: Catalogue = Depends(catalogue)):
+        if not request.path.strip():  # an empty path would scan the folder the app runs in
+            raise HTTPException(400, "give the folder to scan")
+        try:
+            folder = Path(request.path).expanduser()
+        except (RuntimeError, ValueError):  # "~name" for a user this computer does not know, or cannot look up
+            raise HTTPException(400, f"no such folder: {request.path}") from None
+        name = request.name.strip()
+        if not name:
+            raise HTTPException(400, "give the place a name")
+        if jobs.busy():
+            raise HTTPException(409, "wait until processing has finished")
+        try:
+            report = scan_place(cat, folder, name=name, kind=request.kind)
+        except PlaceRefused as e:  # the name is taken or kept for the app, the folder overlaps a place, or a scan runs
+            raise HTTPException(409, why_not_scanned(e)) from None
+        except OSError as e:  # no such folder, or one that cannot be opened
+            raise HTTPException(400, why_not_scanned(e)) from None
+        refresh_proposals(cat, datetime.now(UTC))
+        return _scan_reply(report) | {"root": Inventory(cat).place_roots()[report.place_name]}
+
+    @app.get("/api/places", response_model=list[PlaceTotals])
+    def places(cat: Catalogue = Depends(catalogue)):
+        inventory = Inventory(cat)
+        files = inventory.files(PRESENT_STATES)
+        roots = inventory.place_roots()
+        return [place | {"root": roots.get(place["name"], "")}  # a place forgotten between the reads is left out
+                for place in _place_totals(inventory.places(), files)]
+
+    @app.get("/api/tree", response_model=list[PlaceTreeReply])
+    def tree(cat: Catalogue = Depends(catalogue)):
+        return [asdict(place) for place in place_trees(cat)]
+
+    @app.get("/api/tree/files", response_model=list[FileLeafReply])
+    def tree_files(response: Response, place: str, path: str = "", limit: int = Query(50, ge=1, le=500),
+                   offset: int = Query(0, ge=0), cat: Catalogue = Depends(catalogue)):
+        """一个文件夹直接放着的文件，从大到小，一页；X-Total-Count 是一共有多少个。"""
+        try:
+            files, total = folder_files(cat, place, path, limit, offset)
+        except UnknownPlaceError as e:
+            raise HTTPException(404, str(e)) from None
+        response.headers["X-Total-Count"] = str(total)
+        return [asdict(file) for file in files]
+
+    @app.delete("/api/places/{name:path}", response_model=ForgetReply)  # :path: a name may hold "/"
+    def forget(name: str, cat: Catalogue = Depends(catalogue)):
+        if jobs.busy():
+            raise HTTPException(409, "wait until processing has finished")
+        try:
+            removed = Inventory(cat).forget_place(name)  # the catalogue's rows only, never a file on disk
+        except UnknownPlaceError as e:
+            raise HTTPException(404, str(e)) from None
+        except ScanRunningError as e:
+            raise HTTPException(409, str(e)) from None
+        refresh_proposals(cat, datetime.now(UTC))
+        return {"forgotten": name, "files": removed}
+
+    @app.get("/api/duplicates", response_model=list[DuplicateGroupReply])
+    def duplicates(response: Response, limit: int | None = Query(None, ge=1), offset: int = Query(0, ge=0),
+                   cat: Catalogue = Depends(catalogue)):
+        return _page([_group_reply(group) for group in find_duplicates(cat)], response, limit, offset)
+
+    @app.get("/api/savings", response_model=SavingsReply, response_model_exclude_none=True)
+    def savings(files: bool = False, cat: Catalogue = Depends(catalogue)):
+        return _savings_reply(savings_report(cat, data_dir), with_files=files)
+
     return app
+
+
+def _page(rows: list, response: Response, limit: int | None, offset: int) -> list:
+    """One page of a long list, with the whole list's length in X-Total-Count. Without a limit, the rest of the list,
+    so a caller that asks for no page gets the whole list as before."""
+    response.headers["X-Total-Count"] = str(len(rows))
+    return rows[offset:] if limit is None else rows[offset:offset + limit]
+
+
+def _scan_reply(report: ScanReport) -> dict:
+    """A scan report as JSON: the totals by kind as {kind: {files, bytes}}, and each folder that could not be opened."""
+    return asdict(report) | {
+        "by_kind": {kind: {"files": count, "bytes": size} for kind, (count, size) in report.by_kind.items()},
+        "unopened_folders": [{"path": str(folder), "reason": reason} for folder, reason in report.unopened_folders]}
+
+
+def _place_totals(places: list[tuple[str, PlaceKind]], files: list[FileRow]) -> list[dict]:
+    """Each scanned place, by name: its files and bytes, its totals by kind, and how many files are empty or cannot be
+    read; all 0 for a place with no files present. Counted the way a scan counts, so the numbers match its report.
+    `flagged` lists those empty files and files that cannot be read, by path, each with its state and why (8.8).
+    A file whose place is not listed, because the place was forgotten after the files were read, is left out."""
+    totals = {name: {"name": name, "kind": kind, "files": 0, "bytes": 0, "by_kind": {}, "empty": 0, "unreadable": 0,
+                     "flagged": []}
+              for name, kind in places}
+    for row in files:  # by place, then path
+        place = totals.get(row.place_name)
+        if place is None:
+            continue
+        of_kind = place["by_kind"].setdefault(content_kind(row.path), {"files": 0, "bytes": 0})
+        place["files"] += 1
+        place["bytes"] += row.size_bytes
+        of_kind["files"] += 1
+        of_kind["bytes"] += row.size_bytes
+        if row.state in ("empty", "unreadable"):
+            place[row.state] += 1
+            place["flagged"].append({"path": str(row.path), "state": row.state, "note": row.note})
+    return list(totals.values())
+
+
+def _group_reply(group: DuplicateGroup) -> dict:
+    """A duplicate group as JSON: its copies in keep order, so the kept one comes first and is marked."""
+    return {"content_id": group.content_id, "sha256": group.sha256, "size_bytes": group.size_bytes,
+            "extra_bytes": group.extra_bytes, "keep": _copy_reply(group.keep),
+            "copies": [_copy_reply(row) | {"keep": row.id == group.keep.id} for row in group.copies],
+            "match": group.match, "differs_in": group.differs_in}
+
+
+def _copy_reply(row: FileRow) -> dict:
+    """Where one copy of a file is."""
+    return {"place_name": row.place_name, "place_kind": row.place_kind, "path": str(row.path)}
+
+
+def _savings_reply(report: SavingsReport, *, with_files: bool) -> dict:
+    """The savings report as JSON, with the list of files only when asked for."""
+    reply = asdict(report)
+    files = reply.pop("files")
+    if with_files:
+        reply["files"] = [saving | {"path": str(saving["path"])} for saving in files]
+    return reply

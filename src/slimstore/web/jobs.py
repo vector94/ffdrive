@@ -1,4 +1,4 @@
-"""The processing queue: one file at a time, in a background thread, PDFs before recordings."""
+"""The processing queue: one file at a time, in a background thread, files read page by page before recordings."""
 
 from __future__ import annotations
 
@@ -8,19 +8,20 @@ import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+import psycopg
+
 from slimstore.catalogue import Catalogue
-from slimstore.pdfs import UnreadablePdfError, add_pdf
+from slimstore.db import DatabaseUnavailable, unreachable_message
+from slimstore.documents import UnreadableDocumentError, process_document
+from slimstore.kinds import PAGED_KINDS, kind_of
 from slimstore.pipeline import Transcriber, process_recording
 from slimstore.probe import UnreadableMediaError
 
-PDF_TYPES = {".pdf"}
-RECORDING_TYPES = {".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi", ".wmv", ".m4a", ".mp3", ".wav", ".aac", ".ogg",
-                   ".flac"}
 
-
-def kind_of(path: Path) -> str | None:
-    suffix = path.suffix.lower()
-    return "pdf" if suffix in PDF_TYPES else "recording" if suffix in RECORDING_TYPES else None
+# What a failed job says, in plain words; the technical reason goes into its detail, for those who want it.
+NOT_A_RECORDING = "this file could not be read as a recording: it may be damaged, or still being copied"
+NOT_READABLE = "this file could not be read: it may be damaged or password-protected"
+UNEXPECTED = "processing stopped because of an unexpected problem"
 
 
 def find_files(folder: Path) -> tuple[list[Path], list[Path]]:
@@ -48,7 +49,9 @@ class Job:
 
 
 class JobQueue:
-    def __init__(self, *, data_dir: Path, out_dir: Path, model_name: str, transcriber: Transcriber):
+    def __init__(self, *, data_dir: Path, out_dir: Path, model_name: str, transcriber: Transcriber,
+                 database_url: str):
+        self.database_url = database_url
         self.data_dir, self.out_dir = data_dir, out_dir
         self.model_name, self.transcriber = model_name, transcriber
         self._jobs: list[Job] = []
@@ -57,8 +60,8 @@ class JobQueue:
         self._worker: threading.Thread | None = None
 
     def add(self, paths: list[Path]) -> list[Job]:
-        """Queue files, PDFs first so recordings can match their pages."""
-        ordered = sorted(paths, key=lambda p: kind_of(p) != "pdf")
+        """排队处理文件；按页读取的文件排在录像前面，录像才能找到它们的页。"""
+        ordered = sorted(paths, key=lambda p: kind_of(p) == "recording")
         with self._lock:
             added = [Job(len(self._jobs) + n + 1, p.name, str(p), kind_of(p)) for n, p in enumerate(ordered)]
             self._jobs.extend(added)
@@ -83,7 +86,6 @@ class JobQueue:
                 setattr(job, key, value)
 
     def _work(self) -> None:
-        catalogue = Catalogue.open(self.data_dir / "catalogue.db")  # this thread's own connection
         while True:
             job = self._queue.get()
             self._set(job, status="working", started=time.time())
@@ -92,18 +94,34 @@ class JobQueue:
                 self._set(job, step=step, fraction=fraction, detail=detail)
 
             try:
-                if job.kind == "pdf":
-                    self._set(job, step="pages", fraction=0.0)
-                    ids = add_pdf(catalogue, Path(job.path), progress=lambda f, job=job: self._set(job, fraction=f))
-                    self._set(job, status="done", message=f"{len(ids)} pages",
-                              size_before=Path(job.path).stat().st_size)
-                else:
-                    report = process_recording(Path(job.path), catalogue=catalogue, data_dir=self.data_dir,
-                                               out_dir=self.out_dir, model_name=self.model_name,
-                                               transcriber=self.transcriber, progress=progress)
-                    self._set(job, status="done", size_before=report.before_bytes, size_after=report.after_bytes)
-                self._set(job, fraction=1.0, detail="", finished=time.time())
-            except (UnreadableMediaError, UnreadablePdfError) as e:
-                self._set(job, status="failed", message=f"cannot open: {e.reason}", finished=time.time())
+                catalogue = Catalogue.connect(self.database_url)  # one connection per job: an outage fails only that job
+                try:
+                    self._run(job, catalogue, progress)
+                finally:
+                    catalogue.close()
+            except UnreadableMediaError as e:
+                self._set(job, status="failed", message=NOT_A_RECORDING, detail=e.reason, finished=time.time())
+            except UnreadableDocumentError as e:
+                self._set(job, status="failed", message=NOT_READABLE, detail=e.reason, finished=time.time())
+            except DatabaseUnavailable as e:
+                self._set(job, status="failed", message=str(e), detail="", finished=time.time())
+            except psycopg.OperationalError:  # it stopped answering mid-way: never the driver's own words
+                self._set(job, status="failed", message=unreachable_message(self.database_url), detail="",
+                          finished=time.time())
             except Exception as e:  # shown on the page; the queue carries on with the next file
-                self._set(job, status="failed", message=f"{type(e).__name__}: {e}", finished=time.time())
+                self._set(job, status="failed", message=UNEXPECTED, detail=f"{type(e).__name__}: {e}",
+                          finished=time.time())
+
+    def _run(self, job: Job, catalogue: Catalogue, progress) -> None:
+        if job.kind in PAGED_KINDS:
+            self._set(job, step="pages", fraction=0.0)
+            report = process_document(Path(job.path), catalogue=catalogue, data_dir=self.data_dir,
+                                      out_dir=self.out_dir, progress=lambda f, job=job: self._set(job, fraction=f))
+            self._set(job, status="done", message=f"{report.pages} {'page' if report.pages == 1 else 'pages'}",
+                      size_before=report.package.before_bytes)
+        else:
+            report = process_recording(Path(job.path), catalogue=catalogue, data_dir=self.data_dir,
+                                       out_dir=self.out_dir, model_name=self.model_name,
+                                       transcriber=self.transcriber, progress=progress)
+            self._set(job, status="done", size_before=report.before_bytes, size_after=report.after_bytes)
+        self._set(job, fraction=1.0, detail="", finished=time.time())

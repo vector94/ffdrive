@@ -1,0 +1,115 @@
+/** Talking to Slimstore's own server. The reply shapes come from the server's schema (schema.d.ts, generated with
+ * `npm run types`), so a change on either side shows up as a type error. */
+import type { components } from "./schema";
+
+type Shapes = components["schemas"];
+export type Health = Shapes["Health"];
+export type SavingsReply = Shapes["SavingsReply"];
+export type JobReply = Shapes["JobReply"];
+export type LibraryItem = Shapes["PagedItem"] | Shapes["RecordingItem"];
+export type PlaceTotals = Shapes["PlaceTotals"];
+export type PlaceKind = PlaceTotals["kind"];
+export type PlaceTreeReply = Shapes["PlaceTreeReply"];
+export type FolderNodeReply = Shapes["FolderNodeReply"];
+export type FileLeafReply = Shapes["FileLeafReply"];
+export type ContentKind = FolderNodeReply["items"][number]["kind"];
+export type FlaggedFile = Shapes["FlaggedFile"];
+export type ScanReply = Shapes["ScanReply"];
+export type DuplicateGroupReply = Shapes["DuplicateGroupReply"];
+export type RecordingItem = Shapes["RecordingItem"];
+export type PagedItem = Shapes["PagedItem"];
+export type RecordingDocument = Shapes["RecordingDocument"];
+export type PagedDocument = Shapes["PagedDocument"];
+export type Document = RecordingDocument | PagedDocument;
+export type Section = Shapes["Section"];
+export type LogEntry = Shapes["LogEntry"];
+export type AddReply = Shapes["AddReply"];
+export type UploadReply = Shapes["UploadReply"];
+export type DeleteReply = Shapes["DeleteReply"];
+export type CleanupStatsReply = Shapes["CleanupStatsReply"];
+export type MarkReply = Shapes["MarkReply"];
+export type RefreshReply = Shapes["RefreshReply"];
+export type ProposalsReply = Shapes["ProposalsReply"];
+export type ChoiceReply = Shapes["ChoiceReply"];
+export type DuplicateProposalsReply = Shapes["DuplicateProposalsReply"];
+
+/** A failed call: the HTTP status (0 when the server cannot be reached) and the server's own message. */
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+export interface Reply<T> {
+  data: T;
+  total: number | null; // for a page of a long list, the whole list's length (X-Total-Count)
+}
+
+const UNREACHABLE = "cannot reach Slimstore's server; start it with `uv run slimstore app`";
+
+async function call(path: string, init: RequestInit): Promise<Response> {
+  let reply: Response;
+  try {
+    reply = await fetch(path, init);
+  } catch (error) {
+    if (init.signal?.aborted) throw error; // cancelled on purpose: not a failure to show
+    throw new ApiError(0, UNREACHABLE);
+  }
+  if (!reply.ok) throw new ApiError(reply.status, await failure(reply));
+  return reply;
+}
+
+async function failure(reply: Response): Promise<string> {
+  try {
+    const { detail } = await reply.json();
+    if (typeof detail === "string") return detail;
+    if (Array.isArray(detail)) return detail.map((item) => item?.msg ?? String(item)).join("; ");
+  } catch {
+    // not JSON: fall through to the status
+  }
+  return `the server answered ${reply.status} ${reply.statusText}`.trim();
+}
+
+export async function getJson<T>(path: string, { signal }: { signal?: AbortSignal } = {}): Promise<Reply<T>> {
+  const reply = await call(path, { signal });
+  const total = reply.headers.get("X-Total-Count");
+  return { data: (await reply.json()) as T, total: total === null ? null : Number(total) };
+}
+
+export async function sendJson<T>(
+  method: "POST" | "PUT" | "PATCH" | "DELETE",
+  path: string,
+  body?: unknown,
+  { signal }: { signal?: AbortSignal } = {},
+): Promise<T> {
+  const json = body === undefined ? {} : { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } };
+  const reply = await call(path, { method, signal, ...json });
+  return (await reply.json()) as T;
+}
+
+/** Posts a form, such as files to upload, as it is. */
+export async function sendForm<T>(path: string, form: FormData, { signal }: { signal?: AbortSignal } = {}): Promise<T> {
+  const reply = await call(path, { method: "POST", body: form, signal });
+  return (await reply.json()) as T;
+}
+
+/** A failure because the server or its database is down. The health notice already says how to start them. */
+export function isOutage(error: unknown): boolean {
+  return error instanceof ApiError && (error.status === 0 || error.status === 503);
+}
+
+/** What a part of a view says when it cannot load: one short line in an outage, else the server's message. */
+export function failureText(what: string, error: unknown): string {
+  return isOutage(error)
+    ? `${what} cannot be shown until Slimstore's server and database run.`
+    : `${what} cannot be shown: ${messageOf(error)}`;
+}
+
+/** What to show for a failure: the server's own message, or the error's. */
+export function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}

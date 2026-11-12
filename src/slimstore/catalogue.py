@@ -1,36 +1,46 @@
-"""The catalogue: every file, slide, time span and sentence the app knows about, in one SQLite file."""
+"""The catalogue: every file, slide, time span and sentence the app knows about, in PostgreSQL."""
 
 from __future__ import annotations
 
-import sqlite3
+import json
 from collections.abc import Iterator
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 from typing import Literal
 
 import numpy as np
+import psycopg
+from psycopg.types.json import Jsonb
 
-from slimstore.models import LinkedSentence, ScreenKind, Sentence, SlideRecord, SlideSpan, SourceRecord
+from slimstore import db
+from slimstore.kinds import PAGED_KINDS
+from slimstore.models import (PRESENT_STATES, FigureRecord, LinkedSentence, LogEntry, ScreenKind, Sentence,
+                              SlideRecord, SlideSpan, SourceRecord)
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS sources (id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('pdf','recording')),
-  path TEXT NOT NULL, size_bytes INTEGER NOT NULL, sha256 TEXT NOT NULL, UNIQUE (path, sha256));
-CREATE TABLE IF NOT EXISTS slides (id INTEGER PRIMARY KEY, origin_source_id INTEGER NOT NULL REFERENCES sources(id),
-  page_number INTEGER, image_path TEXT, phash TEXT NOT NULL, text TEXT NOT NULL,
-  use_count INTEGER NOT NULL DEFAULT 1);
-CREATE TABLE IF NOT EXISTS spans (id INTEGER PRIMARY KEY, recording_id INTEGER NOT NULL REFERENCES sources(id),
-  slide_id INTEGER REFERENCES slides(id), kind TEXT NOT NULL, start_s REAL NOT NULL, end_s REAL NOT NULL,
-  thumbnail TEXT);
-CREATE TABLE IF NOT EXISTS sentences (id INTEGER PRIMARY KEY, recording_id INTEGER NOT NULL REFERENCES sources(id),
-  start_s REAL NOT NULL, end_s REAL NOT NULL, text TEXT NOT NULL, unsure INTEGER NOT NULL,
-  speaker TEXT, slide_id INTEGER REFERENCES slides(id));
-CREATE TABLE IF NOT EXISTS steps (recording_id INTEGER NOT NULL REFERENCES sources(id), step TEXT NOT NULL,
-  PRIMARY KEY (recording_id, step));
-"""
+APP_PLACE = "Added in the app"  # where files added through the app or `slimstore process` live; not storage
+
+TABLES = ("places", "contents", "files", "content_versions", "slides", "spans", "sentences", "steps", "process_log",
+          "figures", "cleanup_marks", "cleanup_history")
+
+# A "source" is a content (one row per SHA-256) that was added for processing; its path is the one it was first added under.
+_SOURCE = "SELECT c.id, c.kind, c.added_path, c.size_bytes, c.sha256 FROM contents c WHERE c.added_for_processing"
+
+
+def _plain(value: object) -> object:
+    """numpy numbers and paths as plain JSON values, for the processing log's data."""
+    if isinstance(value, np.generic):
+        return value.item()
+    if isinstance(value, Path):
+        return str(value)
+    raise TypeError(f"{type(value).__name__} cannot be written as JSON")
+
+
+_dumps = partial(json.dumps, default=_plain)
 
 
 class SourceInUseError(Exception):
-    """A PDF whose pages processed recordings point to cannot be removed before those recordings."""
+    """按页读取的文件（PDF、文档、图片），只要还有处理过的录像指向它的页，就不能先于这些录像删除。"""
 
     def __init__(self, source_id: int, users: list[str]):
         super().__init__(f"used by {', '.join(users)}")
@@ -39,114 +49,220 @@ class SourceInUseError(Exception):
 
 
 class Catalogue:
-    def __init__(self, db: sqlite3.Connection):
-        self._db = db
+    def __init__(self, conn: psycopg.Connection):
+        self._conn = conn
         self._fingerprints: tuple[np.ndarray, np.ndarray] | None = None  # (slide ids, fingerprints)
+        self._app_place_id: int | None = None
 
     @classmethod
-    def open(cls, db_path: Path) -> Catalogue:
-        db_path = Path(db_path)
-        db_path.parent.mkdir(parents=True, exist_ok=True)
-        db = sqlite3.connect(db_path, isolation_level=None, timeout=30)
-        db.execute("PRAGMA foreign_keys = ON")
-        db.execute("PRAGMA journal_mode = WAL")  # the app's pages read while processing writes
-        db.executescript(SCHEMA)
-        return cls(db)
+    def connect(cls, url: str | None = None) -> Catalogue:
+        """Connect without checking the tables; for use once `open` has made them."""
+        return cls(db.connect(url))
+
+    @classmethod
+    def open(cls, url: str | None = None) -> Catalogue:
+        """Connect to the database and make sure its tables exist."""
+        catalogue = cls.connect(url)
+        try:
+            db.migrate(catalogue.connection)
+        except BaseException:
+            catalogue.close()
+            raise
+        return catalogue
+
+    @property
+    def connection(self) -> psycopg.Connection:
+        return self._conn
 
     def close(self) -> None:
-        self._db.close()
+        self._conn.close()
 
     @contextmanager
     def transaction(self) -> Iterator[None]:
         """Everything written inside happens together, or not at all."""
-        self._db.execute("BEGIN")
         try:
-            yield
+            with self._conn.transaction():
+                yield
         except BaseException:
-            self._db.execute("ROLLBACK")
             self._fingerprints = None
+            self._app_place_id = None  # the place may have been made inside the transaction that was undone
             raise
-        self._db.execute("COMMIT")
+
+    def own_table_bytes(self) -> int:
+        """What the catalogue's own tables take on disk, indexes included."""
+        row = self._conn.execute("SELECT COALESCE(sum(pg_total_relation_size(quote_ident(t))), 0)::bigint "
+                                 "FROM unnest(%s::text[]) AS t", (list(TABLES),)).fetchone()
+        return row[0]
 
     # --- sources -------------------------------------------------------------------------------
 
-    def add_source(self, kind: Literal["pdf", "recording"], path: Path, size_bytes: int, sha256: str) -> int:
-        row = self._db.execute("SELECT id FROM sources WHERE path = ? AND sha256 = ?", (str(path), sha256)).fetchone()
-        if row:
-            return row[0]
-        cur = self._db.execute("INSERT INTO sources (kind, path, size_bytes, sha256) VALUES (?, ?, ?, ?)",
-                               (kind, str(path), size_bytes, sha256))
-        return cur.lastrowid
+    def add_source(self, kind: Literal["pdf", "document", "image", "recording"], path: Path, size_bytes: int,
+                   sha256: str) -> int:
+        """Add a file for processing and return its content id. The same content at two paths is one id."""
+        with self.transaction():
+            content_id = self._conn.execute(
+                "INSERT INTO contents (sha256, kind, size_bytes, added_for_processing, added_path) "
+                "VALUES (%s, %s, %s, TRUE, %s) ON CONFLICT (sha256) DO UPDATE SET added_for_processing = TRUE, "
+                "kind = EXCLUDED.kind, "  # the name a content was first added under stays
+                "added_path = CASE WHEN contents.added_for_processing THEN contents.added_path "
+                "ELSE EXCLUDED.added_path END RETURNING id",
+                (sha256, kind, size_bytes, str(path))).fetchone()[0]
+            place_id = self._app_place()
+            self._conn.execute(
+                "INSERT INTO files (place_id, path, content_id, size_bytes) VALUES (%s, %s, %s, %s) "
+                "ON CONFLICT (place_id, path) DO UPDATE SET content_id = EXCLUDED.content_id, "
+                "size_bytes = EXCLUDED.size_bytes, state = 'active'", (place_id, str(path), content_id, size_bytes))
+        return content_id
+
+    def _app_place(self) -> int:
+        """The id of the app place, made on first use."""
+        if self._app_place_id is None:
+            self._conn.execute("INSERT INTO places (name, kind) VALUES (%s, 'app') ON CONFLICT DO NOTHING",
+                               (APP_PLACE,))
+            row = self._conn.execute("SELECT id FROM places WHERE name = %s AND kind = 'app'", (APP_PLACE,)).fetchone()
+            if row is None:
+                raise RuntimeError(f"a place named \"{APP_PLACE}\" already exists and is not the app's place; "
+                                   "rename it")
+            self._app_place_id = row[0]
+        return self._app_place_id
 
     def find_source_by_sha256(self, sha256: str) -> int | None:
-        row = self._db.execute("SELECT id FROM sources WHERE sha256 = ? ORDER BY id LIMIT 1", (sha256,)).fetchone()
+        row = self._conn.execute("SELECT id FROM contents WHERE sha256 = %s AND added_for_processing",
+                                 (sha256,)).fetchone()
         return row[0] if row else None
 
     def sources(self) -> list[SourceRecord]:
-        """Every file in the catalogue, oldest first."""
-        rows = self._db.execute("SELECT id, kind, path, size_bytes, sha256 FROM sources ORDER BY id").fetchall()
+        """Every file added for processing, oldest first."""
+        rows = self._conn.execute(_SOURCE + " ORDER BY c.id").fetchall()
         return [SourceRecord(r[0], r[1], Path(r[2]), r[3], r[4]) for r in rows]
 
+    def place_names_by_content(self, content_id: int | None = None) -> dict[int, list[str]]:
+        """For each content, or the one given, the names of the places holding a present copy of it, by name. A file
+        added in the app is in the app's own place."""
+        rows = self._conn.execute(
+            "SELECT DISTINCT f.content_id, p.name FROM files f JOIN places p ON p.id = f.place_id "
+            "WHERE f.content_id IS NOT NULL AND f.state = ANY(%s) AND (%s::bigint IS NULL OR f.content_id = %s) "
+            "ORDER BY p.name", (list(PRESENT_STATES), content_id, content_id)).fetchall()
+        names: dict[int, list[str]] = {}
+        for content_id, name in rows:
+            names.setdefault(content_id, []).append(name)
+        return names
+
     def source(self, source_id: int) -> SourceRecord:
-        for src in self.sources():
-            if src.id == source_id:
-                return src
-        raise KeyError(source_id)
+        row = self._conn.execute(_SOURCE + " AND c.id = %s", (source_id,)).fetchone()
+        if row is None:
+            raise KeyError(source_id)
+        return SourceRecord(row[0], row[1], Path(row[2]), row[3], row[4])
 
     def users_of(self, source_id: int) -> list[int]:
         """The other recordings that show slides this file showed first."""
-        return [r[0] for r in self._db.execute(
-            "SELECT DISTINCT spans.recording_id FROM spans JOIN slides ON slides.id = spans.slide_id "
-            "WHERE slides.origin_source_id = ? AND spans.recording_id != ? ORDER BY spans.recording_id",
+        return [r[0] for r in self._conn.execute(
+            "SELECT DISTINCT spans.content_id FROM spans JOIN slides ON slides.id = spans.slide_id "
+            "WHERE slides.origin_content_id = %s AND spans.content_id != %s ORDER BY spans.content_id",
             (source_id, source_id)).fetchall()]
 
     def delete_source(self, source_id: int) -> list[Path]:
         """Remove a file and everything processing it added to the catalogue.
 
-        A slide another recording still shows stays, and passes to that recording. A PDF whose pages a
-        recording shows is refused with SourceInUseError. Returns the pictures of the slides removed.
+        A slide another recording still shows stays, and passes to that recording. 按页读取的文件，只要有录像
+        显示它的页，就以 SourceInUseError 拒绝。返回不再有人使用的图片：删掉的幻灯片的图片，以及没有别的文件
+        再用到的嵌入图片。
         """
         kind = self.source(source_id).kind
         users = self.users_of(source_id)
-        if kind == "pdf" and users:
+        if kind in PAGED_KINDS and users:
             raise SourceInUseError(source_id, [self.source_path(u).name for u in users])
         with self.transaction():
             self._give_back_uses(source_id)
-            for table in ("spans", "sentences", "steps"):
-                self._db.execute(f"DELETE FROM {table} WHERE recording_id = ?", (source_id,))
-            for (slide_id,) in self._db.execute("SELECT id FROM slides WHERE origin_source_id = ?",
-                                                (source_id,)).fetchall():
-                heir = self._db.execute("SELECT recording_id FROM spans WHERE slide_id = ? ORDER BY recording_id "
-                                        "LIMIT 1", (slide_id,)).fetchone()
+            figures = [path for (path,) in self._conn.execute(
+                "SELECT DISTINCT image_path FROM figures WHERE content_id = %s", (source_id,)).fetchall()]
+            for table in ("spans", "sentences", "steps", "process_log", "figures"):  # the log goes with the results
+                self._conn.execute(f"DELETE FROM {table} WHERE content_id = %s", (source_id,))
+            shared = {path for (path,) in self._conn.execute(
+                "SELECT DISTINCT image_path FROM figures WHERE image_path = ANY(%s)", (figures,)).fetchall()}
+            for (slide_id,) in self._conn.execute("SELECT id FROM slides WHERE origin_content_id = %s",
+                                                  (source_id,)).fetchall():
+                heir = self._conn.execute("SELECT content_id FROM spans WHERE slide_id = %s ORDER BY content_id "
+                                          "LIMIT 1", (slide_id,)).fetchone()
                 if heir:  # the heir was counted as a user; now it is the origin
-                    self._db.execute("UPDATE slides SET origin_source_id = ?, use_count = use_count - 1 WHERE id = ?",
-                                     (heir[0], slide_id))
-            gone = self._db.execute("SELECT image_path FROM slides WHERE origin_source_id = ?", (source_id,)).fetchall()
-            self._db.execute("DELETE FROM slides WHERE origin_source_id = ?", (source_id,))
-            self._db.execute("DELETE FROM sources WHERE id = ?", (source_id,))
+                    self._conn.execute("UPDATE slides SET origin_content_id = %s, use_count = use_count - 1 "
+                                       "WHERE id = %s", (heir[0], slide_id))
+            gone = self._conn.execute("SELECT image_path FROM slides WHERE origin_content_id = %s",
+                                      (source_id,)).fetchall()
+            self._conn.execute("DELETE FROM slides WHERE origin_content_id = %s", (source_id,))
+            self._conn.execute("UPDATE contents SET added_for_processing = FALSE, added_path = NULL, "
+                               "package_uri = NULL, package_bytes = NULL WHERE id = %s", (source_id,))
+            self._conn.execute("DELETE FROM files WHERE content_id = %s AND place_id IN "
+                               "(SELECT id FROM places WHERE kind = 'app')", (source_id,))
+            if self._conn.execute("SELECT 1 FROM files WHERE content_id = %s LIMIT 1", (source_id,)).fetchone() is None:
+                self._conn.execute("DELETE FROM content_versions WHERE newer_id = %s OR older_id = %s",
+                                   (source_id, source_id))
+                self._conn.execute("DELETE FROM contents WHERE id = %s", (source_id,))
         self._fingerprints = None
-        return [Path(p) for (p,) in gone if p]
+        return [Path(p) for (p,) in gone if p] + [Path(p) for p in figures if p not in shared]
 
     def source_path(self, source_id: int) -> Path:
-        return Path(self._db.execute("SELECT path FROM sources WHERE id = ?", (source_id,)).fetchone()[0])
+        return self.source(source_id).path
+
+    def set_package(self, content_id: int, package_dir: Path, package_bytes: int) -> None:
+        """Remember where a recording's package is and how big it is."""
+        self._conn.execute("UPDATE contents SET package_uri = %s, package_bytes = %s WHERE id = %s",
+                           (str(package_dir), package_bytes, content_id))
+
+    def kept_for(self, content_ids: list[int]) -> tuple[set[Path], set[str]]:
+        """What Slimstore keeps on disk for these contents: the pictures of the slides they show or first showed,
+        their speaker thumbnails and the figures taken from them, by path; and the SHA-256 of each file read page by
+        page whose page pictures serve them, their own or one whose pages they show."""
+        pictures = self._conn.execute(
+            "SELECT image_path FROM slides WHERE image_path IS NOT NULL AND (origin_content_id = ANY(%(ids)s) "
+            "OR id IN (SELECT slide_id FROM spans WHERE content_id = ANY(%(ids)s) AND slide_id IS NOT NULL)) "
+            "UNION SELECT thumbnail FROM spans WHERE thumbnail IS NOT NULL AND content_id = ANY(%(ids)s) "
+            "UNION SELECT image_path FROM figures WHERE content_id = ANY(%(ids)s)",
+            {"ids": content_ids}).fetchall()
+        paged = self._conn.execute(
+            "SELECT sha256 FROM contents WHERE kind = ANY(%(paged)s) AND (id = ANY(%(ids)s) OR id IN ("
+            "SELECT slides.origin_content_id FROM spans JOIN slides ON slides.id = spans.slide_id "
+            "WHERE spans.content_id = ANY(%(ids)s) AND slides.page_number IS NOT NULL))",
+            {"ids": content_ids, "paged": list(PAGED_KINDS)}).fetchall()
+        return {Path(path) for (path,) in pictures}, {sha256 for (sha256,) in paged}
+
+    def package_sizes(self) -> dict[int, int]:
+        """每个录像的包的大小，按内容：一次查询，不管有多少文件共用它们。只有录像的包能代替原文件；按页读取的
+        文件的包只指向原文件的页，原文件必须留着。"""
+        return dict(self._conn.execute(
+            "SELECT id, package_bytes FROM contents WHERE package_uri IS NOT NULL AND kind = 'recording'").fetchall())
+
+    def paged_package_bytes(self, content_ids: list[int]) -> int:
+        """这些内容里按页读取的文件的包一共多大。原文件留着，这些包是 Slimstore 自己的数据。"""
+        return self._conn.execute(
+            "SELECT COALESCE(sum(package_bytes), 0)::bigint FROM contents "
+            "WHERE id = ANY(%s) AND kind = ANY(%s) AND package_uri IS NOT NULL",
+            (content_ids, list(PAGED_KINDS))).fetchone()[0]
+
+    def package_of(self, content_id: int) -> tuple[Path, int] | None:
+        row = self._conn.execute("SELECT package_uri, package_bytes FROM contents WHERE id = %s",
+                                 (content_id,)).fetchone()
+        return (Path(row[0]), row[1]) if row and row[0] is not None else None
 
     # --- slides --------------------------------------------------------------------------------
 
     def add_slide(self, origin_source_id: int, phash: int, text: str, page_number: int | None = None,
                   image_path: Path | None = None) -> int:
-        cur = self._db.execute(
-            "INSERT INTO slides (origin_source_id, page_number, image_path, phash, text) VALUES (?, ?, ?, ?, ?)",
-            (origin_source_id, page_number, str(image_path) if image_path else None, f"{phash:016x}", text))
+        slide_id = self._conn.execute(
+            "INSERT INTO slides (origin_content_id, page_number, image_path, phash, text) "
+            "VALUES (%s, %s, %s, %s, %s) RETURNING id",
+            (origin_source_id, page_number, str(image_path) if image_path else None, f"{phash:016x}",
+             text)).fetchone()[0]
         self._fingerprints = None
-        return cur.lastrowid
+        return slide_id
 
     def set_slide_image(self, slide_id: int, image_path: Path) -> None:
-        self._db.execute("UPDATE slides SET image_path = ? WHERE id = ?", (str(image_path), slide_id))
+        self._conn.execute("UPDATE slides SET image_path = %s WHERE id = %s", (str(image_path), slide_id))
 
     def get_slide(self, slide_id: int) -> SlideRecord:
-        row = self._db.execute(
-            "SELECT id, origin_source_id, page_number, image_path, phash, text, use_count FROM slides WHERE id = ?",
-            (slide_id,)).fetchone()
+        row = self._conn.execute(
+            "SELECT id, origin_content_id, page_number, image_path, phash, text, use_count FROM slides "
+            "WHERE id = %s", (slide_id,)).fetchone()
         if row is None:
             raise KeyError(slide_id)
         return SlideRecord(id=row[0], origin_source_id=row[1], page_number=row[2],
@@ -154,9 +270,26 @@ class Catalogue:
                            use_count=row[6])
 
     def slides_of_source(self, source_id: int) -> list[int]:
-        rows = self._db.execute("SELECT id FROM slides WHERE origin_source_id = ? ORDER BY page_number, id",
-                                (source_id,)).fetchall()
+        rows = self._conn.execute("SELECT id FROM slides WHERE origin_content_id = %s ORDER BY page_number, id",
+                                  (source_id,)).fetchall()
         return [r[0] for r in rows]
+
+    # --- figures -------------------------------------------------------------------------------
+
+    def add_figure(self, content_id: int, page_number: int, image_path: Path, width: int, height: int,
+                   bbox: tuple[float, float, float, float]) -> int:
+        """记下文档某一页上嵌入的一张图片和它在页面上的位置。"""
+        return self._conn.execute(
+            "INSERT INTO figures (content_id, page_number, image_path, width, height, bbox) "
+            "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
+            (content_id, page_number, str(image_path), width, height, list(bbox))).fetchone()[0]
+
+    def figures_of(self, content_id: int) -> list[FigureRecord]:
+        """一个文件的嵌入图片，按页，同一页里按找到的顺序。"""
+        rows = self._conn.execute(
+            "SELECT id, content_id, page_number, image_path, width, height, bbox FROM figures "
+            "WHERE content_id = %s ORDER BY page_number, id", (content_id,)).fetchall()
+        return [FigureRecord(r[0], r[1], r[2], Path(r[3]), r[4], r[5], tuple(r[6])) for r in rows]
 
     def find_slides_by_fingerprint(self, phash: int, max_distance: int) -> list[tuple[int, int]]:
         """Every slide within `max_distance` bits, closest first. Compares all fingerprints, so none is missed."""
@@ -170,7 +303,7 @@ class Catalogue:
 
     def _all_fingerprints(self) -> tuple[np.ndarray, np.ndarray]:
         if self._fingerprints is None:
-            rows = self._db.execute("SELECT id, phash FROM slides").fetchall()
+            rows = self._conn.execute("SELECT id, phash FROM slides").fetchall()
             self._fingerprints = (np.array([r[0] for r in rows], dtype=np.int64),
                                   np.array([int(r[1], 16) for r in rows], dtype=np.uint64))
         return self._fingerprints
@@ -179,19 +312,20 @@ class Catalogue:
 
     def add_span(self, recording_id: int, span: SlideSpan) -> None:
         if span.slide_id is not None:
-            origin = self._db.execute("SELECT origin_source_id FROM slides WHERE id = ?", (span.slide_id,)).fetchone()[0]
-            already = self._db.execute("SELECT 1 FROM spans WHERE recording_id = ? AND slide_id = ? LIMIT 1",
-                                       (recording_id, span.slide_id)).fetchone()
+            origin = self._conn.execute("SELECT origin_content_id FROM slides WHERE id = %s",
+                                        (span.slide_id,)).fetchone()[0]
+            already = self._conn.execute("SELECT 1 FROM spans WHERE content_id = %s AND slide_id = %s LIMIT 1",
+                                         (recording_id, span.slide_id)).fetchone()
             if origin != recording_id and not already:
-                self._db.execute("UPDATE slides SET use_count = use_count + 1 WHERE id = ?", (span.slide_id,))
-        self._db.execute(
-            "INSERT INTO spans (recording_id, slide_id, kind, start_s, end_s, thumbnail) VALUES (?, ?, ?, ?, ?, ?)",
+                self._conn.execute("UPDATE slides SET use_count = use_count + 1 WHERE id = %s", (span.slide_id,))
+        self._conn.execute(
+            "INSERT INTO spans (content_id, slide_id, kind, start_s, end_s, thumbnail) VALUES (%s, %s, %s, %s, %s, %s)",
             (recording_id, span.slide_id, str(span.kind), span.start_s, span.end_s,
              str(span.thumbnail) if span.thumbnail else None))
 
     def spans_for(self, recording_id: int) -> list[SlideSpan]:
-        rows = self._db.execute(
-            "SELECT slide_id, kind, start_s, end_s, thumbnail FROM spans WHERE recording_id = ? ORDER BY start_s, id",
+        rows = self._conn.execute(
+            "SELECT slide_id, kind, start_s, end_s, thumbnail FROM spans WHERE content_id = %s ORDER BY start_s, id",
             (recording_id,)).fetchall()
         return [SlideSpan(r[0], ScreenKind(r[1]), r[2], r[3], Path(r[4]) if r[4] else None) for r in rows]
 
@@ -199,22 +333,23 @@ class Catalogue:
         """Replace all of a recording's time spans at once, keeping the use counts right."""
         with self.transaction():
             self._give_back_uses(recording_id)
-            self._db.execute("DELETE FROM spans WHERE recording_id = ?", (recording_id,))
+            self._conn.execute("DELETE FROM spans WHERE content_id = %s", (recording_id,))
             for span in spans:
                 self.add_span(recording_id, span)
 
     def save_sentences(self, recording_id: int, linked: list[LinkedSentence]) -> None:
         with self.transaction():
-            self._db.execute("DELETE FROM sentences WHERE recording_id = ?", (recording_id,))
-            self._db.executemany(
-                "INSERT INTO sentences (recording_id, start_s, end_s, text, unsure, speaker, slide_id) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                [(recording_id, ls.sentence.start_s, ls.sentence.end_s, ls.sentence.text, int(ls.sentence.unsure),
-                  ls.sentence.speaker, ls.slide_id) for ls in linked])
+            self._conn.execute("DELETE FROM sentences WHERE content_id = %s", (recording_id,))
+            with self._conn.cursor() as cur:
+                cur.executemany(
+                    "INSERT INTO sentences (content_id, start_s, end_s, text, unsure, speaker, slide_id) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                    [(recording_id, ls.sentence.start_s, ls.sentence.end_s, ls.sentence.text, ls.sentence.unsure,
+                      ls.sentence.speaker, ls.slide_id) for ls in linked])
 
     def sentences_for(self, recording_id: int) -> list[LinkedSentence]:
-        rows = self._db.execute(
-            "SELECT start_s, end_s, text, unsure, speaker, slide_id FROM sentences WHERE recording_id = ? "
+        rows = self._conn.execute(
+            "SELECT start_s, end_s, text, unsure, speaker, slide_id FROM sentences WHERE content_id = %s "
             "ORDER BY start_s, id", (recording_id,)).fetchall()
         return [LinkedSentence(Sentence(r[0], r[1], r[2], bool(r[3]), r[4]), r[5]) for r in rows]
 
@@ -222,31 +357,61 @@ class Catalogue:
         """Undo everything processing this recording added, so it can be processed again."""
         with self.transaction():
             self._give_back_uses(recording_id)
-            self._db.execute("DELETE FROM spans WHERE recording_id = ?", (recording_id,))
-            self._db.execute("DELETE FROM sentences WHERE recording_id = ?", (recording_id,))
+            self._conn.execute("DELETE FROM spans WHERE content_id = %s", (recording_id,))
+            self._conn.execute("DELETE FROM sentences WHERE content_id = %s", (recording_id,))
             # Slides first seen in this recording go too, unless another recording now uses them.
-            self._db.execute(
-                "DELETE FROM slides WHERE origin_source_id = ? "
+            self._conn.execute(
+                "DELETE FROM slides WHERE origin_content_id = %s "
                 "AND id NOT IN (SELECT slide_id FROM spans WHERE slide_id IS NOT NULL) "
                 "AND id NOT IN (SELECT slide_id FROM sentences WHERE slide_id IS NOT NULL)", (recording_id,))
         self._fingerprints = None
 
     def _give_back_uses(self, recording_id: int) -> None:
         """Take this recording off the use count of every slide it uses that another file first showed."""
-        used = self._db.execute(
+        used = self._conn.execute(
             "SELECT DISTINCT spans.slide_id FROM spans JOIN slides ON slides.id = spans.slide_id "
-            "WHERE spans.recording_id = ? AND slides.origin_source_id != ?", (recording_id, recording_id)).fetchall()
+            "WHERE spans.content_id = %s AND slides.origin_content_id != %s", (recording_id, recording_id)).fetchall()
         for (slide_id,) in used:
-            self._db.execute("UPDATE slides SET use_count = use_count - 1 WHERE id = ?", (slide_id,))
+            self._conn.execute("UPDATE slides SET use_count = use_count - 1 WHERE id = %s", (slide_id,))
 
     # --- steps ---------------------------------------------------------------------------------
 
     def mark_step_done(self, recording_id: int, step: str) -> None:
-        self._db.execute("INSERT OR IGNORE INTO steps (recording_id, step) VALUES (?, ?)", (recording_id, step))
+        self._conn.execute("INSERT INTO steps (content_id, step) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+                           (recording_id, step))
 
     def step_done(self, recording_id: int, step: str) -> bool:
-        return self._db.execute("SELECT 1 FROM steps WHERE recording_id = ? AND step = ?",
-                                (recording_id, step)).fetchone() is not None
+        return self._conn.execute("SELECT 1 FROM steps WHERE content_id = %s AND step = %s",
+                                  (recording_id, step)).fetchone() is not None
 
     def clear_steps(self, recording_id: int) -> None:
-        self._db.execute("DELETE FROM steps WHERE recording_id = ?", (recording_id,))
+        self._conn.execute("DELETE FROM steps WHERE content_id = %s", (recording_id,))
+
+    # --- the processing log --------------------------------------------------------------------
+
+    def log(self, content_id: int, run_id: str, step: str, event: str, message: str, data: dict | None = None) -> None:
+        """Write one entry to the processing log: what a step decided, as a plain line, with the numbers behind it."""
+        self._conn.execute(
+            "INSERT INTO process_log (content_id, run_id, step, event, message, data) VALUES (%s, %s, %s, %s, %s, %s)",
+            (content_id, run_id, step, event, message, Jsonb(data or {}, dumps=_dumps)))
+
+    def clear_log(self, content_id: int, *, run_id: str | None = None, steps: list[str] | None = None) -> None:
+        """Forget a file's processing log: all of it, or one run's entries for the steps given."""
+        self._conn.execute(
+            "DELETE FROM process_log WHERE content_id = %s AND (%s::text IS NULL OR run_id = %s) "
+            "AND (%s::text[] IS NULL OR step = ANY(%s))", (content_id, run_id, run_id, steps, steps))
+
+    def last_run_id(self, content_id: int) -> str | None:
+        row = self._conn.execute("SELECT run_id FROM process_log WHERE content_id = %s ORDER BY id DESC LIMIT 1",
+                                 (content_id,)).fetchone()
+        return row[0] if row else None
+
+    def last_run_log(self, content_id: int) -> list[LogEntry]:
+        """The latest run's entries, in the order written; [] for a file processed before the log existed."""
+        run_id = self.last_run_id(content_id)
+        if run_id is None:
+            return []
+        rows = self._conn.execute(
+            "SELECT run_id, at, step, event, message, data FROM process_log WHERE content_id = %s AND run_id = %s "
+            "ORDER BY id", (content_id, run_id)).fetchall()
+        return [LogEntry(*row) for row in rows]

@@ -7,25 +7,35 @@ import shutil
 from pathlib import Path
 
 from slimstore.catalogue import Catalogue
-from slimstore.models import ScreenKind
+from slimstore.documents import page_picture
+from slimstore.kinds import PAGED_KINDS
+from slimstore.models import ScreenKind, SourceRecord
 from slimstore.package import find_package, read_report
 
 
 def list_items(catalogue: Catalogue, out_dir: Path) -> list[dict]:
     """Every file in the catalogue, newest first, with what the library shows about it."""
-    items = []
-    for src in reversed(catalogue.sources()):
-        item = {"id": src.id, "name": src.path.name, "kind": src.kind, "path": str(src.path),
-                "size_before": src.size_bytes}
-        if src.kind == "pdf":
-            item["pages"] = len(catalogue.slides_of_source(src.id))
-        else:
-            package = find_package(out_dir, src.path, src.sha256)
-            manifest = json.loads((package / "manifest.json").read_text(encoding="utf-8")) if package else None
-            item["duration_s"] = manifest["source"]["duration_s"] if manifest else None
-            item["size_after"] = read_report(package, src.size_bytes).after_bytes if package else None
-        items.append(item)
-    return items
+    places = catalogue.place_names_by_content()
+    return [_row(catalogue, src, places.get(src.id, []), out_dir) for src in reversed(catalogue.sources())]
+
+
+def item_row(catalogue: Catalogue, source_id: int, out_dir: Path) -> dict:
+    """One file's row in the library, the same as list_items gives it. Raises KeyError for a file not in it."""
+    src = catalogue.source(source_id)
+    return _row(catalogue, src, catalogue.place_names_by_content(source_id).get(source_id, []), out_dir)
+
+
+def _row(catalogue: Catalogue, src: SourceRecord, places: list[str], out_dir: Path) -> dict:
+    item = {"id": src.id, "name": src.path.name, "kind": src.kind, "path": str(src.path),
+            "size_before": src.size_bytes, "places": places}
+    if src.kind in PAGED_KINDS:
+        item["pages"] = len(catalogue.slides_of_source(src.id))
+    else:
+        package = find_package(out_dir, src.path, src.sha256)
+        manifest = json.loads((package / "manifest.json").read_text(encoding="utf-8")) if package else None
+        item["duration_s"] = manifest["source"]["duration_s"] if manifest else None
+        item["size_after"] = read_report(package, src.size_bytes).after_bytes if package else None
+    return item
 
 
 def _overlap(start: float, end: float, section: dict) -> float:
@@ -65,41 +75,45 @@ def recording_document(catalogue: Catalogue, recording_id: int) -> dict:
     return {"id": recording_id, "name": src.path.name, "kind": "recording", "sections": merged}
 
 
-def pdf_document(catalogue: Catalogue, pdf_id: int) -> dict:
-    """The PDF's pages in order, with their text."""
-    src = catalogue.source(pdf_id)
+def paged_document(catalogue: Catalogue, source_id: int) -> dict:
+    """按页读取的文件（PDF、文档、图片）的各页，按页序，带着文字。"""
+    src = catalogue.source(source_id)
     pages = []
-    for slide_id in catalogue.slides_of_source(pdf_id):
+    for slide_id in catalogue.slides_of_source(source_id):
         slide = catalogue.get_slide(slide_id)
         pages.append({"page": slide.page_number, "slide_id": slide_id, "text": slide.text,
                       "image": f"/api/slides/{slide_id}/image"})
-    return {"id": pdf_id, "name": src.path.name, "kind": "pdf", "pages": pages}
+    return {"id": source_id, "name": src.path.name, "kind": src.kind, "pages": pages}
 
 
 def _slide(catalogue: Catalogue, slide_id: int) -> dict:
     slide = catalogue.get_slide(slide_id)
-    source = ({"pdf": catalogue.source_path(slide.origin_source_id).name, "page": slide.page_number}
-              if slide.page_number is not None else {"picture": True})
+    if slide.page_number is not None:  # 某个文件的一页：哪个文件、什么类别、第几页
+        origin = catalogue.source(slide.origin_source_id)
+        source = {"file": origin.path.name, "kind": origin.kind, "page": slide.page_number}
+    else:
+        source = {"picture": True}
     return {"id": slide_id, "text": slide.text, "image": f"/api/slides/{slide_id}/image", "source": source}
 
 
 def delete_results(catalogue: Catalogue, source_id: int, *, data_dir: Path, out_dir: Path) -> None:
     """Remove everything Slimstore made from one file. The file itself is never touched.
 
-    Raises SourceInUseError for a PDF whose pages a processed recording shows.
+    按页读取的文件，只要有处理过的录像显示它的页，就抛出 SourceInUseError。
     """
     src = catalogue.source(source_id)
-    page_ids = catalogue.slides_of_source(source_id) if src.kind == "pdf" else []
+    pages = ([catalogue.get_slide(slide_id).page_number for slide_id in catalogue.slides_of_source(source_id)]
+             if src.kind in PAGED_KINDS else [])
     data_dir = data_dir.resolve()
     for picture in catalogue.delete_source(source_id):
         if picture.resolve().is_relative_to(data_dir):  # only ever Slimstore's own copies
             picture.unlink(missing_ok=True)
-    for slide_id in page_ids:
-        (data_dir / "pages" / f"{slide_id}.png").unlink(missing_ok=True)
+    for page_number in pages:
+        page_picture(data_dir, src.sha256, page_number).unlink(missing_ok=True)
+    package = find_package(out_dir, src.path, src.sha256)
+    if package is not None:
+        shutil.rmtree(package)
     if src.kind == "recording":
-        package = find_package(out_dir, src.path, src.sha256)
-        if package is not None:
-            shutil.rmtree(package)
         shutil.rmtree(data_dir / "work" / str(source_id), ignore_errors=True)
         for thumb in (data_dir / "thumbnails").glob(f"{source_id}-*.webp"):
             thumb.unlink()

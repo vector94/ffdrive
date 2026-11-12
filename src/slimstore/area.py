@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 import cv2
 import numpy as np
@@ -46,6 +47,10 @@ POINT_GAP_S = 0.5
 class SlideArea:
     box: tuple[int, int, int, int]  # x0, y0, x1, y1 in full-size pixels; x1 and y1 exclusive
     ignore: np.ndarray | None  # boolean mask the size of the box, true over live video
+    # How the box was found, for the processing log: a rectangle framing the slide, the groups of changes grown over
+    # the slide's background, or the whole picture when almost nothing changes. None for a box given by hand.
+    how: Literal["framed", "groups", "whole picture"] | None = None
+    share: float | None = None  # for "framed": the share of the content changes inside the box
 
 
 @dataclass(eq=False)
@@ -122,23 +127,25 @@ def _area_of(points: list[_Point], full_size: tuple[int, int]) -> SlideArea:
     slide = changed & ~live
 
     if slide.mean() < MIN_SLIDE_SHARE:
-        return SlideArea((0, 0, full_w, full_h), _scaled_mask(live, (0, 0, full_w, full_h), scale))
+        return SlideArea((0, 0, full_w, full_h), _scaled_mask(live, (0, 0, full_w, full_h), scale), "whole picture")
 
     framed = _framed_slide(a_small, steady_pairs, live)
     if framed is not None:
-        x0, y0, x1, y1 = framed
+        (x0, y0, x1, y1), share = framed
+        how = "framed"
     else:  # nothing frames the slide: take every sizeable group of changes and grow over the background
         x0, y0, x1, y1 = _slide_groups_box(slide)
         median = np.median(np.stack(a_small), axis=0).astype(np.uint8)
         x0, y0, x1, y1 = _grow_over_background(median, live, (x0, y0, x1, y1))
+        how, share = "groups", None
 
     box = (round(x0 / scale), round(y0 / scale), min(full_w, round(x1 / scale)), min(full_h, round(y1 / scale)))
-    return SlideArea(box, _scaled_mask(live, box, scale))
+    return SlideArea(box, _scaled_mask(live, box, scale), how, share)
 
 
 def _framed_slide(pictures: list[np.ndarray], steady_pairs: list[int],
-                  live: np.ndarray) -> tuple[int, int, int, int] | None:
-    """The slide's rectangle when something frames it, or None.
+                  live: np.ndarray) -> tuple[tuple[int, int, int, int], float] | None:
+    """The slide's rectangle when something frames it, with the share of the content changes inside it; or None.
 
     Candidates are rectangles of a slide's proportions, at least 15% of the picture, whose border is an
     edge at almost every sample point: the slide in PowerPoint's editing view, inside a meeting window or
@@ -167,20 +174,21 @@ def _framed_slide(pictures: list[np.ndarray], steady_pairs: list[int],
         seen += cv2.dilate(cv2.Canny(framed, EDGE_LOW, EDGE_HIGH), widen)[1:-1, 1:-1] > 0
     border = (seen >= BORDER_PERSISTS * len(pictures)).astype(np.uint8)
     contours, _ = cv2.findContours(border, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
-    best: tuple[int, tuple[int, int, int, int]] | None = None
+    best: tuple[int, tuple[int, int, int, int], float] | None = None
     for x, y, cw, ch in {cv2.boundingRect(c) for c in contours}:
         if cw * ch < MIN_FRAME_SHARE * w * h or not SLIDE_PROPORTIONS[0] <= cw / ch <= SLIDE_PROPORTIONS[1]:
             continue
         edge = np.concatenate([border[y, x:x + cw], border[y + ch - 1, x:x + cw],
                                border[y:y + ch, x], border[y:y + ch, x + cw - 1]])
-        if edge.mean() < BORDER_COVERED or content[y:y + ch, x:x + cw].sum() < MIN_CONTENT_SHARE * total:
+        inside = int(content[y:y + ch, x:x + cw].sum())
+        if edge.mean() < BORDER_COVERED or inside < MIN_CONTENT_SHARE * total:
             continue
         if best is None or cw * ch < best[0]:
-            best = (cw * ch, (x, y, x + cw, y + ch))
+            best = (cw * ch, (x, y, x + cw, y + ch), inside / total)
     if best is None:
         return None
     x0, y0, x1, y1 = best[1]  # a rectangle within 2 pixels of the picture's edge reaches the edge
-    return (0 if x0 <= 2 else x0, 0 if y0 <= 2 else y0, w if x1 >= w - 2 else x1, h if y1 >= h - 2 else y1)
+    return (0 if x0 <= 2 else x0, 0 if y0 <= 2 else y0, w if x1 >= w - 2 else x1, h if y1 >= h - 2 else y1), best[2]
 
 
 def _slide_groups_box(slide: np.ndarray) -> tuple[int, int, int, int]:

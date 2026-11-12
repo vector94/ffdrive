@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import cv2
@@ -13,8 +13,9 @@ from PIL import Image
 
 from slimstore.catalogue import Catalogue
 from slimstore.fingerprint import phash_of
+from slimstore.models import SlideRecord
 from slimstore.stretches import Stretch
-from slimstore.text import numbers_conflict, same_words, words_of
+from slimstore.text import numbers_conflict, same_words, words_in_common, words_of
 
 BUILD_GAP_S = 0.5  # a build step is followed by the next step within this many seconds
 SEARCH_DISTANCE = 12  # fingerprints within this many bits are checked further
@@ -35,6 +36,11 @@ class SlideCandidate:
 class MatchResult:
     slide_id: int
     found: bool  # True when the slide was already in the catalogue
+    # Why, for the processing log; left out of ==, which keeps meaning "this slide, found or not". A reason names
+    # where the slide came from ("PDF page" or "seen before") and what showed it is the same, or is "new slide".
+    reason: str = field(default="new slide", compare=False)
+    distance: int | None = field(default=None, compare=False)  # fingerprint bits from the slide matched, or the nearest
+    similarity: float | None = field(default=None, compare=False)  # the share of words in common with that slide
 
 
 def _is_build_step(earlier: SlideCandidate, later: SlideCandidate) -> bool:
@@ -66,11 +72,16 @@ def merge_builds(candidates: list[SlideCandidate]) -> list[SlideCandidate]:
     return list(iter_merge_builds(candidates))
 
 
-def iter_merge_builds(candidates: Iterable[SlideCandidate]) -> Iterator[SlideCandidate]:
-    """The same, one candidate at a time: each is given out as soon as the next one shows it is complete."""
+def iter_merge_builds(candidates: Iterable[SlideCandidate],
+                      on_join: Callable[[SlideCandidate, SlideCandidate], None] | None = None,
+                      ) -> Iterator[SlideCandidate]:
+    """The same, one candidate at a time: each is given out as soon as the next one shows it is complete.
+    `on_join(earlier, later)` is told of each build step joined to the step after it."""
     held: SlideCandidate | None = None
     for cand in candidates:
         if held is not None and _is_build_step(held, cand):
+            if on_join is not None:
+                on_join(held, cand)
             cand = SlideCandidate(Stretch(held.stretch.start_s, cand.stretch.end_s, cand.stretch.picture_s),
                                   cand.image, cand.text)
         elif held is not None:
@@ -82,22 +93,37 @@ def iter_merge_builds(candidates: Iterable[SlideCandidate]) -> Iterator[SlideCan
 
 def find_or_add_slide(catalogue: Catalogue, recording_id: int, image_bgr: np.ndarray, text: str, *,
                       slides_dir: Path) -> MatchResult:
-    """The catalogue slide this picture shows, or a new slide saved as a lossless WebP."""
+    """The catalogue slide this picture shows, or a new slide saved as a lossless WebP; with why, for the log."""
     phash = phash_of(image_bgr)
-    for slide_id, distance in catalogue.find_slides_by_fingerprint(phash, SEARCH_DISTANCE):
+    nearest: tuple[int, float | None] | None = None  # the closest slide's distance and words in common
+    for slide_id, distance in catalogue.find_slides_by_fingerprint(phash, SEARCH_DISTANCE):  # closest first
         slide = catalogue.get_slide(slide_id)
-        verdict = same_words(text, slide.text)
-        same = verdict or (verdict is None and distance <= SURE_DISTANCE)
-        if not same and verdict is False and not numbers_conflict(text, slide.text):
-            same = _nearly_identical(image_bgr, slide.image_path)  # the reading wavered; the pictures decide
-        if same:
-            if slide.page_number is None and (slide.image_path is None or not slide.image_path.exists()):
-                # an earlier run stopped before this slide's picture was written: write it now
-                catalogue.set_slide_image(slide_id, _save_picture(image_bgr, slides_dir, slide_id))
-            return MatchResult(slide_id=slide_id, found=True)
+        similarity = words_in_common(text, slide.text)
+        nearest = nearest or (distance, similarity)
+        why = _why_same(image_bgr, text, slide, distance)
+        if why is None:
+            continue
+        if slide.page_number is None and (slide.image_path is None or not slide.image_path.exists()):
+            # an earlier run stopped before this slide's picture was written: write it now
+            catalogue.set_slide_image(slide_id, _save_picture(image_bgr, slides_dir, slide_id))
+        origin = "PDF page" if slide.page_number is not None else "seen before"
+        return MatchResult(slide_id, True, f"{origin}, {why}", distance, similarity)
     slide_id = catalogue.add_slide(recording_id, phash, text)
     catalogue.set_slide_image(slide_id, _save_picture(image_bgr, slides_dir, slide_id))
-    return MatchResult(slide_id=slide_id, found=False)
+    distance, similarity = nearest or (None, None)
+    return MatchResult(slide_id, False, "new slide", distance, similarity)
+
+
+def _why_same(image_bgr: np.ndarray, text: str, slide: SlideRecord, distance: int) -> str | None:
+    """What shows the picture is this slide, or None when it is not."""
+    verdict = same_words(text, slide.text)
+    if verdict:
+        return "words agree"
+    if verdict is None:  # too few words to tell
+        return "few words, close fingerprint" if distance <= SURE_DISTANCE else None
+    if not numbers_conflict(text, slide.text) and _nearly_identical(image_bgr, slide.image_path):
+        return "words wavered, pictures nearly identical"  # the reading wavered; the pictures decide
+    return None
 
 
 def _nearly_identical(image_bgr: np.ndarray, stored: Path | None) -> bool:

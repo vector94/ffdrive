@@ -1,10 +1,20 @@
+import hashlib
 import shutil
+import threading
 import time
 
+import cv2
+import pikepdf
+import psycopg
+import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 
+from conftest import place_with
+from slimstore.db import connect
 from slimstore.models import Sentence
+from slimstore.documents import add_document, page_picture, render_page
+from slimstore.probe import sha256_of
 from slimstore.web.app import create_app
 
 
@@ -12,10 +22,60 @@ def talk(wav, model_name):
     return [Sentence(15.0, 18.0, "The launch moves to the second quarter.")]
 
 
+LOCAL = "http://127.0.0.1"  # the app answers only its own names, so its test client uses one
+
+
 @pytest.fixture
-def client(tmp_path):
-    with TestClient(create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "data" / "out", transcriber=talk)) as c:
+def client(db, tmp_path):
+    app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "data" / "out", transcriber=talk)
+    with TestClient(app, base_url=LOCAL) as c:
         yield c
+
+
+def test_every_request_closes_its_catalogue(client, monkeypatch):
+    from slimstore.catalogue import Catalogue
+    closed = []
+    real = Catalogue.close
+    monkeypatch.setattr(Catalogue, "close", lambda self: (closed.append(1), real(self))[1])
+    for _ in range(3):
+        client.get("/api/items")
+    assert len(closed) == 3
+
+
+def test_a_job_fails_politely_when_the_database_cannot_be_reached(tmp_path, samples):
+    from slimstore.web.jobs import JobQueue
+    jobs = JobQueue(data_dir=tmp_path, out_dir=tmp_path / "out", model_name="x", transcriber=talk,
+                    database_url="postgresql://slimstore:x@127.0.0.1:1/slimstore")
+    jobs.add([samples.pdf])
+    end = time.monotonic() + 20
+    while jobs.busy() and time.monotonic() < end:
+        time.sleep(0.1)
+    [job] = jobs.snapshot()
+    assert job["status"] == "failed" and "cannot reach the database" in job["message"] and not jobs.busy()
+
+
+UNREACHABLE = "cannot reach the database at 127.0.0.1:5433; start it with `docker compose up -d postgres`"
+
+
+def test_a_database_that_cannot_be_reached_answers_503_with_the_plain_message(client, tmp_path, monkeypatch):
+    def refused(*args, **kwargs):
+        raise psycopg.OperationalError('connection to server at "127.0.0.1", port 5433 failed: Connection refused')
+
+    monkeypatch.setattr(psycopg, "connect", refused)  # the database stopped after the app started
+    replies = [client.get(url) for url in ("/api/places", "/api/savings", "/api/duplicates", "/api/items")]
+    replies.append(client.post("/api/scan", json={"path": str(tmp_path), "name": "Team site"}))
+    assert [(reply.status_code, reply.json()["detail"]) for reply in replies] == [(503, UNREACHABLE)] * 5
+
+
+def test_a_connection_lost_during_a_request_answers_503_without_psycopgs_words(client, monkeypatch):
+    from slimstore.inventory import Inventory
+
+    def lost(self, states=("active",)):
+        raise psycopg.OperationalError("consuming input failed: server closed the connection unexpectedly")
+
+    monkeypatch.setattr(Inventory, "files", lost)
+    reply = client.get("/api/places")
+    assert (reply.status_code, reply.json()["detail"]) == (503, UNREACHABLE)
 
 
 def wait(client, timeout=120):
@@ -32,7 +92,7 @@ def folder_with(tmp_path, *files):
     folder = tmp_path / "files"; (folder / "sub").mkdir(parents=True)
     for src in files:
         shutil.copyfile(src, folder / src.name)
-    (folder / "sub" / "notes.txt").write_text("not a recording")
+    (folder / "sub" / "notes.csv").write_text("not a recording,nor a document\n")
     return folder
 
 
@@ -42,7 +102,7 @@ def items(client, kind):
 
 def test_a_folder_is_processed_pdfs_first_and_other_files_are_listed(samples, client, tmp_path):
     reply = client.post("/api/add", json={"path": str(folder_with(tmp_path, samples.video, samples.pdf))}).json()
-    assert reply == {"queued": ["Roadmap.pdf", "Kick off.mp4"], "skipped": ["notes.txt"]}
+    assert reply == {"queued": ["Roadmap.pdf", "Kick off.mp4"], "skipped": ["notes.csv"]}
     jobs = wait(client)
     assert [(j["name"], j["status"], j["step"]) for j in jobs] == [("Roadmap.pdf", "done", "pages"),
                                                                     ("Kick off.mp4", "done", "package")]
@@ -68,6 +128,70 @@ def test_a_pdf_reads_page_by_page(samples, client, tmp_path):
     assert [p["page"] for p in pages] == [1, 2, 3, 4] and client.get(pages[0]["image"]).status_code == 200
 
 
+def test_a_page_picture_left_by_an_earlier_catalogue_is_never_shown(client, cat, samples, tmp_path):
+    ids = add_document(cat, samples.pdf, data_dir=tmp_path / "data")
+    pages = tmp_path / "data" / "pages"
+    pages.mkdir(parents=True, exist_ok=True)
+    (pages / f"{ids[0]}.png").write_bytes(b"an earlier catalogue's picture")  # slide ids start again in a new one
+    reply = client.get(f"/api/slides/{ids[0]}/image")
+    with pymupdf.open(samples.pdf) as doc:
+        page_one = cv2.imencode(".png", render_page(doc[0], 960))[1].tobytes()
+    assert (reply.status_code, reply.content) == (200, page_one)
+
+
+def test_deleting_a_pdf_removes_its_page_pictures(client, cat, samples, tmp_path):
+    ids = add_document(cat, samples.pdf, data_dir=tmp_path / "data")
+    for slide_id in ids[:2]:
+        assert client.get(f"/api/slides/{slide_id}/image").status_code == 200
+    pages = tmp_path / "data" / "pages"
+    assert len(list(pages.iterdir())) == 2
+    assert client.delete(f"/api/items/{cat.get_slide(ids[0]).origin_source_id}").status_code == 200
+    assert list(pages.iterdir()) == []
+
+
+def test_documents_and_pictures_go_before_recordings_and_read_page_by_page(client, samples, documents, tmp_path):
+    folder = folder_with(tmp_path, samples.video_no_audio, documents.files[".docx"], documents.files[".png"])
+    reply = client.post("/api/add", json={"path": str(folder)}).json()
+    assert reply == {"queued": ["Picture.png", "Report.docx", "no audio.mp4"], "skipped": ["notes.csv"]}
+    jobs = wait(client)
+    assert [(j["name"], j["kind"], j["status"], j["message"]) for j in jobs] == [
+        ("Picture.png", "image", "done", "1 page"), ("Report.docx", "document", "done", "1 page"),
+        ("no audio.mp4", "recording", "done", "")]
+    for item in items(client, "document") + items(client, "image"):
+        doc = client.get(f"/api/items/{item['id']}").json()
+        assert (doc["kind"], doc["item"]["pages"], len(doc["pages"])) == (item["kind"], 1, 1)
+        assert "Launch plan" in doc["pages"][0]["text"]
+        picture = client.get(doc["pages"][0]["image"])
+        assert (picture.status_code, picture.headers["content-type"]) == (200, "image/png")
+    for name in ("Picture.slim", "Report.slim", "no audio.slim"):
+        assert sorted(p.name for p in (tmp_path / "data" / "out" / name).iterdir()) == [
+            "figures", "manifest.json", "slides", "thumbnails"]
+
+
+def test_an_office_page_is_drawn_again_when_its_picture_is_gone(client, cat, documents, tmp_path):
+    ids = add_document(cat, documents.files[".pptx"], data_dir=tmp_path / "data")
+    shutil.rmtree(tmp_path / "data" / "pages")
+    assert client.get(f"/api/slides/{ids[2]}/image").status_code == 200
+    sha = sha256_of(documents.files[".pptx"])
+    assert all(page_picture(tmp_path / "data", sha, n).exists() for n in range(1, 5))  # one conversion, every page
+
+
+def test_a_damaged_document_says_so_plainly_with_the_details_apart(client, documents):
+    client.post("/api/add", json={"path": str(documents.broken[".docx"])})
+    job = wait(client)[0]
+    assert (job["kind"], job["status"]) == ("document", "failed")
+    assert job["message"] == "this file could not be read: it may be damaged or password-protected"
+    assert job["detail"] == "LibreOffice cannot open it: it may be damaged or password-protected"
+
+
+def test_an_uploaded_document_is_processed(client, documents, tmp_path):
+    with documents.files[".epub"].open("rb") as f:
+        reply = client.post("/api/upload", files=[("files", ("Report.epub", f, "application/epub+zip"))]).json()
+    assert reply["queued"] == ["Report.epub"] and wait(client)[0]["status"] == "done"
+    [item] = items(client, "document")
+    assert (item["name"], item["pages"]) == ("Report.epub", 1)
+
+
 def test_an_uploaded_file_is_processed_and_kept_in_the_data_folder(samples, client, tmp_path):
     with samples.video.open("rb") as f:
         reply = client.post("/api/upload", files=[("files", ("Kick off.mp4", f, "video/mp4"))]).json()
@@ -81,28 +205,375 @@ def test_deleting_removes_the_results_but_never_the_files(samples, client, tmp_p
     pdf, rec = items(client, "pdf")[0], items(client, "recording")[0]
     refused = client.delete(f"/api/items/{pdf['id']}")
     assert refused.status_code == 409 and "Kick off.mp4" in refused.json()["detail"]
+    assert refused.json()["detail"].endswith("delete them first")  # what to do about it
     assert client.delete(f"/api/items/{rec['id']}").status_code == 200
     assert client.delete(f"/api/items/{pdf['id']}").status_code == 200
     assert client.get("/api/items").json() == []
     assert (folder / "Kick off.mp4").exists() and (folder / "Roadmap.pdf").exists()
 
 
-def test_a_file_that_cannot_be_read_shows_why(samples, client):
+def test_a_file_that_cannot_be_read_says_so_plainly_with_the_details_apart(samples, client):
     client.post("/api/add", json={"path": str(samples.broken)})
     job = wait(client)[0]
-    assert job["status"] == "failed" and job["message"].startswith("cannot open")
+    assert job["status"] == "failed"
+    assert job["message"] == "this file could not be read as a recording: it may be damaged, or still being copied"
+    assert job["detail"] and str(samples.broken) not in job["message"]  # the reader's own words, kept apart
+
+
+def test_a_job_that_loses_the_database_says_how_to_start_it(client, samples, monkeypatch):
+    def lost(*args, **kwargs):
+        raise psycopg.OperationalError('connection to server at "127.0.0.1", port 5433 failed: server closed it')
+    monkeypatch.setattr("slimstore.web.jobs.process_recording", lost)
+    client.post("/api/add", json={"path": str(samples.video)})
+    job = wait(client)[0]
+    assert (job["status"], job["message"]) == ("failed", UNREACHABLE)
+    assert "server closed it" not in job["detail"]  # never the driver's own words, which can hold connection details
+
+
+def test_an_unexpected_failure_is_said_plainly_with_the_details_apart(client, samples, monkeypatch):
+    monkeypatch.setattr("slimstore.web.jobs.process_recording", lambda *a, **kw: 1 / 0)
+    client.post("/api/add", json={"path": str(samples.video)})
+    job = wait(client)[0]
+    assert job["message"] == "processing stopped because of an unexpected problem"
+    assert job["detail"] == "ZeroDivisionError: division by zero"
+
+
+def test_places_say_which_folder_they_are(client, samples, tmp_path):
+    team = place_with(tmp_path / "team", samples.pdf)
+    scanned = client.post("/api/scan", json={"path": str(team), "name": "Team site"}).json()
+    assert scanned["root"] == str(team.resolve())
+    assert [place["root"] for place in client.get("/api/places").json()] == [str(team.resolve())]
 
 
 def test_a_path_that_does_not_exist_is_refused(client, tmp_path):
     assert client.post("/api/add", json={"path": str(tmp_path / "nowhere")}).status_code == 400
 
 
-def test_the_page_loads_and_fetches_nothing_from_the_internet(client):
-    for url in ("/", "/static/app.js", "/static/style.css"):
-        reply = client.get(url)
-        assert reply.status_code == 200 and "http://" not in reply.text and "https://" not in reply.text
-    assert "Slimstore" in client.get("/").text
+def test_thumbnails_come_only_from_their_own_folder(client, tmp_path):
+    (tmp_path / "data" / "thumbnails").mkdir(parents=True)
+    (tmp_path / "data" / "secret.txt").write_text("not a thumbnail")  # a file that exists, beside the folder
+    reply = client.get("/api/thumbnails/..%2Fsecret.txt")
+    assert reply.status_code == 404 and "not a thumbnail" not in reply.text
 
 
-def test_thumbnails_come_only_from_their_own_folder(client):
-    assert client.get("/api/thumbnails/..%2Fcatalogue.db").status_code == 404
+@pytest.mark.parametrize("host, status", [("evil.example", 400), ("127.0.0.1:8000", 200), ("localhost:8000", 200)])
+def test_only_this_laptops_own_names_are_answered(client, host, status):  # so a web page cannot rebind its name to it
+    assert client.get("/api/places", headers={"host": host}).status_code == status
+
+
+def test_scan_then_savings_and_duplicates(client, samples, tmp_path):
+    team = place_with(tmp_path / "team", samples.pdf); home = place_with(tmp_path / "home", samples.pdf_copy)
+    assert client.post("/api/scan", json={"path": str(team), "name": "Team site", "kind": "shared_site"}).json()["files"] == 1
+    client.post("/api/scan", json={"path": str(home), "name": "Personal drive", "kind": "personal_drive"})
+    [group] = client.get("/api/duplicates").json()
+    assert group["keep"]["place_name"] == "Team site"
+    assert client.get("/api/savings").json()["by_cause"]["duplicates"] == samples.pdf.stat().st_size
+
+
+def test_scan_errors(client, tmp_path):
+    missing = client.post("/api/scan", json={"path": str(tmp_path / "gone"), "name": "Team site"})
+    assert missing.status_code == 400 and missing.json()["detail"] == f"no such folder: {tmp_path / 'gone'}"
+    locked = place_with(tmp_path / "locked", notes="minutes")
+    locked.chmod(0)
+    try:
+        unopened = client.post("/api/scan", json={"path": str(locked), "name": "Locked"})
+    finally:
+        locked.chmod(0o700)
+    assert unopened.status_code == 400
+    assert unopened.json()["detail"] == f"cannot open: {locked.resolve()}: Permission denied"
+    team = place_with(tmp_path / "team", notes="minutes")
+    (team / "sub").mkdir()
+    assert client.post("/api/scan", json={"path": str(team), "name": "Team site"}).status_code == 200  # none left locked
+    inside = client.post("/api/scan", json={"path": str(team / "sub"), "name": "Sub"})
+    assert inside.status_code == 409 and "inside the place 'Team site'" in inside.json()["detail"]
+
+
+@pytest.mark.parametrize("folder, name, status", [("team/sub", "Sub", 409), ("other", "Team site", 409),
+                                                   ("other", "Added in the app", 409), ("gone", "Gone", 400)])
+def test_the_command_line_and_the_app_give_the_same_message_for_a_refused_scan(client, tmp_path, capsys, folder,
+                                                                                name, status):
+    from slimstore.cli import main
+    (place_with(tmp_path / "team", notes="minutes") / "sub").mkdir()
+    place_with(tmp_path / "other", notes="minutes")
+    data = ["--data", str(tmp_path / "data")]
+    assert main([*data, "scan", str(tmp_path / "team"), "--name", "Team site"]) == 0
+    capsys.readouterr()
+    assert main([*data, "scan", str(tmp_path / folder), "--name", name]) == 2
+    reply = client.post("/api/scan", json={"path": str(tmp_path / folder), "name": name})
+    assert (reply.status_code, reply.json()["detail"]) == (status, capsys.readouterr().err.strip())
+
+
+def test_a_scan_never_passes_an_unexpected_error_off_as_a_refusal(client, tmp_path, monkeypatch):
+    def fail(path):
+        raise UnicodeEncodeError("utf-8", "\udc80", 0, 1, "surrogates not allowed")  # a bug, not a refusal
+
+    monkeypatch.setattr("slimstore.scan.sha256_of", fail)
+    team = place_with(tmp_path / "team", notes="minutes")
+    with pytest.raises(UnicodeEncodeError):  # the test client raises what the app answers 500 with
+        client.post("/api/scan", json={"path": str(team), "name": "Team site"})
+
+
+def test_scan_refuses_a_name_used_for_another_folder_and_the_apps_own_name(client, tmp_path):
+    first, other = place_with(tmp_path / "a", notes="minutes"), place_with(tmp_path / "b", notes="minutes")
+    assert client.post("/api/scan", json={"path": str(first), "name": "Team"}).status_code == 200
+    taken = client.post("/api/scan", json={"path": str(other), "name": "Team"})
+    assert taken.status_code == 409
+    assert taken.json()["detail"] == f"a place called 'Team' already scans {first.resolve()}"
+    own = client.post("/api/scan", json={"path": str(other), "name": "Added in the app"})
+    assert own.status_code == 409
+    assert own.json()["detail"] == "'Added in the app' is the app's own place; choose another name"
+
+
+def test_scan_waits_until_processing_has_finished(client, tmp_path, monkeypatch):
+    from slimstore.web.jobs import JobQueue
+    monkeypatch.setattr(JobQueue, "busy", lambda self: True)  # as while a file is being processed
+    team = place_with(tmp_path / "team", notes="minutes")
+    refused = client.post("/api/scan", json={"path": str(team), "name": "Team site"})
+    assert refused.status_code == 409 and refused.json()["detail"] == "wait until processing has finished"
+    assert client.get("/api/places").json() == []
+
+
+def test_scan_refuses_a_blank_folder_or_name_and_the_kind_app(client, tmp_path):
+    team = place_with(tmp_path / "team", notes="minutes")
+    no_name = client.post("/api/scan", json={"path": str(team), "name": "  "})
+    assert no_name.status_code == 400 and no_name.json()["detail"] == "give the place a name"
+    no_folder = client.post("/api/scan", json={"path": " ", "name": "Team site"})  # never the app's own folder
+    assert no_folder.status_code == 400 and no_folder.json()["detail"] == "give the folder to scan"
+    assert client.post("/api/scan", json={"path": str(team), "name": "Team site", "kind": "app"}).status_code == 422
+    assert client.get("/api/places").json() == []
+
+
+def test_a_scan_without_a_kind_keeps_the_kind_of_a_known_place(client, tmp_path):
+    team = str(place_with(tmp_path / "team", notes="minutes"))
+
+    def kind():
+        [place] = client.get("/api/places").json()
+        return place["kind"]
+
+    assert client.post("/api/scan", json={"path": team, "name": "Team site"}).status_code == 200
+    assert kind() == "folder"
+    client.post("/api/scan", json={"path": team, "name": "Team site", "kind": "shared_site"})
+    assert kind() == "shared_site"
+    assert client.post("/api/scan", json={"path": team, "name": "Team site"}).status_code == 200  # kind left out
+    assert kind() == "shared_site"
+    assert client.post("/api/scan", json={"path": team, "name": "Team site", "kind": None}).status_code == 200
+    assert kind() == "shared_site"
+
+
+def test_a_scan_replies_with_its_report(client, samples, locked_pdf, tmp_path):
+    team = place_with(tmp_path / "team", samples.pdf, locked_pdf, notes="minutes")
+    (team / "empty.txt").touch()
+    (team / "HR").mkdir()
+    (team / "HR").chmod(0)
+    try:
+        reply = client.post("/api/scan", json={"path": str(team), "name": "Team site", "kind": "shared_site"}).json()
+    finally:
+        (team / "HR").chmod(0o700)
+    pdf, locked = samples.pdf.stat().st_size, locked_pdf.stat().st_size
+    assert reply == {"place_id": reply["place_id"], "place_name": "Team site", "root": str(team.resolve()),
+                     "files": 4, "new": 4, "changed": 0,
+                     "removed": 0, "empty": 1, "unreadable": 1, "total_bytes": pdf + locked + 7,
+                     "by_kind": {"pdf": {"files": 2, "bytes": pdf + locked}, "document": {"files": 2, "bytes": 7}},
+                     "unopened_folders": [{"path": str((team / "HR").resolve()), "reason": "Permission denied"}]}
+
+
+def test_places_give_each_place_its_totals_and_its_flagged_files_by_name(client, samples, locked_pdf, tmp_path):
+    team = place_with(tmp_path / "team", samples.pdf, locked_pdf, notes="minutes")
+    (team / "untitled.txt").touch()
+    home = place_with(tmp_path / "home", samples.pdf_copy)
+    scanned = client.post("/api/scan", json={"path": str(team), "name": "Team site", "kind": "shared_site"}).json()
+    client.post("/api/scan", json={"path": str(home), "name": "Personal drive"})
+    pdf, locked = samples.pdf.stat().st_size, locked_pdf.stat().st_size
+    places = client.get("/api/places").json()
+    assert places == [
+        {"name": "Personal drive", "root": str(home.resolve()), "kind": "folder", "files": 1, "bytes": pdf,
+         "by_kind": {"pdf": {"files": 1, "bytes": pdf}}, "empty": 0, "unreadable": 0, "flagged": []},
+        {"name": "Team site", "root": str(team.resolve()), "kind": "shared_site", "files": 4,
+         "bytes": pdf + locked + 7,
+         "by_kind": {"pdf": {"files": 2, "bytes": pdf + locked}, "document": {"files": 2, "bytes": 7}},
+         "empty": 1, "unreadable": 1, "flagged": [  # by path, each with why (8.8)
+             {"path": str((team / "Locked roadmap.pdf").resolve()), "state": "unreadable",
+              "note": "password-protected"},
+             {"path": str((team / "untitled.txt").resolve()), "state": "empty", "note": None}]}]
+    assert (places[1]["files"], places[1]["bytes"], places[1]["by_kind"]) == (
+        scanned["files"], scanned["total_bytes"], scanned["by_kind"])  # the same numbers as the scan report
+
+
+def test_places_list_a_scanned_place_with_no_files_but_never_the_apps(client, cat, tmp_path):
+    cat.add_source("pdf", tmp_path / "added.pdf", 10, "ab" * 32)  # a file added in the app: not storage
+    empty = place_with(tmp_path / "empty")  # only .DS_Store, which a scan leaves out
+    assert client.post("/api/scan", json={"path": str(empty), "name": "Empty share"}).json()["files"] == 0
+    assert client.get("/api/places").json() == [{"name": "Empty share", "root": str(empty.resolve()),
+                                                 "kind": "folder", "files": 0, "bytes": 0, "by_kind": {}, "empty": 0,
+                                                 "unreadable": 0, "flagged": []}]
+
+
+def test_forgetting_a_place_forgets_its_files_but_never_touches_them(client, tmp_path):
+    team, home = place_with(tmp_path / "team", notes="minutes"), place_with(tmp_path / "home", notes="minutes")
+    client.post("/api/scan", json={"path": str(team), "name": "Team site", "kind": "shared_site"})
+    client.post("/api/scan", json={"path": str(home), "name": "Personal drive", "kind": "personal_drive"})
+    assert len(client.get("/api/duplicates").json()) == 1
+    reply = client.delete("/api/places/Personal drive")
+    assert (reply.status_code, reply.json()) == (200, {"forgotten": "Personal drive", "files": 1})
+    assert [place["name"] for place in client.get("/api/places").json()] == ["Team site"]
+    assert client.get("/api/duplicates").json() == []
+    savings = client.get("/api/savings?files=1").json()
+    assert ([f["place_name"] for f in savings["files"]], savings["by_cause"]["duplicates"]) == (["Team site"], 0)
+    assert (home / "notes.txt").read_text() == "minutes" and (team / "notes.txt").read_text() == "minutes"
+    assert client.post("/api/scan", json={"path": str(home), "name": "Home"}).status_code == 200  # free again
+
+
+def test_forgetting_needs_a_known_place_and_no_scan_or_processing_running(client, db, tmp_path, monkeypatch):
+    from slimstore.web.jobs import JobQueue
+    unknown = client.delete("/api/places/Nowhere")
+    assert (unknown.status_code, unknown.json()["detail"]) == (404, "no place called 'Nowhere'")
+    client.post("/api/scan", json={"path": str(place_with(tmp_path / "team", notes="minutes")), "name": "Team site"})
+    with connect(db) as other, other.transaction():
+        other.execute("SELECT pg_advisory_xact_lock(hashtext('slimstore-scan'))")  # a scan in another process
+        scanning = client.delete("/api/places/Team site")
+    assert (scanning.status_code, scanning.json()["detail"]) == (409, "a scan is already running")
+    monkeypatch.setattr(JobQueue, "busy", lambda self: True)  # as while a file is being processed
+    processing = client.delete("/api/places/Team site")
+    assert (processing.status_code, processing.json()["detail"]) == (409, "wait until processing has finished")
+    assert [place["name"] for place in client.get("/api/places").json()] == ["Team site"]
+
+
+def test_a_place_forgotten_while_the_places_are_read_is_left_out(client, db, tmp_path, monkeypatch):
+    from slimstore.catalogue import Catalogue
+    from slimstore.inventory import Inventory
+    client.post("/api/scan", json={"path": str(place_with(tmp_path / "team", notes="minutes")), "name": "Team site"})
+    real_places = Inventory.places
+
+    def places_read_after_a_forget(self):  # another request forgets the place after this one read its files
+        other = Catalogue.connect(db)
+        try:
+            Inventory(other).forget_place("Team site")
+        finally:
+            other.close()
+        return real_places(self)
+
+    monkeypatch.setattr(Inventory, "places", places_read_after_a_forget)
+    assert client.get("/api/places").json() == []
+
+
+def test_duplicates_give_each_copy_with_its_place_and_path_the_kept_one_first(client, samples, tmp_path):
+    assert client.get("/api/duplicates").json() == []
+    for folder, name, kind, pdf in (("home", "Personal drive", "personal_drive", samples.pdf_copy),
+                                    ("old", "Old files", "folder", samples.pdf),
+                                    ("team", "Team site", "shared_site", samples.pdf)):
+        client.post("/api/scan", json={"path": str(place_with(tmp_path / folder, pdf)), "name": name, "kind": kind})
+    size = samples.pdf.stat().st_size
+    kept = {"place_name": "Team site", "place_kind": "shared_site",
+            "path": str((tmp_path / "team/Roadmap.pdf").resolve())}
+    [group] = client.get("/api/duplicates").json()
+    assert group == {
+        "content_id": group["content_id"], "sha256": hashlib.sha256(samples.pdf.read_bytes()).hexdigest(),
+        "size_bytes": size, "extra_bytes": 2 * size, "keep": kept,
+        "copies": [kept | {"keep": True},
+                   {"place_name": "Old files", "place_kind": "folder",
+                    "path": str((tmp_path / "old/Roadmap.pdf").resolve()), "keep": False},
+                   {"place_name": "Personal drive", "place_kind": "personal_drive",
+                    "path": str((tmp_path / "home/Roadmap (1).pdf").resolve()), "keep": False}],
+        "match": "same bytes", "differs_in": []}
+
+
+def test_a_copy_saved_again_with_new_dates_is_a_duplicate_that_says_what_differs(client, samples, tmp_path):
+    saved_again = tmp_path / "Roadmap saved again.pdf"
+    with pikepdf.open(samples.pdf) as pdf:
+        pdf.docinfo["/ModDate"] = "D:20261112120000"
+        pdf.docinfo["/Producer"] = "pikepdf"
+        pdf.save(saved_again)
+    for folder, name, kind, pdf in (("team", "Team site", "shared_site", samples.pdf),
+                                    ("home", "Personal drive", "personal_drive", saved_again)):
+        client.post("/api/scan", json={"path": str(place_with(tmp_path / folder, pdf)), "name": name, "kind": kind})
+    [group] = client.get("/api/duplicates").json()
+    assert (group["match"], group["differs_in"]) == ("same content", ["ModDate", "Producer"])
+    assert [c["path"] for c in group["copies"]] == [str((tmp_path / "team/Roadmap.pdf").resolve()),
+                                                     str((tmp_path / "home/Roadmap saved again.pdf").resolve())]
+    assert group["extra_bytes"] == saved_again.stat().st_size != samples.pdf.stat().st_size
+
+
+def test_savings_leave_out_the_files_unless_asked(client, samples, tmp_path):
+    team = place_with(tmp_path / "team", samples.pdf); home = place_with(tmp_path / "home", samples.pdf_copy)
+    client.post("/api/scan", json={"path": str(team), "name": "Team site", "kind": "shared_site"})
+    client.post("/api/scan", json={"path": str(home), "name": "Personal drive", "kind": "personal_drive"})
+    report = client.get("/api/savings").json()
+    assert set(report) == {"before_bytes", "after_bytes", "saved_bytes", "saved_share", "by_cause", "own_data_bytes"}
+    size = samples.pdf.stat().st_size
+    assert client.get("/api/savings?files=1").json()["files"] == [
+        {"path": str((home / "Roadmap (1).pdf").resolve()), "place_name": "Personal drive", "before_bytes": size,
+         "after_bytes": 0, "cause": "duplicate"},
+        {"path": str((team / "Roadmap.pdf").resolve()), "place_name": "Team site", "before_bytes": size,
+         "after_bytes": size, "cause": "kept"}]
+
+
+def test_savings_count_only_the_own_data_that_serves_the_scanned_places(client, samples, tmp_path):
+    assert client.get("/api/savings").json()["own_data_bytes"] == 0  # nothing scanned yet
+    client.post("/api/scan", json={"path": str(place_with(tmp_path / "team", samples.pdf)), "name": "Team site"})
+    scanned = client.get("/api/savings").json()["own_data_bytes"]
+    assert scanned > 0  # the tables, counted whole
+    (tmp_path / "data" / "slides").mkdir(parents=True)
+    (tmp_path / "data" / "slides" / "1.png").write_bytes(bytes(1000))  # a picture nothing scanned uses
+    assert client.get("/api/savings").json()["own_data_bytes"] == scanned
+
+
+def test_a_scan_takes_a_path_in_the_home_folder(client, tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    place_with(tmp_path / "team", notes="minutes")
+    assert client.post("/api/scan", json={"path": "~/team", "name": "Team site"}).json()["files"] == 1
+
+
+def test_a_path_in_an_unknown_users_home_folder_is_refused(client):
+    scan = client.post("/api/scan", json={"path": "~nosuchuser/team", "name": "Team site"})
+    assert scan.status_code == 400 and scan.json()["detail"] == "no such folder: ~nosuchuser/team"
+    add = client.post("/api/add", json={"path": "~nosuchuser/x.pdf"})
+    assert add.status_code == 400 and add.json()["detail"] == "no such file or folder: ~nosuchuser/x.pdf"
+    for url in ("/api/scan", "/api/add"):  # a user name that cannot even be looked up
+        assert client.post(url, json={"path": "~no\x00user/team", "name": "Team site"}).status_code == 400
+
+
+def test_only_one_scan_runs_at_a_time(client, tmp_path, monkeypatch):
+    from slimstore import scan
+    team, home = place_with(tmp_path / "team", notes="minutes"), place_with(tmp_path / "home", notes="list")
+    second = {}  # the second scan, asked for while the first one runs
+    real_walk = scan._walk
+
+    def ask_for_a_second_scan():
+        second["reply"] = client.post("/api/scan", json={"path": str(home), "name": "Home"})
+
+    def walk_while_a_second_scan_is_asked_for(root, unopened):  # inside the first scan's transaction
+        if not second:  # only the first scan asks; a second one let through must not ask again
+            second["asked"] = True
+            asking = threading.Thread(target=ask_for_a_second_scan, daemon=True)
+            asking.start()
+            asking.join(5)  # a second scan that waited for the first one to end would still be waiting
+            second["answered"] = not asking.is_alive()
+        yield from real_walk(root, unopened)
+
+    monkeypatch.setattr(scan, "_walk", walk_while_a_second_scan_is_asked_for)
+    assert client.post("/api/scan", json={"path": str(team), "name": "Team site"}).status_code == 200
+    assert second["answered"], "the second scan waited for the first one to end"
+    assert second["reply"].status_code == 409 and second["reply"].json()["detail"] == "a scan is already running"
+    assert client.post("/api/scan", json={"path": str(home), "name": "Home"}).status_code == 200  # free again
+
+
+def test_a_scan_in_another_process_refuses_the_command_line_and_the_app(client, db, tmp_path, capsys):
+    from slimstore.cli import main
+    team = place_with(tmp_path / "team", notes="minutes")
+    with connect(db) as other, other.transaction():
+        other.execute("SELECT pg_advisory_xact_lock(hashtext('slimstore-scan'))")  # such as a scan in a terminal
+        code = main(["--data", str(tmp_path / "data"), "scan", str(team), "--name", "Team site"])
+        reply = client.post("/api/scan", json={"path": str(team), "name": "Team site"})
+    assert (code, capsys.readouterr().err) == (2, "a scan is already running\n")
+    assert (reply.status_code, reply.json()["detail"]) == (409, "a scan is already running")
+    assert client.get("/api/places").json() == []
+
+
+def test_other_websites_cannot_make_the_app_act(client):  # a page elsewhere can post a form to 127.0.0.1 unasked
+    upload = client.post("/api/upload", files={"files": ("talk.mp4", b"not a talk")},
+                         headers={"Origin": "https://evil.example"})
+    assert upload.status_code == 403
+    assert client.post("/api/scan", json={"path": "/", "name": "All"}, headers={"Origin": "null"}).status_code == 403
+    own_page = client.post("/api/add", json={"path": "/nowhere"}, headers={"Origin": "http://127.0.0.1:8000"})
+    assert own_page.status_code == 400  # this laptop's own page gets through, to the usual answer
+    assert client.post("/api/add", json={"path": "/nowhere"}).status_code == 400  # and so does the command line

@@ -1,0 +1,107 @@
+"""The API's reply shapes are declared, so the React app's types can be generated from them, and long lists come
+in pages."""
+
+import json
+from pathlib import Path
+
+import pymupdf
+import pytest
+from fastapi.testclient import TestClient
+
+from conftest import place_with
+from slimstore import db as database
+from slimstore.catalogue import APP_PLACE, Catalogue
+from slimstore.documents import add_document
+from slimstore.web.app import create_app
+
+LOCAL = "http://127.0.0.1"
+UI_ROUTES = ["/api/items", "/api/items/{item_id}", "/api/jobs", "/api/places", "/api/duplicates", "/api/savings",
+             "/api/health"]
+SCHEMA = Path(__file__).parent.parent / "ui" / "openapi.json"
+
+
+@pytest.fixture
+def client(db, tmp_path):
+    app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "data" / "out", transcriber=lambda *a: [])
+    with TestClient(app, base_url=LOCAL) as c:
+        yield c
+
+
+def another_pdf(path: Path) -> Path:
+    doc = pymupdf.open()
+    doc.new_page().insert_text((72, 72), "Another deck about something else entirely", fontsize=20)
+    doc.save(path)
+    doc.close()
+    return path
+
+
+@pytest.fixture
+def two_processed_items(db, samples, tmp_path):
+    cat = Catalogue.open(db)
+    try:
+        add_document(cat, samples.pdf, data_dir=tmp_path / "data")
+        add_document(cat, another_pdf(tmp_path / "Other.pdf"), data_dir=tmp_path / "data")
+    finally:
+        cat.close()
+
+
+@pytest.fixture
+def uploaded_item(db, samples, tmp_path):
+    cat = Catalogue.open(db)
+    try:
+        add_document(cat, samples.pdf, data_dir=tmp_path / "data")  # added in the app, as an upload or a pasted path is
+    finally:
+        cat.close()
+
+
+def test_the_ui_routes_declare_their_shapes(client):
+    paths = client.get("/openapi.json").json()["paths"]
+    for route in UI_ROUTES:
+        assert "$ref" in json.dumps(paths[route]["get"]["responses"]["200"]), route
+
+
+def test_the_committed_schema_matches_the_app(client):
+    assert SCHEMA.exists(), "write it with: uv run python -m slimstore.web.openapi > ui/openapi.json"
+    assert json.loads(SCHEMA.read_text()) == client.get("/openapi.json").json(), (
+        "the API changed: run uv run python -m slimstore.web.openapi > ui/openapi.json, then npm --prefix ui run types")
+
+
+def test_lists_come_in_pages_with_their_total(client, two_processed_items):
+    first = client.get("/api/items?limit=1")
+    assert len(first.json()) == 1 and first.headers["X-Total-Count"] == "2"
+    assert client.get("/api/items?limit=1&offset=1").json()[0]["id"] != first.json()[0]["id"]
+    assert len(client.get("/api/items").json()) == 2  # no limit: the whole list, as before
+
+
+def test_duplicates_come_in_pages_with_their_total(client, samples, tmp_path):
+    other = another_pdf(tmp_path / "Other.pdf")
+    team = place_with(tmp_path / "team", samples.pdf, other)
+    home = place_with(tmp_path / "home", samples.pdf_copy, other)
+    for folder, name in [(team, "Team site"), (home, "Home drive")]:
+        assert client.post("/api/scan", json={"path": str(folder), "name": name}).status_code == 200
+    first = client.get("/api/duplicates?limit=1")
+    assert len(first.json()) == 1 and first.headers["X-Total-Count"] == "2"
+    assert client.get("/api/duplicates?limit=1&offset=1").json()[0]["sha256"] != first.json()[0]["sha256"]
+    assert len(client.get("/api/duplicates").json()) == 2
+
+
+def test_a_quick_upload_names_the_apps_place(client, uploaded_item):
+    assert client.get("/api/items").json()[0]["places"] == [APP_PLACE]
+
+
+def test_health_is_ok_when_the_database_answers(client):
+    assert client.get("/api/health").json()["postgres"] == "ok"
+
+
+def test_health_says_how_to_start_the_database_when_it_is_down(client, monkeypatch):
+    def refuse(*args, **kwargs):
+        raise OSError("connection refused")
+    monkeypatch.setattr(database, "connect", refuse)
+    reply = client.get("/api/health")
+    assert reply.status_code == 200 and reply.json()["postgres"] == "down"
+    assert "docker compose up -d postgres" in reply.json()["message"]  # the same plain message as everywhere else
+
+
+def test_a_document_carries_its_library_row(client, uploaded_item):
+    row = client.get("/api/items").json()[0]
+    assert client.get(f"/api/items/{row['id']}").json()["item"] == row  # the viewer's header: where from, sizes
