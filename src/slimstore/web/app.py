@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import shutil
-import threading
 from collections.abc import Iterator
 from dataclasses import asdict
 from pathlib import Path
@@ -49,7 +48,6 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
     Catalogue.open(url).close()  # create the tables before any request reads them
     jobs = JobQueue(data_dir=data_dir, out_dir=out_dir, model_name=model_name, transcriber=transcriber,
                     database_url=url)
-    scanning = threading.Lock()  # one scan at a time: two could both add the same new place, or overlapping ones
     app = FastAPI(title="Slimstore", docs_url=None, redoc_url=None)
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
@@ -167,16 +165,12 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
             raise HTTPException(400, "give the place a name")
         if jobs.busy():
             raise HTTPException(409, "wait until processing has finished")
-        if not scanning.acquire(blocking=False):
-            raise HTTPException(409, "a scan is already running")
         try:
             report = scan_place(cat, folder, name=name, kind=request.kind)
-        except PlaceRefused as e:  # the name is taken or kept for the app, or the folder overlaps another place
+        except PlaceRefused as e:  # the name is taken or kept for the app, the folder overlaps a place, or a scan runs
             raise HTTPException(409, why_not_scanned(e)) from None
         except OSError as e:  # no such folder, or one that cannot be opened
             raise HTTPException(400, why_not_scanned(e)) from None
-        finally:
-            scanning.release()
         return _scan_reply(report)
 
     @app.get("/api/places")

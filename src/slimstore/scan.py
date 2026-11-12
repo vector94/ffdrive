@@ -45,7 +45,8 @@ def scan_place(catalogue: Catalogue, root: Path, *, name: str, kind: PlaceKind |
     the last scan become removed. Names starting with "." and symbolic links are left out, and links are never
     followed. A subfolder that cannot be opened is listed in the report, not stored, and the files seen in it earlier
     stay, unreadable. A folder that cannot be opened at all raises its OSError and changes nothing; a missing one
-    raises NotADirectoryError. A place the catalogue refuses raises a PlaceRefused (see Inventory.ensure_place).
+    raises NotADirectoryError. A place the catalogue refuses raises a PlaceRefused (see Inventory.ensure_place), and
+    so does a scan asked for while another one runs, in this process or another (ScanRunningError): it never waits.
     """
     root = Path(root)
     if not root.is_dir():
@@ -55,6 +56,7 @@ def scan_place(catalogue: Catalogue, root: Path, *, name: str, kind: PlaceKind |
     files: list[_Found] = []
     unopened: list[tuple[Path, str]] = []
     with catalogue.transaction():
+        inventory.take_scan_lock()  # first, so a second scan is refused before it waits on anything
         place_id = inventory.ensure_place(name, kind, root)
         for path, st in _walk(root, unopened):
             known = inventory.known_file(place_id, path)

@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from conftest import place_with
+from slimstore.db import connect
 from slimstore.models import Sentence
 from slimstore.web.app import create_app
 
@@ -331,24 +332,37 @@ def test_a_path_in_an_unknown_users_home_folder_is_refused(client):
 
 
 def test_only_one_scan_runs_at_a_time(client, tmp_path, monkeypatch):
-    from slimstore.scan import scan_place
+    from slimstore import scan
     team, home = place_with(tmp_path / "team", notes="minutes"), place_with(tmp_path / "home", notes="list")
     second = {}  # the second scan, asked for while the first one runs
+    real_walk = scan._walk
 
     def ask_for_a_second_scan():
         second["reply"] = client.post("/api/scan", json={"path": str(home), "name": "Home"})
 
-    def scan_while_another_is_asked_for(*args, **kwargs):
+    def walk_while_a_second_scan_is_asked_for(root, unopened):  # inside the first scan's transaction
         if not second:  # only the first scan asks; a second one let through must not ask again
             second["asked"] = True
             asking = threading.Thread(target=ask_for_a_second_scan, daemon=True)
             asking.start()
-            asking.join(5)  # a second scan that waited for the lock would still be waiting
+            asking.join(5)  # a second scan that waited for the first one to end would still be waiting
             second["answered"] = not asking.is_alive()
-        return scan_place(*args, **kwargs)
+        yield from real_walk(root, unopened)
 
-    monkeypatch.setattr("slimstore.web.app.scan_place", scan_while_another_is_asked_for)
+    monkeypatch.setattr(scan, "_walk", walk_while_a_second_scan_is_asked_for)
     assert client.post("/api/scan", json={"path": str(team), "name": "Team site"}).status_code == 200
     assert second["answered"], "the second scan waited for the first one to end"
     assert second["reply"].status_code == 409 and second["reply"].json()["detail"] == "a scan is already running"
     assert client.post("/api/scan", json={"path": str(home), "name": "Home"}).status_code == 200  # free again
+
+
+def test_a_scan_in_another_process_refuses_the_command_line_and_the_app(client, db, tmp_path, capsys):
+    from slimstore.cli import main
+    team = place_with(tmp_path / "team", notes="minutes")
+    with connect(db) as other, other.transaction():
+        other.execute("SELECT pg_advisory_xact_lock(hashtext('slimstore-scan'))")  # such as a scan in a terminal
+        code = main(["--data", str(tmp_path / "data"), "scan", str(team), "--name", "Team site"])
+        reply = client.post("/api/scan", json={"path": str(team), "name": "Team site"})
+    assert (code, capsys.readouterr().err) == (2, "a scan is already running\n")
+    assert (reply.status_code, reply.json()["detail"]) == (409, "a scan is already running")
+    assert client.get("/api/places").json() == []

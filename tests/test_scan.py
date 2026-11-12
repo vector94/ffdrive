@@ -10,7 +10,8 @@ import pytest
 
 from conftest import place_with
 from slimstore import scan
-from slimstore.inventory import Inventory, OverlappingPlaceError
+from slimstore.db import connect
+from slimstore.inventory import Inventory, OverlappingPlaceError, PlaceRefused
 from slimstore.kinds import content_kind
 from slimstore.pdfs import add_pdf
 from slimstore.probe import sha256_of
@@ -335,6 +336,18 @@ def test_a_scan_that_fails_partway_leaves_nothing_behind(cat, tmp_path, monkeypa
     counts = [cat.connection.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
               for table in ("places", "files", "contents")]
     assert (written, counts) == ([1], [0, 0, 0])
+
+
+def test_a_scan_is_refused_at_once_while_another_one_runs(cat, db, tmp_path):
+    folder = place_with(tmp_path / "team", notes="minutes")
+    cat.connection.execute("SET lock_timeout = '5s'")  # a scan that waited for the other one would fail, not hang
+    with connect(db) as other, other.transaction():
+        other.execute("SELECT pg_advisory_xact_lock(hashtext('slimstore-scan'))")  # a scan in another process
+        with pytest.raises(PlaceRefused, match="^a scan is already running$"):
+            scan_place(cat, folder, name="Team site")
+    counts = [cat.connection.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+              for table in ("places", "files", "contents")]
+    assert counts == [0, 0, 0]
 
 
 def test_a_missing_folder_is_refused(cat, tmp_path):

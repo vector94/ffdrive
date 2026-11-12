@@ -31,11 +31,23 @@ class ReservedPlaceNameError(PlaceRefused):
     """The name of the app's own place, which holds the files added in the app; a scanned place cannot take it."""
 
 
+class ScanRunningError(PlaceRefused):
+    """Another scan is changing the places, in this process or another. It is refused rather than waited for."""
+
+
 class Inventory:
     """Places and their files, kept in the catalogue's database."""
 
     def __init__(self, catalogue: Catalogue):
         self._conn = catalogue.connection
+
+    def take_scan_lock(self) -> None:
+        """Inside a transaction: keep every other scan out until it ends, whichever process runs it.
+
+        Raises ScanRunningError at once, without waiting, when another scan holds the lock.
+        """
+        if not self._conn.execute("SELECT pg_try_advisory_xact_lock(hashtext('slimstore-scan'))").fetchone()[0]:
+            raise ScanRunningError("a scan is already running")
 
     def ensure_place(self, name: str, kind: PlaceKind | None, root: Path) -> int:
         """The id of the place called `name` that scans the folder `root`, made if new.
