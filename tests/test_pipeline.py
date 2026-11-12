@@ -8,7 +8,7 @@ import pytest
 
 from slimstore.catalogue import Catalogue
 from slimstore.models import Sentence
-from slimstore.pdfs import add_pdf
+from slimstore.documents import add_document
 from slimstore.pipeline import process_recording
 
 
@@ -17,7 +17,7 @@ def fake_transcriber(wav, model_name):
 
 
 def run(cat, samples, tmp_path, recording, **kw):
-    ids = add_pdf(cat, samples.pdf)
+    ids = add_document(cat, samples.pdf, data_dir=tmp_path / "data")
     rep = process_recording(recording, catalogue=cat, data_dir=tmp_path / "data", out_dir=tmp_path / "out",
                             transcriber=kw.pop("transcriber", fake_transcriber), **kw)
     return cat, ids, rep, json.loads((rep.package_dir / "manifest.json").read_text())
@@ -144,7 +144,7 @@ def test_two_recordings_with_the_same_name_keep_their_own_packages(cat, samples,
     jan, feb = tmp_path / "jan" / "talk.mp4", tmp_path / "feb" / "talk.mp4"
     for src, dst in [(samples.video, jan), (samples.no_blank, feb)]:
         dst.parent.mkdir(); shutil.copyfile(src, dst)
-    add_pdf(cat, samples.pdf)
+    add_document(cat, samples.pdf, data_dir=tmp_path / "data")
     reports = [process_recording(p, catalogue=cat, data_dir=tmp_path / "data", out_dir=tmp_path / "out",
                                  transcriber=fake_transcriber) for p in (jan, feb, jan)]
     assert reports[0].package_dir != reports[1].package_dir and reports[2].package_dir == reports[0].package_dir
@@ -154,7 +154,7 @@ def test_two_recordings_with_the_same_name_keep_their_own_packages(cat, samples,
 def test_a_name_with_a_colon_or_a_leading_dash_can_be_processed(cat, samples, tmp_path, monkeypatch):
     odd = tmp_path / "-intro: Q1 review.mp4"; shutil.copyfile(samples.video, odd)
     monkeypatch.chdir(tmp_path)
-    ids = add_pdf(cat, samples.pdf)
+    ids = add_document(cat, samples.pdf, data_dir=Path("data"))
     rep = process_recording(Path(odd.name), catalogue=cat, data_dir=Path("data"), out_dir=Path("out"),
                             transcriber=fake_transcriber)
     assert set(ids) <= {s["slide_id"] for s in manifest_of(rep)["slides"]}
@@ -209,7 +209,7 @@ def test_slides_progress_moves_from_start_to_end(cat, samples, tmp_path):
 def test_a_powerpoint_editing_view_gives_one_slide_per_page(cat, samples, tmp_path):
     # the thumbnails, status bar, webcams and mouse pointer change too; none of them may split or add slides
     _, ids, _, m = run(cat, samples, tmp_path, samples.editing_view)
-    assert [s["pdf"]["page"] for s in m["slides"] if "pdf" in s] == [1, 2, 3, 4]
+    assert [s["page"]["number"] for s in m["slides"] if "page" in s] == [1, 2, 3, 4]
     assert [s for s in m["slides"] if "image" in s] == []  # the black waiting screen is dropped as blank
-    page3 = next(s for s in m["slides"] if s.get("pdf", {}).get("page") == 3)
+    page3 = next(s for s in m["slides"] if s.get("page", {}).get("number") == 3)
     assert [[round(a), round(b)] for a, b in page3["spans"]] == [[24, 34], [52, 60]]  # the pointer moved at 29 s

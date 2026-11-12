@@ -39,7 +39,7 @@ function Done({ job }: { job: JobReply }) {
 }
 
 function Job({ job }: { job: JobReply }) {
-  const steps = job.kind === "pdf" ? ["pages"] : RECORDING_STEPS;
+  const steps = job.kind === "recording" ? RECORDING_STEPS : ["pages"];
   const current = job.step ? steps.indexOf(job.step) : -1;
   const failed = job.status === "failed";
   const share = job.fraction === null ? null : Math.floor(job.fraction * 100);
@@ -97,7 +97,7 @@ function stateText(job: JobReply): string {
   if (job.status === "waiting") return "Waiting";
   if (job.status === "working") return `${STEP_NAMES[job.step ?? ""] ?? "Starting"}…`;
   if (job.status === "failed") return job.message.charAt(0).toUpperCase() + job.message.slice(1);
-  if (job.kind === "pdf") return `Done: ${job.message}`;
+  if (job.kind !== "recording") return `Done: ${job.message}`;
   if (job.size_before === null || job.size_after === null) return "Done";
   return `Done: ${size(job.size_before)} → ${size(job.size_after)} (${percent(1 - job.size_after / job.size_before)} saved)`;
 }

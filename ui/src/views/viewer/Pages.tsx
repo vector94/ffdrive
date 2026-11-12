@@ -1,10 +1,10 @@
 import { useId } from "react";
-import type { PdfDocument } from "../../api/client";
+import type { PagedDocument } from "../../api/client";
 
-/** A PDF's pages in order, each at a readable size with the text read from it beside it. */
-export function PdfPages({ doc }: { doc: PdfDocument }) {
+/** 按页读取的文件（PDF、文档、图片）的各页，按页序，每页大小适合阅读，旁边是从它读出的文字。 */
+export function Pages({ doc }: { doc: PagedDocument }) {
   const ids = useId();
-  if (!doc.pages.length) return <p className="text-muted">No pages were read from this PDF.</p>;
+  if (!doc.pages.length) return <p className="text-muted">No pages were read from this file.</p>;
   return (
     <ol className="grid max-w-6xl gap-8">
       {doc.pages.map((page) => (

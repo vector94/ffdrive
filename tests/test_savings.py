@@ -5,7 +5,7 @@ import pytest
 from conftest import place_with
 from slimstore.inventory import Inventory
 from slimstore.models import FileSaving, ScreenKind, SlideSpan
-from slimstore.pdfs import add_pdf
+from slimstore.documents import add_document, process_document
 from slimstore.probe import sha256_of
 from slimstore.savings import savings_report
 from slimstore.scan import BEHIND_A_FOLDER, scan_place
@@ -96,7 +96,7 @@ def test_an_empty_catalogue_saves_nothing_without_error(cat, tmp_path):
 
 
 def test_files_added_through_the_app_are_not_storage(cat, samples, tmp_path):
-    add_pdf(cat, samples.pdf)
+    add_document(cat, samples.pdf, data_dir=tmp_path / "data")
     r = savings_report(cat, tmp_path / "data")
     assert r.before_bytes == 0 and r.files == []
 
@@ -194,6 +194,21 @@ def test_a_picture_the_catalogue_names_but_which_is_gone_counts_nothing(cat, tmp
     talk = recording_found(cat, tmp_path / "recordings", state="active", package_bytes=1000)
     cat.add_slide(talk, 1, "Agenda", image_path=tmp_path / "data" / "slides" / "1.webp")  # deleted since
     assert savings_report(cat, tmp_path / "data").own_data_bytes == cat.own_table_bytes()
+
+
+def test_a_scanned_documents_package_and_figures_are_own_data_and_never_its_smaller_version(cat, documents, tmp_path):
+    data = tmp_path / "data"
+    team = place_with(tmp_path / "team", documents.files[".docx"])
+    scan_place(cat, team, name="Team site", kind="shared_site")
+    report = process_document(team / "Report.docx", catalogue=cat, data_dir=data, out_dir=data / "out")
+    [figure] = cat.figures_of(cat.find_source_by_sha256(sha256_of(documents.files[".docx"])))
+    pages = sum(p.stat().st_size for p in (data / "pages").iterdir())  # drawn while LibreOffice converted it
+    r = savings_report(cat, data)
+    [saving] = r.files
+    assert (saving.after_bytes, saving.cause) == (saving.before_bytes, "kept")  # the document itself stays
+    assert r.by_cause["smaller versions"] == 0
+    assert r.own_data_bytes == (report.package.after_bytes + figure.image_path.stat().st_size + pages
+                                + cat.own_table_bytes())
 
 
 def test_package_sizes_are_read_once_not_for_each_file(cat, tmp_path, monkeypatch):  # 38,000 files took 8 s

@@ -7,7 +7,7 @@ import psycopg.sql
 import pymupdf
 import pytest
 
-from samples import VERSION, SampleSet, make_samples
+from samples import DOCUMENTS_VERSION, VERSION, DocumentSet, SampleSet, make_documents, make_samples
 from slimstore.catalogue import Catalogue
 from slimstore.db import DEFAULT_DATABASE_URL, DatabaseUnavailable, connect, migrate
 
@@ -18,6 +18,12 @@ def samples(request) -> SampleSet:
     if not shutil.which("ffmpeg") or not shutil.which("say"):
         pytest.skip("the sample files need ffmpeg and macOS 'say'")
     return make_samples(request.config.cache.mkdir(f"slimstore-samples-v{VERSION}"))
+
+
+@pytest.fixture(scope="session")
+def documents(request, samples) -> DocumentSet:
+    """每种按页读取的新文件类型的样例，在 pytest 的缓存文件夹里留到下一次运行。需要 LibreOffice 和 Calibre。"""
+    return make_documents(request.config.cache.mkdir(f"slimstore-documents-v{DOCUMENTS_VERSION}"), samples.pdf)
 
 
 @pytest.fixture

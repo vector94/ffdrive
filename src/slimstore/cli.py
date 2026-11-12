@@ -32,8 +32,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "app":
             return _app(args)
         catalogue = Catalogue.open(args.db)
-        if args.command == "pdf":
-            return _pdf_add(catalogue, args.paths)
+        if args.command == "add":
+            return _add(catalogue, args)
         if args.command == "scan":
             return _scan(catalogue, args)
         if args.command == "forget":
@@ -58,10 +58,10 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--db", default=db.database_url(), metavar="URL",
                         help="address of the PostgreSQL database (default: $SLIMSTORE_DATABASE_URL, else the local Docker one)")
     commands = parser.add_subparsers(dest="command", required=True)
-    pdf = commands.add_parser("pdf", help="work with PDF files")
-    pdf_commands = pdf.add_subparsers(dest="pdf_command", required=True)
-    add = pdf_commands.add_parser("add", help="add the pages of PDF files to the catalogue as slides")
+    add = commands.add_parser("add", help="add PDFs, documents and pictures: their pages go into the catalogue as "
+                                          "slides, and each file gets a package")
     add.add_argument("paths", nargs="+", type=Path, metavar="PATH")
+    add.add_argument("--out", type=Path, help="folder for the packages (default: <data>/out)")
     process = commands.add_parser("process", help="make the smaller version of a recording")
     process.add_argument("path", type=Path, metavar="PATH")
     process.add_argument("--out", type=Path, help="folder for the packages (default: <data>/out)")
@@ -86,19 +86,26 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _pdf_add(catalogue: Catalogue, paths: list[Path]) -> int:
-    from slimstore.pdfs import UnreadablePdfError, add_pdf
+def _add(catalogue: Catalogue, args: argparse.Namespace) -> int:
+    from slimstore.documents import UnreadableDocumentError, process_document
+    from slimstore.kinds import PAGED_KINDS, kind_of
 
     status = 0
-    for path in paths:
+    for path in args.paths:
+        if kind_of(path) not in PAGED_KINDS:
+            print(f"cannot add: {path}: not a PDF, document or picture", file=sys.stderr)
+            status = 2
+            continue
         try:
             known = catalogue.find_source_by_sha256(hashlib.sha256(path.read_bytes()).hexdigest()) is not None
-            ids = add_pdf(catalogue, path)
-        except (OSError, UnreadablePdfError) as e:
+            report = process_document(path, catalogue=catalogue, data_dir=args.data,
+                                      out_dir=args.out or args.data / "out")
+        except (OSError, UnreadableDocumentError) as e:
             print(f"cannot open: {path}: {getattr(e, 'reason', None) or e.strerror or e}", file=sys.stderr)
             status = 2
             continue
-        print(f"{path.name}: already in the catalogue" if known else f"{path.name}: {len(ids)} slides added")
+        slides = f"{report.pages} {'slide' if report.pages == 1 else 'slides'}"
+        print(f"{path.name}: already in the catalogue" if known else f"{path.name}: {slides} added")
     return status
 
 

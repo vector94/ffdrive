@@ -62,10 +62,23 @@ class SlideRecord:
 @dataclass(frozen=True)
 class SourceRecord:
     id: int
-    kind: str  # "pdf" or "recording"
+    kind: str  # pdf、document、image 或 recording
     path: Path
     size_bytes: int
     sha256: str
+
+
+@dataclass(frozen=True)
+class FigureRecord:
+    """文档某一页上嵌入的一张图片。同样的图片在 `image_path` 只存一份。"""
+
+    id: int
+    content_id: int
+    page_number: int
+    image_path: Path
+    width: int  # 图片本身的像素尺寸
+    height: int
+    bbox: tuple[float, float, float, float]  # 页面上的位置，单位是 point
 
 
 @dataclass(frozen=True)

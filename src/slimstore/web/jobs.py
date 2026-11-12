@@ -1,4 +1,4 @@
-"""The processing queue: one file at a time, in a background thread, PDFs before recordings."""
+"""The processing queue: one file at a time, in a background thread, files read page by page before recordings."""
 
 from __future__ import annotations
 
@@ -12,15 +12,15 @@ import psycopg
 
 from slimstore.catalogue import Catalogue
 from slimstore.db import DatabaseUnavailable, unreachable_message
-from slimstore.kinds import kind_of
-from slimstore.pdfs import UnreadablePdfError, add_pdf
+from slimstore.documents import UnreadableDocumentError, process_document
+from slimstore.kinds import PAGED_KINDS, kind_of
 from slimstore.pipeline import Transcriber, process_recording
 from slimstore.probe import UnreadableMediaError
 
 
 # What a failed job says, in plain words; the technical reason goes into its detail, for those who want it.
 NOT_A_RECORDING = "this file could not be read as a recording: it may be damaged, or still being copied"
-NOT_A_PDF = "this PDF could not be read: it may be damaged or password-protected"
+NOT_READABLE = "this file could not be read: it may be damaged or password-protected"
 UNEXPECTED = "processing stopped because of an unexpected problem"
 
 
@@ -60,8 +60,8 @@ class JobQueue:
         self._worker: threading.Thread | None = None
 
     def add(self, paths: list[Path]) -> list[Job]:
-        """Queue files, PDFs first so recordings can match their pages."""
-        ordered = sorted(paths, key=lambda p: kind_of(p) != "pdf")
+        """排队处理文件；按页读取的文件排在录像前面，录像才能找到它们的页。"""
+        ordered = sorted(paths, key=lambda p: kind_of(p) == "recording")
         with self._lock:
             added = [Job(len(self._jobs) + n + 1, p.name, str(p), kind_of(p)) for n, p in enumerate(ordered)]
             self._jobs.extend(added)
@@ -101,8 +101,8 @@ class JobQueue:
                     catalogue.close()
             except UnreadableMediaError as e:
                 self._set(job, status="failed", message=NOT_A_RECORDING, detail=e.reason, finished=time.time())
-            except UnreadablePdfError as e:
-                self._set(job, status="failed", message=NOT_A_PDF, detail=e.reason, finished=time.time())
+            except UnreadableDocumentError as e:
+                self._set(job, status="failed", message=NOT_READABLE, detail=e.reason, finished=time.time())
             except DatabaseUnavailable as e:
                 self._set(job, status="failed", message=str(e), detail="", finished=time.time())
             except psycopg.OperationalError:  # it stopped answering mid-way: never the driver's own words
@@ -113,11 +113,12 @@ class JobQueue:
                           finished=time.time())
 
     def _run(self, job: Job, catalogue: Catalogue, progress) -> None:
-        if job.kind == "pdf":
+        if job.kind in PAGED_KINDS:
             self._set(job, step="pages", fraction=0.0)
-            ids = add_pdf(catalogue, Path(job.path), progress=lambda f, job=job: self._set(job, fraction=f))
-            self._set(job, status="done", message=f"{len(ids)} pages",
-                      size_before=Path(job.path).stat().st_size)
+            report = process_document(Path(job.path), catalogue=catalogue, data_dir=self.data_dir,
+                                      out_dir=self.out_dir, progress=lambda f, job=job: self._set(job, fraction=f))
+            self._set(job, status="done", message=f"{report.pages} {'page' if report.pages == 1 else 'pages'}",
+                      size_before=report.package.before_bytes)
         else:
             report = process_recording(Path(job.path), catalogue=catalogue, data_dir=self.data_dir,
                                        out_dir=self.out_dir, model_name=self.model_name,

@@ -8,9 +8,7 @@ from dataclasses import asdict
 from pathlib import Path
 from urllib.parse import urlsplit
 
-import cv2
 import psycopg
-import pymupdf
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
@@ -19,13 +17,12 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from slimstore import db
 from slimstore.catalogue import Catalogue, SourceInUseError
+from slimstore.documents import page_picture, page_picture_of
 from slimstore.duplicates import find_duplicates
 from slimstore.inventory import Inventory, PlaceRefused, ScanRunningError, UnknownPlaceError
-from slimstore.kinds import content_kind, kind_of
-from slimstore.library import (delete_results, item_row, list_items, page_picture, pdf_document,
-                               recording_document)
+from slimstore.kinds import PAGED_KINDS, content_kind, kind_of
+from slimstore.library import delete_results, item_row, list_items, paged_document, recording_document
 from slimstore.models import PRESENT_STATES, DuplicateGroup, FileRow, PlaceKind, SavingsReport, ScanReport
-from slimstore.pdfs import render_page
 from slimstore.pipeline import Transcriber
 from slimstore.savings import savings_report
 from slimstore.scan import scan_place, why_not_scanned
@@ -154,7 +151,7 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
             kind = cat.source(item_id).kind
         except KeyError:
             raise HTTPException(404, "not in the library") from None
-        document = pdf_document(cat, item_id) if kind == "pdf" else recording_document(cat, item_id)
+        document = paged_document(cat, item_id) if kind in PAGED_KINDS else recording_document(cat, item_id)
         return document | {"item": item_row(cat, item_id, out_dir)}  # for the viewer's header
 
     @app.get("/api/items/{item_id}/log", response_model=list[LogEntry])
@@ -189,16 +186,10 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
             return FileResponse(slide.image_path, media_type="image/webp")
         if slide.page_number is None:
             raise HTTPException(404, "no picture for this slide")
-        pdf = cat.source(slide.origin_source_id)
-        cached = page_picture(data_dir, pdf.sha256, slide.page_number)
-        if not cached.exists():
-            if not pdf.path.exists():
-                raise HTTPException(404, f"the PDF is gone: {pdf.path}")
-            with pymupdf.open(pdf.path) as doc:
-                picture = render_page(doc[slide.page_number - 1], 960)
-            cached.parent.mkdir(parents=True, exist_ok=True)
-            cached.write_bytes(cv2.imencode(".png", picture)[1].tobytes())
-        return FileResponse(cached, media_type="image/png")
+        source = cat.source(slide.origin_source_id)
+        if not page_picture(data_dir, source.sha256, slide.page_number).exists() and not source.path.exists():
+            raise HTTPException(404, f"the file is gone: {source.path}")
+        return FileResponse(page_picture_of(source, slide.page_number, data_dir), media_type="image/png")
 
     @app.get("/api/thumbnails/{name}")
     def thumbnail(name: str):

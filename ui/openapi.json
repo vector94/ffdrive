@@ -333,6 +333,8 @@
           "kind": {
             "enum": [
               "pdf",
+              "document",
+              "image",
               "recording"
             ],
             "title": "Kind",
@@ -482,17 +484,78 @@
         "title": "LogEntry",
         "type": "object"
       },
-      "PdfDocument": {
+      "Page": {
+        "properties": {
+          "image": {
+            "title": "Image",
+            "type": "string"
+          },
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          },
+          "slide_id": {
+            "title": "Slide Id",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "page",
+          "slide_id",
+          "text",
+          "image"
+        ],
+        "title": "Page",
+        "type": "object"
+      },
+      "PageSource": {
+        "description": "\u5e7b\u706f\u7247\u662f\u67d0\u4e2a\u6309\u9875\u8bfb\u53d6\u7684\u6587\u4ef6\u7684\u4e00\u9875\uff1a\u6587\u4ef6\u540d\u3001\u5b83\u7684\u7c7b\u522b\u548c\u9875\u7801\u3002",
+        "properties": {
+          "file": {
+            "title": "File",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "pdf",
+              "document",
+              "image"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "file",
+          "kind",
+          "page"
+        ],
+        "title": "PageSource",
+        "type": "object"
+      },
+      "PagedDocument": {
         "properties": {
           "id": {
             "title": "Id",
             "type": "integer"
           },
           "item": {
-            "$ref": "#/components/schemas/PdfItem"
+            "$ref": "#/components/schemas/PagedItem"
           },
           "kind": {
-            "const": "pdf",
+            "enum": [
+              "pdf",
+              "document",
+              "image"
+            ],
             "title": "Kind",
             "type": "string"
           },
@@ -502,7 +565,7 @@
           },
           "pages": {
             "items": {
-              "$ref": "#/components/schemas/PdfPage"
+              "$ref": "#/components/schemas/Page"
             },
             "title": "Pages",
             "type": "array"
@@ -515,17 +578,21 @@
           "pages",
           "item"
         ],
-        "title": "PdfDocument",
+        "title": "PagedDocument",
         "type": "object"
       },
-      "PdfItem": {
+      "PagedItem": {
         "properties": {
           "id": {
             "title": "Id",
             "type": "integer"
           },
           "kind": {
-            "const": "pdf",
+            "enum": [
+              "pdf",
+              "document",
+              "image"
+            ],
             "title": "Kind",
             "type": "string"
           },
@@ -562,53 +629,7 @@
           "places",
           "pages"
         ],
-        "title": "PdfItem",
-        "type": "object"
-      },
-      "PdfPage": {
-        "properties": {
-          "image": {
-            "title": "Image",
-            "type": "string"
-          },
-          "page": {
-            "title": "Page",
-            "type": "integer"
-          },
-          "slide_id": {
-            "title": "Slide Id",
-            "type": "integer"
-          },
-          "text": {
-            "title": "Text",
-            "type": "string"
-          }
-        },
-        "required": [
-          "page",
-          "slide_id",
-          "text",
-          "image"
-        ],
-        "title": "PdfPage",
-        "type": "object"
-      },
-      "PdfSource": {
-        "properties": {
-          "page": {
-            "title": "Page",
-            "type": "integer"
-          },
-          "pdf": {
-            "title": "Pdf",
-            "type": "string"
-          }
-        },
-        "required": [
-          "pdf",
-          "page"
-        ],
-        "title": "PdfSource",
+        "title": "PagedItem",
         "type": "object"
       },
       "PictureSource": {
@@ -1068,7 +1089,7 @@
           "source": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/PdfSource"
+                "$ref": "#/components/schemas/PageSource"
               },
               {
                 "$ref": "#/components/schemas/PictureSource"
@@ -1332,14 +1353,16 @@
                   "items": {
                     "discriminator": {
                       "mapping": {
-                        "pdf": "#/components/schemas/PdfItem",
+                        "document": "#/components/schemas/PagedItem",
+                        "image": "#/components/schemas/PagedItem",
+                        "pdf": "#/components/schemas/PagedItem",
                         "recording": "#/components/schemas/RecordingItem"
                       },
                       "propertyName": "kind"
                     },
                     "oneOf": [
                       {
-                        "$ref": "#/components/schemas/PdfItem"
+                        "$ref": "#/components/schemas/PagedItem"
                       },
                       {
                         "$ref": "#/components/schemas/RecordingItem"
@@ -1425,7 +1448,9 @@
                 "schema": {
                   "discriminator": {
                     "mapping": {
-                      "pdf": "#/components/schemas/PdfDocument",
+                      "document": "#/components/schemas/PagedDocument",
+                      "image": "#/components/schemas/PagedDocument",
+                      "pdf": "#/components/schemas/PagedDocument",
                       "recording": "#/components/schemas/RecordingDocument"
                     },
                     "propertyName": "kind"
@@ -1435,7 +1460,7 @@
                       "$ref": "#/components/schemas/RecordingDocument"
                     },
                     {
-                      "$ref": "#/components/schemas/PdfDocument"
+                      "$ref": "#/components/schemas/PagedDocument"
                     }
                   ],
                   "title": "Response Document Api Items  Item Id  Get"

@@ -93,7 +93,7 @@ def process_recording(recording: Path, *, catalogue: Catalogue, data_dir: Path, 
         catalogue.mark_step_done(recording_id, "slides")
 
     if catalogue.step_done(recording_id, "package"):
-        package_dir = package_dir_for(info, out_dir)
+        package_dir = package_dir_for(info.path, info.sha256, out_dir)
         if package_sha256(package_dir) == info.sha256:
             return _remember(catalogue, recording_id, read_report(package_dir, info.size_bytes))
         # e.g. another --out: build it there

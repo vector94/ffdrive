@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from conftest import place_with
 from slimstore import db as database
 from slimstore.catalogue import APP_PLACE, Catalogue
-from slimstore.pdfs import add_pdf
+from slimstore.documents import add_document
 from slimstore.web.app import create_app
 
 LOCAL = "http://127.0.0.1"
@@ -39,17 +39,17 @@ def another_pdf(path: Path) -> Path:
 def two_processed_items(db, samples, tmp_path):
     cat = Catalogue.open(db)
     try:
-        add_pdf(cat, samples.pdf)
-        add_pdf(cat, another_pdf(tmp_path / "Other.pdf"))
+        add_document(cat, samples.pdf, data_dir=tmp_path / "data")
+        add_document(cat, another_pdf(tmp_path / "Other.pdf"), data_dir=tmp_path / "data")
     finally:
         cat.close()
 
 
 @pytest.fixture
-def uploaded_item(db, samples):
+def uploaded_item(db, samples, tmp_path):
     cat = Catalogue.open(db)
     try:
-        add_pdf(cat, samples.pdf)  # added in the app, as an upload or a pasted path is
+        add_document(cat, samples.pdf, data_dir=tmp_path / "data")  # added in the app, as an upload or a pasted path is
     finally:
         cat.close()
 

@@ -13,7 +13,7 @@ from slimstore import scan
 from slimstore.db import connect
 from slimstore.inventory import Inventory, OverlappingPlaceError, PlaceRefused
 from slimstore.kinds import content_kind
-from slimstore.pdfs import add_pdf
+from slimstore.documents import add_document
 from slimstore.probe import sha256_of
 from slimstore.scan import revision_from_name, scan_place
 
@@ -21,7 +21,7 @@ from slimstore.scan import revision_from_name, scan_place
 def test_a_scan_lists_every_file_with_its_details(cat, samples, tmp_path):
     folder = place_with(tmp_path / "team", samples.pdf, notes="minutes")
     report = scan_place(cat, folder, name="Team site", kind="shared_site")
-    assert (report.files, report.new, report.by_kind["pdf"][0], report.by_kind["other"][0]) == (2, 2, 1, 1)
+    assert (report.files, report.new, report.by_kind["pdf"][0], report.by_kind["document"][0]) == (2, 2, 1, 1)
     row = next(f for f in Inventory(cat).files() if f.path.name == "Roadmap.pdf")
     assert row.owner == getpass.getuser() and row.size_bytes == samples.pdf.stat().st_size and row.modified_at
 
@@ -43,7 +43,7 @@ def test_empty_unreadable_and_locked_files_are_flagged(cat, locked_pdf, tmp_path
     locked = rows["Locked roadmap.pdf"]
     assert (locked.state, locked.note) == ("unreadable", "password-protected") and locked.content_id is not None
     assert (report.files, report.empty, report.unreadable) == (3, 1, 2)
-    assert report.by_kind == {"pdf": (1, locked_pdf.stat().st_size), "other": (2, 8)}
+    assert report.by_kind == {"pdf": (1, locked_pdf.stat().st_size), "document": (2, 8)}
 
 
 def test_the_totals_count_the_files_that_cannot_be_opened_too(cat, samples, locked_pdf, tmp_path):
@@ -162,12 +162,13 @@ def test_pipes_and_other_special_files_are_left_out(cat, tmp_path, monkeypatch):
 def test_the_kind_comes_from_the_extension(cat, tmp_path):
     folder = tmp_path / "team"
     folder.mkdir()
-    for name in ("deck.pptx", "talk.MP4", "notes.txt"):
+    for name in ("deck.pptx", "talk.MP4", "notes.csv", "chart.PNG"):
         (folder / name).write_text(name)
     report = scan_place(cat, folder, name="Team site", kind="shared_site")
-    assert report.by_kind == {"pptx": (1, 9), "recording": (1, 8), "other": (1, 9)} and report.total_bytes == 26
+    assert report.by_kind == {"document": (1, 9), "recording": (1, 8), "other": (1, 9), "image": (1, 9)}
+    assert report.total_bytes == 35
     assert sorted(kind for (kind,) in cat.connection.execute("SELECT kind FROM contents")) == [
-        "other", "pptx", "recording"]
+        "document", "image", "other", "recording"]
 
 
 def test_hidden_files_and_folders_are_left_out(cat, tmp_path):
@@ -177,8 +178,9 @@ def test_hidden_files_and_folders_are_left_out(cat, tmp_path):
     assert scan_place(cat, folder, name="Team site", kind="shared_site").files == 1
 
 
-@pytest.mark.parametrize("name, kind", [("a.pdf", "pdf"), ("b.PPTX", "pptx"), ("c.mov", "recording"),
-                                        ("d.docx", "other"), ("e", "other")])
+@pytest.mark.parametrize("name, kind", [("a.pdf", "pdf"), ("b.PPTX", "document"), ("c.mov", "recording"),
+                                        ("d.docx", "document"), ("e.txt", "document"), ("f.Jpeg", "image"),
+                                        ("g.webp", "image"), ("h.csv", "other"), ("i", "other")])
 def test_the_content_kind_comes_from_the_extension(name, kind):
     assert content_kind(Path(name)) == kind
 
@@ -253,7 +255,7 @@ def test_a_folder_that_cannot_be_opened_is_listed_but_not_stored(cat, tmp_path):
         hr.chmod(0o700)
     assert report.unopened_folders == [(hr.resolve(), "Permission denied")]
     assert Inventory(cat).files(("unreadable",)) == []
-    assert (report.files, report.unreadable, report.total_bytes, report.by_kind) == (1, 0, 7, {"other": (1, 7)})
+    assert (report.files, report.unreadable, report.total_bytes, report.by_kind) == (1, 0, 7, {"document": (1, 7)})
 
 
 def test_files_inside_a_folder_that_can_no_longer_be_opened_become_unreadable(cat, tmp_path):
@@ -396,7 +398,7 @@ def test_a_content_found_only_by_the_scanner_is_not_a_source(cat, samples, tmp_p
 
 
 def test_deleting_results_keeps_a_content_a_scanned_file_points_to(cat, samples, tmp_path):
-    add_pdf(cat, samples.pdf)
+    add_document(cat, samples.pdf, data_dir=tmp_path / "data")
     [source] = cat.sources()
     scan_place(cat, place_with(tmp_path / "team", samples.pdf_copy), name="Team site", kind="shared_site")
     cat.delete_source(source.id)

@@ -3,9 +3,9 @@ import hashlib
 import pytest
 
 from slimstore.catalogue import SourceInUseError
-from slimstore.library import delete_results, list_items, pdf_document, recording_document
+from slimstore.documents import add_document, process_document
+from slimstore.library import delete_results, list_items, paged_document, recording_document
 from slimstore.models import Sentence
-from slimstore.pdfs import add_pdf
 from slimstore.pipeline import process_recording
 
 
@@ -22,7 +22,7 @@ TALK = say((15.0, 18.0, "The launch moves to the second quarter."), (53.0, 55.0,
 
 def process(cat, samples, tmp_path, recording, transcriber=TALK):
     data, out = tmp_path / "data", tmp_path / "out"
-    ids = add_pdf(cat, samples.pdf)
+    ids = add_document(cat, samples.pdf, data_dir=data)
     rep = process_recording(recording, catalogue=cat, data_dir=data, out_dir=out, transcriber=transcriber)
     return cat, ids, cat.find_source_by_sha256(sha(recording)), data, out, rep
 
@@ -40,9 +40,8 @@ def test_a_recording_reads_as_its_sections_in_time_order(cat, samples, tmp_path)
     sections = recording_document(cat, rec)["sections"]
     assert [s["start"] for s in sections] == sorted(s["start"] for s in sections)
     shown = [(round(s["start"]), s["slide"]["source"]) for s in sections if s["kind"] == "slide"]
-    assert shown == [(0, {"pdf": "Roadmap.pdf", "page": 1}), (14, {"pdf": "Roadmap.pdf", "page": 2}),
-                     (24, {"pdf": "Roadmap.pdf", "page": 3}), (34, {"pdf": "Roadmap.pdf", "page": 4}),
-                     (44, {"pdf": "Roadmap.pdf", "page": 2}), (52, {"picture": True})]
+    page = lambda n: {"file": "Roadmap.pdf", "kind": "pdf", "page": n}
+    assert shown == [(0, page(1)), (14, page(2)), (24, page(3)), (34, page(4)), (44, page(2)), (52, {"picture": True})]
     launch = next(s for s in sections if round(s["start"]) == 14)
     assert [x["text"] for x in launch["sentences"]] == ["The launch moves to the second quarter."]
 
@@ -56,8 +55,27 @@ def test_a_sentence_said_while_no_slide_shows_keeps_its_place(cat, samples, tmp_
 
 def test_a_pdf_reads_page_by_page(cat, samples, tmp_path):
     cat, ids, *_ = process(cat, samples, tmp_path, samples.video)
-    pages = pdf_document(cat, cat.get_slide(ids[0]).origin_source_id)["pages"]
+    pages = paged_document(cat, cat.get_slide(ids[0]).origin_source_id)["pages"]
     assert [p["page"] for p in pages] == [1, 2, 3, 4] and "Kickoff" in pages[0]["text"]
+
+
+def test_a_document_lists_and_reads_as_its_own_kind(cat, documents, tmp_path):
+    process_document(documents.files[".xlsx"], catalogue=cat, data_dir=tmp_path / "data", out_dir=tmp_path / "out")
+    [item] = list_items(cat, tmp_path / "out")
+    assert (item["name"], item["kind"], item["pages"]) == ("Budget.xlsx", "document", 1)
+    doc = paged_document(cat, item["id"])
+    assert doc["kind"] == "document" and "120000" in doc["pages"][0]["text"]
+
+
+def test_deleting_a_document_removes_its_package_and_the_figures_no_other_file_uses(cat, documents, tmp_path):
+    data, out = tmp_path / "data", tmp_path / "out"
+    html, htm = (process_document(documents.files[s], catalogue=cat, data_dir=data, out_dir=out) for s in (".html", ".htm"))
+    figures = data / "figures"
+    [shared] = list(figures.iterdir())  # the same chart in both, kept once
+    delete_results(cat, cat.find_source_by_sha256(sha(documents.files[".html"])), data_dir=data, out_dir=out)
+    assert not html.package.package_dir.exists() and htm.package.package_dir.exists() and shared.exists()
+    delete_results(cat, cat.find_source_by_sha256(sha(documents.files[".htm"])), data_dir=data, out_dir=out)
+    assert list(figures.iterdir()) == [] and list(out.iterdir()) == [] and documents.files[".htm"].exists()
 
 
 def test_deleting_a_recording_removes_its_results_but_never_the_file(cat, samples, tmp_path):

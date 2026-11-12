@@ -6,6 +6,7 @@ import { Path } from "../../components/Path";
 import { Section } from "../../components/Section";
 import { announceChange, useChanges } from "../../lib/changes";
 import { clock, count, folderOf, percent, placesText, size } from "../../lib/format";
+import { KIND_NAMES } from "../../lib/kinds";
 import { DANGER, SECONDARY } from "../../lib/styles";
 import { usePages } from "../../lib/usePages";
 
@@ -58,7 +59,9 @@ export function ItemsTable() {
       {error ? <Failure what="The library" error={error} className="mb-3" /> : null}
       <p ref={said} role="status" tabIndex={-1} className={done ? "mb-3 text-sm" : "sr-only"}>{done ?? ""}</p>
       {total === 0 && (
-        <p className="text-muted">Nothing here yet. Recordings and PDFs appear here once they are processed.</p>
+        <p className="text-muted">
+          Nothing here yet. Recordings, PDFs, documents and pictures appear here once they are processed.
+        </p>
       )}
       {!!total && (
         <div className="overflow-x-auto">
@@ -128,7 +131,7 @@ function Row({ item, asking, deleting, refused, onAsk, onKeep, onDelete, deleteB
           <div className="mt-0.5 text-xs" title={item.path}><Path path={folderOf(item.path)} className="text-muted" /></div>
         </td>
         <td className="py-3 pr-4">{placesText(item.places) || "–"}</td>
-        <td className="py-3 pr-4 whitespace-nowrap">{recording ? "Recording" : "PDF"}</td>
+        <td className="py-3 pr-4 whitespace-nowrap">{KIND_NAMES[item.kind]}</td>
         <td className="py-3 pr-4 whitespace-nowrap tabular-nums">{length}</td>
         <td className="py-3 pr-4 text-right whitespace-nowrap tabular-nums">{size(item.size_before)}</td>
         <td className="py-3 pr-4 text-right whitespace-nowrap tabular-nums">{after}</td>

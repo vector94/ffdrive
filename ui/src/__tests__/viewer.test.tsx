@@ -1,14 +1,17 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
+import type { Section } from "../api/client";
 import { scrollIntoContainer } from "../lib/scroll";
+import { sectionLabel } from "../views/viewer/sections";
 import { ViewerView } from "../views/viewer/ViewerView";
 import { serve, type Route } from "./serve";
 
 vi.mock("../lib/scroll", () => ({ scrollIntoContainer: vi.fn() }));
 
 const slide = (id: number, page: number | null, text: string) => ({
-  id, text, image: `/api/slides/${id}/image`, source: page ? { pdf: "Roadmap.pdf", page } : { picture: true },
+  id, text, image: `/api/slides/${id}/image`,
+  source: page ? { file: "Roadmap.pdf", kind: "pdf", page } : { picture: true },
 });
 const said = (start: number, text: string, unsure = false) => ({ start, end: start + 4, text, unsure, speaker: null });
 const section = (start: number, end: number, kind: string, shown: object | null, sentences: object[] = []) => ({
@@ -134,6 +137,29 @@ test("a PDF shows its pages in order with their text", async () => {
   const pages = await screen.findAllByRole("article");
   expect(pages.map((page) => within(page).getByRole("heading").textContent)).toEqual(["Page 1", "Page 2"]);
   expect(pages[1]).toHaveTextContent("Launch plan");
+});
+
+test("a picture reads page by page like a PDF", async () => {
+  const doc = {
+    kind: "image", id: 4, name: "Scan.tiff", pages: [
+      { page: 1, slide_id: 5, text: "Launch plan", image: "/api/slides/5/image" },
+      { page: 2, slide_id: 6, text: "", image: "/api/slides/6/image" },
+    ],
+    item: { kind: "image", id: 4, name: "Scan.tiff", path: "/scans/Scan.tiff", size_before: 2400288, places: [], pages: 2 },
+  };
+  serve((url) => (url.pathname === "/api/items/4" ? { body: doc } : undefined));
+  render(<ViewerView id={4} t={null} />);
+  const pages = await screen.findAllByRole("article");
+  expect(pages.map((page) => within(page).getByRole("heading").textContent)).toEqual(["Page 1", "Page 2"]);
+  expect(pages[1]).toHaveTextContent("No text was read from this page.");
+  expect(screen.getByRole("heading", { level: 1, name: "Scan.tiff" }).closest("header")).toHaveTextContent("2 pages");
+});
+
+test("a slide from a document or a picture names its kind", () => {
+  const shown = (source: object) => sectionLabel(section(0, 5, "slide", { id: 1, text: "", image: "", source }) as Section);
+  expect(shown({ file: "Report.docx", kind: "document", page: 3 })).toBe("Document: Report.docx, page 3");
+  expect(shown({ file: "chart.png", kind: "image", page: 1 })).toBe("Picture: chart.png, page 1");
+  expect(shown({ file: "Roadmap.pdf", kind: "pdf", page: 2 })).toBe("PDF: Roadmap.pdf, page 2");
 });
 
 test("a quick upload's header says so plainly", async () => {

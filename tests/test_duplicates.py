@@ -5,7 +5,7 @@ from conftest import place_with
 from slimstore.duplicates import KEEP_ORDER, find_duplicates
 from slimstore.inventory import Inventory
 from slimstore.models import PLACE_KINDS
-from slimstore.pdfs import add_pdf
+from slimstore.documents import add_document
 from slimstore.probe import sha256_of
 from slimstore.scan import scan_place
 
@@ -57,7 +57,7 @@ def test_removed_files_do_not_count(cat, samples, tmp_path):
 
 
 def test_a_file_added_through_the_app_is_not_a_duplicate(cat, samples, tmp_path):
-    add_pdf(cat, samples.pdf)
+    add_document(cat, samples.pdf, data_dir=tmp_path / "data")
     scan_place(cat, place_with(tmp_path / "team", samples.pdf), name="Team site", kind="shared_site")
     assert find_duplicates(cat) == []
 

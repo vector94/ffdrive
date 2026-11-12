@@ -12,7 +12,8 @@ from fastapi.testclient import TestClient
 from conftest import place_with
 from slimstore.db import connect
 from slimstore.models import Sentence
-from slimstore.pdfs import add_pdf, render_page
+from slimstore.documents import add_document, page_picture, render_page
+from slimstore.probe import sha256_of
 from slimstore.web.app import create_app
 
 
@@ -90,7 +91,7 @@ def folder_with(tmp_path, *files):
     folder = tmp_path / "files"; (folder / "sub").mkdir(parents=True)
     for src in files:
         shutil.copyfile(src, folder / src.name)
-    (folder / "sub" / "notes.txt").write_text("not a recording")
+    (folder / "sub" / "notes.csv").write_text("not a recording,nor a document\n")
     return folder
 
 
@@ -100,7 +101,7 @@ def items(client, kind):
 
 def test_a_folder_is_processed_pdfs_first_and_other_files_are_listed(samples, client, tmp_path):
     reply = client.post("/api/add", json={"path": str(folder_with(tmp_path, samples.video, samples.pdf))}).json()
-    assert reply == {"queued": ["Roadmap.pdf", "Kick off.mp4"], "skipped": ["notes.txt"]}
+    assert reply == {"queued": ["Roadmap.pdf", "Kick off.mp4"], "skipped": ["notes.csv"]}
     jobs = wait(client)
     assert [(j["name"], j["status"], j["step"]) for j in jobs] == [("Roadmap.pdf", "done", "pages"),
                                                                     ("Kick off.mp4", "done", "package")]
@@ -127,7 +128,7 @@ def test_a_pdf_reads_page_by_page(samples, client, tmp_path):
 
 
 def test_a_page_picture_left_by_an_earlier_catalogue_is_never_shown(client, cat, samples, tmp_path):
-    ids = add_pdf(cat, samples.pdf)
+    ids = add_document(cat, samples.pdf, data_dir=tmp_path / "data")
     pages = tmp_path / "data" / "pages"
     pages.mkdir(parents=True, exist_ok=True)
     (pages / f"{ids[0]}.png").write_bytes(b"an earlier catalogue's picture")  # slide ids start again in a new one
@@ -138,13 +139,56 @@ def test_a_page_picture_left_by_an_earlier_catalogue_is_never_shown(client, cat,
 
 
 def test_deleting_a_pdf_removes_its_page_pictures(client, cat, samples, tmp_path):
-    ids = add_pdf(cat, samples.pdf)
+    ids = add_document(cat, samples.pdf, data_dir=tmp_path / "data")
     for slide_id in ids[:2]:
         assert client.get(f"/api/slides/{slide_id}/image").status_code == 200
     pages = tmp_path / "data" / "pages"
     assert len(list(pages.iterdir())) == 2
     assert client.delete(f"/api/items/{cat.get_slide(ids[0]).origin_source_id}").status_code == 200
     assert list(pages.iterdir()) == []
+
+
+def test_documents_and_pictures_go_before_recordings_and_read_page_by_page(client, samples, documents, tmp_path):
+    folder = folder_with(tmp_path, samples.video_no_audio, documents.files[".docx"], documents.files[".png"])
+    reply = client.post("/api/add", json={"path": str(folder)}).json()
+    assert reply == {"queued": ["Picture.png", "Report.docx", "no audio.mp4"], "skipped": ["notes.csv"]}
+    jobs = wait(client)
+    assert [(j["name"], j["kind"], j["status"], j["message"]) for j in jobs] == [
+        ("Picture.png", "image", "done", "1 page"), ("Report.docx", "document", "done", "1 page"),
+        ("no audio.mp4", "recording", "done", "")]
+    for item in items(client, "document") + items(client, "image"):
+        doc = client.get(f"/api/items/{item['id']}").json()
+        assert (doc["kind"], doc["item"]["pages"], len(doc["pages"])) == (item["kind"], 1, 1)
+        assert "Launch plan" in doc["pages"][0]["text"]
+        picture = client.get(doc["pages"][0]["image"])
+        assert (picture.status_code, picture.headers["content-type"]) == (200, "image/png")
+    for name in ("Picture.slim", "Report.slim", "no audio.slim"):
+        assert sorted(p.name for p in (tmp_path / "data" / "out" / name).iterdir()) == [
+            "figures", "manifest.json", "slides", "thumbnails"]
+
+
+def test_an_office_page_is_drawn_again_when_its_picture_is_gone(client, cat, documents, tmp_path):
+    ids = add_document(cat, documents.files[".pptx"], data_dir=tmp_path / "data")
+    shutil.rmtree(tmp_path / "data" / "pages")
+    assert client.get(f"/api/slides/{ids[2]}/image").status_code == 200
+    sha = sha256_of(documents.files[".pptx"])
+    assert all(page_picture(tmp_path / "data", sha, n).exists() for n in range(1, 5))  # one conversion, every page
+
+
+def test_a_damaged_document_says_so_plainly_with_the_details_apart(client, documents):
+    client.post("/api/add", json={"path": str(documents.broken[".docx"])})
+    job = wait(client)[0]
+    assert (job["kind"], job["status"]) == ("document", "failed")
+    assert job["message"] == "this file could not be read: it may be damaged or password-protected"
+    assert job["detail"] == "LibreOffice cannot open it: it may be damaged or password-protected"
+
+
+def test_an_uploaded_document_is_processed(client, documents, tmp_path):
+    with documents.files[".epub"].open("rb") as f:
+        reply = client.post("/api/upload", files=[("files", ("Report.epub", f, "application/epub+zip"))]).json()
+    assert reply["queued"] == ["Report.epub"] and wait(client)[0]["status"] == "done"
+    [item] = items(client, "document")
+    assert (item["name"], item["pages"]) == ("Report.epub", 1)
 
 
 def test_an_uploaded_file_is_processed_and_kept_in_the_data_folder(samples, client, tmp_path):
@@ -328,7 +372,7 @@ def test_a_scan_replies_with_its_report(client, samples, locked_pdf, tmp_path):
     assert reply == {"place_id": reply["place_id"], "place_name": "Team site", "root": str(team.resolve()),
                      "files": 4, "new": 4, "changed": 0,
                      "removed": 0, "empty": 1, "unreadable": 1, "total_bytes": pdf + locked + 7,
-                     "by_kind": {"pdf": {"files": 2, "bytes": pdf + locked}, "other": {"files": 2, "bytes": 7}},
+                     "by_kind": {"pdf": {"files": 2, "bytes": pdf + locked}, "document": {"files": 2, "bytes": 7}},
                      "unopened_folders": [{"path": str((team / "HR").resolve()), "reason": "Permission denied"}]}
 
 
@@ -345,7 +389,7 @@ def test_places_give_each_place_its_totals_and_its_flagged_files_by_name(client,
          "by_kind": {"pdf": {"files": 1, "bytes": pdf}}, "empty": 0, "unreadable": 0, "flagged": []},
         {"name": "Team site", "root": str(team.resolve()), "kind": "shared_site", "files": 4,
          "bytes": pdf + locked + 7,
-         "by_kind": {"pdf": {"files": 2, "bytes": pdf + locked}, "other": {"files": 2, "bytes": 7}},
+         "by_kind": {"pdf": {"files": 2, "bytes": pdf + locked}, "document": {"files": 2, "bytes": 7}},
          "empty": 1, "unreadable": 1, "flagged": [  # by path, each with why (8.8)
              {"path": str((team / "Locked roadmap.pdf").resolve()), "state": "unreadable",
               "note": "password-protected"},

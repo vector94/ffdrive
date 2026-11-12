@@ -20,22 +20,34 @@ Not built yet: search and ask, the knowledge graph, clean-up and the bin, and le
 
 ## Run the app
 
-You need macOS, [uv](https://docs.astral.sh/uv/), ffmpeg and Tesseract.
+You need macOS, [uv](https://docs.astral.sh/uv/), ffmpeg, Tesseract and LibreOffice, which turns Office files into pages.
 
 ```bash
 brew install uv ffmpeg tesseract   # once
+brew install --cask libreoffice    # once
 uv sync                            # installs Python 3.12 and the packages
 uv run slimstore app               # opens http://127.0.0.1:8000 in your browser
 ```
 
-1. In **Library**, add a file or a folder by its path, or upload files. PDFs are processed first, so recordings can match their pages.
+Slimstore processes these files:
+
+| Kind | Files | How it reads them |
+|---|---|---|
+| Recordings | MP4, MOV, M4V, MKV, WebM, AVI, WMV, M4A, MP3, WAV, AAC, OGG, FLAC | Speech to text, one picture per slide, each sentence linked to its slide |
+| PDFs | PDF | One slide per page, with the page's own text |
+| Documents | TXT, MD, HTML, HTM, XHTML, SVG, EPUB, XPS, FB2, MOBI, CBZ, DOCX, PPTX, XLSX, ODT, ODP | One slide per page, with the page's own text and the pictures embedded in it; LibreOffice first turns the Office files into PDF. A CBZ is pictures, so it is read like pictures |
+| Pictures | PNG, JPG, JPEG, GIF, BMP, TIF, TIFF, WebP | One slide per page, its text read by Tesseract |
+
+Every processed file gets a package, `data/out/<name>.slim`, of the same shape: `manifest.json` and the folders `slides/`, `thumbnails/` and `figures/`, left empty when the file has nothing for them.
+
+1. In **Library**, add a file or a folder by its path, or upload files. PDFs, documents and pictures are processed first, so recordings can match their pages.
 2. Each file shows its steps, a bar and the time taken, and joins the list of files when it's done.
 3. **Open** a recording to read it in time order: the slides on the left, the selected slide large, and on the right what was said, with a **Check** tab that says why each step decided what it did. **Delete** removes Slimstore's results, never the file itself.
 4. In **Storage**, scan a folder as a place: what it holds, the identical files across places, and how much clean-up would save. Scanning only reads files.
 
 The first recording downloads the speech-to-text model, about 1.6 GB. For a quick try, use the small model: `uv run slimstore app --model tiny.en`. Everything stays on your laptop. The app only listens on `127.0.0.1`, and results go into `data/`, which git ignores. Stop the app with Ctrl+C.
 
-There is also a command line: `uv run slimstore pdf add Roadmap.pdf` and `uv run slimstore process "Kick off.mp4"`.
+There is also a command line: `uv run slimstore add Roadmap.pdf Report.docx` and `uv run slimstore process "Kick off.mp4"`.
 
 ## Documents
 
@@ -54,7 +66,7 @@ uv run pytest -m "not slow"     # the quick tests, about two minutes
 uv run pytest                   # everything; downloads a small speech-to-text model the first time
 ```
 
-The tests make their own sample files with known slide timings (`tests/samples.py`) and keep them in pytest's cache folder between runs.
+The tests make their own sample files with known slide timings (`tests/samples.py`) and keep them in pytest's cache folder between runs. The samples of the documents need LibreOffice, and Calibre for the MOBI one: `brew install --cask calibre`.
 
 ## Changing the UI
 

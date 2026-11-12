@@ -14,33 +14,46 @@ def test_cannot_open(db, samples, tmp_path, capsys):
     assert "cannot open" in capsys.readouterr().err
 
 
-def test_pdf_add_reports_copies(db, samples, tmp_path, capsys):
-    main(["--data", str(tmp_path / "data"), "pdf", "add", str(samples.pdf), str(samples.pdf_copy)])
+def test_add_reports_copies(db, samples, tmp_path, capsys):
+    main(["--data", str(tmp_path / "data"), "add", str(samples.pdf), str(samples.pdf_copy)])
     out = capsys.readouterr().out
     assert "Roadmap.pdf: 4 slides added" in out and "Roadmap (1).pdf: already in the catalogue" in out
+    assert (tmp_path / "data" / "out" / "Roadmap.slim" / "manifest.json").exists()
 
 
-def test_pdf_add_cannot_open_a_broken_file(db, tmp_path, capsys):
+def test_add_takes_documents_and_pictures_into_the_package_folder_given(db, documents, tmp_path, capsys):
+    args = ["--data", str(tmp_path / "data"), "add", "--out", str(tmp_path / "packages")]
+    assert main([*args, str(documents.files[".odp"]), str(documents.files[".gif"])]) == 0
+    assert capsys.readouterr().out.splitlines() == ["Roadmap.odp: 4 slides added", "Picture.gif: 1 slide added"]
+    assert sorted(p.name for p in (tmp_path / "packages").iterdir()) == ["Picture.slim", "Roadmap.slim"]
+
+
+def test_add_refuses_a_file_that_is_not_read_page_by_page(db, samples, tmp_path, capsys):
+    assert main(["--data", str(tmp_path / "data"), "add", str(samples.video)]) == 2
+    assert capsys.readouterr().err == f"cannot add: {samples.video}: not a PDF, document or picture\n"
+
+
+def test_add_cannot_open_a_broken_file(db, tmp_path, capsys):
     bad = tmp_path / "broken.pdf"; bad.write_bytes(b"not a pdf")
-    assert main(["--data", str(tmp_path / "data"), "pdf", "add", str(bad)]) == 2
+    assert main(["--data", str(tmp_path / "data"), "add", str(bad)]) == 2
     assert "cannot open" in capsys.readouterr().err
 
 
-def test_pdf_add_reports_a_password_protected_pdf(db, locked_pdf, tmp_path, capsys):
-    assert main(["--data", str(tmp_path / "data"), "pdf", "add", str(locked_pdf)]) == 2
+def test_add_reports_a_password_protected_pdf(db, locked_pdf, tmp_path, capsys):
+    assert main(["--data", str(tmp_path / "data"), "add", str(locked_pdf)]) == 2
     err = capsys.readouterr().err
     assert "cannot open" in err and "password" in err
 
 
 def test_the_command_line_says_how_to_start_postgres(monkeypatch, capsys, tmp_path):
     monkeypatch.setenv("SLIMSTORE_DATABASE_URL", "postgresql://slimstore:x@127.0.0.1:1/slimstore")
-    assert main(["--data", str(tmp_path), "pdf", "add", "a.pdf"]) == 2
+    assert main(["--data", str(tmp_path), "add", "a.pdf"]) == 2
     assert "docker compose up -d postgres" in capsys.readouterr().err
 
 
 def test_a_malformed_address_gives_a_message_and_no_traceback(capsys, tmp_path):
     bad = "postgresql://slimstore:s3cr%zzet@127.0.0.1:5433/slimstore"
-    assert main(["--db", bad, "--data", str(tmp_path), "pdf", "add", "a.pdf"]) == 2
+    assert main(["--db", bad, "--data", str(tmp_path), "add", "a.pdf"]) == 2
     err = capsys.readouterr().err
     assert "not valid" in err and "Traceback" not in err and "s3cr" not in err
 
@@ -212,7 +225,7 @@ def test_the_app_listens_on_this_laptop_only(db, tmp_path, monkeypatch):
 @pytest.mark.slow
 def test_process_end_to_end(db, samples, tmp_path, capsys):
     data = str(tmp_path / "data")
-    main(["--data", data, "pdf", "add", str(samples.pdf)])
+    main(["--data", data, "add", str(samples.pdf)])
     assert main(["--data", data, "process", str(samples.video), "--model", "tiny.en"]) == 0
     out = capsys.readouterr().out
     assert "Kick off.mp4:" in out and "saved" in out and "Kick off.slim" in out

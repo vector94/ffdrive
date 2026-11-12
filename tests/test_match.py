@@ -5,7 +5,7 @@ from PIL import Image
 
 from slimstore.fingerprint import phash_of
 from slimstore.match import MatchResult, SlideCandidate, find_or_add_slide, iter_merge_builds, merge_builds
-from slimstore.pdfs import add_pdf
+from slimstore.documents import add_document
 from slimstore.screen import classify
 from slimstore.stretches import Stretch, capture
 from slimstore.text import ocr_text, same_words, words_in_common
@@ -66,7 +66,7 @@ def frame_at(samples, start, end):
 
 
 def test_a_pdf_slide_is_found_and_nothing_is_saved(cat, samples, tmp_path):
-    ids = add_pdf(cat, samples.pdf)
+    ids = add_document(cat, samples.pdf, data_dir=tmp_path)
     rec = cat.add_source("recording", samples.video, 1, "r" * 64)
     img = frame_at(samples, 14.0, 24.0)
     res = find_or_add_slide(cat, rec, img, ocr_text(img), slides_dir=tmp_path / "slides")
@@ -163,7 +163,7 @@ def test_nearly_identical_pictures_with_conflicting_numbers_stay_apart(cat, tmp_
 
 
 def test_each_match_says_why(cat, samples, tmp_path):
-    ids = add_pdf(cat, samples.pdf)
+    ids = add_document(cat, samples.pdf, data_dir=tmp_path)
     rec = cat.add_source("recording", samples.video, 1, "r" * 64)
     page = frame_at(samples, 14.0, 24.0)
     found = find_or_add_slide(cat, rec, page, ocr_text(page), slides_dir=tmp_path / "slides")

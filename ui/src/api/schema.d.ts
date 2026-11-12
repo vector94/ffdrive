@@ -385,7 +385,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "pdf" | "recording";
+            kind: "pdf" | "document" | "image" | "recording";
             /** Message */
             message: string;
             /** Name */
@@ -436,30 +436,56 @@ export interface components {
             /** Step */
             step: string;
         };
-        /** PdfDocument */
-        PdfDocument: {
+        /** Page */
+        Page: {
+            /** Image */
+            image: string;
+            /** Page */
+            page: number;
+            /** Slide Id */
+            slide_id: number;
+            /** Text */
+            text: string;
+        };
+        /**
+         * PageSource
+         * @description 幻灯片是某个按页读取的文件的一页：文件名、它的类别和页码。
+         */
+        PageSource: {
+            /** File */
+            file: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "pdf" | "document" | "image";
+            /** Page */
+            page: number;
+        };
+        /** PagedDocument */
+        PagedDocument: {
             /** Id */
             id: number;
-            item: components["schemas"]["PdfItem"];
+            item: components["schemas"]["PagedItem"];
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
              */
-            kind: "pdf";
+            kind: "document" | "image" | "pdf";
             /** Name */
             name: string;
             /** Pages */
-            pages: components["schemas"]["PdfPage"][];
+            pages: components["schemas"]["Page"][];
         };
-        /** PdfItem */
-        PdfItem: {
+        /** PagedItem */
+        PagedItem: {
             /** Id */
             id: number;
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
              */
-            kind: "pdf";
+            kind: "document" | "image" | "pdf";
             /** Name */
             name: string;
             /** Pages */
@@ -470,24 +496,6 @@ export interface components {
             places: string[];
             /** Size Before */
             size_before: number;
-        };
-        /** PdfPage */
-        PdfPage: {
-            /** Image */
-            image: string;
-            /** Page */
-            page: number;
-            /** Slide Id */
-            slide_id: number;
-            /** Text */
-            text: string;
-        };
-        /** PdfSource */
-        PdfSource: {
-            /** Page */
-            page: number;
-            /** Pdf */
-            pdf: string;
         };
         /** PictureSource */
         PictureSource: {
@@ -654,7 +662,7 @@ export interface components {
             /** Image */
             image: string;
             /** Source */
-            source: components["schemas"]["PdfSource"] | components["schemas"]["PictureSource"];
+            source: components["schemas"]["PageSource"] | components["schemas"]["PictureSource"];
             /** Text */
             text: string;
         };
@@ -795,7 +803,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": (components["schemas"]["PdfItem"] | components["schemas"]["RecordingItem"])[];
+                    "application/json": (components["schemas"]["PagedItem"] | components["schemas"]["RecordingItem"])[];
                 };
             };
             /** @description Validation Error */
@@ -826,7 +834,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RecordingDocument"] | components["schemas"]["PdfDocument"];
+                    "application/json": components["schemas"]["RecordingDocument"] | components["schemas"]["PagedDocument"];
                 };
             };
             /** @description Validation Error */

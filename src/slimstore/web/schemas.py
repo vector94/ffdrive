@@ -10,6 +10,8 @@ from pydantic import BaseModel, Field
 
 from slimstore.models import PlaceKind
 
+PagedKind = Literal["pdf", "document", "image"]  # 按页读取的文件
+
 
 class KindTotals(BaseModel):
     files: int
@@ -97,7 +99,7 @@ class JobReply(BaseModel):
     id: int
     name: str
     path: str
-    kind: Literal["pdf", "recording"]
+    kind: Literal["pdf", "document", "image", "recording"]
     status: Literal["waiting", "working", "done", "failed"]
     step: str | None
     message: str
@@ -109,8 +111,8 @@ class JobReply(BaseModel):
     finished: float | None
 
 
-class PdfItem(BaseModel):
-    kind: Literal["pdf"]
+class PagedItem(BaseModel):
+    kind: PagedKind
     id: int
     name: str
     path: str
@@ -130,11 +132,13 @@ class RecordingItem(BaseModel):
     size_after: int | None
 
 
-LibraryItem = Annotated[PdfItem | RecordingItem, Field(discriminator="kind")]
+LibraryItem = Annotated[PagedItem | RecordingItem, Field(discriminator="kind")]
 
 
-class PdfSource(BaseModel):
-    pdf: str
+class PageSource(BaseModel):
+    """幻灯片是某个按页读取的文件的一页：文件名、它的类别和页码。"""
+    file: str
+    kind: PagedKind
     page: int
 
 
@@ -146,7 +150,7 @@ class SlideInfo(BaseModel):
     id: int
     text: str
     image: str
-    source: PdfSource | PictureSource
+    source: PageSource | PictureSource
 
 
 class SentenceReply(BaseModel):
@@ -174,22 +178,22 @@ class RecordingDocument(BaseModel):
     item: RecordingItem  # its row in the library: where it is, its places, length and sizes
 
 
-class PdfPage(BaseModel):
+class Page(BaseModel):
     page: int
     slide_id: int
     text: str
     image: str
 
 
-class PdfDocument(BaseModel):
-    kind: Literal["pdf"]
+class PagedDocument(BaseModel):
+    kind: PagedKind
     id: int
     name: str
-    pages: list[PdfPage]
-    item: PdfItem
+    pages: list[Page]
+    item: PagedItem
 
 
-Document = Annotated[RecordingDocument | PdfDocument, Field(discriminator="kind")]
+Document = Annotated[RecordingDocument | PagedDocument, Field(discriminator="kind")]
 
 
 class AddReply(BaseModel):

@@ -1,11 +1,12 @@
 import type { Section } from "../../api/client";
+import { KIND_NAMES } from "../../lib/kinds";
 
-/** What a section shows, in plain words: the PDF page, a new picture, the speaker, or no slide. */
+/** 一段显示的是什么，用平常的话说：某个文件的一页、一张新图、只有讲话的人，或者没有幻灯片。 */
 export function sectionLabel(section: Section): string {
   if (section.kind === "speaker_only") return "Speaker only";
   if (section.kind === "none" || section.slide === null) return "No slide";
   const source = section.slide.source;
-  return "pdf" in source ? `PDF: ${source.pdf}, page ${source.page}` : "New picture";
+  return "file" in source ? `${KIND_NAMES[source.kind]}: ${source.file}, page ${source.page}` : "New picture";
 }
 
 /** The section on screen at `t` seconds: the last one that starts by then; the first when there is no `t`. */

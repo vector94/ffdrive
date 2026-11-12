@@ -7,10 +7,14 @@ import { count } from "../../lib/format";
 import { PRIMARY } from "../../lib/styles";
 
 const INPUT = "w-full rounded-md border border-line bg-surface px-3 py-2 text-[15px] placeholder:text-muted";
+// 上传时能选的文件：录像和声音，以及按页读取的文件，与服务器的 kinds.py 一致
+const ACCEPTED = ["video/*", "audio/*", ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".webp",
+  ".txt", ".md", ".html", ".htm", ".xhtml", ".svg", ".epub", ".xps", ".fb2", ".mobi", ".cbz", ".docx", ".pptx",
+  ".xlsx", ".odt", ".odp"].join(",");
 
 type Note = { text: string; problem: boolean } | null;
 
-/** Adds files to process, by their path on this computer or by upload. Recordings and PDFs are processed. */
+/** 按这台电脑上的路径或者上传，加入要处理的文件。能处理录像、PDF、文档和图片。 */
 export function AddFiles({ onQueued }: { onQueued: () => void }) {
   const [path, setPath] = useState("");
   const [busy, setBusy] = useState(false);
@@ -56,8 +60,8 @@ export function AddFiles({ onQueued }: { onQueued: () => void }) {
   return (
     <Section title="Add files">
       <p className="mb-4 max-w-3xl text-sm text-muted">
-        Files stay where they are. Slimstore reads them and keeps what it makes in its own folder. PDFs go first, so
-        recordings can find their pages.
+        Files stay where they are. Slimstore reads them and keeps what it makes in its own folder. PDFs, documents and
+        pictures go first, so recordings can find their pages.
       </p>
       <div className="grid gap-x-8 gap-y-5 lg:grid-cols-2">
         <form onSubmit={add}>
@@ -73,7 +77,7 @@ export function AddFiles({ onQueued }: { onQueued: () => void }) {
         <form onSubmit={upload}>
           <div className="flex items-end gap-3">
             <Field id={ids.files} label="Or upload files" className="min-w-0 flex-1">
-              <input id={ids.files} ref={chooser} type="file" multiple accept="video/*,audio/*,.pdf"
+              <input id={ids.files} ref={chooser} type="file" multiple accept={ACCEPTED}
                 onChange={() => setUploadNote(null)}
                 className={`${INPUT} py-1.5 file:mr-3 file:rounded file:border-0 file:bg-cobalt-soft file:px-3 file:py-1 file:text-sm file:font-medium file:text-cobalt`} />
             </Field>

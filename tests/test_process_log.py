@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from conftest import place_with
 from slimstore.library import delete_results
 from slimstore.models import Sentence
-from slimstore.pdfs import add_pdf
+from slimstore.documents import add_document
 from slimstore.pipeline import process_recording
 from slimstore.scan import scan_place
 from slimstore.web.app import create_app
@@ -31,7 +31,7 @@ def process(cat, tmp_path, recording, **kw):
 @pytest.fixture
 def kick_off(cat, samples, tmp_path):
     """Kick off.mp4, processed once after its PDF; its id."""
-    add_pdf(cat, samples.pdf)
+    add_document(cat, samples.pdf, data_dir=tmp_path / "data")
     return process(cat, tmp_path, samples.video)
 
 

@@ -7,12 +7,12 @@ import { scrollIntoContainer } from "../../lib/scroll";
 import { usePolling } from "../../lib/usePolling";
 import { CheckPanel } from "./CheckPanel";
 import { Filmstrip } from "./Filmstrip";
-import { PdfPages } from "./PdfPages";
+import { Pages } from "./Pages";
 import { sectionAt } from "./sections";
 import { SlideStage } from "./SlideStage";
 import { Transcript } from "./Transcript";
 
-/** One file, read in order: a recording as its sections in time, or a PDF as its pages. */
+/** One file, read in order: a recording as its sections in time, or a PDF, document or picture as its pages. */
 export function ViewerView({ id, t }: { id: number; t: number | null }) {
   const doc = usePolling((signal) => getJson<Document>(`/api/items/${id}`, { signal }).then((r) => r.data), 0, false);
   if (doc.error) {
@@ -29,7 +29,7 @@ export function ViewerView({ id, t }: { id: number; t: number | null }) {
   return (
     <div>
       <Header doc={doc.data} />
-      {doc.data.kind === "pdf" ? <PdfPages doc={doc.data} /> : <RecordingViewer doc={doc.data} t={t} />}
+      {doc.data.kind === "recording" ? <RecordingViewer doc={doc.data} t={t} /> : <Pages doc={doc.data} />}
     </div>
   );
 }

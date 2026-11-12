@@ -87,6 +87,15 @@ test("the kind bar has a text legend, not only colours", async () => {
   expect(within(row).getByText(exactly("PDFs 400.0 MB"))).toBeInTheDocument();
 });
 
+test("documents and pictures have their own part of the kind bar", async () => {
+  const shared = { ...TEAM, by_kind: { document: { files: 3, bytes: 2_000_000 }, image: { files: 9, bytes: 5_000_000 } } };
+  serve(storage({ "/api/places": { body: [shared] } }));
+  render(<StorageView />);
+  const row = (await screen.findByRole("rowheader", { name: /^Team site/ })).closest("tr")!;
+  expect(within(row).getByText(exactly("Documents 2.0 MB"))).toBeInTheDocument();
+  expect(within(row).getByText(exactly("Pictures 5.0 MB"))).toBeInTheDocument();
+});
+
 test("duplicates come 25 at a time", async () => {
   const fetch = serve((url, init) => {
     if (url.pathname !== "/api/duplicates") return storage()(url, init);
