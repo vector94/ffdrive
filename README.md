@@ -82,6 +82,11 @@ ollama pull gemma4:e4b-it-qat                       # writes the answer from the
 
 Search by meaning uses EmbeddingGemma 2, which runs inside ffdrive. It is downloaded once, 1.5 GB into the Hugging Face cache, the first time files are indexed; after that it works offline. To fetch it before going offline, and to make files processed before search existed searchable, run `uv run ffdrive index`. Without it, search still finds passages by their words. Without Ollama, search still shows the passages it finds, without a written answer. On Linux, if OpenSearch stops at start with a message about `vm.max_map_count`, raise it with `sudo sysctl -w vm.max_map_count=262144`.
 
+Two things to know before using search with files that are not open to everyone:
+
+- **Who sees what.** `uv run ffdrive app --principal hr` makes the app search and answer as someone allowed in the places open to `hr`, as well as those open to everyone; `uv run ffdrive place-access "HR folder" hr` says who may open a place. This limits search and answers only: the Library and the viewer still show every file, so do not give the app to someone who may not see everything yet.
+- **The search engine has no password.** OpenSearch listens only on this laptop (127.0.0.1:9200), but anything running on the laptop can read it, and in principle so could a malicious web page open in a browser on the same laptop. Fine for a demo on your own laptop; a real deployment needs OpenSearch's security plugin turned on.
+
 ### Start it
 
 On every system, in the folder you cloned:
