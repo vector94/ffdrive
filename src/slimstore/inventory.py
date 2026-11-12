@@ -32,7 +32,10 @@ class ReservedPlaceNameError(PlaceRefused):
 
 
 class ScanRunningError(PlaceRefused):
-    """Another scan is changing the places, in this process or another. It is refused rather than waited for."""
+    """A scan, or the forgetting of a place, is already changing the places, in this process or another.
+
+    The new one is refused at once rather than made to wait.
+    """
 
 
 class UnknownPlaceError(LookupError):
@@ -46,9 +49,10 @@ class Inventory:
         self._conn = catalogue.connection
 
     def take_scan_lock(self) -> None:
-        """Inside a transaction: keep every other scan out until it ends, whichever process runs it.
+        """Inside a transaction: keep every other scan, and every forgetting of a place, out until it ends, whichever
+        process runs it.
 
-        Raises ScanRunningError at once, without waiting, when another scan holds the lock.
+        Raises ScanRunningError at once, without waiting, when one of them holds the lock.
         """
         if not self._conn.execute("SELECT pg_try_advisory_xact_lock(hashtext('slimstore-scan'))").fetchone()[0]:
             raise ScanRunningError("a scan is already running")

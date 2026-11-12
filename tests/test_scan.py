@@ -110,7 +110,7 @@ def test_overlapping_places_are_refused(cat, tmp_path):
 @pytest.mark.parametrize("first, second, refusal", [("Team", "team", "is already scanned as the place 'A'"),
                                                      ("Team", "team/Sub", "is inside the place 'A'"),
                                                      ("Team/Sub", "TEAM", "holds the place 'A'")])
-def test_a_folder_written_in_other_letter_case_is_still_the_same_folder(cat, tmp_path, first, second, refusal):
+def test_letter_case_never_hides_an_overlap_with_another_place(cat, tmp_path, first, second, refusal):
     (tmp_path / "Team" / "Sub").mkdir(parents=True)
     if not (tmp_path / "team").exists():
         pytest.skip("this volume tells letter case apart, so Team and team are two folders")
