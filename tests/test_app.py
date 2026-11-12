@@ -176,13 +176,6 @@ def test_a_path_that_does_not_exist_is_refused(client, tmp_path):
     assert client.post("/api/add", json={"path": str(tmp_path / "nowhere")}).status_code == 400
 
 
-def test_the_page_loads_and_fetches_nothing_from_the_internet(client):
-    for url in ("/", "/static/app.js", "/static/style.css"):
-        reply = client.get(url)
-        assert reply.status_code == 200 and "http://" not in reply.text and "https://" not in reply.text
-    assert "Slimstore" in client.get("/").text
-
-
 def test_thumbnails_come_only_from_their_own_folder(client, tmp_path):
     (tmp_path / "data" / "thumbnails").mkdir(parents=True)
     (tmp_path / "data" / "secret.txt").write_text("not a thumbnail")  # a file that exists, beside the folder

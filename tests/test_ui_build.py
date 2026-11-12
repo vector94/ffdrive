@@ -52,9 +52,9 @@ def test_the_built_pages_files_are_served(client):
         assert client.get(name).status_code == 200, name
 
 
-def test_the_old_page_is_at_classic_until_it_is_replaced(client):
-    reply = client.get("/classic")
-    assert reply.status_code == 200 and "app.js" in reply.text
+def test_the_old_check_page_is_gone(client):  # the React app covers everything it did
+    for url in ("/classic", "/static/app.js", "/static/style.css"):
+        assert client.get(url).status_code == 404, url
 
 
 def test_the_built_page_loads_nothing_from_the_internet():
