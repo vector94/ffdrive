@@ -15,17 +15,21 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from ffdrive import db
-from ffdrive.models import (PRESENT_STATES, LinkedSentence, LogEntry, PackageMeta, PieceRecord, ScreenKind, Sentence,
-                            SlideRecord,
-                              SlideSpan, SourceRecord)
+from ffdrive.kinds import PAGED_KINDS
+from ffdrive.models import (PRESENT_STATES, FigureRecord, LinkedSentence, LogEntry, PackageMeta, PieceRecord,
+                            ScreenKind, Sentence, SlideRecord, SlideSpan, SourceRecord)
 
 APP_PLACE = "Added in the app"  # where files added through the app or `ffdrive process` live; not storage
 
 TABLES = ("places", "contents", "files", "content_versions", "slides", "spans", "sentences", "steps", "process_log",
-          "pieces", "piece_vectors", "outbox", "question_log")
+          "pieces", "piece_vectors", "outbox", "question_log", "figures", "cleanup_marks", "cleanup_history")
 
 _PIECE = ("SELECT id, content_id, ordinal, slide_id, page_number, start_s, end_s, speaker, slide_text, spoken_text, "
           "resolved_text, exact_codes, source_date, date_source, superseded_in, successor_id FROM pieces")
+
+# The packages that can take their file's place: a recording's smaller version and a PDF's smaller copy. The others,
+# such as a document's, point to the pages of the file, which stays.
+_REPLACES_FILE = "(kind = 'recording' OR package_level IS NOT DISTINCT FROM 'pdf')"  # never NULL, so NOT works too
 
 # A "source" is a content (one row per SHA-256) that was added for processing; its path is the one it was first added under.
 _SOURCE = "SELECT c.id, c.kind, c.added_path, c.size_bytes, c.sha256 FROM contents c WHERE c.added_for_processing"
@@ -44,7 +48,7 @@ _dumps = partial(json.dumps, default=_plain)
 
 
 class SourceInUseError(Exception):
-    """A PDF whose pages processed recordings point to cannot be removed before those recordings."""
+    """按页读取的文件（PDF、文档、图片），只要还有处理过的录像指向它的页，就不能先于这些录像删除。"""
 
     def __init__(self, source_id: int, users: list[str]):
         super().__init__(f"used by {', '.join(users)}")
@@ -100,8 +104,8 @@ class Catalogue:
 
     # --- sources -------------------------------------------------------------------------------
 
-    def add_source(self, kind: Literal["pdf", "pptx", "recording"], path: Path, size_bytes: int, sha256: str,
-                   details: dict | None = None) -> int:
+    def add_source(self, kind: Literal["pdf", "pptx", "document", "image", "recording"], path: Path, size_bytes: int,
+                   sha256: str, details: dict | None = None) -> int:
         """Add a file for processing and return its content id. The same content at two paths is one id. `details`
         are what a scan would record of the file: its revision, document number, own date and that date's source."""
         details = details or {}
@@ -174,13 +178,13 @@ class Catalogue:
     def delete_source(self, source_id: int) -> list[Path]:
         """Remove a file and everything processing it added to the catalogue.
 
-        A slide another recording still shows stays, and passes to that recording. A PDF whose pages a
-        recording shows, or a deck whose slides one shows, is refused with SourceInUseError. Returns the pictures of the
-        slides removed.
+        A slide another recording still shows stays, and passes to that recording. A file read page by page (a PDF, a
+        deck, a document or a picture) whose pages a recording shows is refused with SourceInUseError. Returns the
+        pictures no one uses any more: those of the slides removed, and the embedded pictures no other file uses.
         """
         kind = self.source(source_id).kind
         users = self.users_of(source_id)
-        if kind in ("pdf", "pptx") and users:
+        if kind in PAGED_KINDS and users:
             raise SourceInUseError(source_id, [self.source_path(u).name for u in users])
         with self.transaction():
             neighbours = {row[0] for row in self._conn.execute(
@@ -188,8 +192,12 @@ class Catalogue:
                 "UNION SELECT older_id FROM content_versions WHERE newer_id = %s", (source_id, source_id))}
             self._drop_pieces(source_id)
             self._give_back_uses(source_id)
-            for table in ("spans", "sentences", "steps", "process_log"):  # the log goes with the results
+            figures = [path for (path,) in self._conn.execute(
+                "SELECT DISTINCT image_path FROM figures WHERE content_id = %s", (source_id,)).fetchall()]
+            for table in ("spans", "sentences", "steps", "process_log", "figures"):  # the log goes with the results
                 self._conn.execute(f"DELETE FROM {table} WHERE content_id = %s", (source_id,))
+            shared = {path for (path,) in self._conn.execute(
+                "SELECT DISTINCT image_path FROM figures WHERE image_path = ANY(%s)", (figures,)).fetchall()}
             for (slide_id,) in self._conn.execute("SELECT id FROM slides WHERE origin_content_id = %s",
                                                   (source_id,)).fetchall():
                 heir = self._conn.execute("SELECT content_id FROM spans WHERE slide_id = %s ORDER BY content_id "
@@ -214,7 +222,7 @@ class Catalogue:
 
                 refresh_superseded(self, neighbours)
         self._fingerprints = None
-        return [Path(p) for (p,) in gone if p]
+        return [Path(p) for (p,) in gone if p] + [Path(p) for p in figures if p not in shared]
 
     def _drop_pieces(self, content_id: int) -> None:
         """Delete a content's pieces, and queue their removal from the search index."""
@@ -284,19 +292,21 @@ class Catalogue:
         return PackageMeta(Path(row[0]), row[1], row[2], row[3]) if row and row[0] is not None else None
 
     def kept_for(self, content_ids: list[int]) -> tuple[set[Path], set[str]]:
-        """What ffdrive keeps on disk for these contents: the pictures of the slides they show or first showed and
-        their speaker thumbnails, by path; and the SHA-256 of each PDF whose page pictures serve them, their own or
-        one whose pages they show."""
+        """What ffdrive keeps on disk for these contents: the pictures of the slides they show or first showed, their
+        speaker thumbnails and the figures taken from them, by path; and the SHA-256 of each file read page by page
+        whose page pictures serve them, their own or one whose pages they show."""
         pictures = self._conn.execute(
             "SELECT image_path FROM slides WHERE image_path IS NOT NULL AND (origin_content_id = ANY(%(ids)s) "
             "OR id IN (SELECT slide_id FROM spans WHERE content_id = ANY(%(ids)s) AND slide_id IS NOT NULL)) "
-            "UNION SELECT thumbnail FROM spans WHERE thumbnail IS NOT NULL AND content_id = ANY(%(ids)s)",
+            "UNION SELECT thumbnail FROM spans WHERE thumbnail IS NOT NULL AND content_id = ANY(%(ids)s) "
+            "UNION SELECT image_path FROM figures WHERE content_id = ANY(%(ids)s)",
             {"ids": content_ids}).fetchall()
-        pdfs = self._conn.execute(
-            "SELECT sha256 FROM contents WHERE kind = 'pdf' AND (id = ANY(%(ids)s) OR id IN ("
+        paged = self._conn.execute(
+            "SELECT sha256 FROM contents WHERE kind = ANY(%(paged)s) AND (id = ANY(%(ids)s) OR id IN ("
             "SELECT slides.origin_content_id FROM spans JOIN slides ON slides.id = spans.slide_id "
-            "WHERE spans.content_id = ANY(%(ids)s) AND slides.page_number IS NOT NULL))", {"ids": content_ids}).fetchall()
-        return {Path(path) for (path,) in pictures}, {sha256 for (sha256,) in pdfs}
+            "WHERE spans.content_id = ANY(%(ids)s) AND slides.page_number IS NOT NULL))",
+            {"ids": content_ids, "paged": list(PAGED_KINDS)}).fetchall()
+        return {Path(path) for (path,) in pictures}, {sha256 for (sha256,) in paged}
 
     def repeated_pictures(self, content_ids: list[int]) -> list[tuple[Path, int]]:
         """The pictures of slides that more than one of these contents shows or first showed, each with how many of
@@ -309,9 +319,18 @@ class Catalogue:
             "GROUP BY s.id, s.image_path HAVING count(DISTINCT holder) > 1", {"ids": content_ids}).fetchall()]
 
     def package_sizes(self) -> dict[int, int]:
-        """Every package's size, by content: one query for all of them, however many files share them."""
+        """The size of every package that can take its file's place, by content: a recording's smaller version, and
+        a PDF's smaller copy. One query, however many files share them. Other packages, such as a document's, only
+        point to the file's pages, so the file stays; own_package_bytes counts those."""
         return dict(self._conn.execute(
-            "SELECT id, package_bytes FROM contents WHERE package_uri IS NOT NULL").fetchall())
+            f"SELECT id, package_bytes FROM contents WHERE package_uri IS NOT NULL AND {_REPLACES_FILE}").fetchall())
+
+    def own_package_bytes(self, content_ids: list[int]) -> int:
+        """What the packages of these contents that cannot take their file's place take together. The file stays,
+        so they are ffdrive's own data. Every package is counted either here or in package_sizes, never in both."""
+        return self._conn.execute(
+            "SELECT COALESCE(sum(package_bytes), 0)::bigint FROM contents "
+            f"WHERE id = ANY(%s) AND package_uri IS NOT NULL AND NOT {_REPLACES_FILE}", (content_ids,)).fetchone()[0]
 
     def package_of(self, content_id: int) -> tuple[Path, int] | None:
         row = self._conn.execute("SELECT package_uri, package_bytes FROM contents WHERE id = %s",
@@ -361,6 +380,23 @@ class Catalogue:
         rows = self._conn.execute("SELECT id FROM slides WHERE origin_content_id = %s ORDER BY page_number, id",
                                   (source_id,)).fetchall()
         return [r[0] for r in rows]
+
+    # --- figures -------------------------------------------------------------------------------
+
+    def add_figure(self, content_id: int, page_number: int, image_path: Path, width: int, height: int,
+                   bbox: tuple[float, float, float, float]) -> int:
+        """记下文档某一页上嵌入的一张图片和它在页面上的位置。"""
+        return self._conn.execute(
+            "INSERT INTO figures (content_id, page_number, image_path, width, height, bbox) "
+            "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
+            (content_id, page_number, str(image_path), width, height, list(bbox))).fetchone()[0]
+
+    def figures_of(self, content_id: int) -> list[FigureRecord]:
+        """一个文件的嵌入图片，按页，同一页里按找到的顺序。"""
+        rows = self._conn.execute(
+            "SELECT id, content_id, page_number, image_path, width, height, bbox FROM figures "
+            "WHERE content_id = %s ORDER BY page_number, id", (content_id,)).fetchall()
+        return [FigureRecord(r[0], r[1], r[2], Path(r[3]), r[4], r[5], tuple(r[6])) for r in rows]
 
     def find_slides_by_fingerprint(self, phash: int, max_distance: int) -> list[tuple[int, int]]:
         """Every slide within `max_distance` bits, closest first. Compares all fingerprints, so none is missed."""

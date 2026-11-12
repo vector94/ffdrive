@@ -7,7 +7,7 @@ import psycopg.sql
 import pymupdf
 import pytest
 
-from samples import VERSION, SampleSet, make_samples
+from samples import DOCUMENTS_VERSION, VERSION, DocumentSet, SampleSet, make_documents, make_samples
 from ffdrive.catalogue import Catalogue
 from psycopg.conninfo import conninfo_to_dict
 
@@ -20,6 +20,17 @@ def samples(request) -> SampleSet:
     if not shutil.which("ffmpeg") or not (shutil.which("say") or shutil.which("espeak-ng")):
         pytest.skip("the sample files need ffmpeg, and macOS 'say' or espeak-ng to speak their narration")
     return make_samples(request.config.cache.mkdir(f"ffdrive-samples-v{VERSION}"))
+
+
+@pytest.fixture(scope="session")
+def documents(request, samples) -> DocumentSet:
+    """A sample of each kind of document and picture, cached between test runs in pytest's cache folder. Made with
+    LibreOffice; the MOBI sample also needs Calibre, and is left out without it."""
+    from ffdrive.pptx import find_soffice
+
+    if find_soffice() is None:
+        pytest.skip("the document samples need LibreOffice")
+    return make_documents(request.config.cache.mkdir(f"ffdrive-documents-v{DOCUMENTS_VERSION}"), samples.pdf)
 
 
 @pytest.fixture

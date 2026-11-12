@@ -1,8 +1,9 @@
 import { useEffect, useId } from "react";
 import type { PdfDocument } from "../../api/client";
 
-/** A PDF's pages, or a deck's slides, in order, each at a readable size with the text read from it beside it, and a
- * deck slide's speaker notes in a fold-out. The page given, such as from an address with ?page=, is marked and shown. */
+/** The pages of a file read page by page (a PDF, a document, a picture), or a deck's slides, in order, each at a
+ * readable size with the text read from it beside it, and a deck slide's speaker notes in a fold-out. The page given,
+ * such as from an address with ?page=, is marked and shown. */
 export function PdfPages({ doc, page: marked = null }: { doc: PdfDocument; page?: number | null }) {
   const ids = useId();
   useEffect(() => {
@@ -11,7 +12,8 @@ export function PdfPages({ doc, page: marked = null }: { doc: PdfDocument; page?
   const deck = doc.kind === "pptx";
   const noun = deck ? "Slide" : "Page";
   if (!doc.pages.length) {
-    return <p className="text-muted">{deck ? "No slides were read from this deck." : "No pages were read from this PDF."}</p>;
+    const none = deck ? "No slides were read from this deck." : `No pages were read from this ${doc.kind === "pdf" ? "PDF" : "file"}.`;
+    return <p className="text-muted">{none}</p>;
   }
   return (
     <ol className="grid max-w-6xl gap-8">

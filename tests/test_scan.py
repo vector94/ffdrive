@@ -10,6 +10,7 @@ import pytest
 
 from conftest import place_with
 from ffdrive import scan
+from ffdrive.content import content_fingerprint
 from ffdrive.db import connect
 from ffdrive.inventory import Inventory, OverlappingPlaceError, PlaceRefused
 from ffdrive.kinds import content_kind
@@ -21,7 +22,7 @@ from ffdrive.scan import revision_from_name, scan_place
 def test_a_scan_lists_every_file_with_its_details(cat, samples, tmp_path):
     folder = place_with(tmp_path / "team", samples.pdf, notes="minutes")
     report = scan_place(cat, folder, name="Team site", kind="shared_site")
-    assert (report.files, report.new, report.by_kind["pdf"][0], report.by_kind["other"][0]) == (2, 2, 1, 1)
+    assert (report.files, report.new, report.by_kind["pdf"][0], report.by_kind["document"][0]) == (2, 2, 1, 1)
     row = next(f for f in Inventory(cat).files() if f.path.name == "Roadmap.pdf")
     assert row.owner == getpass.getuser() and row.size_bytes == samples.pdf.stat().st_size and row.modified_at
 
@@ -43,7 +44,7 @@ def test_empty_unreadable_and_locked_files_are_flagged(cat, locked_pdf, tmp_path
     locked = rows["Locked roadmap.pdf"]
     assert (locked.state, locked.note) == ("unreadable", "password-protected") and locked.content_id is not None
     assert (report.files, report.empty, report.unreadable) == (3, 1, 2)
-    assert report.by_kind == {"pdf": (1, locked_pdf.stat().st_size), "other": (2, 8)}
+    assert report.by_kind == {"pdf": (1, locked_pdf.stat().st_size), "document": (2, 8)}
 
 
 def test_the_totals_count_the_files_that_cannot_be_opened_too(cat, samples, locked_pdf, tmp_path):
@@ -162,12 +163,13 @@ def test_pipes_and_other_special_files_are_left_out(cat, tmp_path, monkeypatch):
 def test_the_kind_comes_from_the_extension(cat, tmp_path):
     folder = tmp_path / "team"
     folder.mkdir()
-    for name in ("deck.pptx", "talk.MP4", "notes.txt"):
+    for name in ("deck.pptx", "talk.MP4", "notes.csv", "chart.PNG"):
         (folder / name).write_text(name)
     report = scan_place(cat, folder, name="Team site", kind="shared_site")
-    assert report.by_kind == {"pptx": (1, 9), "recording": (1, 8), "other": (1, 9)} and report.total_bytes == 26
+    assert report.by_kind == {"pptx": (1, 9), "recording": (1, 8), "other": (1, 9), "image": (1, 9)}
+    assert report.total_bytes == 35
     assert sorted(kind for (kind,) in cat.connection.execute("SELECT kind FROM contents")) == [
-        "other", "pptx", "recording"]
+        "image", "other", "pptx", "recording"]
 
 
 def test_hidden_files_and_folders_are_left_out(cat, tmp_path):
@@ -178,7 +180,8 @@ def test_hidden_files_and_folders_are_left_out(cat, tmp_path):
 
 
 @pytest.mark.parametrize("name, kind", [("a.pdf", "pdf"), ("b.PPTX", "pptx"), ("c.mov", "recording"),
-                                        ("d.docx", "other"), ("e", "other")])
+                                        ("d.docx", "document"), ("e.txt", "document"), ("f.Jpeg", "image"),
+                                        ("g.webp", "image"), ("h.csv", "other"), ("i", "other")])
 def test_the_content_kind_comes_from_the_extension(name, kind):
     assert content_kind(Path(name)) == kind
 
@@ -255,7 +258,7 @@ def test_a_folder_that_cannot_be_opened_is_listed_but_not_stored(cat, tmp_path):
         hr.chmod(0o700)
     assert report.unopened_folders == [(hr.resolve(), "Permission denied")]
     assert Inventory(cat).files(("unreadable",)) == []
-    assert (report.files, report.unreadable, report.total_bytes, report.by_kind) == (1, 0, 7, {"other": (1, 7)})
+    assert (report.files, report.unreadable, report.total_bytes, report.by_kind) == (1, 0, 7, {"document": (1, 7)})
 
 
 def test_files_inside_a_folder_that_can_no_longer_be_opened_become_unreadable(cat, tmp_path):
@@ -425,3 +428,42 @@ def test_without_unix_user_names_as_on_windows_the_owner_is_left_unknown(cat, tm
 def test_the_scanner_never_loads_opencv():
     code = "import sys, ffdrive.scan; sys.exit('cv2' in sys.modules)"
     assert subprocess.run([sys.executable, "-c", code]).returncode == 0
+
+
+def fingerprints(cat) -> dict[str, tuple]:
+    """每个内容的字节 SHA-256 -> （方法，内容指纹，内容读不出来的原因）。"""
+    return {sha: (method, content, note) for sha, method, content, note in cat.connection.execute(
+        "SELECT sha256, content_method, content_sha256, content_note FROM contents")}
+
+
+def test_a_scan_stores_each_contents_fingerprint(cat, samples, documents, tmp_path):
+    folder = place_with(tmp_path / "team", samples.pdf, documents.files[".docx"], documents.broken[".png"],
+                        notes="minutes")
+    scan_place(cat, folder, name="Team site", kind="shared_site")
+    found = fingerprints(cat)
+    assert found[sha256_of(samples.pdf)][:2] == ("pdf-objects-1", content_fingerprint(samples.pdf, "").sha256)
+    assert found[sha256_of(documents.files[".docx"])][0] == "office-parts-1"
+    assert found[sha256_of(folder / "notes.txt")] == ("bytes", sha256_of(folder / "notes.txt"), None)
+    assert found[sha256_of(documents.broken[".png"])] == ("pixels-1", None, "not a picture, or damaged")
+    assert {row.state for row in Inventory(cat).files(("active", "unreadable"))} == {"active"}
+
+
+def test_a_second_scan_and_a_second_copy_compute_no_fingerprint_again(cat, samples, tmp_path, monkeypatch):
+    computed = []
+    real = scan.content_fingerprint
+    monkeypatch.setattr(scan, "content_fingerprint", lambda path, sha: computed.append(path.name) or real(path, sha))
+    team = place_with(tmp_path / "team", samples.pdf)
+    scan_place(cat, team, name="Team site", kind="shared_site")
+    scan_place(cat, team, name="Team site")
+    scan_place(cat, place_with(tmp_path / "home", samples.pdf_copy), name="Personal drive", kind="personal_drive")
+    assert computed == ["Roadmap.pdf"]
+
+
+@pytest.mark.parametrize("stored", [None, "pdf-objects-0"])
+def test_a_fingerprint_missing_or_made_by_an_older_method_is_made_at_the_next_scan(cat, samples, tmp_path, stored):
+    team = place_with(tmp_path / "team", samples.pdf)
+    scan_place(cat, team, name="Team site", kind="shared_site")
+    expected = fingerprints(cat)
+    cat.connection.execute("UPDATE contents SET content_method = %s, content_sha256 = NULL", (stored,))
+    scan_place(cat, team, name="Team site")  # the file is unchanged, so it is not read for its SHA-256
+    assert fingerprints(cat) == expected

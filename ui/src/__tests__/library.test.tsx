@@ -44,6 +44,20 @@ test("a quick upload shows as 'Quick upload' under From", async () => {
   expect(within(second).getByText("Team site, Quick upload")).toBeInTheDocument();
 });
 
+test("each file's type is named, and files read page by page show their pages", async () => {
+  serve(library({
+    "/api/items": {
+      body: [pdf(1), pdf(2, { kind: "document", name: "Report.docx", pages: 1 }),
+        pdf(3, { kind: "image", name: "Scan.tiff", pages: 2 }), recording(4)],
+      total: 4,
+    },
+  }));
+  render(<LibraryView />);
+  const [, ...rows] = await screen.findAllByRole("row");
+  const shown = rows.map((row) => within(row).getAllByRole("cell").slice(2, 4).map((cell) => cell.textContent));
+  expect(shown).toEqual([["PDF", "4 pages"], ["Document", "1 page"], ["Picture", "2 pages"], ["Recording", "20:15"]]);
+});
+
 test("deleting a PDF a recording still shows names that recording", async () => {
   const fetch = serve((url, init) =>
     init?.method === "DELETE"
@@ -227,7 +241,7 @@ test("PowerPoint decks can be uploaded, and the page says decks go first", async
   serve(library());
   render(<LibraryView />);
   expect((await screen.findByLabelText("Or upload files")).getAttribute("accept")).toContain(".pptx");
-  expect(screen.getByText(/PDFs and PowerPoint decks go first/)).toBeInTheDocument();
+  expect(screen.getByText(/PDFs, decks, documents and pictures go first/)).toBeInTheDocument();
 });
 
 test("a PDF with a smaller copy shows its size after and the share saved; one kept as it is says Kept", async () => {

@@ -15,12 +15,13 @@ dependencies = [
     "uvicorn>=0.54.0",
     "python-multipart>=0.0.33",
     "psycopg[binary,pool]>=3.2",
-    "python-pptx>=1.0.2",
+    "python-pptx>=1.0.2",  # reads decks (pptx.py), not only for tests
     "httpx>=0.28.1",
     "opensearch-py>=3.2,<4",
     "sentence-transformers[image]>=6.3,<7",
     "torch>=2.9",          # direct, so the CPU-only index below applies on Linux
     "torchvision>=0.24",
+    "pikepdf>=10.18.0",    # reads PDF objects for the content fingerprint (content.py)
 ]
 
 [project.scripts]
@@ -32,6 +33,8 @@ build-backend = "hatchling.build"
 
 [dependency-groups]
 dev = [
+    "openpyxl>=3.1.5",  # these two only make test files
+    "piexif>=1.1.3",
     "pytest>=8.3",
 ]
 

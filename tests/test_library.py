@@ -4,6 +4,7 @@ import pytest
 
 from ffdrive.catalogue import SourceInUseError
 from decks import make_bloated_pdf, make_pptx
+from ffdrive.documents import process_document
 from ffdrive.library import deck_document, delete_results, list_items, recording_document
 from ffdrive.models import ScreenKind, Sentence, SlideSpan
 from ffdrive.pdfs import add_pdf
@@ -60,6 +61,25 @@ def test_a_pdf_reads_page_by_page(cat, samples, tmp_path):
     cat, ids, *_ = process(cat, samples, tmp_path, samples.video)
     pages = deck_document(cat, cat.get_slide(ids[0]).origin_source_id)["pages"]
     assert [p["page"] for p in pages] == [1, 2, 3, 4] and "Kickoff" in pages[0]["text"]
+
+
+def test_a_document_lists_and_reads_as_its_own_kind(cat, documents, tmp_path):
+    process_document(documents.files[".xlsx"], catalogue=cat, data_dir=tmp_path / "data", out_dir=tmp_path / "out")
+    [item] = list_items(cat, tmp_path / "out")
+    assert (item["name"], item["kind"], item["pages"]) == ("Budget.xlsx", "document", 1)
+    doc = deck_document(cat, item["id"])
+    assert doc["kind"] == "document" and "120000" in doc["pages"][0]["text"]
+
+
+def test_deleting_a_document_removes_its_package_and_the_figures_no_other_file_uses(cat, documents, tmp_path):
+    data, out = tmp_path / "data", tmp_path / "out"
+    html, htm = (process_document(documents.files[s], catalogue=cat, data_dir=data, out_dir=out) for s in (".html", ".htm"))
+    figures = data / "figures"
+    [shared] = list(figures.iterdir())  # the same chart in both, kept once
+    delete_results(cat, cat.find_source_by_sha256(sha(documents.files[".html"])), data_dir=data, out_dir=out)
+    assert not html.package.package_dir.exists() and htm.package.package_dir.exists() and shared.exists()
+    delete_results(cat, cat.find_source_by_sha256(sha(documents.files[".htm"])), data_dir=data, out_dir=out)
+    assert list(figures.iterdir()) == [] and list(out.iterdir()) == [] and documents.files[".htm"].exists()
 
 
 def test_deleting_a_recording_removes_its_results_but_never_the_file(cat, samples, tmp_path):

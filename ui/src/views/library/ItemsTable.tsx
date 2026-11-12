@@ -7,6 +7,7 @@ import { Path } from "../../components/Path";
 import { Section } from "../../components/Section";
 import { announceChange, useChanges } from "../../lib/changes";
 import { clock, count, folderOf, pagesText, percent, placesText, size } from "../../lib/format";
+import { KIND_NAMES } from "../../lib/kinds";
 import { DANGER, SECONDARY } from "../../lib/styles";
 import { usePages } from "../../lib/usePages";
 
@@ -59,7 +60,10 @@ export function ItemsTable() {
       {error ? <Failure what="The library" error={error} className="mb-3" /> : null}
       <p ref={said} role="status" tabIndex={-1} className={done ? "mb-3 text-sm" : "sr-only"}>{done ?? ""}</p>
       {total === 0 && (
-        <p className="text-muted">Nothing here yet. Recordings, PDFs and PowerPoint decks appear here once they are processed.</p>
+        <p className="text-muted">
+          Nothing here yet. Recordings, PDFs, PowerPoint decks, documents and pictures appear here once they are
+          processed.
+        </p>
       )}
       {!!total && (
         <div className="overflow-x-auto">
@@ -119,7 +123,7 @@ function Row({ item, asking, deleting, refused, onAsk, onKeep, onDelete, deleteB
   const length = recording
     ? (item.duration_s === null ? "–" : clock(item.duration_s))
     : pagesText(item.kind, item.pages);
-  // a PDF or deck with no smaller copy is kept as it is; a recording without one is not processed yet
+  // a file read page by page with no smaller copy is kept as it is; a recording without one is not processed yet
   const after = item.size_after === null ? (recording ? "–" : "Kept") : size(item.size_after);
   const saved = item.size_after !== null ? percent(1 - item.size_after / item.size_before) : "–";
   return (
@@ -142,7 +146,7 @@ function Row({ item, asking, deleting, refused, onAsk, onKeep, onDelete, deleteB
           )}
         </td>
         <td className="py-3 pr-4">{placesText(item.places) || "–"}</td>
-        <td className="py-3 pr-4 whitespace-nowrap">{recording ? "Recording" : item.kind === "pptx" ? "PowerPoint" : "PDF"}</td>
+        <td className="py-3 pr-4 whitespace-nowrap">{KIND_NAMES[item.kind]}</td>
         <td className="py-3 pr-4 whitespace-nowrap tabular-nums">{length}</td>
         <td className="py-3 pr-4 text-right whitespace-nowrap tabular-nums">{size(item.size_before)}</td>
         <td className="py-3 pr-4 text-right whitespace-nowrap tabular-nums">{after}</td>

@@ -4,6 +4,7 @@ import threading
 import time
 
 import cv2
+import pikepdf
 import psycopg
 import pymupdf
 import pytest
@@ -12,10 +13,13 @@ from fastapi.testclient import TestClient
 from conftest import place_with, unreachable
 from decks import make_bloated_pdf, make_deck, make_pdf_with_meta, make_pptx
 from ffdrive.db import connect
+from ffdrive.documents import add_document
+from ffdrive.library import page_picture
 from ffdrive.models import Sentence
 from ffdrive.kinds import NOT_A_DECK
 from ffdrive.pdfs import add_pdf, render_page
 from ffdrive.pptx import add_pptx
+from ffdrive.probe import sha256_of
 from ffdrive.web.app import create_app
 
 
@@ -90,7 +94,7 @@ def folder_with(tmp_path, *files):
     folder = tmp_path / "files"; (folder / "sub").mkdir(parents=True)
     for src in files:
         shutil.copyfile(src, folder / src.name)
-    (folder / "sub" / "notes.txt").write_text("not a recording")
+    (folder / "sub" / "notes.csv").write_text("not a recording,nor a document\n")
     return folder
 
 
@@ -100,7 +104,7 @@ def items(client, kind):
 
 def test_a_folder_is_processed_pdfs_first_and_other_files_are_listed(samples, client, tmp_path):
     reply = client.post("/api/add", json={"path": str(folder_with(tmp_path, samples.video, samples.pdf))}).json()
-    assert reply == {"queued": ["Roadmap.pdf", "Kick off.mp4"], "skipped": ["notes.txt"]}
+    assert reply == {"queued": ["Roadmap.pdf", "Kick off.mp4"], "skipped": ["notes.csv"]}
     jobs = wait(client)
     assert [(j["name"], j["status"], j["step"]) for j in jobs] == [("Roadmap.pdf", "done", "package"),
                                                                     ("Kick off.mp4", "done", "package")]
@@ -145,6 +149,51 @@ def test_deleting_a_pdf_removes_its_page_pictures(client, cat, samples, tmp_path
     assert len(list(pages.iterdir())) == 2
     assert client.delete(f"/api/items/{cat.get_slide(ids[0]).origin_source_id}").status_code == 200
     assert list(pages.iterdir()) == []
+
+
+def test_documents_and_pictures_go_before_recordings_and_read_page_by_page(client, samples, documents, tmp_path):
+    folder = folder_with(tmp_path, samples.video_no_audio, documents.files[".docx"], documents.files[".png"])
+    reply = client.post("/api/add", json={"path": str(folder)}).json()
+    assert reply == {"queued": ["Picture.png", "Report.docx", "no audio.mp4"], "skipped": ["notes.csv"]}
+    jobs = wait(client)
+    assert [(j["name"], j["kind"], j["status"], j["message"]) for j in jobs] == [
+        ("Picture.png", "image", "done", "1 page"), ("Report.docx", "document", "done", "1 page"),
+        ("no audio.mp4", "recording", "done", "")]
+    for item in items(client, "document") + items(client, "image"):
+        doc = client.get(f"/api/items/{item['id']}").json()
+        assert (doc["kind"], doc["item"]["pages"], len(doc["pages"])) == (item["kind"], 1, 1)
+        assert "Launch plan" in doc["pages"][0]["text"]
+        picture = client.get(doc["pages"][0]["image"])
+        assert (picture.status_code, picture.headers["content-type"]) == (200, "image/png")
+    for name in ("Picture.ffdrive", "Report.ffdrive"):
+        assert sorted(p.name for p in (tmp_path / "data" / "out" / name).iterdir()) == [
+            "figures", "manifest.json", "slides", "thumbnails"]
+    recording = {p.name for p in (tmp_path / "data" / "out" / "no audio.ffdrive").iterdir()}
+    assert {"figures", "manifest.json", "slides", "thumbnails"} <= recording  # every package has the same folders
+
+
+def test_an_office_page_is_drawn_again_when_its_picture_is_gone(client, cat, documents, tmp_path):
+    ids = add_document(cat, documents.files[".odp"], data_dir=tmp_path / "data")
+    shutil.rmtree(tmp_path / "data" / "pages")
+    assert client.get(f"/api/slides/{ids[2]}/image").status_code == 200
+    sha = sha256_of(documents.files[".odp"])
+    assert all(page_picture(tmp_path / "data", sha, n).exists() for n in range(1, 5))  # one conversion, every page
+
+
+def test_a_damaged_document_says_so_plainly_with_the_details_apart(client, documents):
+    client.post("/api/add", json={"path": str(documents.broken[".docx"])})
+    job = wait(client)[0]
+    assert (job["kind"], job["status"]) == ("document", "failed")
+    assert job["message"] == "this file could not be read: it may be damaged or password-protected"
+    assert job["detail"] == "LibreOffice cannot open it: it may be damaged or password-protected"
+
+
+def test_an_uploaded_document_is_processed(client, documents, tmp_path):
+    with documents.files[".epub"].open("rb") as f:
+        reply = client.post("/api/upload", files=[("files", ("Report.epub", f, "application/epub+zip"))]).json()
+    assert reply["queued"] == ["Report.epub"] and wait(client)[0]["status"] == "done"
+    [item] = items(client, "document")
+    assert (item["name"], item["pages"]) == ("Report.epub", 1)
 
 
 def test_an_uploaded_file_is_processed_and_kept_in_the_data_folder(samples, client, tmp_path):
@@ -328,7 +377,7 @@ def test_a_scan_replies_with_its_report(client, samples, locked_pdf, tmp_path):
     assert reply == {"place_id": reply["place_id"], "place_name": "Team site", "root": str(team.resolve()),
                      "files": 4, "new": 4, "changed": 0,
                      "removed": 0, "empty": 1, "unreadable": 1, "total_bytes": pdf + locked + 7,
-                     "by_kind": {"pdf": {"files": 2, "bytes": pdf + locked}, "other": {"files": 2, "bytes": 7}},
+                     "by_kind": {"pdf": {"files": 2, "bytes": pdf + locked}, "document": {"files": 2, "bytes": 7}},
                      "unopened_folders": [{"path": str((team / "HR").resolve()), "reason": "Permission denied"}]}
 
 
@@ -345,7 +394,7 @@ def test_places_give_each_place_its_totals_and_its_flagged_files_by_name(client,
          "by_kind": {"pdf": {"files": 1, "bytes": pdf}}, "empty": 0, "unreadable": 0, "flagged": []},
         {"name": "Team site", "root": str(team.resolve()), "kind": "shared_site", "files": 4,
          "bytes": pdf + locked + 7,
-         "by_kind": {"pdf": {"files": 2, "bytes": pdf + locked}, "other": {"files": 2, "bytes": 7}},
+         "by_kind": {"pdf": {"files": 2, "bytes": pdf + locked}, "document": {"files": 2, "bytes": 7}},
          "empty": 1, "unreadable": 1, "flagged": [  # by path, each with why (8.8)
              {"path": str((team / "Locked roadmap.pdf").resolve()), "state": "unreadable",
               "note": "password-protected"},
@@ -428,7 +477,24 @@ def test_duplicates_give_each_copy_with_its_place_and_path_the_kept_one_first(cl
                    {"place_name": "Old files", "place_kind": "folder",
                     "path": str((tmp_path / "old/Roadmap.pdf").resolve()), "keep": False},
                    {"place_name": "Personal drive", "place_kind": "personal_drive",
-                    "path": str((tmp_path / "home/Roadmap (1).pdf").resolve()), "keep": False}]}
+                    "path": str((tmp_path / "home/Roadmap (1).pdf").resolve()), "keep": False}],
+        "match": "same bytes", "differs_in": []}
+
+
+def test_a_copy_saved_again_with_new_dates_is_a_duplicate_that_says_what_differs(client, samples, tmp_path):
+    saved_again = tmp_path / "Roadmap saved again.pdf"
+    with pikepdf.open(samples.pdf) as pdf:
+        pdf.docinfo["/ModDate"] = "D:20261112120000"
+        pdf.docinfo["/Producer"] = "pikepdf"
+        pdf.save(saved_again)
+    for folder, name, kind, pdf in (("team", "Team site", "shared_site", samples.pdf),
+                                    ("home", "Personal drive", "personal_drive", saved_again)):
+        client.post("/api/scan", json={"path": str(place_with(tmp_path / folder, pdf)), "name": name, "kind": kind})
+    [group] = client.get("/api/duplicates").json()
+    assert (group["match"], group["differs_in"]) == ("same content", ["ModDate", "Producer"])
+    assert [c["path"] for c in group["copies"]] == [str((tmp_path / "team/Roadmap.pdf").resolve()),
+                                                     str((tmp_path / "home/Roadmap saved again.pdf").resolve())]
+    assert group["extra_bytes"] == saved_again.stat().st_size != samples.pdf.stat().st_size
 
 
 def test_savings_leave_out_the_files_unless_asked(client, samples, tmp_path):

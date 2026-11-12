@@ -1,8 +1,10 @@
 from pathlib import Path
 
+import pikepdf
 import pytest
 
 from conftest import place_with
+from ffdrive.documents import process_document
 from ffdrive.inventory import Inventory
 from ffdrive.models import FileSaving, ScreenKind, SlideSpan
 from ffdrive.pdfs import add_pdf
@@ -93,6 +95,21 @@ def test_an_empty_catalogue_saves_nothing_without_error(cat, tmp_path):
     assert (r.before_bytes, r.saved_share, r.files) == (0, 0.0, [])
     assert r.by_cause == {"duplicates": 0, "smaller versions": 0, "repeated slides": 0}
     assert (r.own_data_bytes, r.after_bytes) == (0, 0)  # nothing scanned, so nothing of ffdrive's to weigh
+
+
+def test_a_copy_with_the_same_content_but_new_dates_saves_its_own_size(cat, samples, tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    with pikepdf.open(samples.pdf) as pdf:
+        pdf.docinfo["/ModDate"] = "D:20301231235959"
+        pdf.save(home / "Roadmap saved again.pdf")
+    scan_place(cat, place_with(tmp_path / "team", samples.pdf), name="Team site", kind="shared_site")
+    scan_place(cat, home, name="Personal drive", kind="personal_drive")
+    again = (home / "Roadmap saved again.pdf").stat().st_size
+    r = savings_report(cat, tmp_path / "data")
+    assert r.by_cause["duplicates"] == again != samples.pdf.stat().st_size
+    assert [(f.place_name, f.after_bytes, f.cause) for f in r.files] == [
+        ("Personal drive", 0, "duplicate"), ("Team site", samples.pdf.stat().st_size, "kept")]
 
 
 def test_files_added_through_the_app_are_not_storage(cat, samples, tmp_path):
@@ -194,6 +211,21 @@ def test_a_picture_the_catalogue_names_but_which_is_gone_counts_nothing(cat, tmp
     talk = recording_found(cat, tmp_path / "recordings", state="active", package_bytes=1000)
     cat.add_slide(talk, 1, "Agenda", image_path=tmp_path / "data" / "slides" / "1.webp")  # deleted since
     assert savings_report(cat, tmp_path / "data").own_data_bytes == cat.own_table_bytes()
+
+
+def test_a_scanned_documents_package_and_figures_are_own_data_and_never_its_smaller_version(cat, documents, tmp_path):
+    data = tmp_path / "data"
+    team = place_with(tmp_path / "team", documents.files[".docx"])
+    scan_place(cat, team, name="Team site", kind="shared_site")
+    report = process_document(team / "Report.docx", catalogue=cat, data_dir=data, out_dir=data / "out")
+    [figure] = cat.figures_of(cat.find_source_by_sha256(sha256_of(documents.files[".docx"])))
+    pages = sum(p.stat().st_size for p in (data / "pages").iterdir())  # drawn while LibreOffice converted it
+    r = savings_report(cat, data)
+    [saving] = r.files
+    assert (saving.after_bytes, saving.cause) == (saving.before_bytes, "kept")  # the document itself stays
+    assert r.by_cause["smaller versions"] == 0
+    assert r.own_data_bytes == (report.package.after_bytes + figure.image_path.stat().st_size + pages
+                                + cat.own_table_bytes())
 
 
 def test_package_sizes_are_read_once_not_for_each_file(cat, tmp_path, monkeypatch):  # 38,000 files took 8 s

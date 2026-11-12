@@ -16,6 +16,7 @@ import psycopg
 
 from ffdrive import db
 from ffdrive.catalogue import Catalogue
+from ffdrive.cleanup import cli as cleanup_cli
 from ffdrive.readable import size as _size
 from ffdrive.db import DatabaseUnavailable
 from ffdrive.models import PLACE_KINDS
@@ -44,7 +45,9 @@ def main(argv: list[str] | None = None) -> int:
             return _ask(catalogue, args)
         if args.command == "benchmark":
             return _benchmark(catalogue, args)
-        if args.command == "pdf":
+        if args.command == "add":
+            status = _add(catalogue, args)
+        elif args.command == "pdf":
             status = _pdf_add(catalogue, args.paths, args.out or args.data / "out")
         elif args.command == "pptx":
             status = _pptx_add(catalogue, args.paths, args.data)
@@ -56,6 +59,8 @@ def main(argv: list[str] | None = None) -> int:
             status = _place_access(catalogue, args.name, args.principals)
         elif args.command == "index":
             status = _index(catalogue, args.data)
+        elif args.command == "cleanup":
+            status = cleanup_cli.main(catalogue, args)
         else:
             status = _process(catalogue, args)
         from ffdrive.outbox import drain_now
@@ -77,6 +82,11 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--db", default=db.database_url(), metavar="URL",
                         help="address of the PostgreSQL database (default: $FFDRIVE_DATABASE_URL, else the local Docker one)")
     commands = parser.add_subparsers(dest="command", required=True)
+    add_any = commands.add_parser("add", help="add files read page by page: PDFs, PowerPoint decks, documents and "
+                                              "pictures, each as its own command below adds it; a document or a "
+                                              "picture gets a package")
+    add_any.add_argument("paths", nargs="+", type=Path, metavar="PATH")
+    add_any.add_argument("--out", type=Path, help="folder for the smaller copies and packages (default: <data>/out)")
     pdf = commands.add_parser("pdf", help="work with PDF files")
     pdf_commands = pdf.add_subparsers(dest="pdf_command", required=True)
     add = pdf_commands.add_parser("add", help="add the pages of PDF files to the catalogue as slides, and make each "
@@ -125,6 +135,7 @@ def _parser() -> argparse.ArgumentParser:
     bench.add_argument("--principal", action="append", default=[], help="ask as someone allowed where this principal is")
     commands.add_parser("index", help="give files processed before search their search pieces, and add search vectors "
                                       "to every piece without them (downloads the search model the first time)")
+    cleanup_cli.add_parser(commands)
     app = commands.add_parser("app", help="open the app in your browser: add files, follow them, read the results")
     app.add_argument("--out", type=Path, help="folder for the packages (default: <data>/out)")
     app.add_argument("--port", type=int, default=8000)
@@ -134,6 +145,47 @@ def _parser() -> argparse.ArgumentParser:
                      help="who uses this app, for search and answers: they see what is open to everyone and to each "
                           "principal given; repeat for more (default: only what is open to everyone)")
     return parser
+
+
+def _add(catalogue: Catalogue, args: argparse.Namespace) -> int:
+    """Add files read page by page, each by kind: PDFs as `pdf add` does, decks as `pptx add` does, documents and
+    pictures with their package. A file of any other kind is refused."""
+    from ffdrive.kinds import kind_of
+
+    by_kind: dict[str, list[Path]] = {}
+    for path in args.paths:
+        by_kind.setdefault(kind_of(path) or "other", []).append(path)
+    status = 0
+    for path in by_kind.get("recording", []) + by_kind.get("other", []):
+        print(f"cannot add: {path}: not a PDF, PowerPoint deck, document or picture", file=sys.stderr)
+        status = 2
+    out_dir = args.out or args.data / "out"
+    if by_kind.get("pdf"):
+        status = max(status, _pdf_add(catalogue, by_kind["pdf"], out_dir))
+    if by_kind.get("pptx"):
+        status = max(status, _pptx_add(catalogue, by_kind["pptx"], args.data))
+    documents = by_kind.get("document", []) + by_kind.get("image", [])
+    if documents:
+        status = max(status, _documents_add(catalogue, documents, args.data, out_dir))
+    return status
+
+
+def _documents_add(catalogue: Catalogue, paths: list[Path], data_dir: Path, out_dir: Path) -> int:
+    from ffdrive.documents import UnreadableDocumentError, process_document
+    from ffdrive.probe import sha256_of
+
+    status = 0
+    for path in paths:
+        try:
+            known = catalogue.find_source_by_sha256(sha256_of(path)) is not None
+            report = process_document(path, catalogue=catalogue, data_dir=data_dir, out_dir=out_dir)
+        except (OSError, UnreadableDocumentError) as e:
+            print(f"cannot open: {path}: {getattr(e, 'reason', None) or e.strerror or e}", file=sys.stderr)
+            status = 2
+            continue
+        slides = f"{report.pages} {'slide' if report.pages == 1 else 'slides'}"
+        print(f"{path.name}: already in the catalogue" if known else f"{path.name}: {slides} added")
+    return status
 
 
 def _pdf_add(catalogue: Catalogue, paths: list[Path], out_dir: Path) -> int:
@@ -198,6 +250,9 @@ def _process(catalogue: Catalogue, args: argparse.Namespace) -> int:
 
 
 def _scan(catalogue: Catalogue, args: argparse.Namespace) -> int:
+    from datetime import UTC, datetime
+
+    from ffdrive.cleanup.propose import refresh_proposals
     from ffdrive.inventory import Inventory, PlaceRefused
     from ffdrive.scan import scan_place, why_not_scanned
 
@@ -206,6 +261,7 @@ def _scan(catalogue: Catalogue, args: argparse.Namespace) -> int:
     except (PlaceRefused, OSError) as e:  # a refused place, or no such folder, or one that cannot be opened
         print(why_not_scanned(e), file=sys.stderr)
         return 2
+    refresh_proposals(catalogue, datetime.now(UTC))  # what the scan found may change what clean-up proposes
     print(f"{report.place_name}: {_files(report.files)} ({report.new} new, {report.changed} changed, "
           f"{report.removed} removed), {report.empty} empty, {report.unreadable} unreadable")
     for folder, reason in report.unopened_folders:
@@ -219,6 +275,9 @@ def _scan(catalogue: Catalogue, args: argparse.Namespace) -> int:
 
 
 def _forget(catalogue: Catalogue, name: str) -> int:
+    from datetime import UTC, datetime
+
+    from ffdrive.cleanup.propose import refresh_proposals
     from ffdrive.inventory import Inventory, ScanRunningError, UnknownPlaceError
 
     try:
@@ -226,6 +285,7 @@ def _forget(catalogue: Catalogue, name: str) -> int:
     except (UnknownPlaceError, ScanRunningError) as e:
         print(e, file=sys.stderr)
         return 2
+    refresh_proposals(catalogue, datetime.now(UTC))  # proposals for the place's files are withdrawn
     print(f"Forgot the place '{name}' and its {_files(removed)}. The files on disk are untouched.")
     return 0
 
@@ -242,7 +302,8 @@ def _duplicates(catalogue: Catalogue) -> int:
     if not groups:
         print("no duplicate files")
     for group in groups:
-        print(f"{group.keep.path.name}: {len(group.copies)} copies, {_size(group.extra_bytes)} extra")
+        how = f"{group.match} (differs in {', '.join(group.differs_in)})" if group.differs_in else group.match
+        print(f"{group.keep.path.name}: {len(group.copies)} copies, {_size(group.extra_bytes)} extra, {how}")
         for copy in group.copies:
             print(f"  {'keep' if copy == group.keep else 'copy'} {copy.place_name}: {copy.path}")
     return 0

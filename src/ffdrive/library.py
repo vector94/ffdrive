@@ -10,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 from ffdrive.catalogue import Catalogue
+from ffdrive.kinds import PAGED_KINDS
 from ffdrive.models import ScreenKind, SourceRecord
 from ffdrive.package import find_package, read_report
 from ffdrive.scan import revision_from_name
@@ -46,7 +47,7 @@ def item_row(catalogue: Catalogue, source_id: int, out_dir: Path) -> dict:
 def _row(catalogue: Catalogue, src: SourceRecord, known: _Known, out_dir: Path) -> dict:
     item = {"id": src.id, "name": src.path.name, "kind": src.kind, "path": str(src.path),
             "size_before": src.size_bytes, "places": known.places.get(src.id, [])}
-    if src.kind in ("pdf", "pptx"):
+    if src.kind in PAGED_KINDS:
         item["pages"] = len(catalogue.slides_of_source(src.id))  # a deck's slides
         package = find_package(out_dir, src.path, src.sha256) if src.kind == "pdf" else None
         item["size_after"] = read_report(package, src.size_bytes).after_bytes if package else None  # a smaller copy
@@ -129,7 +130,8 @@ def recording_document(catalogue: Catalogue, recording_id: int) -> dict:
 
 
 def deck_document(catalogue: Catalogue, source_id: int) -> dict:
-    """A PDF's pages, or a deck's slides, in order, with their text and a deck slide's speaker notes."""
+    """The pages of a file read page by page (a PDF, a document, a picture), or a deck's slides, in order, with their
+    text and a deck slide's speaker notes."""
     src = catalogue.source(source_id)
     pages = []
     for slide_id in catalogue.slides_of_source(source_id):
@@ -142,7 +144,7 @@ def deck_document(catalogue: Catalogue, source_id: int) -> dict:
 def _slide(catalogue: Catalogue, slide_id: int) -> dict:
     slide = catalogue.get_slide(slide_id)
     origin = catalogue.source(slide.origin_source_id) if slide.page_number is not None else None
-    source = ({"pdf": origin.path.name, "page": slide.page_number, "kind": origin.kind}  # a PDF's page or a deck's slide
+    source = ({"pdf": origin.path.name, "page": slide.page_number, "kind": origin.kind}  # a page, or a deck's slide
               if origin is not None else {"picture": True})
     partly = slide.unread_share is not None and slide.unread_share >= UNREAD_FLAG
     text = slide.read_text if slide.read_text is not None else slide.text  # the closer reading, where there is one
@@ -158,44 +160,50 @@ def time_param(seconds: float) -> str:
 
 
 def slide_picture(catalogue: Catalogue, slide_id: int, data_dir: Path) -> Path | None:
-    """A slide's picture: its own, or its PDF page drawn once into the data folder. None when it has none, or its
-    PDF is gone."""
+    """A slide's picture: its own, or its page drawn once into the data folder. None when it has none, or the file
+    it is a page of is gone."""
     slide = catalogue.get_slide(slide_id)
     if slide.image_path is not None and slide.image_path.exists():
         return slide.image_path
     if slide.page_number is None:
         return None
-    pdf = catalogue.source(slide.origin_source_id)
-    cached = page_picture(data_dir, pdf.sha256, slide.page_number)
-    if not cached.exists():
-        if pdf.kind != "pdf" or not pdf.path.exists():
-            return None
-        import cv2
-        import pymupdf
+    origin = catalogue.source(slide.origin_source_id)
+    cached = page_picture(data_dir, origin.sha256, slide.page_number)
+    if cached.exists():
+        return cached
+    if origin.kind not in ("pdf", "document", "image") or not origin.path.exists():
+        return None
+    if origin.kind != "pdf":
+        from ffdrive.documents import page_picture_of  # here: documents uses this module
 
-        from ffdrive.pdfs import render_page  # here: pdfs uses the modules that use this one
+        return page_picture_of(origin, slide.page_number, data_dir)
+    import cv2
+    import pymupdf
 
-        with pymupdf.open(pdf.path) as doc:
-            picture = render_page(doc[slide.page_number - 1], 960)
-        cached.parent.mkdir(parents=True, exist_ok=True)
-        cached.write_bytes(cv2.imencode(".png", picture)[1].tobytes())
+    from ffdrive.pdfs import render_page  # here: pdfs uses the modules that use this one
+
+    with pymupdf.open(origin.path) as doc:
+        picture = render_page(doc[slide.page_number - 1], 960)
+    cached.parent.mkdir(parents=True, exist_ok=True)
+    cached.write_bytes(cv2.imencode(".png", picture)[1].tobytes())
     return cached
 
 
 def page_picture(data_dir: Path, sha256: str, page_number: int) -> Path:
-    """Where the app keeps the picture of a PDF page once shown. Named after the PDF's content and the page, never
-    the slide id: ids start again at 1 in a new catalogue, while the pictures stay."""
+    """Where the app keeps the picture of a page once drawn. Named after the file's content and the page, never the
+    slide id: ids start again at 1 in a new catalogue, while the pictures stay."""
     return data_dir / "pages" / f"{sha256}-{page_number}.png"
 
 
 def delete_results(catalogue: Catalogue, source_id: int, *, data_dir: Path, out_dir: Path) -> None:
     """Remove everything ffdrive made from one file. The file itself is never touched.
 
-    Raises SourceInUseError for a PDF whose pages, or a deck whose slides, a processed recording shows.
+    Raises SourceInUseError for a file read page by page whose pages, such as a deck's slides, a processed recording
+    shows.
     """
     src = catalogue.source(source_id)
     pages = ([catalogue.get_slide(slide_id).page_number for slide_id in catalogue.slides_of_source(source_id)]
-             if src.kind == "pdf" else [])
+             if src.kind in PAGED_KINDS else [])
     data_dir = data_dir.resolve()
     for picture in catalogue.delete_source(source_id):
         if picture.resolve().is_relative_to(data_dir):  # only ever ffdrive's own copies
@@ -203,7 +211,7 @@ def delete_results(catalogue: Catalogue, source_id: int, *, data_dir: Path, out_
     rebuild_version_links(catalogue)  # its name in the app no longer links versions
     for page_number in pages:
         page_picture(data_dir, src.sha256, page_number).unlink(missing_ok=True)
-    package = find_package(out_dir, src.path, src.sha256)  # a recording's package, or a PDF's smaller copy
+    package = find_package(out_dir, src.path, src.sha256)  # a recording's package, a PDF's smaller copy, a document's
     if package is not None:
         shutil.rmtree(package)
     if src.kind == "recording":

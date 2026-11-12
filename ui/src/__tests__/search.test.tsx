@@ -56,7 +56,8 @@ test("the menu has Search between Library and Storage", () => {
   server({ "GET /api/health": HEALTHY, "GET /api/jobs": [], "GET /api/items": [], "GET /api/savings": SAVINGS });
   render(<App />);
   const menu = screen.getByRole("navigation", { name: "Views" });
-  expect(within(menu).getAllByRole("link").map((link) => link.textContent)).toEqual(["Library", "Search", "Storage"]);
+  expect(within(menu).getAllByRole("link").map((link) => link.textContent))
+    .toEqual(["Library", "Search", "Storage", "Clean-up"]);
 });
 
 test("a question shows a cited answer whose source opens the moment in the recording", async () => {

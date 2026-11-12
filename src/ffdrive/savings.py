@@ -1,8 +1,9 @@
 """How much space ffdrive saves: what the scanned places take before and after, by cause (9.1, 9.2, 9.4).
 
-"After" also holds ffdrive's own data that serves the scanned places (9.4): the slide pictures, speaker thumbnails
-and PDF page pictures it keeps for what they hold, and all its tables. Pictures kept only for files added in the app
-are left out, as those files are.
+"After" also holds ffdrive's own data that serves the scanned places (9.4): the slide pictures, speaker thumbnails,
+page pictures and embedded figures it keeps for what they hold, the packages that cannot take their file's place
+(those that point to a document's pages), and all its tables. Pictures kept only for files added in the app are left
+out, as those files are.
 
 Repeated parts, the third cause of 9.2: a slide shown in several files is kept once in ffdrive's own data (8.9).
 "repeated slides" says how much that keeps from being stored again. It is not a part of "saved": "before" never held
@@ -62,13 +63,15 @@ def _saved(files: list[FileSaving], cause: str) -> int:
 
 
 def _own_data(catalogue: Catalogue, data_dir: Path, scanned: list[int]) -> int:
-    """ffdrive's own data for the scanned places: the pictures it keeps for their contents, and its tables whole.
-    Packages are not here: they count as each file's "after". Working files are temporary."""
-    pictures, pdfs = catalogue.kept_for(scanned)
-    pages = data_dir / "pages"  # named <PDF's SHA-256>-<page>.png
+    """ffdrive's own data for the scanned places: the pictures and figures it keeps for their contents, their packages
+    that cannot take their file's place, and its tables whole. The other packages are not here: they count as each
+    file's "after". Working files are temporary."""
+    pictures, paged = catalogue.kept_for(scanned)
+    pages = data_dir / "pages"  # named <SHA-256 of the file>-<page>.png
     if pages.is_dir():
-        pictures |= {page for page in pages.iterdir() if page.name.rsplit("-", 1)[0] in pdfs}
-    return sum(_regular_size(picture) for picture in pictures) + catalogue.own_table_bytes()
+        pictures |= {page for page in pages.iterdir() if page.name.rsplit("-", 1)[0] in paged}
+    return (sum(_regular_size(picture) for picture in pictures) + catalogue.own_package_bytes(scanned)
+            + catalogue.own_table_bytes())
 
 
 def _regular_size(path: Path) -> int:

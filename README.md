@@ -29,14 +29,14 @@ ffdrive runs on macOS and Linux; its tests pass on both (Linux: Debian 12). Wind
 - Tesseract, to read the text on slides,
 - Docker, for the catalogue's PostgreSQL database.
 
-Two more tools help, and ffdrive works without them: LibreOffice draws PowerPoint slides as the deck shows them (without it, each slide is drawn from its text), and qpdf writes the smaller PDF copies (without it, PyMuPDF does).
+LibreOffice turns Office and OpenDocument files (DOCX, XLSX, ODT, ODP) into pages; without it, ffdrive cannot read them, and says so. It also draws PowerPoint slides as the deck shows them; without it, each slide is drawn from its text. qpdf writes the smaller PDF copies; without it, PyMuPDF does.
 
 ### macOS
 
 ```bash
 brew install uv ffmpeg tesseract
 brew install --cask docker        # Docker Desktop: open it once
-brew install --cask libreoffice   # optional
+brew install --cask libreoffice   # for Office files and decks
 brew install qpdf                 # optional
 ```
 
@@ -46,12 +46,13 @@ brew install qpdf                 # optional
 sudo apt update
 sudo apt install ffmpeg tesseract-ocr
 curl -LsSf https://astral.sh/uv/install.sh | sh   # uv
-sudo apt install libreoffice-impress qpdf         # optional
+sudo apt install libreoffice-writer libreoffice-calc libreoffice-impress   # for Office files and decks
+sudo apt install qpdf                                                    # optional
 ```
 
 For Docker, install Docker Engine with its Compose plugin as [Docker's guide](https://docs.docker.com/engine/install/) says for your distribution, then let your user run it: `sudo usermod -aG docker $USER`, and log in again.
 
-On Fedora, install `tesseract`, `qpdf` and `libreoffice-impress` with `dnf`, and ffmpeg from [RPM Fusion](https://rpmfusion.org/): Fedora's own `ffmpeg-free` leaves out common video formats.
+On Fedora, install `tesseract`, `qpdf`, `libreoffice-writer`, `libreoffice-calc` and `libreoffice-impress` with `dnf`, and ffmpeg from [RPM Fusion](https://rpmfusion.org/): Fedora's own `ffmpeg-free` leaves out common video formats.
 
 ### Windows (not tried yet)
 
@@ -62,7 +63,7 @@ winget install --id astral-sh.uv -e
 winget install --id Gyan.FFmpeg -e
 winget install --id UB-Mannheim.TesseractOCR -e
 winget install --id Docker.DockerDesktop -e
-winget install --id TheDocumentFoundation.LibreOffice -e   # optional
+winget install --id TheDocumentFoundation.LibreOffice -e   # for Office files and decks
 winget install --id QPDF.QPDF -e                           # optional
 ```
 
@@ -97,7 +98,19 @@ uv sync                                # installs Python 3.12 and the packages
 uv run ffdrive app                   # opens http://127.0.0.1:8000 in your browser
 ```
 
-1. In **Library**, add a file or a folder by its path, or upload files. PDFs and PowerPoint decks are processed first, so recordings can match their pages and slides. Tick **Also keep the speech as sound** to play recordings in Watch mode; it adds about 9 MB an hour.
+ffdrive processes these files:
+
+| Kind | Files | How it reads them |
+|---|---|---|
+| Recordings | MP4, MOV, M4V, MKV, WebM, AVI, WMV, M4A, MP3, WAV, AAC, OGG, FLAC | Speech to text, one picture per slide, each sentence linked to its slide |
+| PDFs | PDF | One slide per page, with the page's own text; a smaller copy when one loses nothing |
+| PowerPoint decks | PPTX | One slide per slide, with its speaker notes, hidden slides too |
+| Documents | TXT, MD, HTML, HTM, XHTML, SVG, EPUB, XPS, FB2, MOBI, CBZ, DOCX, XLSX, ODT, ODP | One slide per page, with the page's own text and the pictures embedded in it; LibreOffice first turns the Office and OpenDocument files into PDF. A CBZ is pictures, so it is read like pictures |
+| Pictures | PNG, JPG, JPEG, GIF, BMP, TIF, TIFF, WebP | One slide per page, its text read by Tesseract |
+
+A recording's smaller version, a PDF's smaller copy, and a document's or a picture's package go into `data/out/<name>.ffdrive`. Every package has the same shape: `manifest.json` and the folders `slides/`, `thumbnails/` and `figures/`, left empty when the file has nothing for them.
+
+1. In **Library**, add a file or a folder by its path, or upload files. PDFs, decks, documents and pictures are processed first, so recordings can match their pages and slides. Tick **Also keep the speech as sound** to play recordings in Watch mode; it adds about 9 MB an hour.
 2. Each file shows its steps, a bar and the time taken, and joins the list of files when it's done.
 3. **Open** a recording to read it in time order: the slides on the left, the selected slide large, and on the right what was said, a **Related** tab (where the file is stored, the decks it shows, and the other files with the same slides) and a **Check** tab that says why each step decided what it did. With its speech kept as sound, press play and the slides follow. **Delete** removes ffdrive's results, never the file itself.
 4. **Open** a PDF or a deck to read its pages, with a deck's speaker notes. **Related** lists its other versions and the recordings that show it; **Compare versions** puts two versions side by side, slide by slide.
@@ -106,7 +119,7 @@ uv run ffdrive app                   # opens http://127.0.0.1:8000 in your brows
 
 The first recording downloads the speech-to-text model, about 1.6 GB. For a quick try, use the small model: `uv run ffdrive app --model tiny.en`. Everything stays on your laptop. The app only listens on `127.0.0.1`, and results go into `data/`, which git ignores. Stop the app with Ctrl+C.
 
-There is also a command line: `uv run ffdrive pdf add Roadmap.pdf`, `uv run ffdrive pptx add "Radio review.pptx"` and `uv run ffdrive process --level B "Kick off.mp4"`. Each command brings the search index up to date when search is running. `uv run ffdrive place-access "HR folder" hr` says who may see a place's files in search and answers (`*` is everyone, the default); `uv run ffdrive reindex` builds the search index again from the catalogue.
+There is also a command line: `uv run ffdrive add Roadmap.pdf "Radio review.pptx" Report.docx` adds files read page by page, each the way its kind is added (`pdf add` and `pptx add` do one kind), and `uv run ffdrive process --level B "Kick off.mp4"` processes a recording. Each command brings the search index up to date when search is running. `uv run ffdrive place-access "HR folder" hr` says who may see a place's files in search and answers (`*` is everyone, the default); `uv run ffdrive reindex` builds the search index again from the catalogue. `uv run ffdrive cleanup` proposes, approves and carries out clean-up: run it with `--help`.
 
 ## Documents
 
@@ -125,7 +138,7 @@ uv run pytest -m "not slow"     # the quick tests, about three minutes
 uv run pytest                   # everything; downloads a small speech-to-text model the first time
 ```
 
-The tests make their own sample files with known slide timings (`tests/samples.py`) and keep them in pytest's cache folder between runs. Their narration is spoken by `say` on macOS, or by espeak-ng on Linux (`sudo apt install espeak-ng`); without either, the tests that need the samples are skipped. Run the tests as a normal user, not as root: root can read every file, so the tests about files that cannot be read would fail. The tests make a database of their own, and drop it at the end, on the server `FFDRIVE_DATABASE_URL` names, else on the local Docker one.
+The tests make their own sample files with known slide timings (`tests/samples.py`) and keep them in pytest's cache folder between runs. Their narration is spoken by `say` on macOS, or by espeak-ng on Linux (`sudo apt install espeak-ng`); without either, the tests that need the samples are skipped. The document samples need LibreOffice, and the MOBI one also Calibre (`brew install --cask calibre`); without them, those tests are skipped. Run the tests as a normal user, not as root: root can read every file, so the tests about files that cannot be read would fail. The tests make a database of their own, and drop it at the end, on the server `FFDRIVE_DATABASE_URL` names, else on the local Docker one.
 
 ## Changing the UI
 

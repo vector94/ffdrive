@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Literal, get_args
+from typing import Any, Literal, get_args
 
 PlaceKind = Literal["shared_site", "personal_drive", "recording_platform", "folder"]
 PLACE_KINDS: tuple[PlaceKind, ...] = get_args(PlaceKind)
@@ -97,10 +97,23 @@ class PackageMeta:
 @dataclass(frozen=True)
 class SourceRecord:
     id: int
-    kind: str  # "pdf" or "recording"
+    kind: str  # pdf、document、image 或 recording
     path: Path
     size_bytes: int
     sha256: str
+
+
+@dataclass(frozen=True)
+class FigureRecord:
+    """文档某一页上嵌入的一张图片。同样的图片在 `image_path` 只存一份。"""
+
+    id: int
+    content_id: int
+    page_number: int
+    image_path: Path
+    width: int  # 图片本身的像素尺寸
+    height: int
+    bbox: tuple[float, float, float, float]  # 页面上的位置，单位是 point
 
 
 @dataclass(frozen=True)
@@ -125,6 +138,11 @@ class FileRow:
     doc_number: str | None = None  # a document number written in full in its name or properties
     doc_date: datetime | None = None  # the document's own date, from where date_source says
     date_source: str = "unknown"  # metadata (inside the file), filename, file_mtime (its modified time) or unknown
+    content_method: str | None = None  # the content fingerprint's method and version; None: not made yet
+    content_sha256: str | None = None  # the content fingerprint; None: not made yet, or the content cannot be read
+    left_out: tuple[tuple[str, str | None], ...] = ()  # the fields the fingerprint leaves out, with their values, by name
+    media_info: dict[str, Any] | None = None  # sizes, length, embedded pictures read when scanning; None: not read yet
+    importance: float | None = None  # how important the file is, from 0 to 1; None: not known
 
 
 @dataclass(frozen=True)
@@ -164,10 +182,11 @@ class LogEntry:
 
 @dataclass(frozen=True)
 class DuplicateGroup:
-    """Two or more active files with exactly the same content.
+    """两个或更多内容完全相同的活动文件：字节相同，或者内容指纹相同。
 
-    `copies` are in keep order, so `copies[0]` is `keep`. `extra_bytes` is what the other copies take:
-    `size_bytes` times one less than the number of copies.
+    `copies` are in keep order, so `copies[0]` is `keep`. `content_id`、`sha256` 和 `size_bytes` 是保留的那一份的。
+    `extra_bytes` 是其余几份一共占的空间。`match` 是 "same bytes"（每一份的字节都相同）或者 "same content"；
+    `differs_in` 是几份之间值不同的、内容指纹去掉的字段，按名字排序。
     """
 
     content_id: int
@@ -176,6 +195,8 @@ class DuplicateGroup:
     copies: list[FileRow]
     keep: FileRow
     extra_bytes: int
+    match: str
+    differs_in: list[str]
 
 
 @dataclass(frozen=True)

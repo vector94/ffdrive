@@ -1,4 +1,4 @@
-"""The processing queue: one file at a time, in a background thread, PDFs and decks before recordings."""
+"""The processing queue: one file at a time, in a background thread, files read page by page before recordings."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ import psycopg
 
 from ffdrive.catalogue import Catalogue
 from ffdrive.db import DatabaseUnavailable, unreachable_message
+from ffdrive.documents import UnreadableDocumentError, process_document
 from ffdrive.embed import Embedder, EmbedderUnavailable, embed_pending
 from ffdrive.kinds import kind_of
 from ffdrive.pdfs import UnreadablePdfError, add_pdf
@@ -25,6 +26,7 @@ from ffdrive.probe import UnreadableMediaError
 NOT_A_RECORDING = "this file could not be read as a recording: it may be damaged, or still being copied"
 NOT_A_PDF = "this PDF could not be read: it may be damaged or password-protected"
 NOT_A_DECK = "this PowerPoint file could not be read: it may be damaged, password-protected or saved in an older format"
+NOT_READABLE = "this file could not be read: it may be damaged or password-protected"
 UNEXPECTED = "processing stopped because of an unexpected problem"
 WORDS_ONLY = "searchable by words until the search model is installed"
 
@@ -67,8 +69,8 @@ class JobQueue:
         self._worker: threading.Thread | None = None
 
     def add(self, paths: list[Path], level: str = "A") -> list[Job]:
-        """Queue files, PDFs and decks first so recordings can match their pages and slides. Recordings get the
-        package level asked for."""
+        """Queue files, those read page by page first so recordings can match their pages and slides. Recordings get
+        the package level asked for."""
         ordered = sorted(paths, key=lambda p: kind_of(p) == "recording")
         with self._lock:
             added = [Job(len(self._jobs) + n + 1, p.name, str(p), kind_of(p), level=level)
@@ -114,6 +116,8 @@ class JobQueue:
                 self._set(job, status="failed", message=NOT_A_PDF, detail=e.reason, finished=time.time())
             except UnreadableDeckError as e:
                 self._set(job, status="failed", message=NOT_A_DECK, detail=e.reason, finished=time.time())
+            except UnreadableDocumentError as e:
+                self._set(job, status="failed", message=NOT_READABLE, detail=e.reason, finished=time.time())
             except DatabaseUnavailable as e:
                 self._set(job, status="failed", message=str(e), detail="", finished=time.time())
             except psycopg.OperationalError:  # it stopped answering mid-way: never the driver's own words
@@ -141,6 +145,13 @@ class JobQueue:
                            progress=lambda f, job=job: self._set(job, fraction=f))
             content_id = catalogue.get_slide(ids[0]).origin_source_id if ids else None
             done = {"message": f"{len(ids)} slides", "size_before": path.stat().st_size}
+        elif job.kind in ("document", "image"):
+            self._set(job, step="pages", fraction=0.0)
+            report = process_document(path, catalogue=catalogue, data_dir=self.data_dir, out_dir=self.out_dir,
+                                      progress=lambda f, job=job: self._set(job, fraction=f))
+            content_id = report.content_id
+            done = {"message": f"{report.pages} page{'' if report.pages == 1 else 's'}",
+                    "size_before": report.package.before_bytes}
         else:
             report = process_recording(path, catalogue=catalogue, data_dir=self.data_dir,
                                        out_dir=self.out_dir, model_name=self.model_name,

@@ -10,6 +10,9 @@ from pydantic import BaseModel, Field
 
 from ffdrive.models import PlaceKind
 
+PagedKind = Literal["pdf", "pptx", "document", "image"]  # the kinds of file read page by page
+ContentKind = Literal["recording", "pdf", "pptx", "document", "image", "other"]  # what a file in storage holds
+
 
 class KindTotals(BaseModel):
     files: int
@@ -55,6 +58,35 @@ class PlaceTotals(BaseModel):
     flagged: list[FlaggedFile]
 
 
+class FileLeafReply(BaseModel):
+    """A file in the folder map."""
+    name: str
+    path: str
+    bytes: int
+    kind: ContentKind
+
+
+class FolderNodeReply(BaseModel):
+    """A folder in the folder map: what it holds in all, its subfolders, and its largest files."""
+    name: str
+    path: str
+    bytes: int
+    files: int
+    by_kind: dict[str, int]  # the space each kind of file takes in it, subfolders included
+    folders: list[FolderNodeReply]
+    items: list[FileLeafReply]  # the largest files directly in it
+    smaller_files: int  # the files directly in it that are left out of items, as one
+    smaller_bytes: int
+
+
+class PlaceTreeReply(BaseModel):
+    """A scanned place as a tree of folders, for the folder map."""
+    name: str
+    root: str
+    kind: PlaceKind
+    tree: FolderNodeReply
+
+
 class CopyReply(BaseModel):
     """Where one copy of a file is."""
     place_name: str
@@ -73,6 +105,8 @@ class DuplicateGroupReply(BaseModel):
     extra_bytes: int
     keep: CopyReply
     copies: list[GroupCopy]  # in keep order, the kept copy first
+    match: Literal["same bytes", "same content"]  # every copy has the same bytes, or only fields set on saving differ
+    differs_in: list[str]  # the fields the content fingerprint leaves out whose values differ between the copies
 
 
 class FileSavingReply(BaseModel):
@@ -97,7 +131,7 @@ class JobReply(BaseModel):
     id: int
     name: str
     path: str
-    kind: Literal["pdf", "pptx", "recording"]
+    kind: Literal["pdf", "pptx", "document", "image", "recording"]
     status: Literal["waiting", "working", "done", "failed"]
     step: str | None
     message: str
@@ -113,16 +147,16 @@ DateSource = Literal["metadata", "filename", "file_mtime", "unknown"]
 
 
 class DocumentItem(BaseModel):
-    """A PDF or a PowerPoint deck in the library."""
+    """A file read page by page in the library: a PDF, a PowerPoint deck, a document or a picture."""
 
-    kind: Literal["pdf", "pptx"]
+    kind: PagedKind
     id: int
     name: str
     path: str
     size_before: int
     places: list[str]  # the places holding its files; "Added in the app" for files added in the app
-    pages: int  # a PDF's pages, or a deck's slides
-    size_after: int | None  # its smaller copy, which loses nothing; None when it is kept as it is
+    pages: int  # its pages, or a deck's slides
+    size_after: int | None  # a PDF's smaller copy, which loses nothing; None when it is kept as it is
     revision: str | None  # its revision, from its name, such as B for "Roadmap rev B.pdf"
     doc_date: datetime | None  # its own date
     date_source: DateSource  # where that date came from: inside the file, its name, or when it was last changed
@@ -148,11 +182,11 @@ LibraryItem = Annotated[DocumentItem | RecordingItem, Field(discriminator="kind"
 
 
 class PdfSource(BaseModel):
-    """Where a slide shown in a recording came from: a PDF's page, or a deck's slide."""
+    """Where a slide shown in a recording came from: a page of a file read page by page, such as a deck's slide."""
 
     pdf: str  # the file's name
     page: int
-    kind: Literal["pdf", "pptx"]
+    kind: PagedKind
 
 
 class PictureSource(BaseModel):
@@ -202,9 +236,9 @@ class PdfPage(BaseModel):
 
 
 class PdfDocument(BaseModel):
-    """A PDF's pages, or a deck's slides."""
+    """The pages of a file read page by page, or a deck's slides."""
 
-    kind: Literal["pdf", "pptx"]
+    kind: PagedKind
     id: int
     name: str
     pages: list[PdfPage]

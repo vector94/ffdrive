@@ -5,7 +5,7 @@ import pytest
 from PIL import Image
 
 from ffdrive.models import LinkedSentence, ScreenKind, Sentence, SlideSpan
-from ffdrive.package import PackageReport, build_level_a
+from ffdrive.package import FOLDERS, PackageReport, build_level_a
 from ffdrive.probe import MediaInfo
 
 
@@ -58,8 +58,22 @@ def test_building_again_replaces_the_package(cat, tmp_path):
     rec = cat.add_source("recording", Path("Kick off.mp4"), 1_000_000, "r" * 64)
     info = MediaInfo(Path("Kick off.mp4"), 60.0, 1_000_000, True, True, 0, "r")
     stale = build_level_a(cat, rec, info, tmp_path / "out").package_dir / "slides" / "99.webp"
-    stale.parent.mkdir(); stale.write_bytes(b"old picture")
+    stale.write_bytes(b"old picture")
     rep = build_level_a(cat, rec, info, tmp_path / "out")
     assert not stale.exists() and sorted(f.name for f in rep.package_dir.iterdir()) == [
-        "chapters.vtt", "content.md", "manifest.json", "transcript.vtt"]
-    assert rep.after_bytes == sum(f.stat().st_size for f in rep.package_dir.iterdir())
+        "chapters.vtt", "content.md", "figures", "manifest.json", "slides", "thumbnails", "transcript.vtt"]
+    assert rep.after_bytes == sum(f.stat().st_size for f in rep.package_dir.iterdir() if f.is_file())
+
+
+def test_a_recording_with_nothing_for_a_folder_still_has_it_empty(cat, tmp_path):
+    rec = cat.add_source("recording", Path("call.m4a"), 500, "c" * 64)
+    rep = build_level_a(cat, rec, MediaInfo(Path("call.m4a"), 30.0, 500, False, True, 0, "c" * 64), tmp_path / "out")
+    assert sorted(p.name for p in rep.package_dir.iterdir()) == [
+        "chapters.vtt", "content.md", "figures", "manifest.json", "slides", "thumbnails", "transcript.vtt"]
+    assert all(not any((rep.package_dir / folder).iterdir()) for folder in FOLDERS)
+    m = json.loads((rep.package_dir / "manifest.json").read_text())
+    assert list(m) == ["level", "motion_warning", "source", "origins", "slides", "figures", "speaker_only",
+                       "sentences"]
+    assert m["source"] == {"name": "call.m4a", "path": "call.m4a", "kind": "recording", "size_bytes": 500,
+                           "sha256": "c" * 64, "duration_s": 30.0, "pages": None, "modified_at": None}
+    assert m["figures"] == []

@@ -7,6 +7,7 @@ import { clock, percent, size } from "../../lib/format";
 const RECORDING_STEPS = ["check", "speech", "slides", "link", "package", "index"];
 const PDF_STEPS = ["pages", "package", "index"];
 const DECK_STEPS = ["slides", "index"];
+const PAGE_STEPS = ["pages", "index"]; // documents and pictures
 export const STEP_NAMES: Record<string, string> = {
   check: "Check", speech: "Speech to text", slides: "Slides", link: "Link", package: "Package", pages: "Pages",
   index: "Index",
@@ -43,7 +44,8 @@ function Done({ job }: { job: JobReply }) {
 }
 
 function Job({ job }: { job: JobReply }) {
-  const steps = job.kind === "pdf" ? PDF_STEPS : job.kind === "pptx" ? DECK_STEPS : RECORDING_STEPS;
+  const steps = job.kind === "pdf" ? PDF_STEPS : job.kind === "pptx" ? DECK_STEPS
+    : job.kind === "recording" ? RECORDING_STEPS : PAGE_STEPS;
   const current = job.step ? steps.indexOf(job.step) : -1;
   const failed = job.status === "failed";
   const share = job.fraction === null ? null : Math.floor(job.fraction * 100);

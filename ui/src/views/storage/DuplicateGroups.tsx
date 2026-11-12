@@ -7,7 +7,8 @@ import { SECONDARY } from "../../lib/styles";
 import { usePages } from "../../lib/usePages";
 
 /** Identical files across the scanned places, 25 groups at a time. In each group the kept copy comes first, and
- * each copy shows its path within its place (`roots`: each place's folder, by name). */
+ * each copy shows its path within its place (`roots`: each place's folder, by name). 每组说明它的几份是字节完全
+ * 相同，还是内容相同、只有保存时的字段不同，以及哪些字段不同。 */
 export function DuplicateGroups({ roots }: { roots: Map<string, string> }) {
   const { rows: groups, total, busy, error, more } =
     usePages<DuplicateGroupReply>("/api/duplicates", 25, (group) => group.sha256);
@@ -39,6 +40,13 @@ export function DuplicateGroups({ roots }: { roots: Map<string, string> }) {
   );
 }
 
+/** 这一组的几份为什么算作同一个文件，用平常的话说。 */
+export function matchText(group: DuplicateGroupReply): string {
+  if (group.match === "same bytes") return "Identical, byte for byte.";
+  if (!group.differs_in.length) return "The same content, stored differently.";
+  return `The same content; only saving details differ: ${group.differs_in.join(", ")}.`;
+}
+
 function Group({ group, roots }: { group: DuplicateGroupReply; roots: Map<string, string> }) {
   const name = group.keep.path.split(/[\\/]/).pop() || group.keep.path;
   return (
@@ -49,6 +57,7 @@ function Group({ group, roots }: { group: DuplicateGroupReply; roots: Map<string
           {`${group.copies.length} copies of ${size(group.size_bytes)}, ${size(group.extra_bytes)} extra`}
         </p>
       </div>
+      <p className="mt-1 text-sm text-muted">{matchText(group)}</p>
       <ol className="mt-2 grid gap-1 text-sm">
         {group.copies.map((copy) => (
           <li key={`${copy.place_name}\n${copy.path}`} className="grid grid-cols-[3rem_minmax(0,1fr)] items-baseline gap-x-2">

@@ -47,6 +47,34 @@
         "title": "AddRequest",
         "type": "object"
       },
+      "ApproveRequest": {
+        "properties": {
+          "due_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due On"
+          },
+          "ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "title": "ApproveRequest",
+        "type": "object"
+      },
       "AskReply": {
         "properties": {
           "citations": {
@@ -225,6 +253,134 @@
         "title": "Body_upload_api_upload_post",
         "type": "object"
       },
+      "ChangeRequest": {
+        "properties": {
+          "action": {
+            "enum": [
+              "delete",
+              "downgrade"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "A",
+                  "A'",
+                  "B"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "enum": [
+                  1440,
+                  1080,
+                  720,
+                  480,
+                  360
+                ],
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "title": "ChangeRequest",
+        "type": "object"
+      },
+      "ChoiceReply": {
+        "description": "\u4e00\u4e2a\u63d0\u8bae\u53ef\u4ee5\u6539\u6210\u7684\u4e00\u4ef6\u4e8b\u3002`only_copy`\uff1a\u5220\u9664\u7684\u662f\u552f\u4e00\u7684\u4e00\u4efd\uff0c\u6267\u884c\u4ee5\u540e\u5185\u5bb9\u4ece\u6b64\u6ca1\u6709\u4e86\u3002",
+        "properties": {
+          "action": {
+            "enum": [
+              "delete",
+              "downgrade"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "current": {
+            "title": "Current",
+            "type": "boolean"
+          },
+          "effects": {
+            "title": "Effects",
+            "type": "string"
+          },
+          "freed_bytes": {
+            "title": "Freed Bytes",
+            "type": "integer"
+          },
+          "freed_estimated": {
+            "title": "Freed Estimated",
+            "type": "boolean"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "A",
+                  "A'",
+                  "B"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level"
+          },
+          "only_copy": {
+            "title": "Only Copy",
+            "type": "boolean"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          },
+          "what": {
+            "title": "What",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "level",
+          "target",
+          "what",
+          "effects",
+          "freed_bytes",
+          "freed_estimated",
+          "only_copy",
+          "current"
+        ],
+        "title": "ChoiceReply",
+        "type": "object"
+      },
       "CitationReply": {
         "properties": {
           "date_label": {
@@ -261,6 +417,61 @@
           "date_label"
         ],
         "title": "CitationReply",
+        "type": "object"
+      },
+      "CleanupStatsReply": {
+        "properties": {
+          "after_bytes": {
+            "title": "After Bytes",
+            "type": "integer"
+          },
+          "approved": {
+            "$ref": "#/components/schemas/StageStatsReply"
+          },
+          "before_bytes": {
+            "title": "Before Bytes",
+            "type": "integer"
+          },
+          "done": {
+            "$ref": "#/components/schemas/StageStatsReply"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "freed_bytes": {
+            "title": "Freed Bytes",
+            "type": "integer"
+          },
+          "freed_estimated": {
+            "title": "Freed Estimated",
+            "type": "boolean"
+          },
+          "proposed": {
+            "$ref": "#/components/schemas/StageStatsReply"
+          },
+          "saved_share": {
+            "title": "Saved Share",
+            "type": "number"
+          },
+          "scanned_files": {
+            "title": "Scanned Files",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "scanned_files",
+          "before_bytes",
+          "after_bytes",
+          "files",
+          "freed_bytes",
+          "freed_estimated",
+          "saved_share",
+          "proposed",
+          "approved",
+          "done"
+        ],
+        "title": "CleanupStatsReply",
         "type": "object"
       },
       "CopyReply": {
@@ -335,7 +546,7 @@
         "type": "object"
       },
       "DocumentItem": {
-        "description": "A PDF or a PowerPoint deck in the library.",
+        "description": "A file read page by page in the library: a PDF, a PowerPoint deck, a document or a picture.",
         "properties": {
           "date_source": {
             "enum": [
@@ -370,7 +581,9 @@
           "kind": {
             "enum": [
               "pdf",
-              "pptx"
+              "pptx",
+              "document",
+              "image"
             ],
             "title": "Kind",
             "type": "string"
@@ -451,12 +664,27 @@
             "title": "Copies",
             "type": "array"
           },
+          "differs_in": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Differs In",
+            "type": "array"
+          },
           "extra_bytes": {
             "title": "Extra Bytes",
             "type": "integer"
           },
           "keep": {
             "$ref": "#/components/schemas/CopyReply"
+          },
+          "match": {
+            "enum": [
+              "same bytes",
+              "same content"
+            ],
+            "title": "Match",
+            "type": "string"
           },
           "sha256": {
             "title": "Sha256",
@@ -473,9 +701,97 @@
           "size_bytes",
           "extra_bytes",
           "keep",
-          "copies"
+          "copies",
+          "match",
+          "differs_in"
         ],
         "title": "DuplicateGroupReply",
+        "type": "object"
+      },
+      "DuplicateProposalsReply": {
+        "description": "\u4e00\u7ec4\u5b8c\u5168\u76f8\u540c\u7684\u6587\u4ef6\uff1a\u4fdd\u7559\u7684\u90a3\u4e00\u4efd\uff0c\u548c\u63d0\u51fa\u5220\u9664\u7684\u5176\u4f59\u51e0\u4efd\u3002",
+        "properties": {
+          "copies": {
+            "items": {
+              "$ref": "#/components/schemas/MarkReply"
+            },
+            "title": "Copies",
+            "type": "array"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "freed_bytes": {
+            "title": "Freed Bytes",
+            "type": "integer"
+          },
+          "keep_path": {
+            "title": "Keep Path",
+            "type": "string"
+          },
+          "keep_place": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keep Place"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "keep_path",
+          "keep_place",
+          "size_bytes",
+          "files",
+          "copies",
+          "freed_bytes"
+        ],
+        "title": "DuplicateProposalsReply",
+        "type": "object"
+      },
+      "FileLeafReply": {
+        "description": "A file in the folder map.",
+        "properties": {
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "recording",
+              "pdf",
+              "pptx",
+              "document",
+              "image",
+              "other"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "path",
+          "bytes",
+          "kind"
+        ],
+        "title": "FileLeafReply",
         "type": "object"
       },
       "FileSavingReply": {
@@ -549,6 +865,69 @@
           "note"
         ],
         "title": "FlaggedFile",
+        "type": "object"
+      },
+      "FolderNodeReply": {
+        "description": "A folder in the folder map: what it holds in all, its subfolders, and its largest files.",
+        "properties": {
+          "by_kind": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Kind",
+            "type": "object"
+          },
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "folders": {
+            "items": {
+              "$ref": "#/components/schemas/FolderNodeReply"
+            },
+            "title": "Folders",
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FileLeafReply"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "smaller_bytes": {
+            "title": "Smaller Bytes",
+            "type": "integer"
+          },
+          "smaller_files": {
+            "title": "Smaller Files",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "path",
+          "bytes",
+          "files",
+          "by_kind",
+          "folders",
+          "items",
+          "smaller_files",
+          "smaller_bytes"
+        ],
+        "title": "FolderNodeReply",
         "type": "object"
       },
       "ForgetReply": {
@@ -685,6 +1064,36 @@
         "title": "Health",
         "type": "object"
       },
+      "HistoryReply": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "by_whom": {
+            "title": "By Whom",
+            "type": "string"
+          },
+          "detail": {
+            "additionalProperties": true,
+            "title": "Detail",
+            "type": "object"
+          },
+          "event": {
+            "title": "Event",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "event",
+          "by_whom",
+          "detail"
+        ],
+        "title": "HistoryReply",
+        "type": "object"
+      },
       "JobReply": {
         "properties": {
           "detail": {
@@ -721,6 +1130,8 @@
             "enum": [
               "pdf",
               "pptx",
+              "document",
+              "image",
               "recording"
             ],
             "title": "Kind",
@@ -870,8 +1281,309 @@
         "title": "LogEntry",
         "type": "object"
       },
+      "MarkIds": {
+        "properties": {
+          "ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "title": "MarkIds",
+        "type": "object"
+      },
+      "MarkReply": {
+        "description": "\u4e00\u4e2a\u6e05\u7406\u6807\u8bb0\uff1a\u5bf9\u4e00\u4e2a\u6587\u4ef6\u8981\u505a\u7684\u4e8b\u3001\u4e3a\u4ec0\u4e48\u3001\u505a\u4e86\u4ee5\u540e\u7684\u5f71\u54cd\u548c\u7701\u4e0b\u7684\u7a7a\u95f4\uff0c\u4ee5\u53ca\u5b83\u8d70\u5230\u4e86\u54ea\u4e00\u6b65\u3002",
+        "properties": {
+          "action": {
+            "enum": [
+              "delete",
+              "downgrade"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "approved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved At"
+          },
+          "approved_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved By"
+          },
+          "changed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changed At"
+          },
+          "changed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changed By"
+          },
+          "due_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due At"
+          },
+          "effects": {
+            "title": "Effects",
+            "type": "string"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "freed_bytes": {
+            "title": "Freed Bytes",
+            "type": "integer"
+          },
+          "freed_estimated": {
+            "title": "Freed Estimated",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "keep_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keep Path"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "A",
+                  "A'",
+                  "B"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "place_name": {
+            "title": "Place Name",
+            "type": "string"
+          },
+          "proposed_at": {
+            "format": "date-time",
+            "title": "Proposed At",
+            "type": "string"
+          },
+          "proposed_by": {
+            "title": "Proposed By",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "proposed",
+              "approved",
+              "done",
+              "failed",
+              "cancelled",
+              "declined",
+              "withdrawn"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          },
+          "what": {
+            "title": "What",
+            "type": "string"
+          },
+          "why": {
+            "enum": [
+              "copy",
+              "empty",
+              "large",
+              "unchanged",
+              "admin"
+            ],
+            "title": "Why",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "path",
+          "place_name",
+          "action",
+          "level",
+          "target",
+          "what",
+          "keep_path",
+          "size_bytes",
+          "why",
+          "reason",
+          "effects",
+          "freed_bytes",
+          "freed_estimated",
+          "status",
+          "proposed_by",
+          "proposed_at",
+          "approved_by",
+          "approved_at",
+          "due_at",
+          "finished_at",
+          "outcome",
+          "changed_by",
+          "changed_at"
+        ],
+        "title": "MarkReply",
+        "type": "object"
+      },
+      "MarkRequest": {
+        "properties": {
+          "action": {
+            "enum": [
+              "delete",
+              "downgrade"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "A",
+                  "A'",
+                  "B"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "enum": [
+                  1440,
+                  1080,
+                  720,
+                  480,
+                  360
+                ],
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          }
+        },
+        "required": [
+          "path",
+          "action"
+        ],
+        "title": "MarkRequest",
+        "type": "object"
+      },
       "PdfDocument": {
-        "description": "A PDF's pages, or a deck's slides.",
+        "description": "The pages of a file read page by page, or a deck's slides.",
         "properties": {
           "id": {
             "title": "Id",
@@ -883,7 +1595,9 @@
           "kind": {
             "enum": [
               "pdf",
-              "pptx"
+              "pptx",
+              "document",
+              "image"
             ],
             "title": "Kind",
             "type": "string"
@@ -944,12 +1658,14 @@
         "type": "object"
       },
       "PdfSource": {
-        "description": "Where a slide shown in a recording came from: a PDF's page, or a deck's slide.",
+        "description": "Where a slide shown in a recording came from: a page of a file read page by page, such as a deck's slide.",
         "properties": {
           "kind": {
             "enum": [
               "pdf",
-              "pptx"
+              "pptx",
+              "document",
+              "image"
             ],
             "title": "Kind",
             "type": "string"
@@ -1048,6 +1764,73 @@
           "flagged"
         ],
         "title": "PlaceTotals",
+        "type": "object"
+      },
+      "PlaceTreeReply": {
+        "description": "A scanned place as a tree of folders, for the folder map.",
+        "properties": {
+          "kind": {
+            "enum": [
+              "shared_site",
+              "personal_drive",
+              "recording_platform",
+              "folder"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "root": {
+            "title": "Root",
+            "type": "string"
+          },
+          "tree": {
+            "$ref": "#/components/schemas/FolderNodeReply"
+          }
+        },
+        "required": [
+          "name",
+          "root",
+          "kind",
+          "tree"
+        ],
+        "title": "PlaceTreeReply",
+        "type": "object"
+      },
+      "ProposalsReply": {
+        "description": "\u8fd8\u5728\u63d0\u8bae\u4e2d\u7684\u6807\u8bb0\u5206\u6210\u4e09\u7ec4\uff1a\u91cd\u590d\u7ec4\uff08\u5927\u7684\u5728\u524d\uff0c\u4e00\u6837\u5927\u65f6\u4efd\u6570\u591a\u7684\u5728\u524d\uff09\u3001\u964d\u7ea7\uff08\u6587\u4ef6\u5927\u7684\u5728\u524d\uff09\u3001\u7a7a\u6587\u4ef6\u3002",
+        "properties": {
+          "downgrades": {
+            "items": {
+              "$ref": "#/components/schemas/MarkReply"
+            },
+            "title": "Downgrades",
+            "type": "array"
+          },
+          "duplicates": {
+            "items": {
+              "$ref": "#/components/schemas/DuplicateProposalsReply"
+            },
+            "title": "Duplicates",
+            "type": "array"
+          },
+          "empty": {
+            "items": {
+              "$ref": "#/components/schemas/MarkReply"
+            },
+            "title": "Empty",
+            "type": "array"
+          }
+        },
+        "required": [
+          "duplicates",
+          "downgrades",
+          "empty"
+        ],
+        "title": "ProposalsReply",
         "type": "object"
       },
       "QuestionTrace": {
@@ -1267,6 +2050,29 @@
           "motion_warning"
         ],
         "title": "RecordingItem",
+        "type": "object"
+      },
+      "RefreshReply": {
+        "properties": {
+          "added": {
+            "title": "Added",
+            "type": "integer"
+          },
+          "updated": {
+            "title": "Updated",
+            "type": "integer"
+          },
+          "withdrawn": {
+            "title": "Withdrawn",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "added",
+          "updated",
+          "withdrawn"
+        ],
+        "title": "RefreshReply",
         "type": "object"
       },
       "RelatedReply": {
@@ -2049,6 +2855,29 @@
         "title": "SlideSide",
         "type": "object"
       },
+      "StageStatsReply": {
+        "properties": {
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "freed_bytes": {
+            "title": "Freed Bytes",
+            "type": "integer"
+          },
+          "freed_estimated": {
+            "title": "Freed Estimated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "files",
+          "freed_bytes",
+          "freed_estimated"
+        ],
+        "title": "StageStatsReply",
+        "type": "object"
+      },
       "UnopenedFolder": {
         "properties": {
           "path": {
@@ -2354,6 +3183,441 @@
         "summary": "Ask Route"
       }
     },
+    "/api/cleanup/approve": {
+      "post": {
+        "operationId": "approve_marks_api_cleanup_approve_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MarkReply"
+                  },
+                  "title": "Response Approve Marks Api Cleanup Approve Post",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve Marks"
+      }
+    },
+    "/api/cleanup/cancel": {
+      "post": {
+        "operationId": "cancel_marks_api_cleanup_cancel_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarkIds"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MarkReply"
+                  },
+                  "title": "Response Cancel Marks Api Cleanup Cancel Post",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Marks"
+      }
+    },
+    "/api/cleanup/decline": {
+      "post": {
+        "operationId": "decline_marks_api_cleanup_decline_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarkIds"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MarkReply"
+                  },
+                  "title": "Response Decline Marks Api Cleanup Decline Post",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decline Marks"
+      }
+    },
+    "/api/cleanup/marks": {
+      "get": {
+        "operationId": "marks_api_cleanup_marks_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "enum": [
+                      "proposed",
+                      "approved",
+                      "done",
+                      "failed",
+                      "cancelled",
+                      "declined",
+                      "withdrawn"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MarkReply"
+                  },
+                  "title": "Response Marks Api Cleanup Marks Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Marks"
+      },
+      "post": {
+        "operationId": "mark_api_cleanup_marks_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarkReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mark"
+      }
+    },
+    "/api/cleanup/marks/{mark_id}/change": {
+      "post": {
+        "operationId": "change_api_cleanup_marks__mark_id__change_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "mark_id",
+            "required": true,
+            "schema": {
+              "title": "Mark Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarkReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Change"
+      }
+    },
+    "/api/cleanup/marks/{mark_id}/choices": {
+      "get": {
+        "operationId": "choices_api_cleanup_marks__mark_id__choices_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "mark_id",
+            "required": true,
+            "schema": {
+              "title": "Mark Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ChoiceReply"
+                  },
+                  "title": "Response Choices Api Cleanup Marks  Mark Id  Choices Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Choices"
+      }
+    },
+    "/api/cleanup/marks/{mark_id}/history": {
+      "get": {
+        "operationId": "history_api_cleanup_marks__mark_id__history_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "mark_id",
+            "required": true,
+            "schema": {
+              "title": "Mark Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/HistoryReply"
+                  },
+                  "title": "Response History Api Cleanup Marks  Mark Id  History Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "History"
+      }
+    },
+    "/api/cleanup/proposals": {
+      "get": {
+        "operationId": "proposals_api_cleanup_proposals_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalsReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Proposals"
+      }
+    },
+    "/api/cleanup/propose": {
+      "post": {
+        "operationId": "propose_api_cleanup_propose_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefreshReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Propose"
+      }
+    },
+    "/api/cleanup/run": {
+      "post": {
+        "operationId": "run_api_cleanup_run_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MarkReply"
+                  },
+                  "title": "Response Run Api Cleanup Run Post",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Run"
+      }
+    },
+    "/api/cleanup/stats": {
+      "get": {
+        "operationId": "stats_api_cleanup_stats_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CleanupStatsReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Stats"
+      }
+    },
     "/api/duplicates": {
       "get": {
         "operationId": "duplicates_api_duplicates_get",
@@ -2476,6 +3740,8 @@
                   "items": {
                     "discriminator": {
                       "mapping": {
+                        "document": "#/components/schemas/DocumentItem",
+                        "image": "#/components/schemas/DocumentItem",
                         "pdf": "#/components/schemas/DocumentItem",
                         "pptx": "#/components/schemas/DocumentItem",
                         "recording": "#/components/schemas/RecordingItem"
@@ -2570,6 +3836,8 @@
                 "schema": {
                   "discriminator": {
                     "mapping": {
+                      "document": "#/components/schemas/PdfDocument",
+                      "image": "#/components/schemas/PdfDocument",
                       "pdf": "#/components/schemas/PdfDocument",
                       "pptx": "#/components/schemas/PdfDocument",
                       "recording": "#/components/schemas/RecordingDocument"
@@ -3086,6 +4354,105 @@
           }
         },
         "summary": "Thumbnail"
+      }
+    },
+    "/api/tree": {
+      "get": {
+        "operationId": "tree_api_tree_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PlaceTreeReply"
+                  },
+                  "title": "Response Tree Api Tree Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Tree"
+      }
+    },
+    "/api/tree/files": {
+      "get": {
+        "description": "\u4e00\u4e2a\u6587\u4ef6\u5939\u76f4\u63a5\u653e\u7740\u7684\u6587\u4ef6\uff0c\u4ece\u5927\u5230\u5c0f\uff0c\u4e00\u9875\uff1bX-Total-Count \u662f\u4e00\u5171\u6709\u591a\u5c11\u4e2a\u3002",
+        "operationId": "tree_files_api_tree_files_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "place",
+            "required": true,
+            "schema": {
+              "title": "Place",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FileLeafReply"
+                  },
+                  "title": "Response Tree Files Api Tree Files Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Tree Files"
       }
     },
     "/api/upload": {

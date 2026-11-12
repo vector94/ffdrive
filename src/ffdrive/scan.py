@@ -19,8 +19,10 @@ from xml.etree import ElementTree
 import pymupdf
 
 from ffdrive.catalogue import Catalogue
+from ffdrive.content import CURRENT_METHODS, content_fingerprint
 from ffdrive.inventory import Inventory, PlaceRefused
 from ffdrive.kinds import LOCKED_OR_OLD_DECK, NOT_A_DECK, OLD_OFFICE, content_kind
+from ffdrive.large import MEDIA_INFO_VERSION, inspect_media
 from ffdrive.models import PRESENT_STATES, FileRow, PlaceKind, ScanReport
 from ffdrive.probe import sha256_of
 
@@ -241,6 +243,10 @@ def _look_at(path: Path, st: os.stat_result, known: FileRow | None, inventory: I
             and (known.size_bytes, known.modified_at) == (st.st_size, details["modified_at"])):
         kept = {"state": known.state, "note": known.note, "content_id": known.content_id, "author": known.author,
                 "title": known.title}  # unchanged since the last scan: not hashed again
+        if known.content_method not in CURRENT_METHODS:  # no content fingerprint yet, or one made an older way
+            inventory.set_content_fingerprint(known.content_id, content_fingerprint(path, known.sha256))
+        if (known.media_info or {}).get("v") != MEDIA_INFO_VERSION:  # its media details not read yet, or read before
+            inventory.set_media_info(known.content_id, inspect_media(path, kind))
         if known.date_source != "unknown":
             return details | kept | {"doc_number": known.doc_number, "doc_date": known.doc_date,
                                      "date_source": known.date_source}
@@ -255,9 +261,14 @@ def _look_at(path: Path, st: os.stat_result, known: FileRow | None, inventory: I
     except OSError as error:
         return details | _dated(path, _Inside(), details) | {"state": "unreadable",
                                                             "note": error.strerror or str(error)}
+    content_id = inventory.upsert_content(sha256, kind, st.st_size)
+    if inventory.content_method(content_id) not in CURRENT_METHODS:  # the same bytes found before are not read again
+        inventory.set_content_fingerprint(content_id, content_fingerprint(path, sha256))
+    if (inventory.media_info(content_id) or {}).get("v") != MEDIA_INFO_VERSION:
+        inventory.set_media_info(content_id, inspect_media(path, kind))
     return details | _dated(path, inside, details) | {
         "state": "unreadable" if inside.problem else "active", "note": inside.problem, "author": inside.author,
-        "title": inside.title, "content_id": inventory.upsert_content(sha256, kind, st.st_size)}
+        "title": inside.title, "content_id": content_id}
 
 
 def _dated(path: Path, inside: _Inside, details: dict[str, Any]) -> dict[str, Any]:

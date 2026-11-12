@@ -9,13 +9,17 @@ export type JobReply = Shapes["JobReply"];
 export type LibraryItem = Shapes["DocumentItem"] | Shapes["RecordingItem"];
 export type PlaceTotals = Shapes["PlaceTotals"];
 export type PlaceKind = PlaceTotals["kind"];
+export type PlaceTreeReply = Shapes["PlaceTreeReply"];
+export type FolderNodeReply = Shapes["FolderNodeReply"];
+export type FileLeafReply = Shapes["FileLeafReply"];
+export type ContentKind = FolderNodeReply["items"][number]["kind"];
 export type FlaggedFile = Shapes["FlaggedFile"];
 export type ScanReply = Shapes["ScanReply"];
 export type DuplicateGroupReply = Shapes["DuplicateGroupReply"];
 export type RecordingItem = Shapes["RecordingItem"];
-export type DocumentItem = Shapes["DocumentItem"]; // a PDF or a PowerPoint deck
+export type DocumentItem = Shapes["DocumentItem"]; // a file read page by page: a PDF, a deck, a document, a picture
 export type RecordingDocument = Shapes["RecordingDocument"];
-export type PdfDocument = Shapes["PdfDocument"];
+export type PdfDocument = Shapes["PdfDocument"]; // the pages of a file read page by page, or a deck's slides
 export type Document = RecordingDocument | PdfDocument;
 export type Section = Shapes["Section"];
 export type RelatedReply = Shapes["RelatedReply"];
@@ -29,6 +33,12 @@ export type SearchReply = Shapes["SearchReply"];
 export type SearchHit = Shapes["SearchHitReply"];
 export type AskReply = Shapes["AskReply"];
 export type QuestionTrace = Shapes["QuestionTrace"];
+export type CleanupStatsReply = Shapes["CleanupStatsReply"];
+export type MarkReply = Shapes["MarkReply"];
+export type RefreshReply = Shapes["RefreshReply"];
+export type ProposalsReply = Shapes["ProposalsReply"];
+export type ChoiceReply = Shapes["ChoiceReply"];
+export type DuplicateProposalsReply = Shapes["DuplicateProposalsReply"];
 
 /** A failed call: the HTTP status (0 when the server cannot be reached) and the server's own message. */
 export class ApiError extends Error {

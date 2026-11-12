@@ -37,14 +37,34 @@ def test_pdf_add_reports_copies(db, samples, tmp_path, capsys):
     assert "Roadmap.pdf: 4 slides added" in out and "Roadmap (1).pdf: already in the catalogue" in out
 
 
-def test_pdf_add_cannot_open_a_broken_file(db, tmp_path, capsys):
+def test_add_takes_documents_and_pictures_into_the_package_folder_given(db, documents, tmp_path, capsys):
+    args = ["--data", str(tmp_path / "data"), "add", "--out", str(tmp_path / "packages")]
+    assert main([*args, str(documents.files[".odp"]), str(documents.files[".gif"])]) == 0
+    assert capsys.readouterr().out.splitlines() == ["Roadmap.odp: 4 slides added", "Picture.gif: 1 slide added"]
+    assert sorted(p.name for p in (tmp_path / "packages").iterdir()) == ["Picture.ffdrive", "Roadmap.ffdrive"]
+
+
+def test_add_sends_pdfs_and_decks_to_their_own_steps(db, samples, tmp_path, capsys, no_libreoffice):
+    deck = make_pptx(tmp_path / "Radio.pptx", [("Radio 4490", ["Chip X9"], ""), ("Thermal", ["Fan 40%"], "")])
+    assert main(["--data", str(tmp_path / "data"), "add", str(samples.pdf), str(deck)]) == 0
+    out = capsys.readouterr().out
+    assert "Roadmap.pdf: 4 slides added" in out and "Kept as it is" in out  # as `pdf add` does: its smaller copy
+    assert "Radio.pptx: 2 slides added" in out  # as `pptx add` does
+
+
+def test_add_refuses_a_file_that_is_not_read_page_by_page(db, samples, tmp_path, capsys):
+    assert main(["--data", str(tmp_path / "data"), "add", str(samples.video)]) == 2
+    assert capsys.readouterr().err == f"cannot add: {samples.video}: not a PDF, PowerPoint deck, document or picture\n"
+
+
+def test_add_cannot_open_a_broken_file(db, tmp_path, capsys):
     bad = tmp_path / "broken.pdf"; bad.write_bytes(b"not a pdf")
-    assert main(["--data", str(tmp_path / "data"), "pdf", "add", str(bad)]) == 2
+    assert main(["--data", str(tmp_path / "data"), "add", str(bad)]) == 2
     assert "cannot open" in capsys.readouterr().err
 
 
-def test_pdf_add_reports_a_password_protected_pdf(db, locked_pdf, tmp_path, capsys):
-    assert main(["--data", str(tmp_path / "data"), "pdf", "add", str(locked_pdf)]) == 2
+def test_add_reports_a_password_protected_pdf(db, locked_pdf, tmp_path, capsys):
+    assert main(["--data", str(tmp_path / "data"), "add", str(locked_pdf)]) == 2
     err = capsys.readouterr().err
     assert "cannot open" in err and "password" in err
 
@@ -200,7 +220,7 @@ def test_duplicates_lists_each_group_with_the_copy_to_keep_first(db, samples, tm
     assert main(["duplicates"]) == 0
     size = samples.pdf.stat().st_size  # a few KB
     assert capsys.readouterr().out.splitlines() == [
-        f"Roadmap.pdf: 2 copies, {size / 1000:.1f} KB extra",
+        f"Roadmap.pdf: 2 copies, {size / 1000:.1f} KB extra, same bytes",
         f"  keep Team site: {(team / 'Roadmap.pdf').resolve()}",
         f"  copy Personal drive: {(home / 'Roadmap (1).pdf').resolve()}"]
 
@@ -259,7 +279,7 @@ def test_the_app_listens_on_this_laptop_only(db, tmp_path, monkeypatch):
 @pytest.mark.slow
 def test_process_end_to_end(db, samples, tmp_path, capsys):
     data = str(tmp_path / "data")
-    main(["--data", data, "pdf", "add", str(samples.pdf)])
+    main(["--data", data, "add", str(samples.pdf)])
     assert main(["--data", data, "process", str(samples.video), "--model", "tiny.en"]) == 0
     out = capsys.readouterr().out
     assert "Kick off.mp4:" in out and "saved" in out and "Kick off.ffdrive" in out

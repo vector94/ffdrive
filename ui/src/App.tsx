@@ -6,6 +6,7 @@ import { HealthNotice, TopBar } from "./components/TopBar";
 import { useRecoveries } from "./lib/health";
 import { useRoute } from "./lib/route";
 import { usePolling } from "./lib/usePolling";
+import { CleanupView } from "./views/CleanupView";
 import { LibraryView } from "./views/LibraryView";
 import { SearchView } from "./views/SearchView";
 import { StorageView } from "./views/StorageView";
@@ -30,6 +31,8 @@ export default function App() {
               <StorageView />
             ) : route.view === "search" ? (
               <SearchView q={route.q} health={health.data} />
+            ) : route.view === "cleanup" ? (
+              <CleanupView />
             ) : route.view === "item" ? (
               <ViewerView key={route.id} id={route.id} t={route.t} page={route.page} compare={route.compare} />
             ) : (

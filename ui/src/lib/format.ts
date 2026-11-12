@@ -48,8 +48,8 @@ export function day(iso: string): string {
   return DAY.format(new Date(iso));
 }
 
-/** How many pages a PDF has, or slides a PowerPoint deck has, such as "1 page" or "12 slides". */
-export function pagesText(kind: "pdf" | "pptx", n: number): string {
+/** How many pages a file read page by page has, or slides a PowerPoint deck has, such as "1 page" or "12 slides". */
+export function pagesText(kind: "pdf" | "pptx" | "document" | "image", n: number): string {
   const one = kind === "pptx" ? "slide" : "page";
   return `${count(n)} ${n === 1 ? one : `${one}s`}`;
 }

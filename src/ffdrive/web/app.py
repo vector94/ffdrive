@@ -8,6 +8,7 @@ import time
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from dataclasses import asdict
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
@@ -22,6 +23,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from ffdrive import db, services
 from ffdrive.catalogue import Catalogue, SourceInUseError
 from ffdrive.ask import answer_question, log_search, question_trace
+from ffdrive.cleanup.propose import refresh_proposals
 from ffdrive.embed import Embedder, meaning_status
 from ffdrive.ollama_client import AnswersUnavailable, DecisionModel, Writer
 from ffdrive.search import SearchFilters, SearchUnavailable, search_pieces, where_of
@@ -29,21 +31,23 @@ from ffdrive.opensearch_index import IndexTarget
 from ffdrive.outbox import IndexWorker
 from ffdrive.duplicates import find_duplicates
 from ffdrive.inventory import Inventory, PlaceRefused, ScanRunningError, UnknownPlaceError
-from ffdrive.kinds import content_kind, kind_of
+from ffdrive.kinds import PAGED_KINDS, content_kind, kind_of
 from ffdrive.library import (deck_document, delete_results, diff_reply, item_row, list_items, slide_picture,
-                               recording_document, version_info)
+                             recording_document, version_info)
 from ffdrive.models import PRESENT_STATES, DuplicateGroup, FileRow, PlaceKind, SavingsReport, ScanReport, SourceRecord
 from ffdrive.package import AUDIO, find_package
 from ffdrive.pipeline import Transcriber
 from ffdrive.savings import savings_report
 from ffdrive.scan import scan_place, why_not_scanned
 from ffdrive.transcribe import DEFAULT_MODEL, transcribe_isolated
+from ffdrive.tree import folder_files, place_trees
 from ffdrive.versions import diff_versions, related_to, version_order
+from ffdrive.web.cleanup import CleanupRunner, cleanup_router
 from ffdrive.web.jobs import JobQueue, find_files
-from ffdrive.web.schemas import (AddReply, DeleteReply, Document, DuplicateGroupReply, ForgetReply, Health, JobReply,
-                                   LibraryItem, LogEntry, PlaceTotals, RelatedReply, SavingsReply, ScanReply,
-                                   SearchHitReply, SearchReply, SearchRequest, UploadReply, VersionDiffReply,
-                                   AskReply, AskRequest, QuestionTrace)
+from ffdrive.web.schemas import (AddReply, AskReply, AskRequest, DeleteReply, Document, DuplicateGroupReply,
+                                 FileLeafReply, ForgetReply, Health, JobReply, LibraryItem, LogEntry, PlaceTotals,
+                                 PlaceTreeReply, QuestionTrace, RelatedReply, SavingsReply, ScanReply, SearchHitReply,
+                                 SearchReply, SearchRequest, UploadReply, VersionDiffReply)
 
 UI_BUILD = Path(__file__).parent / "ui_build"  # the React app, built from ui/ and committed
 LOCAL_NAMES = ["127.0.0.1", "localhost"]  # this laptop's own names, the only ones the app answers to
@@ -64,10 +68,11 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
                transcriber: Transcriber = transcribe_isolated, database_url: str | None = None,
                embedder: Embedder | None = None, index_target: IndexTarget | None = None,
                principals: frozenset[str] = frozenset({"*"}), decision: DecisionModel | None = None,
-               writer: Writer | None = None) -> FastAPI:
+               writer: Writer | None = None, cleanup_every_s: float = 60.0) -> FastAPI:
     """The app. Each search part is off unless given: without an `embedder`, processing has no index step; without
     an `index_target`, nothing keeps the search index in step and search answers 503. Whoever uses the app searches
-    as `principals`, set when it starts; never from a request. "*" (open to everyone) is always among them."""
+    as `principals`, set when it starts; never from a request. "*" (open to everyone) is always among them. While the
+    app runs, the clean-up marks that are due are carried out every `cleanup_every_s` seconds."""
     principals = frozenset(principals) | {"*"}
     decision = decision or _NotSetUp()  # without the models, questions get the passages found, and why no answer
     writer = writer or _NotSetUp()
@@ -77,14 +82,17 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
     jobs = JobQueue(data_dir=data_dir, out_dir=out_dir, model_name=model_name, transcriber=transcriber,
                     database_url=url, embedder=embedder)
     worker = IndexWorker(url, index_target) if index_target is not None else None
+    runner = CleanupRunner(url, data_dir, cleanup_every_s)  # carries out the clean-up marks that are due
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         if worker is not None:
             worker.start()
+        runner.start()
         try:
             yield
         finally:
+            runner.stop()
             if worker is not None:
                 worker.stop()
 
@@ -109,6 +117,8 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
             yield cat
         finally:
             cat.close()
+
+    app.include_router(cleanup_router(catalogue, data_dir))
 
     @app.exception_handler(db.DatabaseUnavailable)
     def database_unavailable(request: Request, error: db.DatabaseUnavailable) -> JSONResponse:
@@ -201,7 +211,7 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
             kind = cat.source(item_id).kind
         except KeyError:
             raise HTTPException(404, "not in the library") from None
-        document = deck_document(cat, item_id) if kind in ("pdf", "pptx") else recording_document(cat, item_id)
+        document = deck_document(cat, item_id) if kind in PAGED_KINDS else recording_document(cat, item_id)
         return document | {"item": item_row(cat, item_id, out_dir)}  # for the viewer's header
 
     def known_item(cat: Catalogue, item_id: int) -> SourceRecord:
@@ -328,7 +338,7 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
         if picture is None:
             if slide.page_number is None:
                 raise HTTPException(404, "no picture for this slide")
-            raise HTTPException(404, f"the PDF is gone: {cat.source(slide.origin_source_id).path}")
+            raise HTTPException(404, f"the file is gone: {cat.source(slide.origin_source_id).path}")
         return FileResponse(picture, media_type="image/png" if picture.suffix == ".png" else "image/webp")
 
     @app.get("/api/thumbnails/{name}")
@@ -357,6 +367,7 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
             raise HTTPException(409, why_not_scanned(e)) from None
         except OSError as e:  # no such folder, or one that cannot be opened
             raise HTTPException(400, why_not_scanned(e)) from None
+        refresh_proposals(cat, datetime.now(UTC))
         return _scan_reply(report) | {"root": Inventory(cat).place_roots()[report.place_name]}
 
     @app.get("/api/places", response_model=list[PlaceTotals])
@@ -366,6 +377,21 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
         roots = inventory.place_roots()
         return [place | {"root": roots.get(place["name"], "")}  # a place forgotten between the reads is left out
                 for place in _place_totals(inventory.places(), files)]
+
+    @app.get("/api/tree", response_model=list[PlaceTreeReply])
+    def tree(cat: Catalogue = Depends(catalogue)):
+        return [asdict(place) for place in place_trees(cat)]
+
+    @app.get("/api/tree/files", response_model=list[FileLeafReply])
+    def tree_files(response: Response, place: str, path: str = "", limit: int = Query(50, ge=1, le=500),
+                   offset: int = Query(0, ge=0), cat: Catalogue = Depends(catalogue)):
+        """一个文件夹直接放着的文件，从大到小，一页；X-Total-Count 是一共有多少个。"""
+        try:
+            files, total = folder_files(cat, place, path, limit, offset)
+        except UnknownPlaceError as e:
+            raise HTTPException(404, str(e)) from None
+        response.headers["X-Total-Count"] = str(total)
+        return [asdict(file) for file in files]
 
     @app.delete("/api/places/{name:path}", response_model=ForgetReply)  # :path: a name may hold "/"
     def forget(name: str, cat: Catalogue = Depends(catalogue)):
@@ -377,6 +403,7 @@ def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL
             raise HTTPException(404, str(e)) from None
         except ScanRunningError as e:
             raise HTTPException(409, str(e)) from None
+        refresh_proposals(cat, datetime.now(UTC))
         return {"forgotten": name, "files": removed}
 
     @app.get("/api/duplicates", response_model=list[DuplicateGroupReply])
@@ -432,7 +459,8 @@ def _group_reply(group: DuplicateGroup) -> dict:
     """A duplicate group as JSON: its copies in keep order, so the kept one comes first and is marked."""
     return {"content_id": group.content_id, "sha256": group.sha256, "size_bytes": group.size_bytes,
             "extra_bytes": group.extra_bytes, "keep": _copy_reply(group.keep),
-            "copies": [_copy_reply(row) | {"keep": row.id == group.keep.id} for row in group.copies]}
+            "copies": [_copy_reply(row) | {"keep": row.id == group.keep.id} for row in group.copies],
+            "match": group.match, "differs_in": group.differs_in}
 
 
 def _copy_reply(row: FileRow) -> dict:

@@ -18,7 +18,9 @@
   /* What a place holds, by kind; always shown with a text legend beside it. */
   --color-recording: #2546c8;
   --color-pdf: #0e7c86;
-  --color-pptx: #b7791f;
+  --color-pptx: #c2410c;
+  --color-document: #b7791f;
+  --color-image: #8a3ea8;
   --color-other: #8792a2;
 }
 

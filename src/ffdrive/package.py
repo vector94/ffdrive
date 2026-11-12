@@ -1,4 +1,5 @@
-"""Step 5: the smaller version of a recording, in a folder of its own, <name>.ffdrive.
+"""Step 5: the smaller version of a recording, in a folder of its own, <name>.ffdrive; and the package of a document
+or a picture, in the same shape.
 
 Level A keeps what the recording said and showed: every sentence with its time, each slide with when it was on
 screen (its picture, or a pointer to its PDF page or deck slide) and the speaker's pictures, all tied together in
@@ -8,6 +9,11 @@ sound, audio.opus: one channel at 20 kbit/s, made for speech. The video is never
 
 manifest.json also says what the recording was made from: its name, path, size and date, and every place it is
 stored in, with where each date came from.
+
+Every package has the folders slides/, thumbnails/ and figures/, left empty when it has nothing for one, and its
+manifest has the same keys, so all packages look alike. A document's or a picture's package has no times, speakers or
+sentences: each page points to the file's page, with its text, and the pictures embedded in it are copied into
+figures/. That file stays, as the package does not take its place.
 """
 
 from __future__ import annotations
@@ -21,7 +27,7 @@ from pathlib import Path
 from typing import Literal
 
 from ffdrive.catalogue import Catalogue
-from ffdrive.models import FileRow, ScreenKind
+from ffdrive.models import FigureRecord, FileRow, ScreenKind
 from ffdrive.probe import MediaInfo
 from ffdrive.readable import clock, size
 
@@ -29,6 +35,8 @@ PackageLevel = Literal["A", "B"]
 SUFFIX = ".ffdrive"  # a package folder is the file's name with this ending, such as "Kick off.ffdrive"
 OLDER_SUFFIX = ".slim"  # how package folders ended before the rename: still found and used, and moved when rebuilt
 AUDIO = "audio.opus"
+FOLDERS = ("slides", "thumbnails", "figures")  # every package has them, left empty when it has nothing for one
+PAGE_KEYS = {"pdf": "pdf", "pptx": "deck", "document": "document", "image": "image"}  # a page's entry, by its file's kind
 MIN_CUE_S = 0.5  # a sentence with no length still shows this long: WebVTT wants each cue to end after it starts
 # One channel, 16 kHz, Opus at 20 kbit/s tuned for voice: about 9 MB an hour, and speech stays clear.
 SPEECH_AS_OPUS = ["-vn", "-ac", "1", "-ar", "16000", "-c:a", "libopus", "-b:a", "20k", "-vbr", "on",
@@ -58,11 +66,11 @@ def _slide_entry(catalogue: Catalogue, slide_id: int, times: list[list[float]], 
     slide = catalogue.get_slide(slide_id)
     entry: dict = {"slide_id": slide_id}
     origin = catalogue.source(slide.origin_source_id) if slide.page_number is not None else None
-    if origin is not None:  # a PDF's page, or a deck's slide
-        entry["deck" if origin.kind == "pptx" else "pdf"] = {"path": str(origin.path), "page": slide.page_number}
+    if origin is not None:  # a page of a PDF, a document or a picture, or a deck's slide
+        entry[PAGE_KEYS[origin.kind]] = {"path": str(origin.path), "page": slide.page_number}
     if slide.image_path is not None and (origin is None or origin.kind == "pptx"):
         # The picture travels with every package that shows it, even when an earlier recording or a deck showed it
-        # first: clean-up may delete that file. A PDF's page is drawn from the PDF, which is kept.
+        # first: clean-up may delete that file. Other pages are drawn from their file, which is kept.
         entry["image"] = _copy(slide.image_path, package_dir, f"slides/{slide_id}{slide.image_path.suffix}")
     entry["text"] = slide.text  # the plain reading, which matching compares
     if slide.read_text is not None:
@@ -102,7 +110,7 @@ def _folders(out_dir: Path, path: Path, sha256: str, suffix: str) -> tuple[Path,
 
 
 def package_sha256(package_dir: Path) -> str | None:
-    """The sha256 of the recording a package folder was built from, or None if it holds no readable package."""
+    """The sha256 of the file a package folder was built from, or None if it holds no readable package."""
     try:
         return json.loads((package_dir / "manifest.json").read_text(encoding="utf-8"))["source"]["sha256"]
     except (OSError, ValueError, KeyError, TypeError):
@@ -151,10 +159,7 @@ def build_package(catalogue: Catalogue, recording_id: int, info: MediaInfo, out_
     from ffdrive.library import recording_document  # it reads the recording in order, as the viewer shows it
 
     package_dir = package_dir_for(info, out_dir)
-    building = out_dir / f".{package_dir.name}.building"
-    if building.exists():
-        shutil.rmtree(building)
-    building.mkdir(parents=True)
+    building = _start(out_dir, package_dir)
 
     spans = catalogue.spans_for(recording_id)  # in time order
     times: dict[int, list[list[float]]] = {}  # slide id -> its spans, in order of first span
@@ -165,10 +170,12 @@ def build_package(catalogue: Catalogue, recording_id: int, info: MediaInfo, out_
     manifest = {
         "level": level,
         "motion_warning": motion_warning,
-        "source": {"name": info.path.name, "path": str(info.path), "size_bytes": info.size_bytes,
-                   "sha256": info.sha256, "duration_s": float(info.duration_s), "modified_at": _modified(info.path)},
+        "source": {"name": info.path.name, "path": str(info.path), "kind": "recording", "size_bytes": info.size_bytes,
+                   "sha256": info.sha256, "duration_s": float(info.duration_s), "pages": None,
+                   "modified_at": _modified(info.path)},
         "origins": [_origin(row) for row in Inventory(catalogue).copies_of(recording_id)],
         "slides": [_slide_entry(catalogue, slide_id, slide_times, building) for slide_id, slide_times in times.items()],
+        "figures": [],
         "speaker_only": [
             {"start": float(span.start_s), "end": float(span.end_s),
              "thumbnail": _copy(span.thumbnail, building, f"thumbnails/{span.thumbnail.name}")
@@ -191,13 +198,69 @@ def build_package(catalogue: Catalogue, recording_id: int, info: MediaInfo, out_
     except BaseException:
         shutil.rmtree(building, ignore_errors=True)  # no half package left behind
         raise
-    if package_dir.exists():  # package_dir_for only gives a folder that holds this recording's package
+    _finish(building, package_dir, out_dir, info.path, info.sha256)
+    return read_report(package_dir, info.size_bytes)
+
+
+def build_document_package(catalogue: Catalogue, source_id: int, out_dir: Path) -> PackageReport:
+    """Write the package of a document or a picture: manifest.json, with each page pointing to the file's page and
+    holding its text, and the pictures embedded in it, copied into figures/. Built and put in place as a recording's
+    package is."""
+    from ffdrive.inventory import Inventory
+
+    source = catalogue.source(source_id)
+    package_dir = package_folder(out_dir, source.path, source.sha256)
+    building = _start(out_dir, package_dir)
+    slides = catalogue.slides_of_source(source_id)
+    manifest = {
+        "level": None,  # levels are for the smaller versions of recordings; this package only points to the pages
+        "motion_warning": False,
+        "source": {"name": source.path.name, "path": str(source.path), "kind": source.kind,
+                   "size_bytes": source.size_bytes, "sha256": source.sha256, "duration_s": None, "pages": len(slides),
+                   "modified_at": _modified(source.path)},
+        "origins": [_origin(row) for row in Inventory(catalogue).copies_of(source_id)],
+        "slides": [_slide_entry(catalogue, slide_id, [], building) for slide_id in slides],
+        "figures": [_figure_entry(figure, building) for figure in catalogue.figures_of(source_id)],
+        "speaker_only": [],
+        "sentences": [],
+    }
+    try:
+        (building / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    except BaseException:
+        shutil.rmtree(building, ignore_errors=True)  # no half package left behind
+        raise
+    _finish(building, package_dir, out_dir, source.path, source.sha256)
+    return read_report(package_dir, source.size_bytes)
+
+
+def _figure_entry(figure: FigureRecord, package_dir: Path) -> dict:
+    """A picture embedded in a page: its copy in the package, its size in pixels and where it sits on the page."""
+    return {"page": figure.page_number, "image": _copy(figure.image_path, package_dir, f"figures/{figure.image_path.name}"),
+            "width": figure.width, "height": figure.height, "bbox": list(figure.bbox)}
+
+
+def _start(out_dir: Path, package_dir: Path) -> Path:
+    """An empty hidden folder next to the package to build it in, with the folders every package has. A stopped run
+    leaves no half package: the package is only put in place once it is whole."""
+    building = out_dir / f".{package_dir.name}.building"
+    if building.exists():
+        shutil.rmtree(building)
+    building.mkdir(parents=True)
+    for folder in FOLDERS:
+        (building / folder).mkdir()
+    return building
+
+
+def _finish(building: Path, package_dir: Path, out_dir: Path, path: Path, sha256: str) -> None:
+    """Put the package built in `building` in place, and remove one of the same file under the older ending: never
+    two packages of one file. package_folder only gives a folder that holds this same file's package, so no other
+    file's package is ever replaced."""
+    if package_dir.exists():
         shutil.rmtree(package_dir)
     building.rename(package_dir)
-    for older in _folders(out_dir, info.path, info.sha256, OLDER_SUFFIX):  # never two packages of one recording
-        if package_sha256(older) == info.sha256:
+    for older in _folders(out_dir, path, sha256, OLDER_SUFFIX):
+        if package_sha256(older) == sha256:
             shutil.rmtree(older)
-    return read_report(package_dir, info.size_bytes)
 
 
 def _speech_as_sound(recording: Path, dest: Path, *, timeout_s: float) -> None:

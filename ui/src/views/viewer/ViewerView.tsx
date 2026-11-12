@@ -10,15 +10,15 @@ import { usePolling } from "../../lib/usePolling";
 import { AudioBar } from "./AudioBar";
 import { CheckPanel } from "./CheckPanel";
 import { Filmstrip } from "./Filmstrip";
-import { PdfPages } from "./PdfPages";
+import { PdfPages } from "./Pages";
 import { RelatedPanel } from "./RelatedPanel";
 import { RevisionDiff } from "./RevisionDiff";
 import { sectionAt } from "./sections";
 import { SlideStage } from "./SlideStage";
 import { Transcript } from "./Transcript";
 
-/** One file, read in order: a recording as its sections in time, a PDF as its pages, or a deck as its slides; with
- * what else it is related to and, for a document, its other versions to compare it with. */
+/** One file, read in order: a recording as its sections in time, a PDF, a document or a picture as its pages, or a
+ * deck as its slides; with what else it is related to and, for a document, its other versions to compare it with. */
 export function ViewerView({ id, t, page = null, compare = null }: {
   id: number;
   t: number | null;

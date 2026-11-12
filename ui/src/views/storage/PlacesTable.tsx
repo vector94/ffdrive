@@ -14,7 +14,8 @@ const PLACE_KINDS: Record<PlaceKind, string> = {
 const CONTENT = [
   { kind: "recording", label: "Recordings", swatch: "bg-recording" },
   { kind: "pdf", label: "PDFs", swatch: "bg-pdf" },
-  { kind: "pptx", label: "PowerPoint files", swatch: "bg-pptx" },
+  { kind: "document", label: "Documents", swatch: "bg-document" },
+  { kind: "image", label: "Pictures", swatch: "bg-image" },
   { kind: "other", label: "Other files", swatch: "bg-other" },
 ] as const;
 
