@@ -153,12 +153,38 @@ class Inventory:
             row = self._conn.execute("SELECT id FROM places WHERE name = %s AND kind <> 'app'", (name,)).fetchone()
             if row is None:
                 raise UnknownPlaceError(f"no place called '{name}'")
+            from ffdrive.outbox import keep_access, queue_contents  # here: outbox's modules use this one
+
+            affected = self._contents_of_place(row[0])
+            keep_access(self._catalogue, affected)  # what decides who may open them once the place is gone
             removed = self._conn.execute("DELETE FROM files WHERE place_id = %s", (row[0],)).rowcount
             self._conn.execute("DELETE FROM places WHERE id = %s", (row[0],))
             from ffdrive.versions import rebuild_version_links  # here: versions uses this module
 
             rebuild_version_links(self._catalogue)  # the links its files' names made go with them
+            queue_contents(self._catalogue, affected)
         return removed
+
+    def set_place_access(self, name: str, principals: list[str]) -> int:
+        """Who may open the files in a place, by principal ("*" for everyone); the app's own place counts too, by
+        its name. Queues the search changes it makes in the same transaction, and returns how many contents they
+        touch. Raises UnknownPlaceError when no place has that name."""
+        from ffdrive.outbox import queue_contents  # here: outbox's modules use this one
+
+        with self._conn.transaction():
+            row = self._conn.execute("SELECT id FROM places WHERE name = %s", (name,)).fetchone()
+            if row is None:
+                raise UnknownPlaceError(f"no place called '{name}'")
+            self._conn.execute("UPDATE places SET acl_principals = %s WHERE id = %s", (sorted(set(principals)), row[0]))
+            affected = self._contents_of_place(row[0])
+            queue_contents(self._catalogue, affected)
+        return len(affected)
+
+    def _contents_of_place(self, place_id: int) -> set[int]:
+        """The contents with a file in the place, whatever its state, and those whose last copies were there."""
+        return {r[0] for r in self._conn.execute(
+            "SELECT content_id FROM files WHERE place_id = %s AND content_id IS NOT NULL "
+            "UNION SELECT id FROM contents WHERE %s = ANY(last_place_ids)", (place_id, place_id))}
 
     def places(self) -> list[tuple[str, PlaceKind]]:
         """The name and kind of each scanned place, by name; never the app's place, which is not storage."""

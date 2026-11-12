@@ -7,6 +7,7 @@ its last active copies, and the permissions kept just before those places are fo
 """
 from __future__ import annotations
 
+import threading
 from collections.abc import Iterable
 
 from ffdrive.catalogue import Catalogue
@@ -44,6 +45,72 @@ def queue_contents(catalogue: Catalogue, content_ids: Iterable[int]) -> int:
         "ORDER BY id", (ids,)).rowcount
 
 
+def drain_outbox(catalogue: Catalogue, target, *, batch_size: int = 100) -> int:
+    """Apply the waiting rows to the index until none is left, a batch at a time: each piece once per batch,
+    indexed as it is now, or removed when it is gone or nobody may open it. A batch is marked done only after the
+    index took it. Returns how many rows were applied."""
+    from opensearchpy import helpers
+
+    from ffdrive.opensearch_index import document_for
+
+    conn, applied = catalogue.connection, 0
+    while True:
+        with catalogue.transaction():
+            rows = conn.execute("SELECT id, piece_id FROM outbox WHERE processed_at IS NULL ORDER BY id LIMIT %s "
+                                "FOR UPDATE SKIP LOCKED", (batch_size,)).fetchall()
+            if not rows:
+                break
+            actions = []
+            for piece_id in sorted({piece_id for _, piece_id in rows}):
+                document = document_for(catalogue, piece_id)
+                actions.append({"_op_type": "index", "_index": target.index, "_id": f"piece_{piece_id}",
+                                "_source": document} if document is not None
+                               else {"_op_type": "delete", "_index": target.index, "_id": f"piece_{piece_id}"})
+            _, errors = helpers.bulk(target.client, actions, raise_on_error=False, raise_on_exception=True)
+            failed = [e for e in errors if not ("delete" in e and e["delete"].get("status") == 404)]
+            if failed:  # nothing is marked done, so the rows are applied again later
+                raise RuntimeError(f"the search index refused {len(failed)} change(s): {failed[0]}")
+            conn.execute("UPDATE outbox SET processed_at = now() WHERE id = ANY(%s)", ([row_id for row_id, _ in rows],))
+            applied += len(rows)
+    if applied:
+        target.client.indices.refresh(index=target.index)
+    return applied
+
+
+def drain_now(catalogue: Catalogue) -> int | None:
+    """Bring the search index up to date now, as the commands do; None, quietly, when the search engine is not
+    running: the rows wait for the next time."""
+    from opensearchpy.exceptions import ConnectionError as SearchUnreachable
+
+    from ffdrive.opensearch_index import IndexTarget, ensure_index, ensure_pipeline
+
+    target = IndexTarget.connect()
+    try:
+        ensure_index(target)
+        ensure_pipeline(target)
+        return drain_outbox(catalogue, target)
+    except SearchUnreachable:
+        return None
+
+
+def reindex_all(catalogue: Catalogue, target) -> int:
+    """Build the index again from Postgres alone, vectors included, without running the embedding model. Returns
+    how many pieces it holds."""
+    from ffdrive.opensearch_index import ensure_index, ensure_pipeline
+
+    conn = catalogue.connection
+    remember_places(catalogue, [row[0] for row in conn.execute("SELECT id FROM contents")])
+    target.client.indices.delete(index=target.index, ignore=[404])
+    ensure_index(target)
+    ensure_pipeline(target)
+    with catalogue.transaction():
+        conn.execute("UPDATE outbox SET processed_at = now() WHERE processed_at IS NULL")  # the rebuild covers them
+        pieces = conn.execute("INSERT INTO outbox (op, piece_id) SELECT 'upsert_piece', id FROM pieces ORDER BY id"
+                              ).rowcount
+    drain_outbox(catalogue, target)
+    return pieces
+
+
 def queue_removals(catalogue: Catalogue, piece_ids: Iterable[int]) -> int:
     """Queue pieces that are about to be deleted, so the index drops them too. Returns the rows queued."""
     ids = sorted(set(piece_ids))
@@ -52,3 +119,45 @@ def queue_removals(catalogue: Catalogue, piece_ids: Iterable[int]) -> int:
     with catalogue.connection.cursor() as cursor:
         cursor.executemany("INSERT INTO outbox (op, piece_id) VALUES ('delete_piece', %s)", [(i,) for i in ids])
     return len(ids)
+
+
+class IndexWorker:
+    """Applies the outbox to the index every second while the app runs. When the search engine or the database does
+    not answer, it tries again ten seconds later; the rows wait meanwhile."""
+
+    def __init__(self, database_url: str, target):
+        self.database_url, self.target = database_url, target
+        self.last_error: str | None = None
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._loop, name="ffdrive-index", daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._thread.join(timeout=5)
+
+    def _loop(self) -> None:
+        from ffdrive.opensearch_index import ensure_index, ensure_pipeline
+
+        catalogue, ready = None, False
+        while not self._stop.is_set():
+            wait = 1.0
+            try:
+                if catalogue is None:
+                    catalogue = Catalogue.connect(self.database_url)
+                if not ready:
+                    ensure_index(self.target)
+                    ensure_pipeline(self.target)
+                    ready = True
+                drain_outbox(catalogue, self.target)
+                self.last_error = None
+            except Exception as error:  # either service may be down for a while; never stop the app for it
+                self.last_error, wait = f"{type(error).__name__}: {error}", 10.0
+                if catalogue is not None:
+                    catalogue.close()
+                    catalogue = None
+            self._stop.wait(wait)
+        if catalogue is not None:
+            catalogue.close()

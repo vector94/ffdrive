@@ -99,7 +99,7 @@ uv run ffdrive app                   # opens http://127.0.0.1:8000 in your brows
 
 The first recording downloads the speech-to-text model, about 1.6 GB. For a quick try, use the small model: `uv run ffdrive app --model tiny.en`. Everything stays on your laptop. The app only listens on `127.0.0.1`, and results go into `data/`, which git ignores. Stop the app with Ctrl+C.
 
-There is also a command line: `uv run ffdrive pdf add Roadmap.pdf`, `uv run ffdrive pptx add "Radio review.pptx"` and `uv run ffdrive process --level B "Kick off.mp4"`.
+There is also a command line: `uv run ffdrive pdf add Roadmap.pdf`, `uv run ffdrive pptx add "Radio review.pptx"` and `uv run ffdrive process --level B "Kick off.mp4"`. Each command brings the search index up to date when search is running. `uv run ffdrive place-access "HR folder" hr` says who may see a place's files in search and answers (`*` is everyone, the default); `uv run ffdrive reindex` builds the search index again from the catalogue.
 
 ## Documents
 

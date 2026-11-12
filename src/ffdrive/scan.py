@@ -149,11 +149,24 @@ def scan_place(catalogue: Catalogue, root: Path, *, name: str, kind: PlaceKind |
                 details = _as_recorded(row) | {"state": "unreadable", "note": BEHIND_A_FOLDER}
                 inventory.record_file(place_id, row.path, **details)
                 files.append((row.path, row, details))
-        removed = inventory.mark_missing(place_id, {path for path, _, _ in files})
+        seen = {path for path, _, _ in files}
+        gone = {row[0] for row in catalogue.connection.execute(  # the contents whose copy here is about to go
+            "SELECT content_id FROM files WHERE place_id = %s AND state <> 'removed' AND content_id IS NOT NULL "
+            "AND path <> ALL(%s::text[])", (place_id, [str(path) for path in seen]))}
+        removed = inventory.mark_missing(place_id, seen)
+        from ffdrive.outbox import queue_contents  # here: outbox's modules use this one
         from ffdrive.versions import rebuild_version_links  # here: versions reads the names this module parses
 
         rebuild_version_links(catalogue)
+        queue_contents(catalogue, gone | {c for _, known, details in files for c in _copy_changes(known, details)})
     return _report(place_id, name, files, unopened, removed)
+
+
+def _copy_changes(known: FileRow | None, details: dict) -> set[int]:
+    """The contents whose copy here appeared, changed content or changed state: who may open them may change."""
+    now = (details.get("content_id"), details.get("state"))
+    before = (known.content_id, known.state) if known is not None else (None, None)
+    return {c for c in (now[0], before[0]) if c is not None} if now != before else set()
 
 
 def why_not_scanned(error: PlaceRefused | OSError) -> str:

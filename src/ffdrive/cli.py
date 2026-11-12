@@ -32,21 +32,30 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "app":
             return _app(args)
         catalogue = Catalogue.open(args.db)
-        if args.command == "pdf":
-            return _pdf_add(catalogue, args.paths, args.out or args.data / "out")
-        if args.command == "pptx":
-            return _pptx_add(catalogue, args.paths, args.data)
-        if args.command == "scan":
-            return _scan(catalogue, args)
-        if args.command == "forget":
-            return _forget(catalogue, args.name)
         if args.command == "duplicates":
             return _duplicates(catalogue)
         if args.command == "savings":
             return _savings(catalogue, args.data)
-        if args.command == "index":
-            return _index(catalogue, args.data)
-        return _process(catalogue, args)
+        if args.command == "reindex":
+            return _reindex(catalogue)
+        if args.command == "pdf":
+            status = _pdf_add(catalogue, args.paths, args.out or args.data / "out")
+        elif args.command == "pptx":
+            status = _pptx_add(catalogue, args.paths, args.data)
+        elif args.command == "scan":
+            status = _scan(catalogue, args)
+        elif args.command == "forget":
+            status = _forget(catalogue, args.name)
+        elif args.command == "place-access":
+            status = _place_access(catalogue, args.name, args.principals)
+        elif args.command == "index":
+            status = _index(catalogue, args.data)
+        else:
+            status = _process(catalogue, args)
+        from ffdrive.outbox import drain_now
+
+        drain_now(catalogue)  # the search index follows at once when it is running; else the changes wait for it
+        return status
     except DatabaseUnavailable as e:
         print(e, file=sys.stderr)
         return 2
@@ -92,6 +101,11 @@ def _parser() -> argparse.ArgumentParser:
                         help="list the files stored more than once in the scanned places, and the copy to keep")
     commands.add_parser("savings",
                         help="show what the scanned places take before and after, and what saves the space")
+    commands.add_parser("reindex", help="build the search index again from the catalogue, without running the "
+                                        "search model")
+    access = commands.add_parser("place-access", help="say who may open the files in a place, in search and answers")
+    access.add_argument("name", metavar="NAME", help="the place's name; \"Added in the app\" for files added in the app")
+    access.add_argument("principals", nargs="+", metavar="PRINCIPAL", help="who may open them; * for everyone")
     commands.add_parser("index", help="give files processed before search their search pieces, and add search vectors "
                                       "to every piece without them (downloads the search model the first time)")
     app = commands.add_parser("app", help="open the app in your browser: add files, follow them, read the results")
@@ -229,6 +243,35 @@ def _savings(catalogue: Catalogue, data_dir: Path) -> int:
     return 0
 
 
+def _reindex(catalogue: Catalogue) -> int:
+    from opensearchpy.exceptions import ConnectionError as SearchUnreachable
+
+    from ffdrive.opensearch_index import IndexTarget
+    from ffdrive.outbox import reindex_all
+    from ffdrive.services import START_OPENSEARCH
+
+    try:
+        pieces = reindex_all(catalogue, IndexTarget.connect())
+    except SearchUnreachable:
+        print(f"Search is not running: {START_OPENSEARCH}.", file=sys.stderr)
+        return 2
+    print(f"The search index holds {pieces} piece{'' if pieces == 1 else 's'} again.")
+    return 0
+
+
+def _place_access(catalogue: Catalogue, name: str, principals: list[str]) -> int:
+    from ffdrive.inventory import Inventory, UnknownPlaceError
+
+    try:
+        touched = Inventory(catalogue).set_place_access(name, principals)
+    except UnknownPlaceError as e:
+        print(e, file=sys.stderr)
+        return 1
+    print(f"{name}: open to {', '.join(sorted(set(principals)))}; {touched} file{'' if touched == 1 else 's'} "
+          f"affected.")
+    return 0
+
+
 def _index(catalogue: Catalogue, data_dir: Path) -> int:
     from ffdrive import embed
     from ffdrive.pieces import rebuild_pieces
@@ -259,8 +302,10 @@ def _app(args: argparse.Namespace) -> int:
     from ffdrive import embed
 
     url = f"http://127.0.0.1:{args.port}"
+    from ffdrive.opensearch_index import IndexTarget
+
     web = create_app(data_dir=args.data, out_dir=args.out or args.data / "out", model_name=args.model,
-                     database_url=args.db, embedder=embed.default_embedder())
+                     database_url=args.db, embedder=embed.default_embedder(), index_target=IndexTarget.connect())
     if not args.no_browser:
         threading.Timer(1.5, webbrowser.open, (url,)).start()
     print(f"ffdrive is running at {url} (press Ctrl+C to stop)")

@@ -100,3 +100,47 @@ def place_with(folder: Path, *files: Path, notes: str | None = None) -> Path:
         (folder / "notes.txt").write_text(notes)
     (folder / ".DS_Store").touch()
     return folder
+
+
+SEARCH_URL = os.environ.get("FFDRIVE_OPENSEARCH_URL", "http://127.0.0.1:9200")  # read before any test changes it
+NOWHERE = "http://127.0.0.1:9"  # nothing listens there
+
+
+@pytest.fixture(autouse=True)
+def _no_real_search(monkeypatch):
+    """No test reaches the real search index: commands that bring it up to date find nothing listening, unless the
+    test asks for os_target."""
+    monkeypatch.setenv("FFDRIVE_OPENSEARCH_URL", NOWHERE)
+
+
+@pytest.fixture(scope="session")
+def _opensearch():
+    """One throwaway search index and pipeline per test run, deleted at the end; never the real ones."""
+    from ffdrive.opensearch_index import IndexTarget, ensure_index, ensure_pipeline
+    from ffdrive.services import START_OPENSEARCH, opensearch_status
+
+    previous = os.environ.get("FFDRIVE_OPENSEARCH_URL")
+    os.environ["FFDRIVE_OPENSEARCH_URL"] = SEARCH_URL
+    try:
+        running = opensearch_status()[0]
+    finally:
+        os.environ.pop("FFDRIVE_OPENSEARCH_URL") if previous is None else os.environ.update(FFDRIVE_OPENSEARCH_URL=previous)
+    if not running:
+        pytest.skip(f"OpenSearch is not running: {START_OPENSEARCH}")
+    target = IndexTarget.connect(SEARCH_URL, index=f"ffdrive_pieces_test_{os.getpid()}", pipeline=f"ffdrive_rrf_test_{os.getpid()}")
+    ensure_index(target)
+    ensure_pipeline(target)
+    yield target
+    target.client.indices.delete(index=target.index, ignore=[404])
+    target.client.transport.perform_request("DELETE", f"/_search/pipeline/{target.pipeline}")
+
+
+@pytest.fixture
+def os_target(_opensearch, monkeypatch):
+    """The throwaway index, emptied; commands run in the test reach it, not the real one."""
+    _opensearch.client.delete_by_query(index=_opensearch.index, body={"query": {"match_all": {}}}, refresh=True,
+                                       conflicts="proceed")
+    monkeypatch.setenv("FFDRIVE_OPENSEARCH_URL", SEARCH_URL)
+    monkeypatch.setenv("FFDRIVE_OPENSEARCH_INDEX", _opensearch.index)
+    monkeypatch.setenv("FFDRIVE_OPENSEARCH_PIPELINE", _opensearch.pipeline)
+    return _opensearch

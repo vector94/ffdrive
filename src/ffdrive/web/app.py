@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import shutil
 from collections.abc import Iterator
+from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
 from typing import Annotated, Literal
@@ -20,6 +21,8 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from ffdrive import db, services
 from ffdrive.catalogue import Catalogue, SourceInUseError
 from ffdrive.embed import Embedder
+from ffdrive.opensearch_index import IndexTarget
+from ffdrive.outbox import IndexWorker
 from ffdrive.duplicates import find_duplicates
 from ffdrive.inventory import Inventory, PlaceRefused, ScanRunningError, UnknownPlaceError
 from ffdrive.kinds import content_kind, kind_of
@@ -54,14 +57,27 @@ class ScanRequest(BaseModel):
 
 def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL,
                transcriber: Transcriber = transcribe_isolated, database_url: str | None = None,
-               embedder: Embedder | None = None) -> FastAPI:
-    """The app. Each search part is off unless given: without an `embedder`, processing has no index step."""
+               embedder: Embedder | None = None, index_target: IndexTarget | None = None) -> FastAPI:
+    """The app. Each search part is off unless given: without an `embedder`, processing has no index step; without
+    an `index_target`, nothing keeps the search index in step."""
     data_dir, out_dir = Path(data_dir).resolve(), Path(out_dir).resolve()
     url = database_url or db.database_url()
     Catalogue.open(url).close()  # create the tables before any request reads them
     jobs = JobQueue(data_dir=data_dir, out_dir=out_dir, model_name=model_name, transcriber=transcriber,
                     database_url=url, embedder=embedder)
-    app = FastAPI(title="ffdrive", docs_url=None, redoc_url=None)
+    worker = IndexWorker(url, index_target) if index_target is not None else None
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        if worker is not None:
+            worker.start()
+        try:
+            yield
+        finally:
+            if worker is not None:
+                worker.stop()
+
+    app = FastAPI(title="ffdrive", docs_url=None, redoc_url=None, lifespan=lifespan)
     # Only this laptop's own names: a web page elsewhere could otherwise point its name at 127.0.0.1 (DNS rebinding).
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=LOCAL_NAMES)
 
