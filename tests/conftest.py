@@ -127,6 +127,13 @@ def _no_real_search(monkeypatch):
     monkeypatch.setenv("FFDRIVE_OLLAMA_URL", NOWHERE)  # nor the real language models
 
 
+@pytest.fixture(autouse=True)
+def _built_in_settings(monkeypatch, tmp_path_factory):
+    """No test reads the developer's ffdrive.toml, which the Settings page rewrites: every test starts from the
+    built-in engines, unless it names a settings file of its own."""
+    monkeypatch.setenv("FFDRIVE_SETTINGS", str(tmp_path_factory.mktemp("settings") / "ffdrive.toml"))
+
+
 @pytest.fixture(scope="session")
 def _opensearch():
     """One throwaway search index and pipeline per test run, deleted at the end; never the real ones."""

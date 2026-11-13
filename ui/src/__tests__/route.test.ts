@@ -33,3 +33,7 @@ test("storage has its own view", () => {
 test("the users page has its own view", () => {
   expect(parseRoute("#/users")).toEqual({ view: "users" });
 });
+
+test("settings has its own view", () => {
+  expect(parseRoute("#/settings")).toEqual({ view: "settings" });
+});

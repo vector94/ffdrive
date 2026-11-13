@@ -1,0 +1,65 @@
+@startuml recording-pipeline-step4-5-link-package
+' ffdrive: steps 4 and 5 sentence linking, search indexing and packaging
+skinparam dpi 150
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+skinparam ArrowColor #44546A
+skinparam ActivityBackgroundColor #E6ECF3
+skinparam ActivityBorderColor #14213D
+skinparam ActivityDiamondBackgroundColor #FFF4D6
+skinparam ActivityDiamondBorderColor #14213D
+skinparam PartitionBorderColor #8497B0
+skinparam PartitionBackgroundColor #FFFFFF
+skinparam NoteBackgroundColor #FFFFFF
+skinparam NoteBorderColor #8497B0
+
+title Steps 4 & 5 in detail: sentence linking, search pieces & .ffdrive package
+
+start
+:**Inputs:** **sentences.json** (Step 2) + **SlideSpan** rows in Catalogue (Step 3);
+
+partition "Step 4 — Temporal sentence-to-slide linking (link.py)" {
+  :**merge_adjacent(spans)**
+  join consecutive spans of the same **slide_id** & **ScreenKind**
+  separated by **<= 0.5 s**;
+  :**link(sentences, spans)**
+  filter spans to **ScreenKind.SLIDE**, then for each **Sentence**:
+  * compute overlap **min(end) - max(start)** (or point containment if zero-length)
+  * assign **slide_id** with **strictly largest positive overlap**
+    (ties stay with the earlier slide)
+  * sentences spoken solely over **SPEAKER_ONLY** or **BLANK** get **slide_id = None**;
+  :Save **LinkedSentence** rows & log linked/unlinked counts;
+}
+
+partition "Search indexing (search/pieces.py)" {
+  :**rebuild_pieces(catalogue, recording_id)**
+  combine each slide's text/notes with the sentences linked to its showing
+  (and group unlinked spoken passages) into **Piece** records;
+  :Store pieces in PostgreSQL and index into **OpenSearch**
+  (exact codes + BM25 words + **EmbeddingGemma 2** semantic embeddings,
+  filtered at query time by place access permissions & latest document revision);
+}
+
+partition "Step 5 — Package builder (package.py: build_package)" {
+  :Choose collision-safe folder **<stem>.ffdrive**
+  (or **<stem> <sha256[:8]>.ffdrive** if another file shares the stem);
+  :Create uniform layout **slides/**, **thumbnails/**, **figures/**;
+  :For each shown **slide_id**:
+  * **PDF / Document / Image match:** write ""{path, page}"" pointer (no duplicate image)
+  * **PPTX match:** write ""deck: {path, page}"" + portable "".webp"" copy in ""slides/""
+  * **Recording-only slide:** copy lossless ""slides/<slide_id>.webp"" + ""read_text"";
+  :Copy speaker thumbnails into **thumbnails/**;
+  if (Level == **B** and recording has audio?) then (yes)
+    :Encode **audio.opus** via ffmpeg
+    16 kHz mono, **libopus** 20 kbit/s VBR VoIP (~9 MB / hour);
+  else (Level A or silent)
+    :No audio file kept (maximum storage savings);
+  endif
+  :Write **manifest.json**, **content.md** (chronological reader),
+  **transcript.vtt** (timed captions) & **chapters.vtt** (slide jump markers);
+  :Update **Catalogue** with package path, ""after_bytes"", ""% saved"" & ""motion_warning"";
+}
+
+stop
+@enduml

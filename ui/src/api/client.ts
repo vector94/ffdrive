@@ -48,6 +48,8 @@ export type UserReply = Shapes["UserReply"];
 export type LoginBody = Shapes["LoginBody"];
 export type NewUserBody = Shapes["NewUserBody"];
 export type PasswordBody = Shapes["PasswordBody"];
+export type VideoSettingsReply = Shapes["VideoSettingsReply"];
+export type VideoSettingsBody = Shapes["VideoSettingsBody"];
 
 /** A failed call: the HTTP status (0 when the server cannot be reached) and the server's own message. */
 export class ApiError extends Error {

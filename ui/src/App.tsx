@@ -13,6 +13,7 @@ import { CleanupView } from "./views/CleanupView";
 import { LibraryView } from "./views/LibraryView";
 import { LoginView } from "./views/LoginView";
 import { SearchView } from "./views/SearchView";
+import { SettingsView } from "./views/SettingsView";
 import { StorageView } from "./views/StorageView";
 import { UsersView } from "./views/UsersView";
 import { ViewerView } from "./views/viewer/ViewerView";
@@ -49,7 +50,9 @@ export default function App() {
   );
 }
 
-const ADMIN_TITLES: Partial<Record<Route["view"], string>> = { storage: "Storage", cleanup: "Clean-up", users: "Users" };
+const ADMIN_TITLES: Partial<Record<Route["view"], string>> = {
+  storage: "Storage", cleanup: "Clean-up", users: "Users", settings: "Settings",
+};
 
 /** The view the address names, as the account signed in may see it. The server refuses a user an admin's view
  * anyway; here the page says so instead. */
@@ -72,6 +75,8 @@ function View({ route, me, health }: { route: Route; me: MeReply; health: Health
       return <CleanupView />;
     case "users":
       return <UsersView me={me} />;
+    case "settings":
+      return <SettingsView />;
     case "item":
       return <ViewerView key={route.id} id={route.id} t={route.t} page={route.page} compare={route.compare} admin={admin} />;
     default:

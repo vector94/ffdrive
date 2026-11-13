@@ -61,6 +61,7 @@ class Catalogue:
     def __init__(self, conn: psycopg.Connection):
         self._conn = conn
         self._fingerprints: tuple[np.ndarray, np.ndarray] | None = None  # (slide ids, fingerprints)
+        self._slide_summaries: tuple[tuple[int, int, int | None, str], ...] | None = None
         self._app_place_id: int | None = None
 
     @classmethod
@@ -94,6 +95,7 @@ class Catalogue:
                 yield
         except BaseException:
             self._fingerprints = None
+            self._slide_summaries = None
             self._app_place_id = None  # the place may have been made inside the transaction that was undone
             raise
 
@@ -217,6 +219,7 @@ class Catalogue:
                                    (source_id, source_id))
                 self._conn.execute("DELETE FROM contents WHERE id = %s", (source_id,))
         self._fingerprints = None
+        self._slide_summaries = None
         return [Path(p) for (p,) in gone if p] + [Path(p) for p in figures if p not in shared]
 
     def _drop_pieces(self, content_id: int) -> None:
@@ -357,6 +360,7 @@ class Catalogue:
             (origin_source_id, page_number, str(image_path) if image_path else None, f"{phash:016x}",
              text, notes)).fetchone()[0]
         self._fingerprints = None
+        self._slide_summaries = None
         return slide_id
 
     def set_slide_image(self, slide_id: int, image_path: Path) -> None:
@@ -423,6 +427,13 @@ class Catalogue:
                                   np.array([int(r[1], 16) for r in rows], dtype=np.uint64))
         return self._fingerprints
 
+    def slide_summaries(self) -> tuple[tuple[int, int, int | None, str], ...]:
+        """Every slide's `(id, phash, page_number, text)`, cached until slides change."""
+        if self._slide_summaries is None:
+            rows = self._conn.execute("SELECT id, phash, page_number, text FROM slides").fetchall()
+            self._slide_summaries = tuple((int(r[0]), int(r[1], 16), r[2], r[3]) for r in rows)
+        return self._slide_summaries
+
     # --- spans and sentences -------------------------------------------------------------------
 
     def add_span(self, recording_id: int, span: SlideSpan) -> None:
@@ -481,6 +492,7 @@ class Catalogue:
                 "AND id NOT IN (SELECT slide_id FROM spans WHERE slide_id IS NOT NULL) "
                 "AND id NOT IN (SELECT slide_id FROM sentences WHERE slide_id IS NOT NULL)", (recording_id,))
         self._fingerprints = None
+        self._slide_summaries = None
 
     def _give_back_uses(self, recording_id: int) -> None:
         """Take this recording off the use count of every slide it uses that another file first showed."""

@@ -57,7 +57,13 @@ class Engines:
             if family not in FAMILIES:
                 raise TypeError(f"no engine family called {family}; there are: {', '.join(FAMILIES)}")
         self.settings = settings or load_settings()
+        self._injected = dict(made)
         self._made = dict(made)
+
+    def with_settings(self, settings: Settings, *, reload_families: tuple[str, ...] = ()) -> Engines:
+        """A new `Engines` using `settings`, keeping hand-injected engines except for `reload_families`."""
+        kept = {k: v for k, v in self._injected.items() if k not in reload_families}
+        return Engines(settings, **kept)
 
     def check(self) -> None:
         """Fail at once, with the names there are, when the settings choose an engine that has no folder."""

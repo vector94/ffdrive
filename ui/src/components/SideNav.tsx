@@ -1,4 +1,4 @@
-import { HardDrive, Library, Search, Shrink, Users } from "lucide-react";
+import { HardDrive, Library, Search, Settings, Shrink, Users } from "lucide-react";
 import { ADMIN_VIEWS } from "../lib/route";
 
 const VIEWS = [
@@ -7,6 +7,7 @@ const VIEWS = [
   { view: "storage", label: "Storage", Icon: HardDrive },
   { view: "cleanup", label: "Clean-up", Icon: Shrink },
   { view: "users", label: "Users", Icon: Users },
+  { view: "settings", label: "Settings", Icon: Settings },
 ] as const;
 
 /** The views that work today, and only those: an admin sees them all, a user only Library and Search. */

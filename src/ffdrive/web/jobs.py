@@ -21,6 +21,7 @@ from ffdrive.processing.recordings import process_recording
 from ffdrive.processing.decks import UnreadableDeckError, add_pptx
 from ffdrive.processing.shrink_pdf import shrink_pdf
 from ffdrive.core.probe import UnreadableMediaError
+from ffdrive.core.settings import Settings
 from ffdrive.engines import Engines
 
 
@@ -92,6 +93,11 @@ class JobQueue:
         with self._lock:
             return any(job.status in ("waiting", "working") for job in self._jobs)
 
+    def set_settings(self, settings: Settings, *, reload_families: tuple[str, ...] = ()) -> None:
+        """Update the engines used for subsequent queued jobs."""
+        with self._lock:
+            self.engines = self.engines.with_settings(settings, reload_families=reload_families)
+
     def _set(self, job: Job, **changes) -> None:
         with self._lock:
             for key, value in changes.items():
@@ -129,6 +135,8 @@ class JobQueue:
                           finished=time.time())
 
     def _run(self, job: Job, catalogue: Catalogue, progress) -> None:
+        with self._lock:
+            engines = self.engines
         path = Path(job.path)
         if job.kind == "pdf":
             self._set(job, step="pages", fraction=0.0)
@@ -143,20 +151,20 @@ class JobQueue:
         elif job.kind == "pptx":
             self._set(job, step="slides", fraction=0.0)
             ids = add_pptx(catalogue, path, data_dir=self.data_dir,
-                           progress=lambda f, job=job: self._set(job, fraction=f), engines=self.engines)
+                           progress=lambda f, job=job: self._set(job, fraction=f), engines=engines)
             content_id = catalogue.get_slide(ids[0]).origin_source_id if ids else None
             done = {"message": f"{len(ids)} slides", "size_before": path.stat().st_size}
         elif job.kind in ("document", "image"):
             self._set(job, step="pages", fraction=0.0)
             report = process_document(path, catalogue=catalogue, data_dir=self.data_dir, out_dir=self.out_dir,
                                       progress=lambda f, job=job: self._set(job, fraction=f),
-                                      engines=self.engines)
+                                      engines=engines)
             content_id = report.content_id
             done = {"message": f"{report.pages} page{'' if report.pages == 1 else 's'}",
                     "size_before": report.package.before_bytes}
         else:
             report = process_recording(path, catalogue=catalogue, data_dir=self.data_dir,
-                                       out_dir=self.out_dir, engines=self.engines, progress=progress,
+                                       out_dir=self.out_dir, engines=engines, progress=progress,
                                        level=job.level)
             content_id = _added_as(catalogue, path)
             done = {"size_before": report.before_bytes, "size_after": report.after_bytes}

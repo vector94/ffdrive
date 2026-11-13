@@ -15,6 +15,7 @@ from decks import make_bloated_pdf, make_deck, make_pdf_with_meta, make_pptx
 from fakes import speaking
 from signing_in import signed_in
 from ffdrive.core.db import connect
+from ffdrive.engines import available
 from ffdrive.processing.documents import add_document
 from ffdrive.processing.library import page_picture
 from ffdrive.core.models import Sentence
@@ -758,3 +759,73 @@ def test_an_upload_keeps_the_files_own_modified_time(client, tmp_path):
     wait(client)
     [item] = items(client, "pdf")
     assert (item["doc_date"], item["date_source"]) == ("2026-01-01T00:00:00Z", "file_mtime")
+
+
+@pytest.fixture
+def settings_client(db, tmp_path):
+    """An app whose Settings page saves to data/ffdrive.toml, named explicitly, with an admin signed in."""
+    app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "data" / "out", engines=speaking(talk),
+                     settings_path=tmp_path / "data" / "ffdrive.toml")
+    with TestClient(app, base_url=LOCAL) as c:
+        yield signed_in(c)
+
+
+def test_video_settings_get_and_put_persist_to_toml_and_reload_job_queue(samples, settings_client, tmp_path):
+    from ffdrive.core.settings import load_settings
+
+    client = settings_client
+    initial = client.get("/api/settings/video")
+    assert initial.status_code == 200
+    assert initial.json() == {
+        "video_engine": "stretches",
+        "available_engines": available("video"),
+        "timeline_fps": 2.0,
+        "timeline_width": 640,
+        "min_stretch_s": 3.0,
+        "min_subhold_s": 2.0,
+        "occlusion_bridge_s": 6.0,
+        "merge_builds": True,
+    }
+
+    payload = {
+        "video_engine": "sections",
+        "timeline_fps": 4.0,
+        "timeline_width": 960,
+        "min_stretch_s": 2.5,
+        "min_subhold_s": 1.5,
+        "occlusion_bridge_s": 5.0,
+        "merge_builds": False,
+    }
+    saved = client.put("/api/settings/video", json=payload)
+    assert saved.status_code == 200
+    assert saved.json() == {**payload, "available_engines": available("video")}
+    assert client.get("/api/settings/video").json() == saved.json()
+
+    toml_path = tmp_path / "data" / "ffdrive.toml"
+    on_disk = load_settings(toml_path)
+    assert on_disk.engine("video") == "sections"
+    assert on_disk.options_for("video", "sections") == {
+        "timeline_fps": 4.0,
+        "timeline_width": 960,
+        "min_stretch_s": 2.5,
+        "min_subhold_s": 1.5,
+        "occlusion_bridge_s": 5.0,
+        "merge_builds": False,
+    }
+
+    for invalid in (
+        {**payload, "video_engine": "nonexistent"},
+        {**payload, "timeline_fps": 25.0},
+        {**payload, "timeline_width": 120},
+        {**payload, "min_stretch_s": 0.0},
+    ):
+        assert client.put("/api/settings/video", json=invalid).status_code == 422
+    assert load_settings(toml_path).options_for("video", "sections")["timeline_fps"] == 4.0
+
+    # Subsequent queued recordings run with the newly selected sections engine while keeping injected FakeSpeech
+    client.post("/api/add", json={"path": str(folder_with(tmp_path, samples.video, samples.pdf))})
+    jobs = wait(client)
+    assert all(j["status"] == "done" for j in jobs)
+    doc = client.get(f"/api/items/{items(client, 'recording')[0]['id']}").json()
+    slides = [s for s in doc["sections"] if s["kind"] == "slide"]
+    assert slides[1]["sentences"][0]["text"] == "The launch moves to the second quarter."

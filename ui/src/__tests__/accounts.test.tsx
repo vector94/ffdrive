@@ -180,13 +180,14 @@ test("a sign-out the server cannot hear keeps you signed in, and says so", async
   expect(window.location.hash).toBe("#/storage"); // and still on the same page
 });
 
-test("an admin's menu has every view, Users last", async () => {
+test("an admin's menu has every view, Users and then Settings last", async () => {
   server(ADMIN);
   render(<App />);
   const menu = await screen.findByRole("navigation", { name: "Views" });
   expect(within(menu).getAllByRole("link").map((link) => link.textContent))
-    .toEqual(["Library", "Search", "Storage", "Clean-up", "Users"]);
+    .toEqual(["Library", "Search", "Storage", "Clean-up", "Users", "Settings"]);
   expect(within(menu).getByRole("link", { name: "Users" })).toHaveAttribute("href", "#/users");
+  expect(within(menu).getByRole("link", { name: "Settings" })).toHaveAttribute("href", "#/settings");
 });
 
 test("a user's menu has Library and Search only", async () => {
@@ -196,7 +197,7 @@ test("a user's menu has Library and Search only", async () => {
   expect(within(menu).getAllByRole("link").map((link) => link.textContent)).toEqual(["Library", "Search"]);
 });
 
-test.each([["#/storage", "Storage"], ["#/cleanup", "Clean-up"], ["#/users", "Users"]])(
+test.each([["#/storage", "Storage"], ["#/cleanup", "Clean-up"], ["#/users", "Users"], ["#/settings", "Settings"]])(
   "a user who opens %s is told only an admin can, and nothing an admin's is asked for", async (hash, title) => {
     const { asked } = server(USER);
     window.location.hash = hash;

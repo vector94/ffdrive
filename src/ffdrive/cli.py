@@ -21,7 +21,7 @@ from ffdrive.cleanup import cli as cleanup_cli
 from ffdrive.core.readable import size as _size
 from ffdrive.core.db import DatabaseUnavailable
 from ffdrive.core.models import PLACE_KINDS
-from ffdrive.core.settings import load_settings
+from ffdrive.core.settings import default_settings_path, load_settings
 from ffdrive.engines import Engines, configured
 
 MODEL_HELP = "speech-to-text model, such as tiny.en (default: the one ffdrive.toml sets, else the engine's own)"
@@ -532,7 +532,8 @@ def _app(args: argparse.Namespace) -> int:
 
     url = f"http://127.0.0.1:{args.port}"
     web = create_app(data_dir=args.data, out_dir=args.out or args.data / "out", engines=_engines(args),
-                     database_url=args.db, principals=frozenset(args.principal))
+                     database_url=args.db, principals=frozenset(args.principal),
+                     settings_path=default_settings_path())
     with db.connect(args.db) as conn:  # the app is of no use until someone can sign in
         if not all_users(conn):
             print(NO_ACCOUNTS, file=sys.stderr)

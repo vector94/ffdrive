@@ -618,6 +618,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/video": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Video Settings */
+        get: operations["get_video_settings_api_settings_video_get"];
+        /** Put Video Settings */
+        put: operations["put_video_settings_api_settings_video_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/slides/{slide_id}/image": {
         parameters: {
             query?: never;
@@ -1956,6 +1974,66 @@ export interface components {
             /** Slides */
             slides: number;
         };
+        /**
+         * VideoSettingsBody
+         * @description Updated video engine and `[options.video.sections]` tuning parameters.
+         */
+        VideoSettingsBody: {
+            /**
+             * Merge Builds
+             * @default true
+             */
+            merge_builds: boolean;
+            /**
+             * Min Stretch S
+             * @default 3
+             */
+            min_stretch_s: number;
+            /**
+             * Min Subhold S
+             * @default 2
+             */
+            min_subhold_s: number;
+            /**
+             * Occlusion Bridge S
+             * @default 6
+             */
+            occlusion_bridge_s: number;
+            /**
+             * Timeline Fps
+             * @default 2
+             */
+            timeline_fps: number;
+            /**
+             * Timeline Width
+             * @default 640
+             */
+            timeline_width: number;
+            /** Video Engine */
+            video_engine: string;
+        };
+        /**
+         * VideoSettingsReply
+         * @description Current video engine and `[options.video.sections]` tuning parameters.
+         */
+        VideoSettingsReply: {
+            /** Available Engines */
+            available_engines: string[];
+            /** Merge Builds */
+            merge_builds: boolean;
+            /** Min Stretch S */
+            min_stretch_s: number;
+            /** Min Subhold S */
+            min_subhold_s: number;
+            /** Occlusion Bridge S */
+            occlusion_bridge_s: number;
+            /** Timeline Fps */
+            timeline_fps: number;
+            /** Timeline Width */
+            timeline_width: number;
+            /** Video Engine */
+            video_engine: string;
+        };
         /** WordToken */
         WordToken: {
             /** Number */
@@ -2997,6 +3075,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SearchReply"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_video_settings_api_settings_video_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VideoSettingsReply"];
+                };
+            };
+        };
+    };
+    put_video_settings_api_settings_video_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VideoSettingsBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VideoSettingsReply"];
                 };
             };
             /** @description Validation Error */

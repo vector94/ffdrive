@@ -1,0 +1,71 @@
+@startuml recording-pipeline-step3c-consolidate
+' ffdrive: step 3c causal post-OCR stage ordering and consolidation
+skinparam dpi 150
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+skinparam ArrowColor #44546A
+skinparam ActivityBackgroundColor #E6ECF3
+skinparam ActivityBorderColor #14213D
+skinparam ActivityDiamondBackgroundColor #FFF4D6
+skinparam ActivityDiamondBorderColor #14213D
+skinparam PartitionBorderColor #8497B0
+skinparam PartitionBackgroundColor #FFFFFF
+skinparam NoteBackgroundColor #FFFFFF
+skinparam NoteBorderColor #8497B0
+
+title Step 3c in detail: causal post-OCR ordering, build consolidation & cards
+
+start
+:**Raw InternalSpan list** from Step 3b;
+
+partition "1. Parallel dual-polarity OCR & speaker check (detectors.py)" {
+  :**batch_polarity_read** across worker threads
+  read overlay-masked OCR image; if dark UI (**mean luma < 85**),
+  also read inverted polarity and keep higher-word-count result;
+  :**is_live_speaker_shot**
+  reclassify static **slide -> camera_people** when a prominent YuNet face
+  dominates the frame and OCR finds **< 5** crisp words;
+}
+
+partition "2. Blank span cleanup" {
+  :Merge adjacent **blank** spans separated by **<= 0.6 s**;
+}
+
+partition "3. Slide span consolidation (builds.py: consolidate_spans)" {
+  :**Pass 3.1 — Occlusion bridge (<= 6.0 s)**
+  if identical slides (**dHash <= 10**, words agree, no number conflict)
+  bracket a short speaker cut, blank flash or transient glitch, join into one span;
+  :**Pass 3.2 — Adjacent deduplication (<= 0.6 s)**
+  merge back-to-back spans of the same slide;
+  :**Pass 3.3 — Progressive & additive build join**
+  fold earlier build state into the fuller slide when **numbers_conflict** is false and:
+  - **Lexical + edge build:** earlier words are a subset of later words AND
+    **>= 72%** of earlier Canny strokes remain in place; OR
+  - **Additive chart/diagram build:** matching title line, **<= 2%** of prior strokes
+    erased, and **>= 12%** (**>= 10x** erased) new visual strokes added;
+}
+
+partition "4. Camera-talk unification" {
+  :In camera-dominated talks (**camera >= 20%**, **<= 2** slides),
+  reclassify **< 3**-word **motion_demo** spans to **camera_people**;
+  :Merge adjacent **camera_people** spans (**<= 0.6 s** gap);
+}
+
+partition "5. Broadcast overlay card extraction (detectors.py)" {
+  :**extract_camera_overlay_cards**
+  scan **camera_people** runs (**>= 4.0 s**) at 2 fps with stationary Sobel
+  text-box morphology; split stable lower-third / KPI title cards (**>= 2** words)
+  into **slide** spans while keeping bare camera segments as **speaker**;
+}
+
+partition "6. Finalized motion_share & streaming output (engine.py)" {
+  :**compute_motion_share** over finalized spans
+  sum non-speaker continuous motion runs (**>= 5.0 s**) / duration
+  (**>= 40%** triggers recording **motion_warning**);
+  :**_sanitize_spans** enforces monotonic non-overlapping bounds
+  and yields **Shown(kind="slide" | "speaker")** lazily from **FrameStash**;
+}
+
+stop
+@enduml

@@ -15,7 +15,7 @@ def test_the_families_are_the_eight_in_the_settings():
 
 def test_an_unknown_engine_names_the_ones_there_are(monkeypatch):
     monkeypatch.setattr(engines, "available", lambda family: [DEFAULT_ENGINES[family]])
-    with pytest.raises(UnknownEngine, match="^no video engine called nope; there are: stretches$"):
+    with pytest.raises(UnknownEngine, match=f"^no video engine called nope; there are: {DEFAULT_ENGINES['video']}$"):
         Engines(Settings({**DEFAULT_ENGINES, "video": "nope"}, {})).check()
 
 

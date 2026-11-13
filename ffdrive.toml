@@ -14,7 +14,16 @@ shrink = "standard"
 # [options.speech.faster_whisper]
 # model = "large-v3-turbo"
 #
-# The video engines are stretches (today's) and shotdecider (video = "shotdecider"), whose options are:
+# The video engines are stretches (today's), sections and shotdecider; an admin chooses between them on the Settings
+# page in the app, which writes this file. Their options, with their defaults:
+# [options.video.sections]
+# timeline_fps = 2.0         # snapshots a second while skimming: 2.0 fast, 4.0 balanced, 6.0 thorough
+# timeline_width = 640       # skim width in pixels: 640 low memory, 960 catches small edits
+# min_stretch_s = 3.0        # seconds a slide must stay still to be captured
+# min_subhold_s = 2.0        # seconds that rescue quicker clicks inside a run of slides
+# occlusion_bridge_s = 6.0   # longest blank or glitch to bridge across
+# merge_builds = true        # true: fold bullet build-up steps into the finished slide
+#
 # [options.video.shotdecider]
 # use_llm = true                   # plan the talk with Ollama's language model, when Ollama has it
 # llm_model = "llama3.1:8b"

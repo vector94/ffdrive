@@ -151,3 +151,143 @@ def test_a_new_slide_is_read_closely_once(cat, tmp_path):
     assert "Layer Cake" in stored.read_text and stored.text == text  # matching keeps the plain reading
     assert new.unread_share == stored.unread_share is not None
     assert find_or_add_slide(cat, rec, table, text, slides_dir=tmp_path / "s").unread_share is None  # read once
+
+
+def test_a_windowed_or_scaled_slide_matches_its_pdf_page_via_homography_without_merging_other_numbers(cat, samples,
+                                                                                                       tmp_path):
+    ids = add_pdf(cat, samples.pdf)
+    rec = cat.add_source("recording", samples.video, 1, "r" * 64)
+    page2 = frame_at(samples, 14.0, 24.0)  # Launch plan
+    win = np.full((720, 1280, 3), 38, dtype=np.uint8)
+    cv2.putText(win, "Browser Window - 14:32 - Tab (3)", (24, 42), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (220, 220, 220), 2)
+    scaled = cv2.resize(page2, (760, 428), interpolation=cv2.INTER_AREA)
+    win[120:548, 240:1000] = scaled
+    found = find_or_add_slide(cat, rec, win, ocr_text(win), slides_dir=tmp_path / "slides", data_dir=tmp_path / "data")
+    assert found == MatchResult(slide_id=ids[1], found=True)
+    assert not (tmp_path / "slides").exists() or list((tmp_path / "slides").iterdir()) == []
+
+    # Mirror-flipped (orientation-reversing) homography must be rejected even if local features look symmetric
+    mirrored = np.full((720, 1280, 3), 38, dtype=np.uint8)
+    mirrored[120:548, 240:1000] = cv2.flip(scaled, 1)
+    assert find_or_add_slide(cat, rec, mirrored, ocr_text(win), slides_dir=tmp_path / "s_mirror",
+                             data_dir=tmp_path / "data").found is False
+
+    # Same template inside a window, but only Q1 is in the catalogue while the window shows Q2: must stay a new slide
+    cat.delete_source(cat.get_slide(ids[0]).origin_source_id)
+    cat2_pdf = cat.add_source("pdf", tmp_path / "only_q1.pdf", 1, "q" * 64)
+    q1 = frame_at(samples, 24.0, 34.0)
+    q1_path = tmp_path / "q1.png"; cv2.imwrite(str(q1_path), q1)
+    cat.add_slide(cat2_pdf, phash_of(q1), ocr_text(q1), page_number=1, image_path=q1_path)
+    q2 = frame_at(samples, 34.0, 44.0)
+    win_q2 = np.full((720, 1280, 3), 38, dtype=np.uint8)
+    win_q2[120:548, 240:1000] = cv2.resize(q2, (760, 428), interpolation=cv2.INTER_AREA)
+    assert find_or_add_slide(cat, rec, win_q2, ocr_text(win_q2), slides_dir=tmp_path / "slides",
+                             data_dir=tmp_path / "data").found is False
+
+
+def test_shifted_crop_diagram_with_corner_page_number_matches_exact_build_page_not_later_step(cat, tmp_path):
+    pdf_src = cat.add_source("pdf", tmp_path / "talk.pdf", 1, "d" * 64)
+    rec = cat.add_source("recording", tmp_path / "talk.mp4", 1, "e" * 64)
+
+    # Page 12 & Page 13: progressive diagram pages with standalone corner page numbers + raster chart labels
+    p12 = picture("Replication Phase", "Leader replicates metadata across follower nodes", "Throughput 50 ops")
+    cv2.rectangle(p12, (80, 340), (360, 470), (40, 80, 160), 2)
+    cv2.putText(p12, "99th latency 24 us", (98, 415), cv2.FONT_HERSHEY_SIMPLEX, 0.75, (20, 20, 20), 2)
+    cv2.putText(p12, "12", (910, 520), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (90, 90, 90), 1)
+
+    p13 = p12.copy()
+    cv2.rectangle(p13, (895, 495), (945, 530), (255, 255, 255), -1)
+    cv2.putText(p13, "13", (910, 520), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (90, 90, 90), 1)
+    cv2.rectangle(p13, (420, 360), (540, 430), (160, 50, 50), 2)
+
+    p12_path = tmp_path / "p12.png"
+    p13_path = tmp_path / "p13.png"
+    cv2.imwrite(str(p12_path), p12)
+    cv2.imwrite(str(p13_path), p13)
+
+    # Simulate PDF vector text layer: includes corner page number + diagram token 't1', omits raster chart numbers
+    id12 = cat.add_slide(pdf_src, phash_of(p12),
+                         "Replication Phase\n12\nt1\nLeader replicates metadata across follower nodes",
+                         page_number=12, image_path=p12_path)
+    id13 = cat.add_slide(pdf_src, phash_of(p13),
+                         "Replication Phase\n13\nt1\nLeader replicates metadata across follower nodes",
+                         page_number=13, image_path=p13_path)
+
+    # Simulate OBS 8px left-edge crop of Page 12 resized to 1018x576
+    obs_crop_12 = cv2.resize(p12[:, 8:], (1018, 576), interpolation=cv2.INTER_LINEAR)
+    res12 = find_or_add_slide(cat, rec, obs_crop_12, ocr_text(obs_crop_12),
+                              slides_dir=tmp_path / "slides", data_dir=tmp_path / "data")
+    assert res12 == MatchResult(slide_id=id12, found=True)
+
+    obs_crop_13 = cv2.resize(p13[:, 8:], (1018, 576), interpolation=cv2.INTER_LINEAR)
+    res13 = find_or_add_slide(cat, rec, obs_crop_13, ocr_text(obs_crop_13),
+                              slides_dir=tmp_path / "slides", data_dir=tmp_path / "data")
+    assert res13 == MatchResult(slide_id=id13, found=True)
+
+    # Changing a body number ("50 ops" -> "80 ops") with the same 8px OBS crop must never match Page 12 or 13
+    p_other = picture("Replication Phase", "Leader replicates metadata across follower nodes", "Throughput 80 ops")
+    cv2.rectangle(p_other, (80, 340), (360, 470), (40, 80, 160), 2)
+    obs_other = cv2.resize(p_other[:, 8:], (1018, 576), interpolation=cv2.INTER_LINEAR)
+    assert find_or_add_slide(cat, rec, obs_other, ocr_text(obs_other),
+                             slides_dir=tmp_path / "slides", data_dir=tmp_path / "data").found is False
+
+
+def test_spotlighted_cards_and_zoomed_out_overviews_stay_distinct_in_recordings(cat, tmp_path):
+    rec = cat.add_source("recording", tmp_path / "explainer.mp4", 1, "f" * 64)
+    slides_dir = tmp_path / "slides"
+
+    # 1. Visual deixis: 4 identical-text pillar cards highlighted one by one must stay 4 distinct slides
+    titles = ("TRACING", "TESTING", "EXPERIMENTS", "MONITORING")
+    colors = ((220, 200, 35), (210, 55, 175), (30, 145, 235), (120, 215, 45))
+
+    def render_spotlight(active_idx: int) -> np.ndarray:
+        canvas = np.full((360, 640, 3), (18, 12, 10), dtype=np.uint8)
+        cv2.putText(canvas, "OBSERVABILITY LAYER", (190, 46), cv2.FONT_HERSHEY_SIMPLEX, 0.75, (210, 210, 215), 2)
+        for idx, (title, bgr) in enumerate(zip(titles, colors)):
+            x0 = 20 + idx * 154
+            x1 = x0 + 142
+            if idx == active_idx:
+                cv2.rectangle(canvas, (x0, 82), (x1, 318), tuple(int(c * 0.28) for c in bgr), -1)
+                cv2.rectangle(canvas, (x0, 82), (x1, 318), bgr, 3)
+                txt_col = (240, 240, 245)
+            else:
+                cv2.rectangle(canvas, (x0, 82), (x1, 318), (42, 38, 48), 1)
+                txt_col = (118, 114, 126)
+            cv2.putText(canvas, title, (x0 + 10, 134), cv2.FONT_HERSHEY_SIMPLEX, 0.48, txt_col, 1)
+            cv2.putText(canvas, "Step trace", (x0 + 10, 192), cv2.FONT_HERSHEY_SIMPLEX, 0.44, txt_col, 1)
+            cv2.putText(canvas, "Token metrics", (x0 + 10, 238), cv2.FONT_HERSHEY_SIMPLEX, 0.44, txt_col, 1)
+        return canvas
+
+    shared_text = "OBSERVABILITY LAYER TRACING TESTING EXPERIMENTS MONITORING Step trace Token metrics"
+    card_ids = []
+    for k in range(4):
+        res = find_or_add_slide(cat, rec, render_spotlight(k), shared_text, slides_dir=slides_dir, data_dir=tmp_path)
+        assert res.found is False
+        card_ids.append(res.slide_id)
+    assert len(set(card_ids)) == 4
+
+    # Returning to Card 2 with a tiny pointer dot still matches Card 2
+    card2_ptr = render_spotlight(1)
+    cv2.circle(card2_ptr, (240, 260), 4, (255, 255, 255), -1)
+    again = find_or_add_slide(cat, rec, card2_ptr, shared_text, slides_dir=slides_dir, data_dir=tmp_path)
+    assert again == MatchResult(slide_id=card_ids[1], found=True)
+
+    # 2. A zoomed-out full diagram must not collapse into an earlier partial/zoomed-in sub-crop of the same scene
+    full = np.full((540, 960, 3), (18, 14, 12), dtype=np.uint8)
+    cv2.putText(full, "THE HONEST TAKE", (48, 72), cv2.FONT_HERSHEY_SIMPLEX, 1.3, (235, 235, 240), 3)
+    for idx, heading in enumerate(("HEAVY ABSTRACTIONS", "API CHURN", "BLACK BOX PIPELINES")):
+        x0 = 48 + idx * 296
+        cv2.rectangle(full, (x0, 110), (x0 + 272, 285), (75, 70, 90), 2)
+        cv2.putText(full, heading, (x0 + 14, 156), cv2.FONT_HERSHEY_SIMPLEX, 0.58, (220, 180, 90), 2)
+        cv2.putText(full, "Production framework overhead", (x0 + 14, 212), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (185, 185, 195), 1)
+        cv2.putText(full, "Refactoring across releases", (x0 + 14, 252), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (185, 185, 195), 1)
+    cv2.rectangle(full, (48, 325), (912, 495), (55, 120, 95), 2)
+    cv2.putText(full, "SIMPLE TASK? SKIP IT. COMPLEX AGENT? THIS IS YOUR STACK.",
+                (76, 420), cv2.FONT_HERSHEY_SIMPLEX, 0.72, (140, 235, 195), 2)
+
+    subcrop = cv2.resize(full[18:342, 360:936], (960, 540), interpolation=cv2.INTER_LINEAR)
+    r_sub = find_or_add_slide(cat, rec, subcrop, ocr_text(subcrop), slides_dir=slides_dir, data_dir=tmp_path)
+    r_full = find_or_add_slide(cat, rec, full, ocr_text(full), slides_dir=slides_dir, data_dir=tmp_path)
+    assert r_sub.found is False and r_full.found is False and r_full.slide_id != r_sub.slide_id
+
+

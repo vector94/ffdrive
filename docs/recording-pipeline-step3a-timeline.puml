@@ -1,0 +1,64 @@
+@startuml recording-pipeline-step3a-timeline
+' ffdrive: step 3a timeline scan, masks and Viterbi decoding
+skinparam dpi 150
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+skinparam ArrowColor #44546A
+skinparam ActivityBackgroundColor #E6ECF3
+skinparam ActivityBorderColor #14213D
+skinparam ActivityDiamondBackgroundColor #FFF4D6
+skinparam ActivityDiamondBorderColor #14213D
+skinparam PartitionBorderColor #8497B0
+skinparam PartitionBackgroundColor #FFFFFF
+skinparam NoteBackgroundColor #FFFFFF
+skinparam NoteBorderColor #8497B0
+
+title Step 3a in detail: 2 fps timeline scan, spectral masks & Viterbi regimes
+
+start
+:**Open VideoSession (session.py)**
+read stream rotation (90 / 180 / 270 deg), signed start_time offset,
+frame geometry, and packet keyframe PTS table via PyAV;
+
+partition "1. Single-pass 2 fps grayscale scan (timeline.py)" {
+  :**decode_timeline_640**
+  stream recording once at **2.0 fps**, downscaled to max **640 px** width,
+  normalizing display orientation in memory (zero image files on disk);
+  note right
+    Constant-bounded memory via chunked processing;
+    handles VFR screen shares and 1-frame-per-slide videos.
+  end note
+}
+
+partition "2. Noise-robust change & nuisance masks" {
+  :**Chunked 3x3 Birchfield-Tomasi (BT) cell differences**
+  compare consecutive frames with half-pixel tolerance against interpolation jitter;
+  :**Keyframe quantization floor subtraction**
+  estimate codec I-frame pulse floor and subtract compression breathing;
+  :**4096-px batched temporal FFT periodic mask**
+  detect pixels oscillating steadily in **0.08 - 0.85 Hz**
+  (clocks, timers, blinking cursors, spinners) and mask them out;
+  :**Burned-in live caption band mask**
+  detect bottom-band rapid text churn while upper canvas stays still
+  (Zoom / Teams live captions) and exclude that strip from change scores;
+  :**Blank-screen detector**
+  flag near-uniform dark/light frames (**p99 - p1 <= 12** & negligible edge energy,
+  including "Connecting..." waiting screens);
+}
+
+partition "3. Structural features & Viterbi regime decoding" {
+  :Compute per-frame **masked change share**,
+  **SCC** (spatial background flatness) and **HPP** (horizontal text-line comb);
+  :**3-state Viterbi decoder**
+  find globally optimal state path across **{blank, static, dynamic}**
+  with transition penalties preventing single-frame flickers from splitting holds;
+  :**12 fps boundary refinement (refine_boundary_pts)**
+  seek +/- 0.6 s around every regime transition at **12 fps**
+  to snap start/end timestamps to the exact frame of visual change;
+}
+
+:**Output:** contiguous **TimelineSection** list (**blank**, **static**, **dynamic**)
+plus masked frame buffer & nuisance mask for Step 3b;
+stop
+@enduml

@@ -1,7 +1,7 @@
 import { useMemo, useSyncExternalStore } from "react";
 
 /** Where the page is, from the address's hash: #/library (the default), #/search (?q=<what to search for>),
- * #/storage, #/cleanup, #/users, and a file in the library: #/library/<id>, at a time (?t=<seconds>), at a page
+ * #/storage, #/cleanup, #/users, #/settings, and a file in the library: #/library/<id>, at a time (?t=<seconds>), at a page
  * (?page=<n>) or compared with another version (?compare=<id>). */
 export type Route =
   | { view: "library" }
@@ -9,10 +9,11 @@ export type Route =
   | { view: "storage" }
   | { view: "cleanup" }
   | { view: "users" }
+  | { view: "settings" }
   | { view: "item"; id: number; t: number | null; page: number | null; compare: number | null };
 
 /** The views only an admin can open. The server refuses a user there anyway; the page says so first. */
-export const ADMIN_VIEWS: ReadonlySet<Route["view"]> = new Set(["storage", "cleanup", "users"]);
+export const ADMIN_VIEWS: ReadonlySet<Route["view"]> = new Set(["storage", "cleanup", "users", "settings"]);
 
 export function parseRoute(hash: string): Route {
   const [path, query = ""] = hash.replace(/^#/, "").split("?", 2);
@@ -23,6 +24,7 @@ export function parseRoute(hash: string): Route {
   }
   if (path === "/cleanup") return { view: "cleanup" };
   if (path === "/users") return { view: "users" };
+  if (path === "/settings") return { view: "settings" };
   const item = /^\/library\/(\d+)$/.exec(path);
   if (item) {
     const params = new URLSearchParams(query);
