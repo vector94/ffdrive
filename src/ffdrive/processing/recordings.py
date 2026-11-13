@@ -193,14 +193,22 @@ def _speech(recording: Path, info: MediaInfo, work: Path, engines: Engines,
         wav.unlink(missing_ok=True)
 
 
+def _said(sentences_json: Path) -> list[Sentence]:
+    """What the speech step found, as it left it in the work folder: nothing when it left no file."""
+    if not sentences_json.is_file():
+        return []
+    return [Sentence(**s) for s in json.loads(sentences_json.read_text(encoding="utf-8"))]
+
+
 def _slides(recording: Path, recording_id: int, catalogue: Catalogue, data_dir: Path, work: Path,
             report: Progress, log: Log, duration_s: float, engines: Engines) -> None:
-    """Ask the video engine what the recording showed, then match each slide, keep each speaker's thumbnail and store
-    the time spans. What was shown comes one picture at a time, so memory holds a few of them, however long the
-    recording is."""
+    """Ask the video engine what the recording showed, telling it what was said, then match each slide, keep each
+    speaker's thumbnail and store the time spans. What was shown comes one picture at a time, so memory holds a few
+    of them, however long the recording is."""
     capture = engines.video.capture(recording, duration_s=duration_s, work=work, ocr=engines.ocr,
                                     progress=lambda fraction, text: report("slides", fraction, text),
-                                    log=lambda event, message, data: log("slides", event, message, data))
+                                    log=lambda event, message, data: log("slides", event, message, data),
+                                    speech=_said(work / "sentences.json"))
     moving = capture.motion_share
     if moving >= MOTION_WARNING_SHARE:  # a screen demo, a scrolling terminal or a turning model: no slide talk
         log("slides", "motion_warning", f"{moving:.0%} of the video shows continuous motion; static slides alone "

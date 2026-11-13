@@ -193,6 +193,18 @@ def test_slides_are_matched_while_the_pictures_are_still_being_taken(cat, sample
     assert len(loaded) >= 4 and first_sec_match[0] == 1
 
 
+def test_the_video_engine_is_given_the_transcript(cat, samples, tmp_path):
+    heard, video = [], Engines().video
+
+    class Listening:  # today's video engine, noting what it is told was said
+        def capture(self, recording, **kw):
+            heard.append(list(kw["speech"]))
+            return video.capture(recording, **kw)
+
+    run(cat, samples, tmp_path, samples.video, engines=speaking(fake_transcriber, video=Listening()))
+    assert heard == [fake_transcriber(None, None)]
+
+
 def recorder():
     seen = []
     return seen, lambda step, fraction=None, detail="": seen.append((step, fraction, detail))
