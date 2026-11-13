@@ -6,7 +6,8 @@ from PIL import Image
 from ffdrive.core.models import ScreenKind
 from ffdrive.screen import classify, is_blank, remove_black_borders, save_thumbnail
 from ffdrive.stretches import Stretch, capture
-from ffdrive.text import ocr_text, words_of
+from ffdrive.engines.ocr.tesseract.reading import ocr_text
+from ffdrive.processing.words import words_of
 
 
 def black_with_small_text():

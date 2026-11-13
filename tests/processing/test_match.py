@@ -8,7 +8,8 @@ from ffdrive.processing.match import MatchResult, SlideCandidate, find_or_add_sl
 from ffdrive.processing.pdfs import add_pdf
 from ffdrive.screen import classify
 from ffdrive.stretches import Stretch, capture
-from ffdrive.text import ocr_text, same_words, words_in_common
+from ffdrive.engines.ocr.tesseract.reading import ocr_text
+from ffdrive.processing.words import same_words, words_in_common
 
 
 def test_same_words_tolerates_an_ocr_slip():

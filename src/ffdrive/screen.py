@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from pathlib import Path
 
 import cv2
@@ -10,7 +12,7 @@ from PIL import Image
 
 from ffdrive.faces import haar_faces
 from ffdrive.core.models import ScreenKind
-from ffdrive.text import ocr_text, words_of
+from ffdrive.processing.words import words_of
 
 # A blank screen has at least this share of pixels within BLANK_TOLERANCE of its median. A title slide
 # with two short lines differs in about 1% of its pixels, a one-word title in 0.4%, while a black screen
@@ -45,8 +47,13 @@ def remove_black_borders(image_bgr: np.ndarray) -> np.ndarray:
     return image_bgr[y0:y1, x0:x1]
 
 
-def classify(image_bgr: np.ndarray, *, face_boxes=haar_faces, ocr=ocr_text) -> tuple[ScreenKind, np.ndarray]:
-    """What a picture shows, and the picture without borders (the original picture when blank)."""
+def classify(image_bgr: np.ndarray, *, face_boxes=haar_faces,
+             ocr: Callable[[np.ndarray], str] | None = None) -> tuple[ScreenKind, np.ndarray]:
+    """What a picture shows, and the picture without borders (the original picture when blank). `ocr` reads its
+    words; without one, the configured OCR engine does."""
+    from ffdrive.engines import configured  # here: until the video engine is given its OCR engine
+
+    ocr = ocr or configured().ocr.read
     if is_blank(image_bgr):  # on the whole picture, before any border is removed
         return ScreenKind.BLANK, image_bgr
     clean = remove_black_borders(image_bgr)

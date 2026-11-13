@@ -11,7 +11,8 @@ from ffdrive.core.models import Sentence
 from ffdrive.processing.pdfs import add_pdf
 from ffdrive.processing.recordings import process_recording
 from ffdrive.storage.scan import scan_place
-from ffdrive.text import Reading
+from ffdrive.engines.ocr.interface import Reading
+from ffdrive.engines.ocr.tesseract import TesseractOcr
 from ffdrive.web.app import create_app
 
 LOCAL = "http://127.0.0.1"
@@ -125,7 +126,7 @@ def test_a_stretch_shorter_than_a_second_says_how_long():
 
 def test_a_partly_read_slide_is_flagged_in_the_log_the_document_and_the_library(db, cat, samples, tmp_path,
                                                                                  monkeypatch):
-    monkeypatch.setattr("ffdrive.processing.match.read_closely", lambda image: Reading("Questions\nThank you", 0.62))
+    monkeypatch.setattr(TesseractOcr, "read_closely", lambda self, image: Reading("Questions\nThank you", 0.62))
     add_pdf(cat, samples.pdf)
     rec = process(cat, tmp_path, samples.video)  # its only new picture is the "Questions" slide
     [flag] = [e for e in cat.last_run_log(rec) if e.event == "partly read"]

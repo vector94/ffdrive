@@ -6,7 +6,8 @@ import numpy as np
 
 from ffdrive.area import SlideArea, find_slide_area
 from ffdrive.stretches import SlideChangeDetector, Stretch, capture, changed, find_stretches, split_long
-from ffdrive.text import ocr_text, words_of
+from ffdrive.engines.ocr.tesseract.reading import ocr_text
+from ffdrive.processing.words import words_of
 
 
 def test_stretches_follow_the_slide_changes(samples):

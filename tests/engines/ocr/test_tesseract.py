@@ -7,7 +7,8 @@ checks the results, and later whoever searches, knows its text is not the whole 
 import cv2
 import numpy as np
 
-from ffdrive.text import UNREAD_FLAG, read_closely
+from ffdrive.engines.ocr.tesseract.reading import read_closely
+from ffdrive.processing.words import UNREAD_FLAG
 
 FONT = cv2.FONT_HERSHEY_SIMPLEX
 

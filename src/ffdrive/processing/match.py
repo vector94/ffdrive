@@ -15,7 +15,9 @@ from ffdrive.core.catalogue import Catalogue
 from ffdrive.processing.fingerprint import phash_of
 from ffdrive.core.models import SlideRecord
 from ffdrive.stretches import Stretch
-from ffdrive.text import numbers_conflict, read_closely, same_words, words_in_common, words_of
+from ffdrive.engines import configured
+from ffdrive.engines.ocr.interface import OcrEngine
+from ffdrive.processing.words import numbers_conflict, same_words, words_in_common, words_of
 
 BUILD_GAP_S = 0.5  # a build step is followed by the next step within this many seconds
 SEARCH_DISTANCE = 12  # fingerprints within this many bits are checked further
@@ -93,8 +95,9 @@ def iter_merge_builds(candidates: Iterable[SlideCandidate],
 
 
 def find_or_add_slide(catalogue: Catalogue, recording_id: int, image_bgr: np.ndarray, text: str, *,
-                      slides_dir: Path) -> MatchResult:
-    """The catalogue slide this picture shows, or a new slide saved as a lossless WebP; with why, for the log."""
+                      slides_dir: Path, ocr: OcrEngine | None = None) -> MatchResult:
+    """The catalogue slide this picture shows, or a new slide saved as a lossless WebP; with why, for the log. A new
+    slide is read closely by `ocr`, else by the configured OCR engine."""
     phash = phash_of(image_bgr)
     nearest: tuple[int, float | None] | None = None  # the closest slide's distance and words in common
     for slide_id, distance in catalogue.find_slides_by_fingerprint(phash, SEARCH_DISTANCE):  # closest first
@@ -111,7 +114,7 @@ def find_or_add_slide(catalogue: Catalogue, recording_id: int, image_bgr: np.nda
         return MatchResult(slide_id, True, f"{origin}, {why}", distance, similarity)
     slide_id = catalogue.add_slide(recording_id, phash, text)
     catalogue.set_slide_image(slide_id, save_picture(image_bgr, slides_dir, slide_id))
-    reading = read_closely(image_bgr)  # once per new slide: its words at double size, and what they leave out
+    reading = (ocr or configured().ocr).read_closely(image_bgr)  # once per new slide: its words at double size, and what they leave out
     catalogue.set_reading(slide_id, reading.text, reading.unread_share)
     distance, similarity = nearest or (None, None)
     return MatchResult(slide_id, False, "new slide", distance, similarity, reading.unread_share)

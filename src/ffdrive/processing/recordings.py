@@ -29,7 +29,9 @@ from ffdrive.core.readable import clock, size
 from ffdrive.storage.scan import document_details
 from ffdrive.screen import classify, save_thumbnail
 from ffdrive.stretches import MOTION_WARNING_SHARE, Stretch, find_stretches, iter_capture, motion_share, split_long
-from ffdrive.text import UNREAD_FLAG, ocr_text
+from ffdrive.engines import Engines, configured
+from ffdrive.engines.ocr.interface import OcrEngine
+from ffdrive.processing.words import UNREAD_FLAG
 from ffdrive.transcribe import DEFAULT_MODEL, load_transcript, progress_path, read_progress, transcribe_isolated
 
 Transcriber = Callable[[Path, str], list[Sentence]]
@@ -43,7 +45,8 @@ LOGGED_AS = {"speech": ["speech"], "slides": ["slides"], "package": ["link", "pa
 def process_recording(recording: Path, *, catalogue: Catalogue, data_dir: Path, out_dir: Path,
                       model_name: str = DEFAULT_MODEL, force: bool = False,
                       transcriber: Transcriber = transcribe_isolated,
-                      progress: Progress | None = None, level: PackageLevel = "A") -> PackageReport:
+                      progress: Progress | None = None, level: PackageLevel = "A",
+                      engines: Engines | None = None) -> PackageReport:
     """Make the smaller version of a recording: level A, or level B with the speech kept as sound. Raises
     UnreadableMediaError for a file we cannot read.
 
@@ -55,6 +58,7 @@ def process_recording(recording: Path, *, catalogue: Catalogue, data_dir: Path, 
     package) and, for speech and slides, how far it has got: a fraction from 0 to 1 and a short text.
     """
     report = progress or (lambda step, fraction=None, detail="": None)
+    engines = engines or configured()
     report("check")
     # Absolute paths everywhere: the same file reached another way is the same recording, the stored paths
     # work from any folder, and ffmpeg never reads a name such as "-intro.mp4" or "Sync: Q1.mp4" as an option.
@@ -99,7 +103,7 @@ def process_recording(recording: Path, *, catalogue: Catalogue, data_dir: Path, 
     if not catalogue.step_done(recording_id, "slides"):
         report("slides")
         if info.has_video:
-            _slides(recording, recording_id, catalogue, data_dir, work, report, log, info.duration_s)
+            _slides(recording, recording_id, catalogue, data_dir, work, report, log, info.duration_s, engines.ocr)
         catalogue.mark_step_done(recording_id, "slides")
 
     motion = catalogue.motion_warning(recording_id)
@@ -199,7 +203,7 @@ def _watch_speech(wav: Path, duration_s: float, report: Progress) -> Iterator[No
 
 
 def _slides(recording: Path, recording_id: int, catalogue: Catalogue, data_dir: Path, work: Path,
-            report: Progress, log: Log, duration_s: float) -> None:
+            report: Progress, log: Log, duration_s: float, ocr: OcrEngine) -> None:
     """Find the stretches, sort each picture, match the slides and store the time spans.
 
     Pictures go through one at a time, so memory holds a few of them, however long the recording is.
@@ -222,7 +226,7 @@ def _slides(recording: Path, recording_id: int, catalogue: Catalogue, data_dir: 
     def slide_candidates():
         for n, cap in enumerate(iter_capture(recording, stretches, area=area), start=1):
             report("slides", 0.6 + 0.4 * n / len(stretches), f"reading picture {n} of {len(stretches)}")
-            kind, clean = classify(cap.image)
+            kind, clean = classify(cap.image, ocr=ocr.read)
             if kind is ScreenKind.BLANK:
                 log("slides", "blank", f"{_when(cap.stretch)} dropped as a blank screen", _times(cap.stretch))
                 continue
@@ -233,14 +237,15 @@ def _slides(recording: Path, recording_id: int, catalogue: Catalogue, data_dir: 
                 log("slides", "speaker only", f"{_when(cap.stretch)} shows a speaker, not a slide: kept as a thumbnail",
                     _times(cap.stretch))
             else:
-                yield SlideCandidate(cap.stretch, clean, ocr_text(clean))
+                yield SlideCandidate(cap.stretch, clean, ocr.read(clean))
 
     def joined(earlier: SlideCandidate, later: SlideCandidate) -> None:
         log("slides", "joined", f"{_when(earlier.stretch)} joined to the picture after it: a build step of one slide",
             _times(earlier.stretch) | {"next_start_s": later.stretch.start_s})
 
     for cand in iter_merge_builds(slide_candidates(), on_join=joined):
-        found = find_or_add_slide(catalogue, recording_id, cand.image, cand.text, slides_dir=data_dir / "slides")
+        found = find_or_add_slide(catalogue, recording_id, cand.image, cand.text, slides_dir=data_dir / "slides",
+                                  ocr=ocr)
         log("slides", "matched", _match_line(cand, found),
             _times(cand.stretch) | {"slide_id": found.slide_id, "found": found.found, "reason": found.reason,
                                     "distance": found.distance, "similarity": found.similarity})

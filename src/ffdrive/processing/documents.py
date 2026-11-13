@@ -25,6 +25,8 @@ from PIL import Image, UnidentifiedImageError
 from xml.etree.ElementTree import ParseError
 
 from ffdrive.core.catalogue import Catalogue
+from ffdrive.engines import configured
+from ffdrive.engines.ocr.interface import OcrEngine
 from ffdrive.processing.fingerprint import phash_of
 from ffdrive.core.kinds import IMAGE_TYPES, OFFICE_TYPES, kind_of
 from ffdrive.processing.library import page_picture
@@ -35,7 +37,6 @@ from ffdrive.processing.decks import NOWHERE, find_soffice, offline_copy
 from ffdrive.search.pieces import rebuild_pieces
 from ffdrive.core.probe import sha256_of
 from ffdrive.storage.scan import document_details
-from ffdrive.text import ocr_text
 
 RENDER_WIDTH = 960  # a page picture's width, for its fingerprint, the viewer, and matching a recording's frames
 PICTURE_PAGES = IMAGE_TYPES | {".cbz"}  # each page is a picture: its text is read by OCR, with no figures taken
@@ -75,7 +76,7 @@ class DocumentReport:
 
 
 def process_document(path: Path, *, catalogue: Catalogue, data_dir: Path, out_dir: Path,
-                     progress: Callable[[float], None] | None = None) -> DocumentReport:
+                     progress: Callable[[float], None] | None = None, ocr: OcrEngine | None = None) -> DocumentReport:
     """Process a document or a picture: each page goes into the catalogue, then its package is written.
 
     The same content is processed once, whatever the file is called, and its package keeps the name it was first
@@ -83,7 +84,7 @@ def process_document(path: Path, *, catalogue: Catalogue, data_dir: Path, out_di
     """
     path, data_dir, out_dir = Path(path).resolve(), Path(data_dir).resolve(), Path(out_dir).resolve()
     sha256 = sha256_of(path)
-    source = catalogue.source(_add(catalogue, path, sha256, data_dir, progress))
+    source = catalogue.source(_add(catalogue, path, sha256, data_dir, progress, ocr))
     built = find_package(out_dir, source.path, sha256)
     package = (read_report(built, source.size_bytes) if built is not None
                else build_document_package(catalogue, source.id, out_dir))
@@ -92,18 +93,19 @@ def process_document(path: Path, *, catalogue: Catalogue, data_dir: Path, out_di
 
 
 def add_document(catalogue: Catalogue, path: Path, *, data_dir: Path,
-                 progress: Callable[[float], None] | None = None) -> list[int]:
+                 progress: Callable[[float], None] | None = None, ocr: OcrEngine | None = None) -> list[int]:
     """Add a document or a picture to the catalogue page by page, and return the pages' slide ids in page order.
 
     A file whose content is in the catalogue already, under any name, adds nothing. Nor does a file that cannot be
     opened or fails partway: it raises UnreadableDocumentError, or the error that stopped it.
     """
     path = Path(path).resolve()  # stored absolute, so a pointer to one of its pages works from any folder
-    return catalogue.slides_of_source(_add(catalogue, path, sha256_of(path), Path(data_dir).resolve(), progress))
+    return catalogue.slides_of_source(_add(catalogue, path, sha256_of(path), Path(data_dir).resolve(), progress,
+                                           ocr))
 
 
 def _add(catalogue: Catalogue, path: Path, sha256: str, data_dir: Path,
-         progress: Callable[[float], None] | None) -> int:
+         progress: Callable[[float], None] | None, ocr: OcrEngine | None = None) -> int:
     """Add every page of a file and return its content id; a content added before just returns its id."""
     known = catalogue.find_source_by_sha256(sha256)
     if known is not None:
@@ -117,7 +119,7 @@ def _add(catalogue: Catalogue, path: Path, sha256: str, data_dir: Path,
         for number in range(1, doc.page_count + 1):
             page = _load_page(doc, number, path)
             picture = render_page(page, RENDER_WIDTH)
-            text = ocr_text(_at_own_size(page)) if suffix in PICTURE_PAGES else page.get_text()
+            text = (ocr or configured().ocr).read(_at_own_size(page)) if suffix in PICTURE_PAGES else page.get_text()
             catalogue.add_slide(source_id, phash_of(picture), text, page_number=number)
             if suffix in OFFICE_TYPES:  # so the viewer need not have LibreOffice convert it again
                 _save_png(picture, page_picture(data_dir, sha256, number))

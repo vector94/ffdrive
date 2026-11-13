@@ -1,6 +1,6 @@
 """Step 2: speech to text, as sentences with times.
 
-This module must not import OpenCV (or anything that does, such as ffdrive.text):
+This module must not import OpenCV (or anything that does, such as the OCR engine):
 `transcribe_isolated` runs it in a fresh process so faster-whisper's own copy of
 ffmpeg's libraries never loads next to OpenCV's.
 """
@@ -27,7 +27,7 @@ UNSURE_BELOW = 0.5  # a sentence whose mean word probability is lower is marked 
 MIN_REPEATS = 3  # this many identical sentences in a row are one sentence repeated by mistake
 SENTENCE_END = (".", "?", "!")
 
-_WORD = re.compile(r"[a-z0-9]+")  # the same words as ffdrive.text.words_of, without importing OpenCV
+_WORD = re.compile(r"[a-z0-9]+")  # the same words as ffdrive.processing.words.words_of, without importing OpenCV
 _TIME = re.compile(r"(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{3})")
 _SPEAKER = re.compile(r"<v(?:\.[^\s>]+)*\s+([^>]+)>")
 _TAG = re.compile(r"<[^>]*>")
