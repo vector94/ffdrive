@@ -5,15 +5,18 @@ import re
 from datetime import datetime
 from fnmatch import fnmatch
 
+import psycopg
 import pytest
+from fastapi import APIRouter
 from fastapi.routing import APIRoute, iter_route_contexts
+from fastapi.staticfiles import StaticFiles
 from fastapi.testclient import TestClient
 
 from fakes import speaking
 from signing_in import PASSWORD, signed_in
 from ffdrive.accounts import sessions
 from ffdrive.accounts.users import add_user, all_users, check
-from ffdrive.web.accounts import OPEN_TO_USERS, PUBLIC, access
+from ffdrive.web.accounts import OPEN_TO_USERS, PUBLIC, access, is_public_page
 from ffdrive.web.app import create_app
 
 LOCAL = "http://127.0.0.1"
@@ -24,8 +27,8 @@ ONLY_AN_ADMIN = {"detail": "only an admin can do this"}
 
 # The plan's lists (design/plans/2026-11-13-accounts-and-roles.md), to be changed only on purpose. GET /api/places was
 # opened to users afterwards (the controller's ruling, 2026-11-13), so a user's Search can offer the place filter.
-PLAN_PUBLIC = {("GET", "/"), ("GET", "/api/health"), ("POST", "/api/login"), ("POST", "/api/logout"),
-               ("GET", "/api/me")}
+PLAN_PUBLIC = {("GET", "/api/health"), ("POST", "/api/login"), ("POST", "/api/logout"), ("GET", "/api/me")}  # and the
+# page, public by its function rather than its path, so that no other route declared as "/" is ever public by mistake
 PLAN_OPEN_TO_USERS = {("GET", "/api/items"), ("GET", "/api/items/{item_id}"), ("GET", "/api/items/{item_id}/audio"),
                       ("GET", "/api/items/{item_id}/related"), ("GET", "/api/items/{item_id}/diff/{other_id}"),
                       ("POST", "/api/search"), ("POST", "/api/ask"), ("GET", "/api/questions/{trace_id}"),
@@ -66,6 +69,20 @@ def filled(path: str) -> str:
     return re.sub(r"\{[^}]*\}", "1", path)
 
 
+def classification_problems(app) -> list[str]:
+    """What would let a route slip past the guard's lists: a route served under another path than the one it declares,
+    as when a router is given its prefix only when it is included (the guard reads the declared path), and anything
+    under /api that is not an APIRoute, such as a mount, which no dependency guards."""
+    problems = []
+    for route in iter_route_contexts(app.routes):
+        if not isinstance(route.original_route, APIRoute):
+            if (route.path or "").startswith("/api"):
+                problems.append(f"{route.path} is not a route, so the guard never sees it")
+        elif route.path != route.original_route.path:
+            problems.append(f"{route.path} is declared as {route.original_route.path}")
+    return sorted(problems)
+
+
 # --- signing in and out --------------------------------------------------------------------------------------------
 
 def test_signing_in_sets_the_session_cookie_and_me_says_who_is_signed_in(client, cat):
@@ -103,6 +120,23 @@ def test_signing_out_ends_the_session_and_clears_the_cookie(app, client, cat):
     assert sessions.find(cat.connection, token) is None
     kept = another_browser(app)  # the token, even if kept somewhere, signs no one in again
     assert kept.get("/api/me", headers={"Cookie": f"{COOKIE}={token}"}).status_code == 401
+
+
+@pytest.mark.parametrize("when", ["before", "midway"])
+def test_signing_out_while_the_database_is_down_still_clears_the_cookie(client, monkeypatch, when):
+    signed_in(client, "Ada")
+
+    def lost(*args, **kwargs):
+        raise psycopg.OperationalError("server closed the connection unexpectedly")
+
+    if when == "before":
+        monkeypatch.setattr(psycopg, "connect", lost)  # the database stopped after signing in
+    else:
+        monkeypatch.setattr(sessions, "end", lost)  # the connection is lost while the session is ended
+    reply = client.post("/api/logout")
+    assert (reply.status_code, reply.content) == (204, b"")
+    assert reply.headers["set-cookie"].startswith(f'{COOKIE}=""; ') and "Max-Age=0" in reply.headers["set-cookie"]
+    assert COOKIE not in client.cookies
 
 
 def test_signing_out_answers_204_even_when_no_one_is_signed_in(client):
@@ -167,6 +201,31 @@ def test_a_new_user_is_refused_with_why(client, cat, body, status, detail):
     signed_in(client, "Ada")
     reply = client.post("/api/users", json=body)
     assert (reply.status_code, reply.json()) == (status, {"detail": detail})
+    assert [user.name for user in all_users(cat.connection)] == ["Ada"]
+
+
+SURROGATES = "\\ud800" * 8  # in JSON: eight lone surrogates, which do not make text
+
+
+def test_odd_input_is_refused_plainly_and_never_breaks_the_app(client, cat):
+    add_user(cat.connection, "Ada", PASSWORD, "admin")
+    nul = client.post("/api/login", json={"name": "Ada\u0000", "password": PASSWORD})
+    not_text = client.post("/api/login", content=f'{{"name":"Ada","password":"{SURROGATES}"}}',
+                           headers={"Content-Type": "application/json"})
+    for reply in (nul, not_text):
+        assert (reply.status_code, reply.json()) == (401, {"detail": "wrong name or password"})
+    signed_in(client, "Ada")
+    for name in ("Bo\u0000", ".", ".."):
+        reply = client.post("/api/users", json={"name": name, "password": "battery staple", "role": "user"})
+        assert (reply.status_code, reply.json()) == (
+            422, {"detail": "a name cannot have control characters or be only dots"}), name
+    for method, path in (("POST", "/api/users"), ("PUT", "/api/users/Ada/password")):
+        reply = client.request(method, path, content=f'{{"name":"Bo","password":"{SURROGATES}","role":"user"}}',
+                               headers={"Content-Type": "application/json"})
+        assert (reply.status_code, reply.json()) == (422, {"detail": "a password must be plain text"}), path
+    for method, path in (("DELETE", "/api/users/Ada%00"), ("PUT", "/api/users/Ada%00/password")):
+        reply = client.request(method, path, json={"password": "battery staple"})
+        assert (reply.status_code, reply.json()) == (404, {"detail": "no user called Ada\u0000"}), path
     assert [user.name for user in all_users(cat.connection)] == ["Ada"]
 
 
@@ -236,7 +295,9 @@ def test_every_api_route_is_public_open_to_users_or_admin_only_and_every_listed_
     assert (PUBLIC, OPEN_TO_USERS) == (PLAN_PUBLIC, PLAN_OPEN_TO_USERS)
     routes = api_routes(app)
     assert OPEN_TO_USERS <= set(routes)  # a name on the list that matches no route would leave users locked out
-    assert PUBLIC <= set(routes) | {("GET", "/")}
+    assert PUBLIC <= set(routes)
+    assert classification_problems(app) == []  # every route is served where it is declared, and none escapes the guard
+    assert [route.path for route in iter_route_contexts(app.routes) if is_public_page(route.endpoint)] == ["/"]
     for method, path in routes:  # anything else is admin-only, as the plan names it
         if access(method, path) == "admin":
             assert any(fnmatch(f"{method} {path}", pattern) for pattern in PLAN_ADMIN_ONLY), (
@@ -250,8 +311,23 @@ def test_no_one_signed_in_gets_401_on_every_api_route_but_the_public_ones(app, c
         if access(method, path) != "public":
             assert (reply.status_code, reply.json()) == (401, SIGN_IN_FIRST), f"{method} {path}"
     public = {(method, path): client.request(method, path).status_code for method, path in PUBLIC}
-    assert public == {("GET", "/"): 200, ("GET", "/api/health"): 200, ("POST", "/api/login"): 422,
-                      ("POST", "/api/logout"): 204, ("GET", "/api/me"): 401}  # me answers 401 for itself
+    assert public == {("GET", "/api/health"): 200, ("POST", "/api/login"): 422, ("POST", "/api/logout"): 204,
+                      ("GET", "/api/me"): 401}  # me answers 401 for itself
+
+
+def test_the_check_refuses_a_router_given_its_prefix_when_included_and_anything_mounted_under_api(app, tmp_path):
+    later = APIRouter()
+
+    @later.get("/")
+    def settings_root():
+        return {"engine": "secret"}
+
+    app.include_router(later, prefix="/api/settings")  # the reviewer's probe
+    app.mount("/api/files", StaticFiles(directory=tmp_path), name="files")
+    assert classification_problems(app) == ["/api/files is not a route, so the guard never sees it",
+                                            "/api/settings/ is declared as /"]
+    anyone = TestClient(app, base_url=LOCAL)
+    assert anyone.get("/api/settings/").status_code == 401  # declared as "/", but it is not the page: not public
 
 
 def test_the_page_its_files_and_the_schema_need_no_account(client):

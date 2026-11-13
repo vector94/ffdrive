@@ -69,11 +69,14 @@ export interface Reply<T> {
 
 const UNREACHABLE = "cannot reach ffdrive's server; start it with `uv run ffdrive app`";
 const SIGNED_OUT = "ffdrive:signed-out";
+// Sent with every request. A page on another site, or on another port of this laptop, can make the browser send a form
+// to ffdrive with the admin's cookie, but it cannot add a header of its own: the server refuses a change without it.
+const OWN_PAGE = { "X-Ffdrive": "1" };
 
-async function call(path: string, init: RequestInit): Promise<Response> {
+async function call(path: string, init: RequestInit & { headers?: Record<string, string> }): Promise<Response> {
   let reply: Response;
   try {
-    reply = await fetch(path, init);
+    reply = await fetch(path, { ...init, headers: { ...init.headers, ...OWN_PAGE } });
   } catch (error) {
     if (init.signal?.aborted) throw error; // cancelled on purpose: not a failure to show
     throw new ApiError(0, UNREACHABLE);

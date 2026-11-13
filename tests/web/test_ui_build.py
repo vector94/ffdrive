@@ -90,7 +90,7 @@ def test_a_missing_build_says_how_to_make_it(db, tmp_path, monkeypatch):
     from ffdrive.web import app as web
     monkeypatch.setattr(web, "UI_BUILD", tmp_path / "nothing")  # a build that failed half-way leaves nothing
     app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "data" / "out", engines=speaking())
-    with signed_in(TestClient(app, base_url=LOCAL)) as c:
+    with TestClient(app, base_url=LOCAL) as c:  # no one signed in: the page is public, so its notice reaches anyone
         reply = c.get("/")
     assert reply.status_code == 503 and "npm --prefix ui run build" in reply.text
 

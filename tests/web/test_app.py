@@ -63,10 +63,20 @@ def test_a_job_fails_politely_when_the_database_cannot_be_reached(tmp_path, samp
 
 
 def test_a_database_that_cannot_be_reached_answers_503_with_the_plain_message(client, db, tmp_path, monkeypatch):
+    from ffdrive.core.catalogue import Catalogue
+
     def refused(*args, **kwargs):
         raise psycopg.OperationalError('connection to server at "127.0.0.1", port 5433 failed: Connection refused')
 
-    monkeypatch.setattr(psycopg, "connect", refused)  # the database stopped after the app started
+    real = Catalogue.connect.__func__
+
+    def stopped(cls, url=None):  # the database stops once the guard has let the request in: the route's own connection
+        with monkeypatch.context() as patched:
+            patched.setattr(psycopg, "connect", refused)
+            return real(cls, url)
+
+    monkeypatch.setattr(Catalogue, "connect", classmethod(stopped))
+    assert client.get("/api/me").status_code == 200  # the guard still finds who is signed in
     replies = [client.get(url) for url in ("/api/places", "/api/savings", "/api/duplicates", "/api/items")]
     replies.append(client.post("/api/scan", json={"path": str(tmp_path), "name": "Team site"}))
     assert [(reply.status_code, reply.json()["detail"]) for reply in replies] == [(503, unreachable(db))] * 5
@@ -576,14 +586,36 @@ def test_a_scan_in_another_process_refuses_the_command_line_and_the_app(client, 
     assert client.get("/api/places").json() == []
 
 
+OWN_PAGE = {"X-Ffdrive": "1"}  # what ffdrive's own page sends with every request (ui/src/api/client.ts)
+NOT_ITS_PAGE = (403, {"detail": "this request must come from ffdrive's own page"})
+
+
 def test_other_websites_cannot_make_the_app_act(client):  # a page elsewhere can post a form to 127.0.0.1 unasked
     upload = client.post("/api/upload", files={"files": ("talk.mp4", b"not a talk")},
                          headers={"Origin": "https://evil.example"})
-    assert upload.status_code == 403
+    assert (upload.status_code, upload.json()) == NOT_ITS_PAGE
     assert client.post("/api/scan", json={"path": "/", "name": "All"}, headers={"Origin": "null"}).status_code == 403
-    own_page = client.post("/api/add", json={"path": "/nowhere"}, headers={"Origin": "http://127.0.0.1:8000"})
-    assert own_page.status_code == 400  # this laptop's own page gets through, to the usual answer
+    elsewhere = client.post("/api/add", json={"path": "/nowhere"},
+                            headers={"Origin": "https://evil.example", **OWN_PAGE})
+    assert elsewhere.status_code == 403  # refused even with the header, which a browser never lets such a page add
+    own_page = client.post("/api/add", json={"path": "/nowhere"},
+                           headers={"Origin": "http://127.0.0.1:8000", **OWN_PAGE})
+    assert own_page.status_code == 400  # ffdrive's own page gets through, to the usual answer
     assert client.post("/api/add", json={"path": "/nowhere"}).status_code == 400  # and so does the command line
+
+
+def test_a_page_on_another_port_of_this_laptop_cannot_act_as_the_signed_in_admin(client):
+    files = {"files": ("notes.csv", b"planted by a page on another port", "text/csv")}
+    for reply in (client.post("/api/upload", files=files, headers={"Origin": "http://127.0.0.1:3000"}),
+                  client.post("/api/cleanup/propose", headers={"Origin": "http://127.0.0.1:5173"}),
+                  client.options("/api/items", headers={"Origin": "http://127.0.0.1:5173"})):
+        assert (reply.status_code, reply.json()) == NOT_ITS_PAGE
+    assert client.post("/api/upload", files=files, headers={"Origin": "http://127.0.0.1:3000", **OWN_PAGE}
+                       ).status_code == 200  # ffdrive's own page, as the Vite dev server serves it on its own port
+    assert client.post("/api/cleanup/propose",
+                       headers={"Origin": "http://localhost:5173", **OWN_PAGE}).status_code == 200
+    assert client.post("/api/cleanup/propose").status_code == 200  # no Origin: not a page, such as the command line
+    assert client.get("/api/items", headers={"Origin": "http://127.0.0.1:3000"}).status_code == 200  # reading
 
 
 DECK = [("Radio 4490", ["Baseband uses chip X9"], "Check thermal margin"), ("Thermal budget", ["Fan speed 40%"], "")]

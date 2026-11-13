@@ -42,7 +42,7 @@ from ffdrive.storage.savings import savings_report
 from ffdrive.storage.scan import scan_place, why_not_scanned
 from ffdrive.storage.tree import folder_files, place_trees
 from ffdrive.processing.versions import diff_versions, related_to, version_order
-from ffdrive.web.accounts import accounts_router, guard, unreadable_request
+from ffdrive.web.accounts import accounts_router, guard, public_page, unreadable_request
 from ffdrive.web.cleanup import CleanupRunner, cleanup_router
 from ffdrive.web.jobs import JobQueue, find_files
 from ffdrive.web.video_settings import video_settings_router
@@ -119,13 +119,16 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=LOCAL_NAMES)
 
     @app.middleware("http")
-    async def only_this_laptops_pages(request: Request, call_next):
-        """A web page anywhere can make the browser post a form to 127.0.0.1 without asking first. So anything that
-        changes something must come from a page on this laptop. No Origin: not a page, such as the command line."""
+    async def only_ffdrives_own_page(request: Request, call_next):
+        """A web page anywhere, or on another port of this laptop, can make the browser send a form, or a request with
+        no body, to 127.0.0.1 with the admin's cookie, without asking first: a cookie does not tell ports apart. But it
+        cannot add a header of its own without ffdrive's leave, which ffdrive never gives. So anything a page sends
+        (it has an Origin) other than reading must carry X-Ffdrive: 1, as ffdrive's own page does, and come from a page
+        on this laptop. No Origin: not a page, such as the command line."""
         origin = request.headers.get("origin")
-        if request.method not in ("GET", "HEAD", "OPTIONS") and origin is not None \
-                and urlsplit(origin).hostname not in LOCAL_NAMES:
-            return JSONResponse({"detail": "only pages on this laptop can change ffdrive"}, status_code=403)
+        if request.method not in ("GET", "HEAD") and origin is not None and (
+                request.headers.get("x-ffdrive") != "1" or urlsplit(origin).hostname not in LOCAL_NAMES):
+            return JSONResponse({"detail": "this request must come from ffdrive's own page"}, status_code=403)
         return await call_next(request)
     app.mount("/assets", StaticFiles(directory=UI_BUILD / "assets", check_dir=False), name="assets")
 
@@ -151,6 +154,7 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
         return JSONResponse({"detail": db.unreachable_message(url)}, status_code=503)
 
     @app.get("/", include_in_schema=False)
+    @public_page  # anyone may have the page: it shows the sign-in to anyone not signed in
     def page():
         index = UI_BUILD / "index.html"
         if not index.exists():  # a build that failed half-way leaves the folder empty

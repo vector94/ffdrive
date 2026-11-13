@@ -317,7 +317,7 @@ def test_an_engine_that_does_not_exist_stops_the_command_line_with_the_names_the
     assert f"no video engine called nope; there are: {there_are}" in capsys.readouterr().err
 
 
-NO_ACCOUNTS = "No accounts yet: make the first admin with 'ffdrive add-user NAME --admin'"
+NO_ADMIN = "No admin yet: make one with 'ffdrive add-user NAME --admin'"
 
 
 def typed(monkeypatch, *answers: str) -> list[str]:
@@ -364,6 +364,40 @@ def test_add_user_exits_2_on_a_taken_name_a_short_password_or_two_passwords_that
     assert [user.name for user in all_users(cat.connection)] == ["Ada"]
 
 
+def stopping(monkeypatch, *answers) -> None:
+    """getpass answers these in turn; an exception among them is raised instead, as Ctrl+D (EOFError) and Ctrl+C
+    (KeyboardInterrupt) raise it at a prompt."""
+    replies = iter(answers)
+
+    def ask(prompt="Password: ", stream=None):
+        answer = next(replies)
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(getpass, "getpass", ask)
+
+
+def run(argv: list[str]) -> int:
+    """main(argv); a stop that escapes the command fails the test, rather than ending the whole test run."""
+    try:
+        return main(argv)
+    except (EOFError, KeyboardInterrupt) as escaped:
+        pytest.fail(f"{type(escaped).__name__} escaped the command, with a traceback")
+
+
+@pytest.mark.parametrize("stop", [EOFError, KeyboardInterrupt])
+def test_stopping_at_a_password_prompt_says_so_and_changes_nothing(db, cat, monkeypatch, capsys, stop):
+    stopping(monkeypatch, stop())  # at the first prompt
+    assert run(["add-user", "Ada", "--admin"]) == 2
+    assert capsys.readouterr().err == "no password given\n" and all_users(cat.connection) == []
+    add_user(cat.connection, "Ada", "correct horse", "admin")
+    stopping(monkeypatch, "battery staple", stop())  # at the second
+    assert run(["set-password", "Ada"]) == 2
+    assert capsys.readouterr().err == "no password given\n"
+    assert check(cat.connection, "Ada", "correct horse") is not None
+
+
 def test_set_password_changes_it_and_signs_the_account_out_everywhere(db, cat, monkeypatch, capsys):
     ada = add_user(cat.connection, "Ada", "correct horse", "admin")
     tokens = [sessions.start(cat.connection, ada.id) for _ in range(2)]
@@ -392,12 +426,15 @@ def test_set_password_exits_2_for_a_name_no_one_has_a_short_password_or_two_that
     assert check(cat.connection, "Ada", "correct horse") is not None
 
 
-def test_the_app_says_how_to_make_the_first_admin_while_there_are_no_accounts(db, cat, tmp_path, monkeypatch, capsys):
+def test_the_app_says_how_to_make_an_admin_while_there_is_none(db, cat, tmp_path, monkeypatch, capsys):
     import uvicorn
     monkeypatch.setattr(uvicorn, "run", lambda app, **kw: None)
     command = ["--data", str(tmp_path / "data"), "app", "--no-browser"]
     assert main(command) == 0
-    assert NO_ACCOUNTS in capsys.readouterr().err.splitlines()
+    assert NO_ADMIN in capsys.readouterr().err.splitlines()  # no accounts at all
+    add_user(cat.connection, "Bo", "correct horse", "user")
+    assert main(command) == 0
+    assert NO_ADMIN in capsys.readouterr().err.splitlines()  # a user, but no one to manage the files or the accounts
     add_user(cat.connection, "Ada", "correct horse", "admin")
     assert main(command) == 0
-    assert NO_ACCOUNTS not in capsys.readouterr().err
+    assert NO_ADMIN not in capsys.readouterr().err
