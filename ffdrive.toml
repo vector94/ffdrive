@@ -13,3 +13,9 @@ shrink = "standard"
 # Each engine's own options go in a table of their own, such as:
 # [options.speech.faster_whisper]
 # model = "large-v3-turbo"
+#
+# The video engines are stretches (today's) and shotdecider (video = "shotdecider"), whose options are:
+# [options.video.shotdecider]
+# use_llm = true                   # plan the talk with Ollama's language model, when Ollama has it
+# llm_model = "llama3.1:8b"
+# url = "http://127.0.0.1:11434"   # else FFDRIVE_OLLAMA_URL, else this laptop's Ollama

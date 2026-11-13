@@ -8,6 +8,7 @@ import pytest
 from fakes import speaking
 from ffdrive.core.catalogue import Catalogue
 from ffdrive.core.models import Sentence
+from ffdrive.engines import Engines
 from ffdrive.processing.pdfs import add_pdf
 from ffdrive.processing.recordings import process_recording
 
@@ -172,6 +173,18 @@ def test_slides_are_matched_while_the_pictures_are_still_being_taken(cat, sample
     monkeypatch.setattr(pipeline, "find_or_add_slide", lambda *a, **kw: first_match.append(len(taken)) or real_find(*a, **kw))
     run(cat, samples, tmp_path, samples.video)
     assert len(taken) == 7 and first_match[0] < 7
+
+
+def test_the_video_engine_is_given_the_transcript(cat, samples, tmp_path):
+    heard, video = [], Engines().video
+
+    class Listening:  # today's video engine, noting what it is told was said
+        def capture(self, recording, **kw):
+            heard.append(list(kw["speech"]))
+            return video.capture(recording, **kw)
+
+    run(cat, samples, tmp_path, samples.video, engines=speaking(fake_transcriber, video=Listening()))
+    assert heard == [fake_transcriber(None, None)]
 
 
 def recorder():
