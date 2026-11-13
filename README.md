@@ -125,6 +125,7 @@ There is also a command line: `uv run ffdrive add Roadmap.pdf "Radio review.pptx
 
 ## Documents
 
+- [Recording pipeline](docs/recording-pipeline.md): high-level and step-by-step diagrams of how a recording becomes slides, linked text and a `.ffdrive` package.
 - [What we have done so far](docs/progress.md): where things stand.
 - [Overview](docs/overview.md): the short version of the plan. Start here.
 - [Requirements](docs/requirements.md): stakeholders, use cases, requirements, design and technical choices, with examples.

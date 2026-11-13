@@ -1,0 +1,115 @@
+@startuml recording-pipeline-architecture
+' ffdrive: architectural layers and sections/ internal module DAG
+skinparam dpi 150
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+skinparam componentStyle rectangle
+skinparam linetype ortho
+skinparam nodesep 28
+skinparam ranksep 34
+skinparam ArrowColor #44546A
+skinparam ArrowFontSize 10
+skinparam RectangleBorderColor #8497B0
+skinparam RectangleBackgroundColor #FFFFFF
+skinparam ComponentBackgroundColor #E6ECF3
+skinparam ComponentBorderColor #14213D
+skinparam DatabaseBackgroundColor #FFF4D6
+skinparam DatabaseBorderColor #14213D
+skinparam NoteBackgroundColor #FFFFFF
+skinparam NoteBorderColor #8497B0
+
+title Recording architecture & sections/ module dependency DAG
+
+top to bottom direction
+
+rectangle "1. Entrypoints" as entry {
+  component "**cli.py**\nffdrive process / add" as cli
+  component "**web/**\nFastAPI + React viewer" as web
+  cli -[hidden]right- web
+}
+
+rectangle "2. Orchestration & Indexing (processing/, search/)" as proc {
+  component "**recordings.py**\n5-step checkpoint runner\n& audit log" as recordings
+  component "**match.py**\n5-pass dHash + RootSIFT\nUSAC_MAGSAC matcher" as match
+  component "**link.py & package.py**\nsentence-slide overlap &\n.ffdrive builder (Level A/B)" as pkg
+  component "**search/pieces.py**\nhybrid BM25 + vector\npiece indexer" as pieces
+  recordings -[hidden]right- match
+  match -[hidden]right- pkg
+  pkg -[hidden]right- pieces
+}
+
+rectangle "3. Engine Interfaces (engines/*/interface.py)" as iface {
+  component "**SpeechEngine**\ntranscribe()\n(faster-whisper worker)" as sp_if
+  component "**VideoEngine**\ncapture() -> VideoCapture\n(motion_share + Shown stream)" as vid_if
+  component "**OcrEngine**\nread(), read_closely()\n(Tesseract)" as ocr_if
+  sp_if -[hidden]right- vid_if
+  vid_if -[hidden]right- ocr_if
+}
+
+rectangle "4. Default Video Engine: engines/video/sections/ (strict acyclic DAG)" as sec {
+  component "**engine.py**\nSectionsEngine orchestrator,\ncausal post-OCR stages & Shown stream" as eng
+
+  component "**builds.py**\nocclusion bridge, dedup &\nprogressive/chart build join" as builds
+  component "**dynamic.py**\nslide_with_motion, YuNet speaker\n& motion_demo classifier" as dyn
+  component "**detectors.py**\nYuNet face + mouth motion,\ndual-polarity OCR, overlay cards" as det
+
+  component "**stretches.py**\nsettled holds, gap sub-holds,\nsharpest frame & FrameStash" as stretch
+  component "**area.py**\nlayout edge split, slide box\n& prepare_slide_crop" as area
+
+  component "**timeline.py**\n2 fps 640 px scan, BT cells,\nFFT/caption masks & Viterbi" as tl
+  component "**session.py**\nVideoSession, PTS/rotation\n& keyframe packet index" as sess
+
+  builds -[hidden]right- dyn
+  dyn -[hidden]right- det
+  stretch -[hidden]right- area
+}
+
+rectangle "5. Shared Foundations (core/ & Stores)" as core {
+  component "**core/**\nmodels, words, fingerprint,\nprobe (zero upward imports)" as core_mod
+  database "**PostgreSQL + OpenSearch**\nCatalogue, SlideSpans,\nrun log & search index" as db
+  core_mod -[hidden]right- db
+}
+
+cli --> recordings
+web --> recordings
+
+recordings --> sp_if
+recordings --> vid_if
+recordings --> ocr_if
+recordings --> match
+recordings --> pkg
+recordings --> pieces
+recordings --> db
+
+match --> ocr_if
+match --> db
+pkg --> db
+pieces --> db
+
+vid_if <|.. eng : implements
+eng --> builds
+eng --> dyn
+eng --> det
+eng --> stretch
+
+dyn --> stretch
+dyn --> det
+dyn --> area
+
+stretch --> area
+area --> tl
+tl --> sess
+det --> ocr_if
+
+builds --> core_mod
+sess --> core_mod
+
+note bottom of core
+  **Enforced by tests/test_structure.py:**
+  • **core/** imports nothing outside **core/**.
+  • **engines/** imports only **core/**, engine **interface.py** contracts, and its own engine package (never **Catalogue**, **db**, **processing**, **web** or **cli**).
+  • Outside **engines/**, callers import only the engine loader and **interface.py** contracts.
+  • Inside **sections/**, dependencies form a strict top-down DAG with zero circular imports.
+end note
+@enduml

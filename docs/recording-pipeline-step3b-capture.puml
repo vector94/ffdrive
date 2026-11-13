@@ -1,0 +1,61 @@
+@startuml recording-pipeline-step3b-capture
+' ffdrive: step 3b static stretches, slide localization and dynamic sections
+skinparam dpi 150
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+skinparam ArrowColor #44546A
+skinparam ActivityBackgroundColor #E6ECF3
+skinparam ActivityBorderColor #14213D
+skinparam ActivityDiamondBackgroundColor #FFF4D6
+skinparam ActivityDiamondBorderColor #14213D
+skinparam PartitionBorderColor #8497B0
+skinparam PartitionBackgroundColor #FFFFFF
+skinparam NoteBackgroundColor #FFFFFF
+skinparam NoteBorderColor #8497B0
+
+title Step 3b in detail: slide-area localization, static holds & dynamic regimes
+
+start
+:**For each TimelineSection** from Step 3a;
+
+switch (Section regime?)
+case ( **blank** )
+  :Emit **blank** span
+  (dropped from output slides);
+
+case ( **static** (area.py, stretches.py) )
+  :**1. Split layout switches (split_static_by_structural_edges)**
+  detect persistent Sobel border shifts via **step - spread** local maxima
+  (e.g. full-screen deck switching to Teams side-by-side chrome);
+  :**2. Localize slide rectangle (locate_section_area)**
+  exclude active webcam/PiP zones, then find tightest slide box:
+  **framed** border -> **groups** grown over uniform background -> **whole picture**;
+  :**3. Extract settled holds (extract_settled_stretches)**
+  find intervals steady inside slide box for **>= 3.0 s**
+  (single-number edits start a new stretch via 3x3 BT max-cell test);
+  :**4. Multi-click gap recovery (recover_gap_subholds)**
+  inside gaps **>= 4.5 s**, recover settled sub-holds **>= 2.0 s**,
+  ignore **< 2.0 s** rapid scrubs, and mark scrolling gaps **motion_demo**;
+  :**5. Sharpest frame & crop (select_sharpest_timestamp + prepare_slide_crop)**
+  seek full-res frame near settled tail with peak Laplacian sharpness,
+  store untouched display crop in **FrameStash**, and build
+  background-median overlay-masked copy for OCR;
+
+case ( **dynamic** (dynamic.py) )
+  :**analyze_dynamic_segment** inspects motion geometry, faces & text comb:
+  * **Localized motion (<= 42% area) + still canvas:**
+    emit **slide_with_motion**, mask moving PiP/video & run **prepare_slide_crop**
+  * **YuNet 5-landmark face + mouth-ROI motion (> 1.8):**
+    emit **camera_people** & save sharpest speaker thumbnail frame
+  * **<= 15 s high-change burst with 0 faces:**
+    drop transient rapid Q&A slide scrub without inflating **motion_share**
+  * **Structured UI / terminal text comb (HPP >= 18.0):**
+    emit **motion_demo** (live demo, scrolling terminal or 3D viewport)
+  * **Otherwise:**
+    emit **camera_people** fallback (room / speaker camera);
+endswitch
+
+:**Output:** ordered **InternalSpan** list + **FrameStash** crops for Step 3c;
+stop
+@enduml

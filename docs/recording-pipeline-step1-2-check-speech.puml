@@ -1,0 +1,76 @@
+@startuml recording-pipeline-step1-2-check-speech
+' ffdrive: steps 1 and 2 in detail
+skinparam dpi 150
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+skinparam ArrowColor #44546A
+skinparam ActivityBackgroundColor #E6ECF3
+skinparam ActivityBorderColor #14213D
+skinparam ActivityDiamondBackgroundColor #FFF4D6
+skinparam ActivityDiamondBorderColor #14213D
+skinparam PartitionBorderColor #8497B0
+skinparam PartitionBackgroundColor #FFFFFF
+skinparam NoteBackgroundColor #FFFFFF
+skinparam NoteBorderColor #8497B0
+
+title Steps 1 & 2 in detail: validation, checkpoints & speech extraction
+
+start
+:**Resolve absolute paths**
+recording, data_dir, out_dir;
+
+partition "Step 1 — File probe, content identity & resume state" {
+  :**probe_media(recording)**
+  ffprobe streams + duration + packet decode check
+  + SHA-256 over file bytes;
+  if (Valid readable media?) then (no)
+    :Raise **UnreadableMediaError**
+    and remove any temporary source rows / work dir;
+    stop
+  else (yes)
+  endif
+
+  if (SHA-256 already in Catalogue?) then (yes)
+    :Reuse existing **recording_id** and canonical path
+    (identical content under another filename is never duplicated);
+  else (no)
+    :Insert new **recording** source row with file date metadata;
+  endif
+
+  if (--force requested?) then (yes)
+    :Clear previous spans, sentences, step flags & run log;
+  else (no)
+    :Load completed steps (**speech**, **slides**, **package**)
+    and resume prior **run_id** if interrupted midway;
+  endif
+}
+
+partition "Step 2 — Speech to timestamped sentences (_speech)" {
+  if (Step **speech** already marked done?) then (yes)
+    :Reuse saved **work/<id>/sentences.json**;
+  else (no)
+    if (Embedded text subtitle stream?) then (yes)
+      :**extract_subtitles** via ffmpeg -> **subtitles.srt**
+      -> **load_transcript** into Sentence list;
+    elseif (Sidecar .vtt or .srt next to recording?) then (yes)
+      :**load_transcript(sidecar)** preserving speaker labels & cue times;
+    elseif (Recording has an audio stream?) then (yes)
+      :**extract_audio** via ffmpeg
+      main track, mono, 16 kHz PCM WAV (**sound.wav**);
+      :**SpeechEngine.transcribe** (isolated subprocess)
+      1. Silero VAD skips silence & music
+      2. **faster-whisper** (Whisper large-v3-turbo, unconditioned windows)
+      3. Word timestamps -> sentence boundary split
+      4. Collapse 3+ consecutive hallucinated repeats & flag low-confidence cues;
+      :Delete temporary **sound.wav** in **finally** block;
+    else (no)
+      :Return empty sentence list (**source = "none"**);
+    endif
+    :Write **sentences.json**, log transcript stats & mark **speech** done;
+  endif
+}
+
+:**Continue to Step 3 (visual sections & slides)**;
+stop
+@enduml

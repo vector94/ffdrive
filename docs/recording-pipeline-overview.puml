@@ -1,0 +1,94 @@
+@startuml recording-pipeline-overview
+' ffdrive: end-to-end recording pipeline as built
+skinparam dpi 150
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+skinparam ArrowColor #44546A
+skinparam ActivityBackgroundColor #E6ECF3
+skinparam ActivityBorderColor #14213D
+skinparam ActivityDiamondBackgroundColor #FFF4D6
+skinparam ActivityDiamondBorderColor #14213D
+skinparam PartitionBorderColor #8497B0
+skinparam PartitionBackgroundColor #FFFFFF
+skinparam NoteBackgroundColor #FFFFFF
+skinparam NoteBorderColor #8497B0
+
+title End-to-end recording pipeline (process_recording)
+
+start
+:**Input recording**
+MP4, MOV, MKV, WebM, AVI, WMV or audio-only file;
+
+partition "Step 1 — Check, validate & resume state (probe.py, recordings.py)" {
+  :**1. Probe & verify streams**
+  duration, video/audio/subtitle streams, packet decode check,
+  and full-file SHA-256 content fingerprint
+  //ffprobe, ffmpeg//;
+  note right
+    Detail: recording-pipeline-step1-2-check-speech
+    Unreadable files raise UnreadableMediaError
+    and clean up temporary state.
+  end note
+  :Look up SHA-256 in PostgreSQL **Catalogue**
+  and load finished checkpoints (**speech**, **slides**, **package**);
+}
+
+partition "Step 2 — Speech to timestamped sentences (transcripts.py, faster-whisper)" {
+  if (Embedded subtitles or sidecar .vtt/.srt?) then (yes)
+    :Parse cues directly into **Sentence** list;
+  else (no)
+    if (Has audio stream?) then (yes)
+      :Extract 16 kHz mono WAV -> Silero VAD + **faster-whisper**
+      in isolated worker process -> collapse 3x repeats -> delete WAV;
+    else (no)
+      :Empty sentence list (silent video);
+    endif
+  endif
+  :Save **sentences.json** & mark **speech** done;
+}
+
+partition "Step 3 — Visual sections & slide matching (sections/, match.py)" {
+  if (Has video stream?) then (yes)
+    :**3a. Timeline scan & Viterbi regimes**
+    2 fps 640 px scan, 3x3 BT noise floor, FFT widget/caption masks,
+    3-state Viterbi (**blank**, **static**, **dynamic**) + 12 fps cut refinement;
+    :**3b. Slide localization, static holds & dynamic regimes**
+    layout split, slide box crop, >= 3 s holds + >= 2 s gap sub-holds,
+    embedded video masking, YuNet speaker & UI demo classification;
+    :**3c. Post-OCR causal consolidation & broadcast cards**
+    dual-polarity OCR, occlusion bridge, progressive/chart build join,
+    camera unification, stationary overlay card split, **motion_share**;
+    :**3d. 5-pass Catalogue & companion-deck matching**
+    direct dHash + text -> deck RootSIFT/USAC_MAGSAC homography ->
+    deferred waver -> recording homography -> new lossless WebP + 2x OCR;
+    :Merge adjacent spans (<= 0.5 s) & save **SlideSpan** rows + speaker thumbnails;
+  else (no)
+    :Audio-only recording (no visual spans);
+  endif
+  :Mark **slides** done;
+}
+
+partition "Step 4 — Sentence linking & search indexing (link.py, pieces.py)" {
+  :**4. Link each Sentence to its SlideSpan**
+  strictly largest time overlap (ties -> earlier slide; speaker/blank -> None);
+  :**Index searchable Pieces**
+  PostgreSQL **Catalogue** + OpenSearch (BM25 words + EmbeddingGemma 2 vectors);
+}
+
+partition "Step 5 — Package generation (package.py)" {
+  :**5. Build <stem>.ffdrive package**
+  **Level A:** manifest.json, content.md, transcript.vtt, chapters.vtt,
+  portable slides/*.webp, thumbnails/*.webp, figures/
+  **Level B:** adds 16 kHz 20 kbit/s VoIP **audio.opus** (~9 MB/hour);
+  note right
+    Detail: recording-pipeline-step4-5-link-package
+    Existing Level B packages are never downgraded
+    when re-run at Level A without --force.
+  end note
+  :Record before/after bytes, % saved & **motion_warning**;
+  :Mark **package** done;
+}
+
+stop
+@enduml

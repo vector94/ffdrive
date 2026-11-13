@@ -1,0 +1,73 @@
+@startuml recording-pipeline-step3d-matching
+' ffdrive: step 3d 5-pass catalogue and companion-deck matching
+skinparam dpi 150
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+skinparam ArrowColor #44546A
+skinparam ActivityBackgroundColor #E6ECF3
+skinparam ActivityBorderColor #14213D
+skinparam ActivityDiamondBackgroundColor #FFF4D6
+skinparam ActivityDiamondBorderColor #14213D
+skinparam PartitionBorderColor #8497B0
+skinparam PartitionBackgroundColor #FFFFFF
+skinparam NoteBackgroundColor #FFFFFF
+skinparam NoteBorderColor #8497B0
+
+title Step 3d in detail: 5-pass Catalogue & companion-deck matching (find_or_add_slide)
+
+start
+:**Captured slide picture + OCR text**
+compute 64-bit **dHash** and load all Catalogue slides;
+
+partition "Pass 1 — Direct fingerprint & lexical check (dHash <= 12 bits)" {
+  :Compare against Catalogue slides (**_slide_texts** tests raw text
+  plus standalone corner **page_number** stripped for deck pages);
+  if (Exact **words agree** or **few words, close fingerprint**?) then (yes)
+    :**Return existing slide_id** (preferring deck slide if tied);
+    stop
+  else (no)
+    :Collect **words wavered** candidates with 3x3 **_bt_diff_share <= 0.08**,
+    tracking **best_deck_waver** and **best_other_waver** separately;
+  endif
+}
+
+partition "Pass 2 — Authoritative companion-deck priority (PDF / PPTX / Document)" {
+  if (**best_deck_waver** found in Pass 1?) then (yes)
+    :**Return best_deck_waver** (deck pointer, no new image saved);
+    stop
+  else (no)
+    :**_match_geometrically(..., only_deck=True)**
+    1. RootSIFT (L1-sqrt SIFT) + Lowe ratio **0.78** + **cv2.USAC_MAGSAC** homography
+    2. Verify convex chirality, **< 20 deg** tilt, aspect **0.60 - 1.65** & **>= 75%** quad visible
+    3. Warp capture to deck frame across all passing deck pages and select
+       candidate with **minimum _bt_diff_share** (disambiguates progressive PDF builds)
+    4. Preserve native capture OCR when quad covers **>= 70%** of frame
+    5. Verify against deck text + cached **_read_rendered_picture** +
+       **<= 80 px** high-contrast stroke check (or valid partial/callout build subset);
+    if (Geometric deck match verified?) then (yes)
+      :**Return matched deck slide_id** (zero extra WebP stored);
+      stop
+    endif
+  endif
+}
+
+partition "Pass 3 & Pass 4 — Recording-to-recording deduplication" {
+  if (**best_other_waver** found in Pass 1?) then (yes)
+    :**Return best_other_waver** (reuse earlier recording slide);
+    stop
+  elseif (**_match_geometrically(..., only_deck=False)** matches earlier slide?) then (yes)
+    :**Return geometrically matched recording slide_id**;
+    stop
+  endif
+}
+
+partition "Pass 5 — Genuinely new slide" {
+  :Save lossless **data/slides/<uuid>.webp**;
+  :Run 2x upscaled **ocr.read_closely** for **read_text**
+  and flag **partly_read** if **unread_share >= 35%** of drawn content;
+  :Insert new **Slide** row in PostgreSQL **Catalogue** and return **slide_id**;
+}
+
+stop
+@enduml
