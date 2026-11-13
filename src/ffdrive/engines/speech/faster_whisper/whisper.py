@@ -1,17 +1,17 @@
-"""Step 2: speech to text, as sentences with times.
+"""Today's speech engine: faster-whisper on the CPU, in a process of its own, as sentences with times.
 
-This module must not import OpenCV (or anything that does, such as the OCR engine):
-`transcribe_isolated` runs it in a fresh process so faster-whisper's own copy of
-ffmpeg's libraries never loads next to OpenCV's.
+This module must not import OpenCV (or anything that does, such as the OCR engine): `transcribe` runs in a
+fresh process that imports it again, so faster-whisper's own copy of ffmpeg's libraries never loads next to
+OpenCV's.
 """
 
 from __future__ import annotations
 
-import html
 import inspect
 import multiprocessing
-import re
+import threading
 import wave
+from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -20,6 +20,7 @@ import numpy as np
 
 from ffdrive.core.models import Sentence
 from ffdrive.core.probe import SAMPLE_RATE
+from ffdrive.core.words import words_of
 
 DEFAULT_MODEL = "large-v3-turbo"
 TURBO_FALLBACK = "mobiuslabsgmbh/faster-whisper-large-v3-turbo"  # if faster-whisper does not know the name
@@ -27,10 +28,34 @@ UNSURE_BELOW = 0.5  # a sentence whose mean word probability is lower is marked 
 MIN_REPEATS = 3  # this many identical sentences in a row are one sentence repeated by mistake
 SENTENCE_END = (".", "?", "!")
 
-_WORD = re.compile(r"[a-z0-9]+")  # the same words as ffdrive.core.words.words_of, without importing OpenCV
-_TIME = re.compile(r"(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{3})")
-_SPEAKER = re.compile(r"<v(?:\.[^\s>]+)*\s+([^>]+)>")
-_TAG = re.compile(r"<[^>]*>")
+class FasterWhisper:
+    """Speech to text in a fresh process, passing on how far it has got once a second."""
+
+    def __init__(self, model: str = DEFAULT_MODEL):
+        self.model = model
+
+    def transcribe(self, audio: Path, *, progress: Callable[[float], None]) -> list[Sentence]:
+        stop = threading.Event()
+
+        def watch():
+            while not stop.wait(1.0):
+                _pass_on(audio, progress)
+
+        watcher = threading.Thread(target=watch, name="speech-progress", daemon=True)
+        watcher.start()
+        try:
+            return run_isolated(transcribe, audio, model_name=self.model)
+        finally:
+            stop.set()
+            watcher.join()
+            _pass_on(audio, progress)  # the last word, so a short recording shows its progress too
+            progress_path(audio).unlink(missing_ok=True)
+
+
+def _pass_on(audio: Path, progress: Callable[[float], None]) -> None:
+    done = read_progress(audio)
+    if done is not None:
+        progress(done)
 
 
 @dataclass(frozen=True)
@@ -57,7 +82,7 @@ def to_sentences(words: list[Word]) -> list[Sentence]:
 
 
 def _key(sentence: Sentence) -> tuple[str, ...]:
-    return tuple(_WORD.findall(sentence.text.lower()))
+    return tuple(words_of(sentence.text))
 
 
 def remove_repeats(sentences: list[Sentence]) -> list[Sentence]:
@@ -74,32 +99,6 @@ def remove_repeats(sentences: list[Sentence]) -> list[Sentence]:
             out.extend(sentences[i:j])
         i = j
     return out
-
-
-def _seconds(match: re.Match) -> float:
-    hours, minutes, seconds, millis = match.groups()
-    return int(hours or 0) * 3600 + int(minutes) * 60 + int(seconds) + int(millis) / 1000
-
-
-def load_transcript(path: Path) -> list[Sentence]:
-    """The cues of an .srt or .vtt file as sentences, keeping WebVTT speaker names (<v Name>)."""
-    content = path.read_text(encoding="utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
-    sentences: list[Sentence] = []
-    for block in re.split(r"\n\s*\n", content):
-        lines = block.strip().split("\n")
-        timing = next((n for n, line in enumerate(lines) if "-->" in line), None)
-        if timing is None:
-            continue  # the WEBVTT header, a NOTE or STYLE block
-        times = list(_TIME.finditer(lines[timing]))
-        if len(times) < 2:
-            continue
-        raw = " ".join(lines[timing + 1:])
-        speaker = _SPEAKER.search(raw)
-        text = " ".join(html.unescape(_TAG.sub("", raw)).split())
-        if text:
-            sentences.append(Sentence(_seconds(times[0]), _seconds(times[1]), text,
-                                      speaker=speaker.group(1).strip() if speaker else None))
-    return sentences
 
 
 def _read_wav(wav: Path) -> np.ndarray:
@@ -149,11 +148,6 @@ def _write_progress(path: Path, seconds: float) -> None:
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(f"{seconds:.1f}")
     tmp.replace(path)  # the reader never sees half a number
-
-
-def transcribe_isolated(wav: Path, model_name: str) -> list[Sentence]:
-    """`transcribe` in a fresh process, so faster-whisper never shares a process with OpenCV."""
-    return run_isolated(transcribe, wav, model_name=model_name)
 
 
 def run_isolated(fn, *args, **kwargs):

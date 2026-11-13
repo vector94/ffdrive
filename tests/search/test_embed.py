@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from decks import make_deck, make_pptx
+from fakes import speaking
 from ffdrive import embed
 from ffdrive.cli import main
 from ffdrive.embed import EmbedderUnavailable, GemmaEmbedder, HashEmbedder, embed_pending
@@ -44,7 +45,7 @@ def finished_jobs(client, timeout=120):
 
 
 def app_with(embedder, tmp_path):
-    return TestClient(create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "out", transcriber=lambda *a: [],
+    return TestClient(create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "out", engines=speaking(),
                                  embedder=embedder), base_url=LOCAL)
 
 

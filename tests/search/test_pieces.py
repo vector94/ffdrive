@@ -4,6 +4,7 @@ import shutil
 
 from conftest import place_with
 from decks import REV_A, REV_B, REV_C, make_deck, make_pptx
+from fakes import speaking
 from ffdrive.storage.inventory import Inventory
 from ffdrive.processing.library import delete_results
 from ffdrive.core.models import LinkedSentence, ScreenKind, Sentence, SlideSpan
@@ -69,7 +70,7 @@ def test_a_deck_slides_piece_carries_its_speaker_notes(cat, tmp_path, no_libreof
 def test_a_recording_gets_a_piece_for_each_section_of_the_viewer(cat, samples, tmp_path):
     add_pdf(cat, samples.pdf)
     process_recording(samples.video, catalogue=cat, data_dir=tmp_path / "data", out_dir=tmp_path / "out",
-                      transcriber=lambda wav, model_name: TALK)
+                      engines=speaking(TALK))
     rec = cat.find_source_by_sha256(hashlib.sha256(samples.video.read_bytes()).hexdigest())
     pieces = cat.pieces_of(rec)
     assert [round(p.start_s) for p in pieces] == [0, 14, 24, 34, 44, 52]

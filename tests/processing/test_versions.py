@@ -5,6 +5,7 @@ import pytest
 
 from conftest import place_with
 from decks import REV_B, REV_C, make_deck, make_pdf_with_meta, make_pptx
+from fakes import speaking
 from ffdrive.storage.inventory import Inventory
 from ffdrive.core.models import ScreenKind, Sentence, SlideSpan
 from ffdrive.processing.pdfs import add_pdf
@@ -140,14 +141,14 @@ def test_versions_of_a_powerpoint_deck_pair_their_slides(cat, tmp_path, no_libre
 
 # --- what else is related to a file -----------------------------------------------------------------------------------
 
-def say(wav, model_name):
+def say(audio, progress):
     return [Sentence(15.0, 18.0, "The launch moves to the second quarter.")]
 
 
 def test_related_connects_copies_decks_and_recordings(cat, samples, tmp_path):
     pdf_id = add_pdf_doc(cat, samples.pdf)
     process_recording(samples.video, catalogue=cat, data_dir=tmp_path / "data", out_dir=tmp_path / "out",
-                      transcriber=say)
+                      engines=speaking(say))
     scan_place(cat, place_with(tmp_path / "team", samples.pdf, samples.video), name="Team site", kind="shared_site")
     scan_place(cat, place_with(tmp_path / "me", samples.pdf_copy), name="My drive", kind="personal_drive")
     rec_id = cat.find_source_by_sha256(sha256_of(samples.video))

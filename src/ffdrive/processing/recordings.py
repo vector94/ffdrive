@@ -8,10 +8,8 @@ the processing log as a plain line with the numbers behind it; a run that resume
 from __future__ import annotations
 
 import json
-import threading
 import uuid
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 from dataclasses import asdict, replace
 from functools import partial
 from pathlib import Path
@@ -30,9 +28,8 @@ from ffdrive.processing.pictures import save_thumbnail
 from ffdrive.engines import Engines, configured
 from ffdrive.engines.video.interface import MOTION_WARNING_SHARE, Shown
 from ffdrive.core.words import UNREAD_FLAG
-from ffdrive.transcribe import DEFAULT_MODEL, load_transcript, progress_path, read_progress, transcribe_isolated
+from ffdrive.processing.transcripts import load_transcript
 
-Transcriber = Callable[[Path, str], list[Sentence]]
 Progress = Callable[..., None]  # progress(step, fraction=None, detail="")
 Log = Callable[..., None]  # log(step, event, message, data=None): one entry in the processing log
 STEPS = ("speech", "slides", "package")  # the steps whose results are kept, so a run that stops can resume
@@ -40,9 +37,7 @@ LEVEL_RANK = {"A": 1, "B": 2, "C": 3}  # a level asked for is the least a packag
 LOGGED_AS = {"speech": ["speech"], "slides": ["slides"], "package": ["link", "package"]}  # each step's log entries
 
 
-def process_recording(recording: Path, *, catalogue: Catalogue, data_dir: Path, out_dir: Path,
-                      model_name: str = DEFAULT_MODEL, force: bool = False,
-                      transcriber: Transcriber = transcribe_isolated,
+def process_recording(recording: Path, *, catalogue: Catalogue, data_dir: Path, out_dir: Path, force: bool = False,
                       progress: Progress | None = None, level: PackageLevel = "A",
                       engines: Engines | None = None) -> PackageReport:
     """Make the smaller version of a recording: level A, or level B with the speech kept as sound. Raises
@@ -54,6 +49,8 @@ def process_recording(recording: Path, *, catalogue: Catalogue, data_dir: Path, 
 
     `progress(step, fraction=None, detail="")` is told each step as it starts (check, speech, slides, link,
     package) and, for speech and slides, how far it has got: a fraction from 0 to 1 and a short text.
+
+    `engines` turn the speech into sentences and find the slides; without them, those ffdrive.toml chooses.
     """
     report = progress or (lambda step, fraction=None, detail="": None)
     engines = engines or configured()
@@ -89,7 +86,7 @@ def process_recording(recording: Path, *, catalogue: Catalogue, data_dir: Path, 
 
     if not catalogue.step_done(recording_id, "speech"):
         report("speech")
-        sentences, source = _speech(recording, info, work, model_name, transcriber, report)
+        sentences, source = _speech(recording, info, work, engines, report)
         sentences_json.write_text(json.dumps([asdict(s) for s in sentences], ensure_ascii=False, indent=2),
                                   encoding="utf-8")
         log("speech", "transcript", _transcript_line(sentences, source),
@@ -153,9 +150,9 @@ def _remember(catalogue: Catalogue, recording_id: int, report: PackageReport, le
     return report
 
 
-def _speech(recording: Path, info: MediaInfo, work: Path, model_name: str, transcriber: Transcriber,
+def _speech(recording: Path, info: MediaInfo, work: Path, engines: Engines,
             report: Progress) -> tuple[list[Sentence], dict]:
-    """Subtitles already in the file, then a .vtt or .srt next to it, and only then speech to text; with where the
+    """Subtitles already in the file, then a .vtt or .srt next to it, and only then the speech engine; with where the
     sentences came from, for the log."""
     if not info.has_audio:
         return [], {"source": "none"}
@@ -169,35 +166,16 @@ def _speech(recording: Path, info: MediaInfo, work: Path, model_name: str, trans
             return load_transcript(sidecar), {"source": "sidecar", "file": sidecar.name}
     wav = extract_audio(recording, work / "sound.wav")
     report("speech", None, "loading the speech model")
+    speech, duration_s = engines.speech, info.duration_s
+
+    def done(seconds: float) -> None:
+        if duration_s > 0:
+            report("speech", min(1.0, seconds / duration_s), f"{clock(seconds)} of {clock(duration_s)} transcribed")
+
     try:
-        with _watch_speech(wav, info.duration_s, report):
-            return transcriber(wav, model_name), {"source": "speech to text", "model": model_name}
+        return speech.transcribe(wav, progress=done), {"source": "speech to text", "model": speech.model}
     finally:
         wav.unlink(missing_ok=True)
-        progress_path(wav).unlink(missing_ok=True)
-
-
-@contextmanager
-def _watch_speech(wav: Path, duration_s: float, report: Progress) -> Iterator[None]:
-    """While speech to text runs in its own process, pass on how far it has got, once a second."""
-    stop = threading.Event()
-
-    def watch():
-        while not stop.wait(1.0):
-            done = read_progress(wav)
-            if done is not None and duration_s > 0:
-                report("speech", min(1.0, done / duration_s), f"{clock(done)} of {clock(duration_s)} transcribed")
-
-    watcher = threading.Thread(target=watch, name="speech-progress", daemon=True)
-    watcher.start()
-    try:
-        yield
-    finally:
-        stop.set()
-        watcher.join()
-        done = read_progress(wav)  # the last word, so a short recording shows its progress too
-        if done is not None and duration_s > 0:
-            report("speech", min(1.0, done / duration_s), f"{clock(done)} of {clock(duration_s)} transcribed")
 
 
 def _slides(recording: Path, recording_id: int, catalogue: Catalogue, data_dir: Path, work: Path,

@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from conftest import place_with
+from fakes import speaking
 from ffdrive.core import db as database
 from ffdrive.core.catalogue import APP_PLACE, Catalogue
 from ffdrive.processing.pdfs import add_pdf
@@ -23,7 +24,7 @@ SCHEMA = Path(__file__).parents[2] / "ui" / "openapi.json"
 
 @pytest.fixture
 def client(db, tmp_path):
-    app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "data" / "out", transcriber=lambda *a: [])
+    app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "data" / "out", engines=speaking())
     with TestClient(app, base_url=LOCAL) as c:
         yield c
 
@@ -116,7 +117,7 @@ def level_b_item(db, samples, tmp_path):
     cat = Catalogue.open(db)
     try:
         process_recording(samples.video, catalogue=cat, data_dir=tmp_path / "data", out_dir=tmp_path / "data" / "out",
-                          transcriber=lambda *a: [], level="B")
+                          engines=speaking(), level="B")
         return cat.find_source_by_sha256(sha256_of(samples.video))
     finally:
         cat.close()

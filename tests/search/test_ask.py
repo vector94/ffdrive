@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from conftest import NOWHERE, place_with
 from decks import REV_B, REV_C, make_deck
+from fakes import speaking
 from ffdrive.search.ask import answer_question, question_trace
 from ffdrive.search.benchmark import run_benchmark
 from ffdrive.embed import HashEmbedder, embed_pending
@@ -140,7 +141,7 @@ def test_a_trace_showing_a_file_the_caller_cannot_open_is_hidden(cat, tmp_path, 
 def test_when_ollama_is_down_passages_still_come_with_how_to_start_it(db, cat, tmp_path, os_target):
     doc(cat, make_deck(tmp_path / "Plan.pdf", PLAN))
     ready(cat, os_target, tmp_path)
-    app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "out", transcriber=lambda *a: [],
+    app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "out", engines=speaking(),
                      embedder=HashEmbedder(), index_target=os_target, decision=OllamaDecision(url=NOWHERE),
                      writer=OllamaWriter(url=NOWHERE))
     with TestClient(app, base_url="http://127.0.0.1") as client:

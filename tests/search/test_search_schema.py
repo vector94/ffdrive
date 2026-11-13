@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from conftest import place_with
 from decks import make_deck
+from fakes import speaking
 from ffdrive.processing.pdfs import add_pdf
 from ffdrive.storage.scan import scan_place
 from ffdrive.web.app import create_app
@@ -139,7 +140,7 @@ def test_the_own_data_count_includes_the_new_tables(cat):
 
 @pytest.fixture
 def client(db, tmp_path):
-    app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "data" / "out", transcriber=lambda *a: [])
+    app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "data" / "out", engines=speaking())
     with TestClient(app, base_url=LOCAL) as c:
         yield c
 

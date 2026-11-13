@@ -5,6 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from conftest import place_with
+from fakes import speaking
 from ffdrive.web.app import create_app
 
 LOCAL = "http://127.0.0.1"
@@ -21,7 +22,7 @@ def folders(samples, tmp_path):
 
 def app(tmp_path, every_s: float = 3600.0) -> TestClient:
     return TestClient(create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "data" / "out",
-                                 transcriber=lambda *a: [], cleanup_every_s=every_s), base_url=LOCAL)
+                                 engines=speaking(), cleanup_every_s=every_s), base_url=LOCAL)
 
 
 def scanned(client, folders):

@@ -16,10 +16,11 @@ from ffdrive.processing.documents import UnreadableDocumentError, process_docume
 from ffdrive.embed import Embedder, EmbedderUnavailable, embed_pending
 from ffdrive.core.kinds import kind_of
 from ffdrive.processing.pdfs import UnreadablePdfError, add_pdf
-from ffdrive.processing.recordings import Transcriber, process_recording
+from ffdrive.processing.recordings import process_recording
 from ffdrive.processing.decks import UnreadableDeckError, add_pptx
 from ffdrive.processing.shrink_pdf import shrink_pdf
 from ffdrive.core.probe import UnreadableMediaError
+from ffdrive.engines import Engines
 
 
 # What a failed job says, in plain words; the technical reason goes into its detail, for those who want it.
@@ -57,12 +58,12 @@ class Job:
 
 
 class JobQueue:
-    def __init__(self, *, data_dir: Path, out_dir: Path, model_name: str, transcriber: Transcriber,
+    def __init__(self, *, data_dir: Path, out_dir: Path, engines: Engines,
                  database_url: str, embedder: Embedder | None = None):
         self.database_url = database_url
         self.embedder = embedder  # None: no index step
         self.data_dir, self.out_dir = data_dir, out_dir
-        self.model_name, self.transcriber = model_name, transcriber
+        self.engines = engines
         self._jobs: list[Job] = []
         self._lock = threading.Lock()
         self._queue: queue.Queue[Job] = queue.Queue()
@@ -148,14 +149,15 @@ class JobQueue:
         elif job.kind in ("document", "image"):
             self._set(job, step="pages", fraction=0.0)
             report = process_document(path, catalogue=catalogue, data_dir=self.data_dir, out_dir=self.out_dir,
-                                      progress=lambda f, job=job: self._set(job, fraction=f))
+                                      progress=lambda f, job=job: self._set(job, fraction=f),
+                                      ocr=self.engines.ocr)
             content_id = report.content_id
             done = {"message": f"{report.pages} page{'' if report.pages == 1 else 's'}",
                     "size_before": report.package.before_bytes}
         else:
             report = process_recording(path, catalogue=catalogue, data_dir=self.data_dir,
-                                       out_dir=self.out_dir, model_name=self.model_name,
-                                       transcriber=self.transcriber, progress=progress, level=job.level)
+                                       out_dir=self.out_dir, engines=self.engines, progress=progress,
+                                       level=job.level)
             content_id = _added_as(catalogue, path)
             done = {"size_before": report.before_bytes, "size_after": report.after_bytes}
         if self.embedder is not None and content_id is not None:

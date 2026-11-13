@@ -1,25 +1,25 @@
 import hashlib
 import json
 import shutil
-import time
 from pathlib import Path
 
 import pytest
 
+from fakes import speaking
 from ffdrive.core.catalogue import Catalogue
 from ffdrive.core.models import Sentence
 from ffdrive.processing.pdfs import add_pdf
 from ffdrive.processing.recordings import process_recording
 
 
-def fake_transcriber(wav, model_name):
+def fake_transcriber(audio, progress):
     return [Sentence(15.0, 18.0, "The launch moves to the second quarter."), Sentence(53.0, 55.0, "Thank you, any questions?")]
 
 
 def run(cat, samples, tmp_path, recording, **kw):
     ids = add_pdf(cat, samples.pdf)
     rep = process_recording(recording, catalogue=cat, data_dir=tmp_path / "data", out_dir=tmp_path / "out",
-                            transcriber=kw.pop("transcriber", fake_transcriber), **kw)
+                            engines=kw.pop("engines", speaking(fake_transcriber)), **kw)
     return cat, ids, rep, json.loads((rep.package_dir / "manifest.json").read_text())
 
 
@@ -40,7 +40,7 @@ def test_processing_twice_changes_nothing(cat, samples, tmp_path):   # Review Fo
     rec = cat.find_source_by_sha256(hashlib.sha256(samples.video.read_bytes()).hexdigest())
     spans, sentences = cat.spans_for(rec), cat.sentences_for(rec)
     process_recording(samples.video, catalogue=cat, data_dir=tmp_path / "data", out_dir=tmp_path / "out",
-                      transcriber=lambda *a: pytest.fail("speech should not run again"))
+                      engines=speaking(lambda *a: pytest.fail("speech should not run again")))
     assert cat.spans_for(rec) == spans and cat.sentences_for(rec) == sentences
     assert cat.get_slide(ids[1]).use_count == 2
 
@@ -48,12 +48,13 @@ def test_processing_twice_changes_nothing(cat, samples, tmp_path):   # Review Fo
 def test_force_runs_again_without_duplicates(cat, samples, tmp_path):
     cat, ids, _, _ = run(cat, samples, tmp_path, samples.video)
     process_recording(samples.video, catalogue=cat, data_dir=tmp_path / "data", out_dir=tmp_path / "out",
-                      transcriber=fake_transcriber, force=True)
+                      engines=speaking(fake_transcriber), force=True)
     assert cat.get_slide(ids[1]).use_count == 2
 
 
 def test_no_sound_gives_slides_only(cat, samples, tmp_path):   # Review Focus 4
-    _, _, _, m = run(cat, samples, tmp_path, samples.video_no_audio, transcriber=lambda *a: pytest.fail("no sound"))
+    _, _, _, m = run(cat, samples, tmp_path, samples.video_no_audio,
+                     engines=speaking(lambda *a: pytest.fail("no sound")))
     assert m["sentences"] == [] and m["slides"]
 
 
@@ -63,7 +64,8 @@ def test_no_pictures_gives_sentences_only(cat, samples, tmp_path):   # Review Fo
 
 
 def test_existing_subtitles_are_used(cat, samples, tmp_path):
-    _, _, _, m = run(cat, samples, tmp_path, samples.subtitled, transcriber=lambda *a: pytest.fail("subtitles exist"))
+    _, _, _, m = run(cat, samples, tmp_path, samples.subtitled,
+                     engines=speaking(lambda *a: pytest.fail("subtitles exist")))
     assert m["sentences"][0]["text"] == "The launch moves to the second quarter."
 
 
@@ -81,7 +83,7 @@ def test_the_recording_is_never_changed(cat, samples, tmp_path):
 def test_a_missing_package_is_built_again(cat, samples, tmp_path):
     cat, _, first, _ = run(cat, samples, tmp_path, samples.video)
     rep = process_recording(samples.video, catalogue=cat, data_dir=tmp_path / "data", out_dir=tmp_path / "elsewhere",
-                            transcriber=lambda *a: pytest.fail("speech should not run again"))
+                            engines=speaking(lambda *a: pytest.fail("speech should not run again")))
     assert rep.package_dir == tmp_path / "elsewhere" / "Kick off.ffdrive"
     assert (rep.package_dir / "manifest.json").exists() and rep.after_bytes == first.after_bytes
 
@@ -127,7 +129,7 @@ def test_the_same_recording_by_another_path_is_not_processed_again(cat, samples,
     cat, ids, first, _ = run(cat, samples, tmp_path, samples.video)
     monkeypatch.chdir(samples.video.parent)
     rep = process_recording(Path(samples.video.name), catalogue=cat, data_dir=tmp_path / "data",
-                            out_dir=tmp_path / "out", transcriber=lambda *a: pytest.fail("processed again"))
+                            out_dir=tmp_path / "out", engines=speaking(lambda *a: pytest.fail("processed again")))
     assert rep.package_dir == first.package_dir and cat.get_slide(ids[1]).use_count == 2
     assert len([s for s in manifest_of(rep)["slides"] if "image" in s]) == 1
 
@@ -136,7 +138,7 @@ def test_a_copy_of_a_recording_under_another_name_is_not_processed_again(cat, sa
     cat, ids, first, _ = run(cat, samples, tmp_path, samples.video)
     copy = tmp_path / "Kick off (1).mp4"; shutil.copyfile(samples.video, copy)
     rep = process_recording(copy, catalogue=cat, data_dir=tmp_path / "data", out_dir=tmp_path / "out",
-                            transcriber=lambda *a: pytest.fail("processed again"))
+                            engines=speaking(lambda *a: pytest.fail("processed again")))
     assert rep.package_dir == first.package_dir and cat.get_slide(ids[1]).use_count == 2
 
 
@@ -146,7 +148,7 @@ def test_two_recordings_with_the_same_name_keep_their_own_packages(cat, samples,
         dst.parent.mkdir(); shutil.copyfile(src, dst)
     add_pdf(cat, samples.pdf)
     reports = [process_recording(p, catalogue=cat, data_dir=tmp_path / "data", out_dir=tmp_path / "out",
-                                 transcriber=fake_transcriber) for p in (jan, feb, jan)]
+                                 engines=speaking(fake_transcriber)) for p in (jan, feb, jan)]
     assert reports[0].package_dir != reports[1].package_dir and reports[2].package_dir == reports[0].package_dir
     assert [manifest_of(r)["source"]["sha256"] for r in reports] == [sha(jan), sha(feb), sha(jan)]
 
@@ -156,7 +158,7 @@ def test_a_name_with_a_colon_or_a_leading_dash_can_be_processed(cat, samples, tm
     monkeypatch.chdir(tmp_path)
     ids = add_pdf(cat, samples.pdf)
     rep = process_recording(Path(odd.name), catalogue=cat, data_dir=Path("data"), out_dir=Path("out"),
-                            transcriber=fake_transcriber)
+                            engines=speaking(fake_transcriber))
     assert set(ids) <= {s["slide_id"] for s in manifest_of(rep)["slides"]}
 
 
@@ -184,15 +186,12 @@ def test_progress_names_each_step_as_it_starts(cat, samples, tmp_path):
     assert steps == ["check", "speech", "slides", "link", "package"]
 
 
-def test_speech_progress_comes_from_the_speech_process(cat, samples, tmp_path):
-    from ffdrive.transcribe import progress_path
-
-    def halfway_then_done(wav, model_name):  # stands in for the real speech process
-        progress_path(wav).write_text("30.0")
-        time.sleep(1.5)
+def test_speech_progress_comes_from_the_speech_engine(cat, samples, tmp_path):
+    def halfway_then_done(audio, progress):  # stands in for the speech engine
+        progress(30.0)
         return []
     seen, progress = recorder()
-    run(cat, samples, tmp_path, samples.video, transcriber=halfway_then_done, progress=progress)
+    run(cat, samples, tmp_path, samples.video, engines=speaking(halfway_then_done), progress=progress)
     speech = [(fraction, detail) for step, fraction, detail in seen if step == "speech" and fraction is not None]
     assert speech[-1][0] == pytest.approx(0.5, abs=0.01) and speech[-1][1] == "00:30 of 01:00 transcribed"
     assert ("speech", None, "loading the speech model") in seen  # before the first words are ready

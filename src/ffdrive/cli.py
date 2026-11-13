@@ -20,7 +20,10 @@ from ffdrive.cleanup import cli as cleanup_cli
 from ffdrive.core.readable import size as _size
 from ffdrive.core.db import DatabaseUnavailable
 from ffdrive.core.models import PLACE_KINDS
-from ffdrive.transcribe import DEFAULT_MODEL
+from ffdrive.core.settings import load_settings
+from ffdrive.engines import Engines
+
+MODEL_HELP = "speech-to-text model, such as tiny.en (default: the one ffdrive.toml sets, else the engine's own)"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -101,7 +104,7 @@ def _parser() -> argparse.ArgumentParser:
     process = commands.add_parser("process", help="make the smaller version of a recording")
     process.add_argument("path", type=Path, metavar="PATH")
     process.add_argument("--out", type=Path, help="folder for the packages (default: <data>/out)")
-    process.add_argument("--model", default=DEFAULT_MODEL, help=f"speech-to-text model (default: {DEFAULT_MODEL})")
+    process.add_argument("--model", help=MODEL_HELP)
     process.add_argument("--force", action="store_true", help="process again from the start")
     process.add_argument("--level", choices=("A", "B"), default="A",
                          help="A keeps the text, slides and timings; B also keeps the speech as sound, about 9 MB an "
@@ -139,7 +142,7 @@ def _parser() -> argparse.ArgumentParser:
     app = commands.add_parser("app", help="open the app in your browser: add files, follow them, read the results")
     app.add_argument("--out", type=Path, help="folder for the packages (default: <data>/out)")
     app.add_argument("--port", type=int, default=8000)
-    app.add_argument("--model", default=DEFAULT_MODEL, help=f"speech-to-text model (default: {DEFAULT_MODEL})")
+    app.add_argument("--model", help=MODEL_HELP)
     app.add_argument("--no-browser", action="store_true", help="do not open the browser")
     app.add_argument("--principal", action="append", default=[],
                      help="who uses this app, for search and answers: they see what is open to everyone and to each "
@@ -232,13 +235,21 @@ def _pptx_add(catalogue: Catalogue, paths: list[Path], data_dir: Path) -> int:
     return status
 
 
+def _engines(args: argparse.Namespace) -> Engines:
+    """The engines ffdrive.toml chooses, with the speech model the command line names, if it names one."""
+    settings = load_settings()
+    if args.model:
+        settings = settings.with_option("speech", settings.engine("speech"), "model", args.model)
+    return Engines(settings)
+
+
 def _process(catalogue: Catalogue, args: argparse.Namespace) -> int:
     from ffdrive.processing.recordings import process_recording
     from ffdrive.core.probe import UnreadableMediaError
 
     try:
         report = process_recording(args.path, catalogue=catalogue, data_dir=args.data,
-                                   out_dir=args.out or args.data / "out", model_name=args.model, force=args.force,
+                                   out_dir=args.out or args.data / "out", engines=_engines(args), force=args.force,
                                    level=args.level)
     except UnreadableMediaError as e:
         print(f"cannot open: {e.path}: {e.reason}", file=sys.stderr)
@@ -467,7 +478,7 @@ def _app(args: argparse.Namespace) -> int:
     from ffdrive.ollama_client import OllamaDecision, OllamaWriter
     from ffdrive.opensearch_index import IndexTarget
 
-    web = create_app(data_dir=args.data, out_dir=args.out or args.data / "out", model_name=args.model,
+    web = create_app(data_dir=args.data, out_dir=args.out or args.data / "out", engines=_engines(args),
                      database_url=args.db, embedder=embed.default_embedder(), index_target=IndexTarget.connect(),
                      principals=frozenset(args.principal), decision=OllamaDecision(), writer=OllamaWriter())
     if not args.no_browser:

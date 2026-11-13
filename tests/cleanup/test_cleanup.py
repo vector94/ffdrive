@@ -10,6 +10,7 @@ import pytest
 from PIL import Image, ImageDraw
 
 from conftest import place_with
+from fakes import speaking
 from ffdrive.core.catalogue import Catalogue
 from ffdrive.cleanup.carry import CleanupRefused, approve, cancel, decline, run_due
 from ffdrive.cleanup.groups import proposal_groups
@@ -463,7 +464,7 @@ def test_a_recording_whose_smaller_version_keeps_its_sound_is_replaced_at_level_
     aged(team / "Kick off.mp4")
     scan_place(cat, team, name="Team site", kind="shared_site")
     process_recording(team / "Kick off.mp4", catalogue=cat, data_dir=tmp_path / "data", out_dir=tmp_path / "out",
-                      transcriber=lambda wav, model_name: [], level="B")
+                      engines=speaking(), level="B")
     refresh_proposals(cat, NOW)
     [mark] = Marks(cat).all(("proposed",))
     _, found = mark_choices(cat, mark.id)

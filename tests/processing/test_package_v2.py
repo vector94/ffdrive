@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from conftest import place_with
+from fakes import speaking
 from ffdrive.core.models import Sentence
 from ffdrive.processing.package import PackageReport
 from ffdrive.processing.pdfs import add_pdf
@@ -15,14 +16,14 @@ from ffdrive.storage.scan import scan_place
 from ffdrive.engines.video.stretches.stretches import motion_share
 
 
-def talk(wav, model_name):
+def talk(audio, progress):
     return [Sentence(15.0, 18.0, "The launch moves to the second quarter."),
             Sentence(53.0, 55.0, "Thank you, any questions?", unsure=True, speaker="Speaker 1")]
 
 
 def process(cat, recording, tmp_path, **kwargs):
     return process_recording(recording, catalogue=cat, data_dir=tmp_path / "data", out_dir=tmp_path / "out",
-                             transcriber=kwargs.pop("transcriber", talk), **kwargs)
+                             engines=kwargs.pop("engines", speaking(talk)), **kwargs)
 
 
 def manifest_of(report: PackageReport) -> dict:
@@ -57,10 +58,10 @@ def test_level_a_writes_markdown_vtt_and_origin_provenance(cat, samples, tmp_pat
 
 
 def test_the_vtt_never_holds_an_arrow_or_a_blank_line_inside_a_cue(cat, samples, tmp_path):
-    def tricky(wav, model_name):
+    def tricky(audio, progress):
         return [Sentence(15.0, 18.0, "Step one --> step two\n\nand three")]
 
-    vtt = (process(cat, samples.video, tmp_path, transcriber=tricky).package_dir / "transcript.vtt").read_text()
+    vtt = (process(cat, samples.video, tmp_path, engines=speaking(tricky)).package_dir / "transcript.vtt").read_text()
     cue = vtt.split("00:00:15.000 --> 00:00:18.000\n", 1)[1].split("\n\n", 1)[0]
     assert cue == "Step one → step two and three"
 
@@ -83,26 +84,26 @@ def test_level_b_encodes_opus_speech_and_records_level(cat, samples, tmp_path):
 def test_asking_for_level_b_after_level_a_rebuilds_only_the_package(cat, samples, tmp_path):
     process(cat, samples.video, tmp_path)
 
-    def never(wav, model_name):
+    def never(audio, progress):
         raise AssertionError("speech to text ran again")
 
-    report = process(cat, samples.video, tmp_path, level="B", transcriber=never)
+    report = process(cat, samples.video, tmp_path, level="B", engines=speaking(never))
     assert (report.package_dir / "audio.opus").is_file() and manifest_of(report)["level"] == "B"
 
 
 def test_adding_a_level_b_recording_again_without_asking_for_sound_keeps_its_sound(cat, samples, tmp_path):
     process(cat, samples.video, tmp_path, level="B")
 
-    def never(wav, model_name):
+    def never(audio, progress):
         raise AssertionError("speech to text ran again")
 
-    report = process(cat, samples.video, tmp_path, transcriber=never)  # the default level: A
+    report = process(cat, samples.video, tmp_path, engines=speaking(never))  # the default level: A
     assert (report.package_dir / "audio.opus").is_file() and manifest_of(report)["level"] == "B"
     assert cat.package_meta(cat.find_source_by_sha256(sha256_of(samples.video))).level == "B"
 
 
 def test_level_b_of_a_recording_without_sound_keeps_no_audio(cat, samples, tmp_path):
-    report = process(cat, samples.video_no_audio, tmp_path, level="B", transcriber=lambda *_: [])
+    report = process(cat, samples.video_no_audio, tmp_path, level="B", engines=speaking())
     assert "audio" not in manifest_of(report) and not (report.package_dir / "audio.opus").exists()
 
 
@@ -132,7 +133,7 @@ def motion_clip(tmp_path):
 
 
 def test_continuous_motion_video_logs_a_warning_and_marks_content(cat, motion_clip, tmp_path):   # Review Focus 4
-    report = process(cat, motion_clip, tmp_path, transcriber=lambda *_: [])
+    report = process(cat, motion_clip, tmp_path, engines=speaking())
     rec_id = cat.find_source_by_sha256(sha256_of(motion_clip))
     assert cat.package_meta(rec_id).motion_warning is True and manifest_of(report)["motion_warning"] is True
     [entry] = [e for e in cat.last_run_log(rec_id) if e.event == "motion_warning"]
@@ -145,10 +146,10 @@ def test_a_package_made_before_content_md_and_vtt_existed_gets_them_without_proc
     for name in ("content.md", "transcript.vtt"):
         (report.package_dir / name).unlink()
 
-    def never(wav, model_name):
+    def never(audio, progress):
         raise AssertionError("speech to text ran again")
 
-    again = process(cat, samples.video, tmp_path, transcriber=never)
+    again = process(cat, samples.video, tmp_path, engines=speaking(never))
     assert (again.package_dir / "content.md").is_file() and (again.package_dir / "transcript.vtt").is_file()
 
 
@@ -171,10 +172,10 @@ def test_speech_that_takes_too_long_to_encode_fails_loudly_and_leaves_no_half_pa
 
 
 def test_a_sentence_with_no_length_gets_a_cue_that_lasts(cat, samples, tmp_path):
-    def instant(wav, model_name):
+    def instant(audio, progress):
         return [Sentence(15.0, 15.0, "Hm.")]
 
-    vtt = (process(cat, samples.video, tmp_path, transcriber=instant).package_dir / "transcript.vtt").read_text()
+    vtt = (process(cat, samples.video, tmp_path, engines=speaking(instant)).package_dir / "transcript.vtt").read_text()
     assert "00:00:15.000 --> 00:00:15.500\nHm." in vtt
 
 
@@ -198,10 +199,10 @@ def older_package(report: PackageReport) -> Path:
 def test_a_package_made_under_the_older_ending_is_still_found_and_used(cat, samples, tmp_path):
     older = older_package(process(cat, samples.video, tmp_path))
 
-    def never(wav, model_name):
+    def never(audio, progress):
         raise AssertionError("speech to text ran again")
 
-    report = process(cat, samples.video, tmp_path, transcriber=never)
+    report = process(cat, samples.video, tmp_path, engines=speaking(never))
     assert report.package_dir == older and not (tmp_path / "out" / "Kick off.ffdrive").exists()
 
 

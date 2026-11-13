@@ -283,3 +283,21 @@ def test_process_end_to_end(db, samples, tmp_path, capsys):
     assert main(["--data", data, "process", str(samples.video), "--model", "tiny.en"]) == 0
     out = capsys.readouterr().out
     assert "Kick off.mp4:" in out and "saved" in out and "Kick off.ffdrive" in out
+
+
+def test_the_command_lines_model_overrides_the_settings(db, samples, tmp_path, monkeypatch):
+    from ffdrive.processing.package import PackageReport
+    settings = tmp_path / "ffdrive.toml"
+    settings.write_text('[options.speech.faster_whisper]\nmodel = "a"\n')
+    monkeypatch.setenv("FFDRIVE_SETTINGS", str(settings))
+    asked = []
+
+    def fake(path, *, engines, **kwargs):
+        asked.append(engines.settings.options_for("speech", engines.settings.engine("speech")))
+        return PackageReport(tmp_path / "Kick off.ffdrive", 1000, 10)
+
+    monkeypatch.setattr("ffdrive.processing.recordings.process_recording", fake)
+    data = str(tmp_path / "data")
+    assert main(["--data", data, "process", "--model", "tiny.en", str(samples.video)]) == 0
+    assert main(["--data", data, "process", str(samples.video)]) == 0
+    assert asked == [{"model": "tiny.en"}, {"model": "a"}]

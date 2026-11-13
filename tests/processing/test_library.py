@@ -2,6 +2,7 @@ import hashlib
 
 import pytest
 
+from fakes import speaking
 from ffdrive.core.catalogue import SourceInUseError
 from decks import make_bloated_pdf, make_pptx
 from ffdrive.processing.documents import process_document
@@ -18,16 +19,16 @@ def sha(path):
 
 
 def say(*sentences):
-    return lambda wav, model_name: [Sentence(*s) for s in sentences]
+    return lambda audio, progress: [Sentence(*s) for s in sentences]
 
 
 TALK = say((15.0, 18.0, "The launch moves to the second quarter."), (53.0, 55.0, "Thank you, any questions?"))
 
 
-def process(cat, samples, tmp_path, recording, transcriber=TALK):
+def process(cat, samples, tmp_path, recording, speech=TALK):
     data, out = tmp_path / "data", tmp_path / "out"
     ids = add_pdf(cat, samples.pdf)
-    rep = process_recording(recording, catalogue=cat, data_dir=data, out_dir=out, transcriber=transcriber)
+    rep = process_recording(recording, catalogue=cat, data_dir=data, out_dir=out, engines=speaking(speech))
     return cat, ids, cat.find_source_by_sha256(sha(recording)), data, out, rep
 
 

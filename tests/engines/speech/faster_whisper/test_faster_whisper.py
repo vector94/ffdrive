@@ -1,6 +1,7 @@
 import os
 import subprocess
 import sys
+import time
 import wave
 from concurrent.futures.process import BrokenProcessPool
 
@@ -9,8 +10,9 @@ import pytest
 
 from ffdrive.core.models import Sentence
 from ffdrive.core.probe import extract_audio
-from ffdrive.transcribe import (Word, load_transcript, read_progress, remove_repeats, run_isolated, to_sentences,
-                                  transcribe, transcribe_isolated)
+from ffdrive.engines.speech.faster_whisper import whisper
+from ffdrive.engines.speech.faster_whisper.whisper import (FasterWhisper, Word, remove_repeats, run_isolated,
+                                                           to_sentences, transcribe)
 
 
 def test_words_become_sentences_with_times():
@@ -39,18 +41,6 @@ def test_two_identical_sentences_are_kept():
     assert remove_repeats(s) == s
 
 
-def test_load_vtt_keeps_speaker_names(tmp_path):
-    p = tmp_path / "t.vtt"
-    p.write_text("WEBVTT\n\n00:00:01.000 --> 00:00:03.500\n<v Anna>The launch moves.</v>\n")
-    assert load_transcript(p) == [Sentence(1.0, 3.5, "The launch moves.", speaker="Anna")]
-
-
-def test_load_srt(tmp_path):
-    p = tmp_path / "t.srt"
-    p.write_text("1\n00:00:15,000 --> 00:00:18,000\nThe launch moves to the second quarter.\n")
-    assert load_transcript(p) == [Sentence(15.0, 18.0, "The launch moves to the second quarter.")]
-
-
 def test_transcribe_refuses_a_wav_that_is_not_16khz_mono(tmp_path):
     p = tmp_path / "stereo.wav"
     with wave.open(str(p), "wb") as f:
@@ -60,9 +50,9 @@ def test_transcribe_refuses_a_wav_that_is_not_16khz_mono(tmp_path):
 
 
 def test_the_speech_module_never_loads_opencv():
-    # transcribe_isolated's fresh process imports this module; OpenCV there would bring back the clash
+    # the speech process imports this module again; OpenCV there would bring back the clash
     # between OpenCV's and faster-whisper's copies of ffmpeg's libraries.
-    code = "import sys, ffdrive.transcribe; sys.exit('cv2' in sys.modules)"
+    code = "import sys, ffdrive.engines.speech.faster_whisper.whisper; sys.exit('cv2' in sys.modules)"
     assert subprocess.run([sys.executable, "-c", code]).returncode == 0
 
 
@@ -75,9 +65,22 @@ def test_a_speech_process_that_dies_gives_an_error_instead_of_waiting_for_ever()
 @pytest.mark.slow
 def test_transcribe_the_sample(samples, tmp_path):
     wav = extract_audio(samples.video, tmp_path / "s.wav")
-    out = transcribe_isolated(wav, "tiny.en")
-    assert read_progress(wav) > 50  # seconds of sound done, written by the speech process as it goes
+    said = []
+    out = FasterWhisper("tiny.en").transcribe(wav, progress=said.append)
+    assert max(said) > 50  # seconds of sound done, passed on from the speech process as it goes
     text = " ".join(s.text.lower() for s in out)
     assert "launch" in text and "quarter" in text
     assert all(0 <= s.start_s < s.end_s <= 60.5 for s in out)
     assert not any(10.5 < s.start_s < 13.5 for s in out)   # the silent blank stretch: no invented text
+
+
+def test_progress_comes_from_the_speech_process(tmp_path, monkeypatch):
+    def halfway_then_done(fn, audio, **kwargs):  # stands in for the speech process
+        whisper.progress_path(audio).write_text("30.0")
+        time.sleep(1.5)
+        return []
+    monkeypatch.setattr(whisper, "run_isolated", halfway_then_done)
+    said = []
+    audio = tmp_path / "sound.wav"
+    assert FasterWhisper("tiny.en").transcribe(audio, progress=said.append) == []
+    assert said[-1] == 30.0 and not whisper.progress_path(audio).exists()

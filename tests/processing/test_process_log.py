@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from conftest import place_with
+from fakes import speaking
 from ffdrive.processing.library import delete_results
 from ffdrive.core.models import Sentence
 from ffdrive.processing.pdfs import add_pdf
@@ -18,7 +19,7 @@ from ffdrive.web.app import create_app
 LOCAL = "http://127.0.0.1"
 
 
-def fake_transcriber(wav, model_name):
+def fake_transcriber(audio, progress):
     return [Sentence(15.0, 18.0, "The launch moves to the second quarter."),
             Sentence(53.0, 55.0, "Thank you, any questions?")]
 
@@ -26,7 +27,7 @@ def fake_transcriber(wav, model_name):
 def process(cat, tmp_path, recording, **kw):
     """Process a recording; returns its id."""
     process_recording(recording, catalogue=cat, data_dir=tmp_path / "data", out_dir=tmp_path / "out",
-                      transcriber=fake_transcriber, **kw)
+                      engines=speaking(fake_transcriber), **kw)
     return cat.find_source_by_sha256(hashlib.sha256(recording.read_bytes()).hexdigest())
 
 
@@ -105,7 +106,7 @@ def test_deleting_a_recording_deletes_its_log(cat, tmp_path, samples, kick_off):
 
 
 def test_the_app_serves_the_latest_run_and_an_empty_one_for_older_recordings(db, cat, tmp_path, kick_off):
-    app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "out", transcriber=fake_transcriber)
+    app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "out", engines=speaking(fake_transcriber))
     with TestClient(app, base_url=LOCAL) as client:
         entries = client.get(f"/api/items/{kick_off}/log").json()
         missing = client.get("/api/items/999999/log")
@@ -130,7 +131,7 @@ def test_a_partly_read_slide_is_flagged_in_the_log_the_document_and_the_library(
     rec = process(cat, tmp_path, samples.video)  # its only new picture is the "Questions" slide
     [flag] = [e for e in cat.last_run_log(rec) if e.event == "partly read"]
     assert flag.message.startswith('00:52–01:00 slide') and "62% of what is drawn on it is not in its text" in flag.message
-    app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "out", transcriber=fake_transcriber)
+    app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "out", engines=speaking(fake_transcriber))
     with TestClient(app, base_url=LOCAL) as client:
         shown = [s["slide"] for s in client.get(f"/api/items/{rec}").json()["sections"] if s["slide"]]
         row = next(item for item in client.get("/api/items").json() if item["id"] == rec)

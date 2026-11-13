@@ -38,14 +38,13 @@ from ffdrive.processing.library import (deck_document, delete_results, diff_repl
                              recording_document, version_info)
 from ffdrive.core.models import PRESENT_STATES, DuplicateGroup, FileRow, PlaceKind, SavingsReport, ScanReport, SourceRecord
 from ffdrive.processing.package import AUDIO, find_package
-from ffdrive.processing.recordings import Transcriber
 from ffdrive.storage.savings import savings_report
 from ffdrive.storage.scan import scan_place, why_not_scanned
-from ffdrive.transcribe import DEFAULT_MODEL, transcribe_isolated
 from ffdrive.storage.tree import folder_files, place_trees
 from ffdrive.processing.versions import diff_versions, related_to, version_order
 from ffdrive.web.cleanup import CleanupRunner, cleanup_router
 from ffdrive.web.jobs import JobQueue, find_files
+from ffdrive.engines import Engines, configured
 from ffdrive.web.schemas import (AddReply, AskReply, AskRequest, DeleteReply, Document, DuplicateGroupReply,
                                  FileLeafReply, ForgetReply, Health, JobReply, LibraryItem, LogEntry, PlaceTotals,
                                  PlaceTreeReply, QuestionTrace, RelatedReply, SavingsReply, ScanReply, SearchHitReply,
@@ -66,23 +65,23 @@ class ScanRequest(BaseModel):
     kind: PlaceKind | None = None  # left out: a new place is a folder, a known one keeps its kind
 
 
-def create_app(*, data_dir: Path, out_dir: Path, model_name: str = DEFAULT_MODEL,
-               transcriber: Transcriber = transcribe_isolated, database_url: str | None = None,
+def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None, database_url: str | None = None,
                embedder: Embedder | None = None, index_target: IndexTarget | None = None,
                principals: frozenset[str] = frozenset({"*"}), decision: DecisionModel | None = None,
                writer: Writer | None = None, cleanup_every_s: float = 60.0) -> FastAPI:
     """The app. Each search part is off unless given: without an `embedder`, processing has no index step; without
     an `index_target`, nothing keeps the search index in step and search answers 503. Whoever uses the app searches
     as `principals`, set when it starts; never from a request. "*" (open to everyone) is always among them. While the
-    app runs, the clean-up marks that are due are carried out every `cleanup_every_s` seconds."""
+    app runs, the clean-up marks that are due are carried out every `cleanup_every_s` seconds. Processing uses
+    `engines`; without them, those ffdrive.toml chooses."""
     principals = frozenset(principals) | {"*"}
     decision = decision or _NotSetUp()  # without the models, questions get the passages found, and why no answer
     writer = writer or _NotSetUp()
     data_dir, out_dir = Path(data_dir).resolve(), Path(out_dir).resolve()
     url = database_url or db.database_url()
     Catalogue.open(url).close()  # create the tables before any request reads them
-    jobs = JobQueue(data_dir=data_dir, out_dir=out_dir, model_name=model_name, transcriber=transcriber,
-                    database_url=url, embedder=embedder)
+    jobs = JobQueue(data_dir=data_dir, out_dir=out_dir, engines=engines or configured(), database_url=url,
+                    embedder=embedder)
     worker = IndexWorker(url, index_target) if index_target is not None else None
     runner = CleanupRunner(url, data_dir, cleanup_every_s)  # carries out the clean-up marks that are due
 

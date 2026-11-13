@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from fakes import speaking
 from ffdrive.web.app import create_app
 
 ROOT = Path(__file__).parents[2]
@@ -22,7 +23,7 @@ NAMES_NOT_LOADS = ("http://www.w3.org/", "https://react.dev/errors/", "https://t
 
 @pytest.fixture
 def client(db, tmp_path):
-    app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "data" / "out", transcriber=lambda *a: [])
+    app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "data" / "out", engines=speaking())
     with TestClient(app, base_url=LOCAL) as c:
         yield c
 
@@ -87,7 +88,7 @@ def test_no_text_is_ever_rendered_as_html():
 def test_a_missing_build_says_how_to_make_it(db, tmp_path, monkeypatch):
     from ffdrive.web import app as web
     monkeypatch.setattr(web, "UI_BUILD", tmp_path / "nothing")  # a build that failed half-way leaves nothing
-    app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "data" / "out", transcriber=lambda *a: [])
+    app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "data" / "out", engines=speaking())
     with TestClient(app, base_url=LOCAL) as c:
         reply = c.get("/")
     assert reply.status_code == 503 and "npm --prefix ui run build" in reply.text

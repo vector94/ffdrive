@@ -21,7 +21,7 @@ import numpy as np
 
 # PySceneDetect loads its optional PyAV backend whenever PyAV is installed (faster-whisper needs it), and that
 # puts PyAV's copy of ffmpeg's libraries next to OpenCV's. We only use the OpenCV backend, so PyAV is hidden
-# while PySceneDetect loads. faster-whisper uses PyAV in its own process (see transcribe_isolated).
+# while PySceneDetect loads. faster-whisper uses PyAV in its own process (see the speech engine).
 _hide_pyav = "av" not in sys.modules
 if _hide_pyav:
     sys.modules["av"] = None  # makes "import av" fail, so PySceneDetect skips that backend

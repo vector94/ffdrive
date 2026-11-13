@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from conftest import place_with, unreachable
 from decks import make_bloated_pdf, make_deck, make_pdf_with_meta, make_pptx
+from fakes import speaking
 from ffdrive.core.db import connect
 from ffdrive.processing.documents import add_document
 from ffdrive.processing.library import page_picture
@@ -23,7 +24,7 @@ from ffdrive.core.probe import sha256_of
 from ffdrive.web.app import create_app
 
 
-def talk(wav, model_name):
+def talk(audio, progress):
     return [Sentence(15.0, 18.0, "The launch moves to the second quarter.")]
 
 
@@ -32,7 +33,7 @@ LOCAL = "http://127.0.0.1"  # the app answers only its own names, so its test cl
 
 @pytest.fixture
 def client(db, tmp_path):
-    app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "data" / "out", transcriber=talk)
+    app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "data" / "out", engines=speaking(talk))
     with TestClient(app, base_url=LOCAL) as c:
         yield c
 
@@ -49,7 +50,7 @@ def test_every_request_closes_its_catalogue(client, monkeypatch):
 
 def test_a_job_fails_politely_when_the_database_cannot_be_reached(tmp_path, samples):
     from ffdrive.web.jobs import JobQueue
-    jobs = JobQueue(data_dir=tmp_path, out_dir=tmp_path / "out", model_name="x", transcriber=talk,
+    jobs = JobQueue(data_dir=tmp_path, out_dir=tmp_path / "out", engines=speaking(talk),
                     database_url="postgresql://ffdrive:x@127.0.0.1:1/ffdrive")
     jobs.add([samples.pdf])
     end = time.monotonic() + 20
