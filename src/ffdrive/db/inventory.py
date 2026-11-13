@@ -104,6 +104,22 @@ class Inventory:
             raise UnknownPlaceError(f"no place called '{name}'")
         return row[0], Path(row[1])
 
+    def schedules(self) -> list[tuple[str, str, int | None, int | None, datetime | None, str | None]]:
+        """Each scanned place's name, folder, timed-scan hours, drive-full limit, last scan time, and last auto-scan
+        note, ordered by name."""
+        return self._conn.execute(
+            "SELECT name, root, scan_every_hours, scan_when_full_percent, scanned_at, last_auto_scan FROM places "
+            "WHERE kind <> 'app' ORDER BY name").fetchall()
+
+    def set_schedule(self, name: str, every_hours: int | None, full_percent: int | None) -> bool:
+        """Update a scanned place's automatic scan schedule; returns False when no scanned place has that name."""
+        return self._conn.execute(
+            "UPDATE places SET scan_every_hours = %s, scan_when_full_percent = %s WHERE name = %s AND kind <> 'app'",
+            (every_hours, full_percent, name)).rowcount == 1
+
+    def note_auto_scan(self, name: str, note: str) -> None:
+        self._conn.execute("UPDATE places SET last_auto_scan = %s WHERE name = %s", (note, name))
+
     def known_file(self, place_id: int, path: Path) -> FileRow | None:
         """What was last recorded at this path of the place, in any state, or None."""
         row = self._conn.execute(_FILE + " WHERE f.place_id = %s AND f.path = %s", (place_id, str(path))).fetchone()

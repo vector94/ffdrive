@@ -45,7 +45,7 @@ from ffdrive.storage.tree import folder_files, place_trees
 from ffdrive.storage.upload import Upload, UploadRefused, browse_path, inspect_path, upload_to_place
 from ffdrive.web.cleanup import CleanupRunner, cleanup_router
 from ffdrive.web.jobs import JobQueue, find_files
-from ffdrive.web.settings import settings_router
+from ffdrive.web.settings import AutoScanRunner, settings_router
 from ffdrive.web.schemas import (AddReply, AskReply, AskRequest, BrowseReply, DeleteReply, Document,
                                  DuplicateGroupReply, FileLeafReply, ForgetReply, Health, JobReply, LibraryItem,
                                  LogEntry, PathInspectReply, PlaceTotals, PlaceTreeReply, QuestionTrace, RelatedReply,
@@ -68,13 +68,15 @@ class ScanRequest(BaseModel):
 
 
 def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None, database_url: str | None = None,
-               principals: frozenset[str] = frozenset({"*"}), cleanup_every_s: float = 60.0) -> FastAPI:
+               principals: frozenset[str] = frozenset({"*"}), cleanup_every_s: float = 60.0,
+               auto_scan_every_s: float = 60.0) -> FastAPI:
     """The app, with `engines`, else those ffdrive.toml chooses. A search part given as None is off: with no search
     model (engines.embeddings), processing has no index step; with no answer models (engines.answers), a question gets
     the passages found and why there is no answer; with no search index (engines.search_index), nothing keeps it in
     step and search answers 503. Whoever uses the app searches as `principals`, set when it starts; never from a
     request. "*" (open to everyone) is always among them. While the app runs, the clean-up marks that are due are
-    carried out every `cleanup_every_s` seconds."""
+    carried out every `cleanup_every_s` seconds, and places with scheduled scans are checked every `auto_scan_every_s`
+    seconds."""
     principals = frozenset(principals) | {"*"}
     data_dir, out_dir = Path(data_dir).resolve(), Path(out_dir).resolve()
     engines = engines or configured()
@@ -89,15 +91,18 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
     jobs = JobQueue(data_dir=data_dir, out_dir=out_dir, engines=engines, database_url=url)
     worker = IndexWorker(url, index) if index is not None else None
     runner = CleanupRunner(url, data_dir, cleanup_every_s, engines.shrink)  # carries out the marks that are due
+    auto_scanner = AutoScanRunner(url, auto_scan_every_s, may_scan=lambda: not jobs.busy())
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         if worker is not None:
             worker.start()
         runner.start()
+        auto_scanner.start()
         try:
             yield
         finally:
+            auto_scanner.stop()
             runner.stop()
             if worker is not None:
                 worker.stop()

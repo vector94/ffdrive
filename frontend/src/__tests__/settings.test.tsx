@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test } from "vitest";
 import { SettingsView } from "../views/SettingsView";
@@ -9,6 +9,10 @@ const SETTINGS = {
   leave_alone_from: 0.5, skip_rules: ["node_modules"], important_rules: [], changed_by: null,
   changed_at: null,
 };
+const schedule = (extra: object = {}) => ({
+  name: "Team site", root: "/team", scan_every_hours: null, scan_when_full_percent: null,
+  scanned_at: "2026-11-12T10:00:00Z", last_auto_scan: null, drive_full_percent: 73.4, ...extra,
+});
 
 test("the rules show as they are saved, and saving sends the sizes in bytes and one rule a line", async () => {
   const fetch = serve((url, init) => {
@@ -16,6 +20,7 @@ test("the rules show as they are saved, and saving sends the sizes in bytes and 
       return { body: { ...JSON.parse(String(init.body)), changed_by: "anna", changed_at: "2026-11-12T11:00:00Z" } };
     }
     if (url.pathname === "/api/settings") return { body: SETTINGS };
+    if (url.pathname === "/api/settings/scans") return { body: [schedule()] };
     return undefined;
   });
   const user = userEvent.setup();
@@ -44,6 +49,7 @@ test("the rules show as they are saved, and saving sends the sizes in bytes and 
 test("an access log is imported, and the page says what was recorded and which paths were not scanned", async () => {
   const fetch = serve((url) => {
     if (url.pathname === "/api/settings") return { body: SETTINGS };
+    if (url.pathname === "/api/settings/scans") return { body: [] };
     if (url.pathname === "/api/settings/access-log") return { body: { lines: 3, recorded: 2, repeated: 0, unknown: 1,
       unknown_examples: ["/elsewhere/x.pdf"] } };
     return undefined;
@@ -67,6 +73,7 @@ test("settings the server refuses say why, and nothing is said to be saved", asy
       return { status: 422, body: { detail: "the important rule '*' would take in every file" } };
     }
     if (url.pathname === "/api/settings") return { body: SETTINGS };
+    if (url.pathname === "/api/settings/scans") return { body: [] };
     return undefined;
   });
   const user = userEvent.setup();
@@ -75,4 +82,37 @@ test("settings the server refuses say why, and nothing is said to be saved", asy
   await user.click(screen.getByRole("button", { name: "Save settings" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("The important rule '*' would take in every file");
   expect(screen.queryByText("Settings saved. The clean-up proposals follow them now.")).toBeNull();
+  expect(screen.getByText("No place scanned yet. Scan one on the Storage page.")).toBeInTheDocument();
+});
+
+test("each place shows how full its drive is and saves its own automatic scans", async () => {
+  const fetch = serve((url, init) => {
+    if (url.pathname === "/api/settings") return { body: SETTINGS };
+    if (url.pathname === "/api/settings/scans") return {
+      body: [
+        schedule({
+          last_auto_scan: "12 Nov 2026 11:00: scanned because its timed scan every day was due: 3 files, 0 new, "
+            + "0 changed, 0 removed",
+        }),
+        schedule({ name: "Old share", root: "/gone", drive_full_percent: null, scanned_at: null }),
+      ],
+    };
+    if (url.pathname.startsWith("/api/settings/scans/")) return { body: schedule(JSON.parse(String(init?.body))) };
+    return undefined;
+  });
+  const user = userEvent.setup();
+  render(<SettingsView />);
+  const team = (await screen.findByRole("heading", { name: "Team site" })).closest("li")!;
+  expect(within(team).getByText(/^Its drive is 73% full · last scanned /)).toBeInTheDocument();
+  expect(within(team).getByText(/^Last scan by itself: 12 Nov 2026 11:00: scanned because/)).toBeInTheDocument();
+  const old = screen.getByRole("heading", { name: "Old share" }).closest("li")!;
+  expect(within(old).getByText("Its folder cannot be found · last scanned never")).toBeInTheDocument();
+
+  await user.type(within(team).getByLabelText("Scan every … hours"), "24");
+  await user.type(within(team).getByLabelText("Scan when the drive is … % full"), "85");
+  await user.click(within(team).getByRole("button", { name: "Save the scans of Team site" }));
+  await waitFor(() => expect(fetch.mock.calls.some(([input]) => String(input).endsWith("/api/settings/scans/Team%20site")))
+    .toBe(true));
+  const sent = fetch.mock.calls.find(([input]) => String(input).endsWith("/api/settings/scans/Team%20site"));
+  expect(JSON.parse(String(sent?.[1]?.body))).toEqual({ scan_every_hours: 24, scan_when_full_percent: 85 });
 });

@@ -45,6 +45,8 @@ export type DuplicateProposalsReply = Shapes["DuplicateProposalsReply"];
 export type SettingsBody = Shapes["SettingsBody"];
 export type SettingsReply = Shapes["SettingsReply"];
 export type AuditImportReply = Shapes["AuditImportReply"];
+export type ScheduleBody = Shapes["ScheduleBody"];
+export type ScheduleReply = Shapes["ScheduleReply"];
 export type LargeKind = keyof SettingsBody["large_bytes"];
 
 /** A failed call: the HTTP status (0 when the server cannot be reached) and the server's own message. */

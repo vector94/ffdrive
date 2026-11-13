@@ -165,3 +165,18 @@ def test_important_files_and_cleanup_suppressions_are_added_by_017(test_database
                      "VALUES (%s, '/t/a.pdf', NULL, 'anna')", (file_id,))
         conn.execute("DELETE FROM files WHERE id = %s", (file_id,))
         assert conn.execute("SELECT count(*) FROM cleanup_suppressions").fetchone() == (0,)
+
+
+def test_auto_scan_columns_and_checks_are_added_by_018(test_database):
+    with catalogue_before("018") as url, connect(url) as conn:
+        place = conn.execute("INSERT INTO places (name, kind, root) VALUES ('Team site', 'folder', '/t') "
+                             "RETURNING id").fetchone()[0]
+        applied = migrate(conn)
+        assert applied[0] == "018_auto_scans.sql"
+        assert conn.execute(
+            "SELECT scan_every_hours, scan_when_full_percent, last_auto_scan FROM places WHERE id = %s", (place,)
+        ).fetchone() == (None, None, None)
+        with pytest.raises(psycopg.errors.CheckViolation):
+            conn.execute("UPDATE places SET scan_every_hours = 0 WHERE id = %s", (place,))
+        with pytest.raises(psycopg.errors.CheckViolation):
+            conn.execute("UPDATE places SET scan_when_full_percent = 100 WHERE id = %s", (place,))

@@ -2519,6 +2519,117 @@
         "title": "ScanRequest",
         "type": "object"
       },
+      "ScheduleBody": {
+        "properties": {
+          "scan_every_hours": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Every Hours"
+          },
+          "scan_when_full_percent": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan When Full Percent"
+          }
+        },
+        "required": [
+          "scan_every_hours",
+          "scan_when_full_percent"
+        ],
+        "title": "ScheduleBody",
+        "type": "object"
+      },
+      "ScheduleReply": {
+        "properties": {
+          "drive_full_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drive Full Percent"
+          },
+          "last_auto_scan": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Auto Scan"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "root": {
+            "title": "Root",
+            "type": "string"
+          },
+          "scan_every_hours": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Every Hours"
+          },
+          "scan_when_full_percent": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan When Full Percent"
+          },
+          "scanned_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scanned At"
+          }
+        },
+        "required": [
+          "scan_every_hours",
+          "scan_when_full_percent",
+          "name",
+          "root",
+          "scanned_at",
+          "last_auto_scan",
+          "drive_full_percent"
+        ],
+        "title": "ScheduleReply",
+        "type": "object"
+      },
       "SearchHitReply": {
         "properties": {
           "content_id": {
@@ -4917,6 +5028,77 @@
           }
         },
         "summary": "Access Log"
+      }
+    },
+    "/api/settings/scans": {
+      "get": {
+        "operationId": "scans_api_settings_scans_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ScheduleReply"
+                  },
+                  "title": "Response Scans Api Settings Scans Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Scans"
+      }
+    },
+    "/api/settings/scans/{name}": {
+      "put": {
+        "operationId": "schedule_api_settings_scans__name__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScheduleBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Schedule"
       }
     },
     "/api/slides/{slide_id}/image": {

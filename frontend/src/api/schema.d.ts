@@ -592,6 +592,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/scans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Scans */
+        get: operations["scans_api_settings_scans_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/scans/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Schedule */
+        put: operations["schedule_api_settings_scans__name__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/slides/{slide_id}/image": {
         parameters: {
             query?: never;
@@ -1586,6 +1620,30 @@ export interface components {
             name: string;
             /** Path */
             path: string;
+        };
+        /** ScheduleBody */
+        ScheduleBody: {
+            /** Scan Every Hours */
+            scan_every_hours: number | null;
+            /** Scan When Full Percent */
+            scan_when_full_percent: number | null;
+        };
+        /** ScheduleReply */
+        ScheduleReply: {
+            /** Drive Full Percent */
+            drive_full_percent: number | null;
+            /** Last Auto Scan */
+            last_auto_scan: string | null;
+            /** Name */
+            name: string;
+            /** Root */
+            root: string;
+            /** Scan Every Hours */
+            scan_every_hours: number | null;
+            /** Scan When Full Percent */
+            scan_when_full_percent: number | null;
+            /** Scanned At */
+            scanned_at: string | null;
         };
         /** SearchHitReply */
         SearchHitReply: {
@@ -2957,6 +3015,61 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuditImportReply"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    scans_api_settings_scans_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleReply"][];
+                };
+            };
+        };
+    };
+    schedule_api_settings_scans__name__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScheduleBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleReply"];
                 };
             };
             /** @description Validation Error */

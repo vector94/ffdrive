@@ -1,14 +1,15 @@
 import { useId, useRef, useState, type FormEvent } from "react";
 import {
-  getJson, messageOf, sendForm, sendJson, type AuditImportReply, type LargeKind, type SettingsBody, type SettingsReply,
+  getJson, messageOf, sendForm, sendJson,
+  type AuditImportReply, type LargeKind, type ScheduleReply, type SettingsBody, type SettingsReply,
 } from "../api/client";
 import { Failure } from "../components/Failure";
 import { Field } from "../components/Field";
 import { Message, Notice } from "../components/Notice";
 import { Section } from "../components/Section";
-import { announceChange } from "../lib/changes";
+import { announceChange, useChanges } from "../lib/changes";
 import { count } from "../lib/format";
-import { PRIMARY } from "../lib/styles";
+import { PRIMARY, SECONDARY } from "../lib/styles";
 import { usePolling } from "../lib/usePolling";
 
 const INPUT = "w-full rounded-md border border-line bg-surface px-3 py-2 text-[15px] tabular-nums";
@@ -23,6 +24,9 @@ type Said = { text: string; problem: boolean } | null;
 export function SettingsView() {
   const settings = usePolling((signal) => getJson<SettingsReply>("/api/settings", { signal }).then((r) => r.data), 0,
     false);
+  const scans = usePolling((signal) => getJson<ScheduleReply[]>("/api/settings/scans", { signal }).then((r) => r.data),
+    30_000);
+  useChanges(scans.reload);
   return (
     <div className="max-w-5xl">
       <h1 tabIndex={-1} className="mb-5 text-[22px] font-semibold tracking-tight">Settings</h1>
@@ -34,6 +38,24 @@ export function SettingsView() {
         : !settings.data ? <p className="mt-6 text-muted">Loading…</p>
           : <RulesForm saved={settings.data} />}
       <AccessLog />
+      <Section title="Scans by themselves">
+        <p className="mb-4 max-w-3xl text-sm text-muted">
+          While the app is open, it scans a place when its hours have passed since the last scan, or when the drive
+          holding it is at least as full as its limit (at most once an hour). Leave a box empty to turn that off.
+        </p>
+        {scans.error ? <Failure what="The places" error={scans.error} />
+          : !scans.data ? <p className="text-muted">Loading…</p>
+            : !scans.data.length ? <p className="text-muted">No place scanned yet. Scan one on the Storage page.</p>
+              : (
+                <ul className="grid gap-3">
+                  {scans.data.map((schedule) => (
+                    <ScheduleRow
+                      key={`${schedule.name}\n${schedule.scan_every_hours}\n${schedule.scan_when_full_percent}`}
+                      schedule={schedule} onSaved={scans.reload} />
+                  ))}
+                </ul>
+              )}
+      </Section>
     </div>
   );
 }
@@ -205,6 +227,63 @@ function SizeField({ label, value, onChange, describedBy }: {
       <input id={id} className={INPUT} type="number" min={0.001} step="any" required value={value}
         aria-describedby={describedBy} onChange={(e) => onChange(e.target.value)} />
     </Field>
+  );
+}
+
+function ScheduleRow({ schedule, onSaved }: { schedule: ScheduleReply; onSaved: () => void }) {
+  const [hours, setHours] = useState(schedule.scan_every_hours === null ? "" : String(schedule.scan_every_hours));
+  const [full, setFull] = useState(schedule.scan_when_full_percent === null ? ""
+    : String(schedule.scan_when_full_percent));
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState<Said>(null);
+  const ids = { hours: useId(), full: useId() };
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setSaid(null);
+    try {
+      await sendJson<ScheduleReply>("PUT", `/api/settings/scans/${encodeURIComponent(schedule.name)}`, {
+        scan_every_hours: hours.trim() ? Number(hours) : null,
+        scan_when_full_percent: full.trim() ? Number(full) : null,
+      });
+      onSaved();
+    } catch (failure) {
+      setSaid({ text: messageOf(failure), problem: true });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <li className="rounded-md border border-line bg-surface px-4 py-3">
+      <form onSubmit={save}>
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+          <h3 className="font-medium">{schedule.name}</h3>
+          <p className="text-sm text-muted tabular-nums">
+            {schedule.drive_full_percent === null ? "Its folder cannot be found"
+              : `Its drive is ${schedule.drive_full_percent.toFixed(0)}% full`}
+            {` · last scanned ${schedule.scanned_at ? when(schedule.scanned_at) : "never"}`}
+          </p>
+        </div>
+        <p className="text-sm text-muted break-all">{schedule.root}</p>
+        <div className="mt-3 flex flex-wrap items-end gap-3">
+          <Field id={ids.hours} label="Scan every … hours" className="w-40">
+            <input id={ids.hours} className={INPUT} type="number" min={1} step={1} value={hours} placeholder="off"
+              onChange={(e) => setHours(e.target.value)} />
+          </Field>
+          <Field id={ids.full} label="Scan when the drive is … % full" className="w-56">
+            <input id={ids.full} className={INPUT} type="number" min={1} max={99} step={1} value={full}
+              placeholder="off" onChange={(e) => setFull(e.target.value)} />
+          </Field>
+          <button type="submit" disabled={busy} className={SECONDARY} aria-label={`Save the scans of ${schedule.name}`}>
+            Save
+          </button>
+        </div>
+        {schedule.last_auto_scan && <p className="mt-2 text-sm">{`Last scan by itself: ${schedule.last_auto_scan}`}</p>}
+        {said && <p role="alert" className="mt-2 text-sm text-bad"><Message text={said.text} /></p>}
+      </form>
+    </li>
   );
 }
 
