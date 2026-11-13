@@ -143,14 +143,14 @@ class JobQueue:
         elif job.kind == "pptx":
             self._set(job, step="slides", fraction=0.0)
             ids = add_pptx(catalogue, path, data_dir=self.data_dir,
-                           progress=lambda f, job=job: self._set(job, fraction=f))
+                           progress=lambda f, job=job: self._set(job, fraction=f), engines=self.engines)
             content_id = catalogue.get_slide(ids[0]).origin_source_id if ids else None
             done = {"message": f"{len(ids)} slides", "size_before": path.stat().st_size}
         elif job.kind in ("document", "image"):
             self._set(job, step="pages", fraction=0.0)
             report = process_document(path, catalogue=catalogue, data_dir=self.data_dir, out_dir=self.out_dir,
                                       progress=lambda f, job=job: self._set(job, fraction=f),
-                                      ocr=self.engines.ocr)
+                                      engines=self.engines)
             content_id = report.content_id
             done = {"message": f"{report.pages} page{'' if report.pages == 1 else 's'}",
                     "size_before": report.package.before_bytes}

@@ -12,6 +12,10 @@ from pptx import Presentation
 # A slide: its title, its bullet points and its speaker notes ("" for none).
 Slide = tuple[str, list[str], str]
 
+# A deck of two slides, the first with speaker notes.
+SLIDES = [("Radio 4490", ["Baseband uses chip X9", "Output 120 W"], "Check thermal margin before the review"),
+          ("Thermal budget", ["Fan speed 40%", "Heat sink rev C"], "")]
+
 
 # Three revisions of one document: the baseband slide changes each time, Rev C adds a slide and drops the appendix.
 REV_A = ["Title: Radio 4490", "Baseband: Radio 4490 uses chip X8 at 125W", "Legacy appendix"]

@@ -21,7 +21,7 @@ from ffdrive.core.readable import size as _size
 from ffdrive.core.db import DatabaseUnavailable
 from ffdrive.core.models import PLACE_KINDS
 from ffdrive.core.settings import load_settings
-from ffdrive.engines import Engines
+from ffdrive.engines import Engines, configured
 
 MODEL_HELP = "speech-to-text model, such as tiny.en (default: the one ffdrive.toml sets, else the engine's own)"
 
@@ -217,10 +217,10 @@ def _pdf_add(catalogue: Catalogue, paths: list[Path], out_dir: Path) -> int:
 
 
 def _pptx_add(catalogue: Catalogue, paths: list[Path], data_dir: Path) -> int:
-    from ffdrive.processing.decks import UnreadableDeckError, add_pptx, find_soffice
+    from ffdrive.processing.decks import UnreadableDeckError, add_pptx
     from ffdrive.core.probe import sha256_of
 
-    if find_soffice() is None:
+    if not configured().converter.available():
         print("LibreOffice is not installed: each slide's picture is drawn from its text", file=sys.stderr)
     status = 0
     for path in paths:

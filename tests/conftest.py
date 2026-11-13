@@ -26,7 +26,7 @@ def samples(request) -> SampleSet:
 def documents(request, samples) -> DocumentSet:
     """A sample of each kind of document and picture, cached between test runs in pytest's cache folder. Made with
     LibreOffice; the MOBI sample also needs Calibre, and is left out without it."""
-    from ffdrive.processing.decks import find_soffice
+    from ffdrive.engines.converter.libreoffice.convert import find_soffice
 
     if find_soffice() is None:
         pytest.skip("the document samples need LibreOffice")

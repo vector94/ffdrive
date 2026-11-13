@@ -481,7 +481,7 @@ def _write_xps(path: Path) -> None:
 
 def _soffice(work: Path, *args: object) -> None:
     """A LibreOffice conversion with no window, using its own user profile in `work`."""
-    from ffdrive.processing.decks import find_soffice
+    from ffdrive.engines.converter.libreoffice.convert import find_soffice
 
     subprocess.run([find_soffice(), f"-env:UserInstallation={(work / 'profile').as_uri()}", "--headless",
                     *map(str, args)], check=True, capture_output=True, timeout=300)

@@ -3,26 +3,20 @@
 The deck itself is kept as it is. Each slide's picture is kept as a lossless WebP in <data>/slides, as for a slide first
 seen in a recording: the viewer shows it, and a recording that shows the slide is matched to it.
 
-LibreOffice, when it is installed, draws the pictures as the deck shows them, hidden slides too, and its reading of each
-page is the slide's text, as for a PDF: that holds what the slide shows, diagrams and charts included. Without it, each
-slide is drawn from its text, placed where it stands on the slide, so that fingerprints and the viewer still work
-offline; the processing log says so.
+The converter engine (today LibreOffice), when it can run, draws the pictures as the deck shows them, hidden slides too,
+and its reading of each page is the slide's text, as for a PDF: that holds what the slide shows, diagrams and charts
+included. Without it, each slide is drawn from its text, placed where it stands on the slide, so that fingerprints and
+the viewer still work offline; the processing log says so.
 """
 
 from __future__ import annotations
 
-import os
-import shutil
-import signal
-import subprocess
 import tempfile
 import uuid
-import zipfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from xml.etree import ElementTree
 
 import numpy as np
 import pymupdf
@@ -41,19 +35,13 @@ from ffdrive.core.probe import sha256_of
 from ffdrive.storage.scan import document_details
 from ffdrive.search.pieces import rebuild_pieces
 from ffdrive.processing.versions import rebuild_version_links
+from ffdrive.engines import Engines, configured
+from ffdrive.engines.converter.interface import ConversionFailed, OfficeConverter
 
-CONVERT_TIMEOUT_S = 300  # LibreOffice gets this long to draw a deck before the text-only pictures are used
-SOFFICE_NAMES = ("soffice", "libreoffice")  # LibreOffice's command, as Homebrew and Linux packages name it
-SOFFICE_PLACES = ("/Applications/LibreOffice.app/Contents/MacOS/soffice",  # where its installers put it
-                  r"C:\Program Files\LibreOffice\program\soffice.exe",
-                  r"C:\Program Files (x86)\LibreOffice\program\soffice.exe")
 EMU_PER_POINT = 12700
 WIDESCREEN = (960.0, 540.0)  # points; for a deck that does not give its slide size
 TITLE_POINTS, BODY_POINTS, SMALLEST_POINTS = 36.0, 20.0, 6.0
 _TITLES = {PP_PLACEHOLDER.TITLE, PP_PLACEHOLDER.CENTER_TITLE, PP_PLACEHOLDER.VERTICAL_TITLE}
-_HIDDEN_TOO = 'pdf:impress_pdf_Export:{"ExportHiddenSlides":{"type":"boolean","value":"true"}}'
-_RELATIONSHIPS = "http://schemas.openxmlformats.org/package/2006/relationships"
-NOWHERE = "ffdrive-offline-link-removed"  # a link's new target: a file that is not there, so nothing is fetched
 
 Rect = tuple[float, float, float, float]  # x0, y0, x1, y1 in points from the slide's top left corner
 _Transform = tuple[float, float, float, float]  # x scale, y scale, x shift, y shift: from a group's inside to the slide
@@ -198,11 +186,12 @@ def _fit(page: pymupdf.Page, text_box: TextBox) -> None:
 
 
 def add_pptx(catalogue: Catalogue, pptx_path: Path, *, data_dir: Path, render_width: int = 960,
-             progress: Callable[[float], None] | None = None) -> list[int]:
+             progress: Callable[[float], None] | None = None, engines: Engines | None = None) -> list[int]:
     """Add every slide of a deck, with its picture, text and speaker notes, and return the slide ids in order.
 
     A deck whose content is already in the catalogue, under any name, adds nothing. A deck that cannot be read raises
-    UnreadableDeckError and adds nothing; one that stops partway adds nothing either, and leaves no pictures.
+    UnreadableDeckError and adds nothing; one that stops partway adds nothing either, and leaves no pictures. The
+    pictures are drawn by the converter of `engines`, else of those ffdrive.toml chooses.
     """
     pptx_path = Path(pptx_path).resolve()  # stored absolute, so the pointer works from any folder
     sha256 = sha256_of(pptx_path)
@@ -213,7 +202,9 @@ def add_pptx(catalogue: Catalogue, pptx_path: Path, *, data_dir: Path, render_wi
     slides_dir = Path(data_dir) / "slides"
     written: list[Path] = []
     try:
-        with _artist(pptx_path, slides, size, render_width) as (draw, fallback_reason), catalogue.transaction():
+        converter = (engines or configured()).converter
+        with (_artist(pptx_path, slides, size, render_width, converter) as (draw, fallback_reason),
+              catalogue.transaction()):
             source_id = catalogue.add_source("pptx", pptx_path, pptx_path.stat().st_size, sha256,
                                              document_details(pptx_path, "pptx"))
             ids = []
@@ -237,14 +228,17 @@ def add_pptx(catalogue: Catalogue, pptx_path: Path, *, data_dir: Path, render_wi
 
 
 @contextmanager
-def _artist(deck: Path, slides: list[DeckSlide], size: tuple[float, float],
-            width: int) -> Iterator[tuple[Callable[[int], tuple[np.ndarray, str]], str | None]]:
+def _artist(deck: Path, slides: list[DeckSlide], size: tuple[float, float], width: int,
+            converter: OfficeConverter) -> Iterator[tuple[Callable[[int], tuple[np.ndarray, str]], str | None]]:
     """What draws a slide, by its index: its picture and its text. With it, why the text-only pictures are used, or
-    None when LibreOffice draws them."""
+    None when the converter draws them."""
     with tempfile.TemporaryDirectory(prefix="ffdrive-deck-") as folder:
-        pdf, why = _to_pdf(deck, Path(folder))
-        doc = None
-        if pdf is not None:
+        doc, why = None, None
+        try:
+            pdf = converter.to_pdf(deck, Path(folder), hidden_slides=True)
+        except ConversionFailed as failed:
+            why = failed.reason
+        else:
             try:
                 doc = pymupdf.open(pdf)
             except (pymupdf.FileDataError, RuntimeError):
@@ -269,96 +263,6 @@ def _page_text(page: pymupdf.Page) -> str:
     blocks = page.get_text("blocks", sort=True)  # (x0, y0, x1, y1, text, number, type): type 0 is text
     lines = [line.strip() for block in blocks if block[6] == 0 for line in block[4].splitlines()]
     return "\n".join(line for line in lines if line)
-
-
-def find_soffice() -> str | None:
-    """LibreOffice's command: on the PATH, else where its installer puts it on macOS and Windows; None without it."""
-    for candidate in (*SOFFICE_NAMES, *SOFFICE_PLACES):
-        if found := shutil.which(candidate):
-            return found
-    return None
-
-
-def _to_pdf(deck: Path, folder: Path) -> tuple[Path | None, str | None]:
-    """The deck drawn by LibreOffice as a PDF in `folder`, hidden slides too; or None and why not.
-
-    LibreOffice runs with a profile of its own in the folder, so a LibreOffice window open on the laptop neither blocks
-    it nor is changed by it.
-    """
-    soffice = find_soffice()
-    if soffice is None:
-        return None, "LibreOffice is not installed"
-    placed = _place_deck(deck, folder)
-    command = [soffice, f"-env:UserInstallation={(folder / 'profile').as_uri()}", "--headless", "--norestore",
-               "--nolockcheck", "--convert-to", _HIDDEN_TOO, "--outdir", str(folder / "out"), str(placed)]
-    try:
-        process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                   stderr=subprocess.DEVNULL, start_new_session=hasattr(os, "killpg"))
-    except OSError as error:
-        return None, f"LibreOffice could not be started ({error.strerror or error})"
-    try:
-        process.wait(timeout=CONVERT_TIMEOUT_S)
-    except subprocess.TimeoutExpired:
-        _stop(process)
-        return None, f"LibreOffice took longer than {CONVERT_TIMEOUT_S // 60} minutes"
-    pdf = folder / "out" / "deck.pdf"
-    return (pdf, None) if pdf.is_file() and pdf.stat().st_size else (None, "LibreOffice could not convert it")
-
-
-def _place_deck(deck: Path, folder: Path) -> Path:
-    """The deck under a plain name in the folder, so the PDF LibreOffice writes has a known name, whatever the deck is
-    called. A deck that links pictures, media or objects from outside gets a copy whose links point nowhere: some
-    LibreOffice versions fetch them while drawing, and ffdrive never touches the network. Other decks get a link to
-    them, or a copy where links cannot be made (Windows lets only administrators make them)."""
-    placed = folder / "deck.pptx"
-    if offline_copy(deck, placed):
-        return placed
-    try:
-        placed.symlink_to(deck)
-    except OSError:
-        shutil.copyfile(deck, placed)
-    return placed
-
-
-def offline_copy(deck: Path, dest: Path) -> bool:
-    """Write a copy of the deck, or of any Office file kept as parts with relationships (.docx, .xlsx), to `dest` in
-    which every link to something outside it that could be loaded while it is drawn (a picture, a sound, a video, a
-    linked object or chart data) points nowhere; hyperlinks, which are only followed when clicked, stay. False, and
-    nothing written, when it links to nothing that could be loaded."""
-    changed: dict[str, bytes] = {}
-    with zipfile.ZipFile(deck) as source:
-        for item in source.infolist():
-            if not item.filename.endswith(".rels") or item.file_size > 1 << 20:
-                continue
-            xml = source.read(item)
-            if b'TargetMode="External"' not in xml:
-                continue
-            root = ElementTree.fromstring(xml)
-            loads = [r for r in root if r.get("TargetMode") == "External" and not r.get("Type", "").endswith("/hyperlink")]
-            for relationship in loads:
-                relationship.set("Target", NOWHERE)
-            if loads:
-                ElementTree.register_namespace("", _RELATIONSHIPS)
-                changed[item.filename] = ElementTree.tostring(root, encoding="utf-8", xml_declaration=True)
-        if not changed:
-            return False
-        with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as copy:
-            for item in source.infolist():
-                copy.writestr(item, changed.get(item.filename) or source.read(item))
-    return True
-
-
-def _stop(process: subprocess.Popen) -> None:
-    """Stop LibreOffice and the program it starts of its own: its whole process group on macOS and Linux, its process
-    tree on Windows."""
-    try:
-        if hasattr(os, "killpg"):
-            os.killpg(process.pid, signal.SIGKILL)
-        else:
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True)
-    except ProcessLookupError:  # it ended meanwhile
-        pass
-    process.wait()
 
 
 def _log(catalogue: Catalogue, source_id: int, slides: list[DeckSlide], fallback_reason: str | None) -> None:

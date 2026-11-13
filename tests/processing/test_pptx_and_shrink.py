@@ -10,7 +10,7 @@ import pytest
 from pptx import Presentation
 from pptx.util import Inches
 
-from decks import make_bloated_pdf, make_pdf_with_meta, make_pptx, make_signed_looking_pdf, make_signed_pdf_without_flags
+from decks import SLIDES, make_bloated_pdf, make_pdf_with_meta, make_pptx, make_signed_looking_pdf, make_signed_pdf_without_flags
 from ffdrive.storage import scan
 from ffdrive.processing import shrink_pdf as shrinking
 from ffdrive.storage.inventory import Inventory
@@ -19,8 +19,7 @@ from ffdrive.processing.library import delete_results
 from ffdrive.processing.match import find_or_add_slide
 from ffdrive.processing.pdfs import add_pdf
 from ffdrive.core.probe import sha256_of
-from ffdrive.processing import decks
-from ffdrive.processing.decks import UnreadableDeckError, add_pptx, find_soffice
+from ffdrive.processing.decks import UnreadableDeckError, add_pptx
 from ffdrive.storage.scan import doc_number_from_name_or_meta, pdf_date, resolve_doc_date, scan_place
 from ffdrive.processing.shrink_pdf import shrink_pdf
 
@@ -146,10 +145,6 @@ def test_doc_numbers_are_taken_only_when_written_in_full(name, subject, number):
 
 
 # --- PowerPoint decks -------------------------------------------------------------------------------------------------
-
-SLIDES = [("Radio 4490", ["Baseband uses chip X9", "Output 120 W"], "Check thermal margin before the review"),
-          ("Thermal budget", ["Fan speed 40%", "Heat sink rev C"], "")]
-
 
 @pytest.fixture
 def sample_pptx(tmp_path):
@@ -367,46 +362,6 @@ def test_deleting_a_pdfs_results_removes_its_smaller_copy_but_never_the_pdf(cat,
     assert not report.package_dir.exists() and big.exists()
 
 
-# --- LibreOffice on every platform -------------------------------------------------------------------------------------
-
-def test_libreoffice_is_found_by_its_linux_name_too(monkeypatch):
-    monkeypatch.setattr(shutil, "which", lambda name, *a, **k: "/usr/bin/libreoffice" if name == "libreoffice" else None)
-    assert find_soffice() == "/usr/bin/libreoffice"
-
-
-def test_libreoffice_is_found_where_its_windows_installer_puts_it(monkeypatch):
-    windows = r"C:\Program Files\LibreOffice\program\soffice.exe"
-    monkeypatch.setattr(shutil, "which", lambda name, *a, **k: name if name == windows else None)
-    assert find_soffice() == windows
-
-
-def test_a_deck_is_copied_for_libreoffice_where_links_cannot_be_made(tmp_path, monkeypatch):
-    deck = make_pptx(tmp_path / "Radio review.pptx", SLIDES)
-    (tmp_path / "work").mkdir()
-
-    def refused(self, target, target_is_directory=False):
-        raise OSError("symbolic links need an administrator on Windows")
-
-    monkeypatch.setattr(type(deck), "symlink_to", refused)
-    placed = decks._place_deck(deck, tmp_path / "work")
-    assert placed.name == "deck.pptx" and not placed.is_symlink() and placed.read_bytes() == deck.read_bytes()
-
-
-def test_libreoffice_is_stopped_with_everything_it_started_on_windows_too(monkeypatch):
-    calls = []
-
-    class Running:
-        pid = 4242
-
-        def wait(self):
-            calls.append("waited")
-
-    monkeypatch.delattr(decks.os, "killpg", raising=False)  # as on Windows
-    monkeypatch.setattr(decks.subprocess, "run", lambda command, **kwargs: calls.append(command))
-    decks._stop(Running())
-    assert calls == [["taskkill", "/F", "/T", "/PID", "4242"], "waited"]
-
-
 def test_a_copy_that_cannot_be_made_keeps_the_pdf_as_it_is_and_says_why(cat, tmp_path, monkeypatch):
     big_id = add_pdf_content(cat, make_bloated_pdf(tmp_path / "Bloated.pdf"))
 
@@ -436,67 +391,6 @@ def test_files_scanned_before_dates_were_kept_get_them_without_being_hashed_agai
     assert (rows["Roadmap.pdf"].date_source, rows["talk.mp4"].date_source) == ("metadata", "file_mtime")
     assert rows["Roadmap.pdf"].doc_date == datetime(2026, 3, 15, 10, tzinfo=UTC)
 
-
-
-def linked_deck(path, url):
-    """A deck whose one picture is linked from `url` instead of being kept in the deck, with a hyperlink too."""
-    from PIL import Image
-    from pptx.opc.constants import RELATIONSHIP_TYPE
-    from pptx.oxml.ns import qn
-
-    Image.new("RGB", (32, 32), (200, 30, 30)).save(path.with_suffix(".png"))
-    deck = Presentation()
-    slide = deck.slides.add_slide(deck.slide_layouts[5])
-    slide.shapes.title.text = "Linked picture"
-    slide.shapes.title.text_frame.paragraphs[0].runs[0].hyperlink.address = "https://example.com/roadmap"
-    picture = slide.shapes.add_picture(str(path.with_suffix(".png")), Inches(1), Inches(2), Inches(3), Inches(3))
-    link = slide.part.relate_to(url, RELATIONSHIP_TYPE.IMAGE, is_external=True)
-    blip = picture._element.find(".//" + qn("a:blip"))
-    del blip.attrib[qn("r:embed")]
-    blip.set(qn("r:link"), link)
-    deck.save(path)
-    return path
-
-
-def test_libreoffice_gets_a_copy_whose_links_to_load_point_nowhere(tmp_path):
-    import zipfile
-
-    deck = linked_deck(tmp_path / "linked.pptx", "http://127.0.0.1:9/pic.png")
-    (tmp_path / "work").mkdir()
-    placed = decks._place_deck(deck, tmp_path / "work")
-    with zipfile.ZipFile(placed) as copy:
-        relations = copy.read("ppt/slides/_rels/slide1.xml.rels").decode()
-        assert "127.0.0.1" not in relations  # the picture is not fetched
-        assert "https://example.com/roadmap" in relations  # a hyperlink is never fetched while drawing: kept
-        assert copy.read("ppt/slides/slide1.xml") == zipfile.ZipFile(deck).read("ppt/slides/slide1.xml")
-    with zipfile.ZipFile(deck) as original:  # the deck itself is never changed
-        assert "127.0.0.1" in original.read("ppt/slides/_rels/slide1.xml.rels").decode()
-
-
-@pytest.mark.skipif(not shutil.which("soffice"), reason="needs LibreOffice")
-def test_libreoffice_never_reaches_out_for_a_picture_linked_from_the_web(cat, tmp_path):
-    import http.server
-    import threading
-
-    asked = []
-
-    class Watch(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):  # noqa: N802 - http.server's name
-            asked.append(self.path)
-            self.send_response(404)
-            self.end_headers()
-
-        def log_message(self, *args):
-            pass
-
-    server = http.server.HTTPServer(("127.0.0.1", 0), Watch)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
-        deck = linked_deck(tmp_path / "linked.pptx", f"http://127.0.0.1:{server.server_port}/pic.png")
-        add_pptx(cat, deck, data_dir=tmp_path / "data")
-    finally:
-        server.shutdown()
-    assert asked == []  # offline: drawing a deck never touches the network, whatever LibreOffice's version
 
 
 def test_a_pdf_holding_a_signature_is_never_rewritten_even_without_the_forms_flag(cat, tmp_path, monkeypatch):
