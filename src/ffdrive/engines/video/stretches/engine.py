@@ -3,10 +3,10 @@ stretch, sorted into blank, speaker or slide, with the build steps of one slide 
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
-from ffdrive.core.models import ScreenKind
+from ffdrive.core.models import ScreenKind, Sentence
 from ffdrive.core.readable import span
 from ffdrive.engines.ocr.interface import OcrEngine
 from ffdrive.engines.video.interface import Log, Progress, Shown, VideoCapture
@@ -18,9 +18,10 @@ from ffdrive.engines.video.stretches.stretches import Stretch, find_stretches, i
 
 class StretchesEngine:
     def capture(self, video: Path, *, duration_s: float, work: Path, ocr: OcrEngine, progress: Progress,
-                log: Log) -> VideoCapture:
+                log: Log, speech: Sequence[Sentence] = ()) -> VideoCapture:
         """Progress: the slide area is the first 5%, finding where the slides change the next 55%, the pictures the
-        rest. The pictures are read one at a time as they are asked for, so memory holds a few of them."""
+        rest. The pictures are read one at a time as they are asked for, so memory holds a few of them. What was
+        said is not needed: this engine goes by the picture alone."""
         progress(0.0, "finding the slide area")
         area = find_slide_area(video, progress=lambda f: progress(0.05 * f, "finding the slide area"))
         log("area", _area_line(area), {"box": list(area.box), "how": area.how, "share": area.share})

@@ -8,13 +8,14 @@ speaker's pictures, the time spans, linking what was said, the package.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol
 
 import numpy as np
 
+from ffdrive.core.models import Sentence
 from ffdrive.engines.ocr.interface import OcrEngine
 
 MOTION_WARNING_SHARE = 0.40  # from this share of a recording in continuous motion, its slides alone may miss it
@@ -42,6 +43,7 @@ class VideoCapture:
 
 class VideoEngine(Protocol):
     def capture(self, video: Path, *, duration_s: float, work: Path, ocr: OcrEngine, progress: Progress,
-                log: Log) -> VideoCapture:
-        """Find what `video` showed. `work` is a folder of its own to write in; `ocr` reads words when needed."""
+                log: Log, speech: Sequence[Sentence] = ()) -> VideoCapture:
+        """Find what `video` showed. `work` is a folder of its own to write in; `ocr` reads words when needed;
+        `speech` is what was said, in time order, when ffdrive has it: an engine may use it or leave it."""
         ...
