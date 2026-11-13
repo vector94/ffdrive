@@ -180,21 +180,22 @@ test("a sign-out the server cannot hear keeps you signed in, and says so", async
   expect(window.location.hash).toBe("#/storage"); // and still on the same page
 });
 
-test("an admin's menu has every view, Users and then Settings last", async () => {
+test("an admin's menu has every view, Ask first, Users and then Settings last", async () => {
   server(ADMIN);
   render(<App />);
   const menu = await screen.findByRole("navigation", { name: "Views" });
   expect(within(menu).getAllByRole("link").map((link) => link.textContent))
-    .toEqual(["Library", "Search", "Storage", "Clean-up", "Users", "Settings"]);
+    .toEqual(["Ask", "Library", "Search", "Storage", "Clean-up", "Users", "Settings"]);
+  expect(within(menu).getByRole("link", { name: "Ask" })).toHaveAttribute("href", "#/ask");
   expect(within(menu).getByRole("link", { name: "Users" })).toHaveAttribute("href", "#/users");
   expect(within(menu).getByRole("link", { name: "Settings" })).toHaveAttribute("href", "#/settings");
 });
 
-test("a user's menu has Library and Search only", async () => {
+test("a user's menu has Ask, Library and Search only", async () => {
   server(USER);
   render(<App />);
   const menu = await screen.findByRole("navigation", { name: "Views" });
-  expect(within(menu).getAllByRole("link").map((link) => link.textContent)).toEqual(["Library", "Search"]);
+  expect(within(menu).getAllByRole("link").map((link) => link.textContent)).toEqual(["Ask", "Library", "Search"]);
 });
 
 test.each([["#/storage", "Storage"], ["#/cleanup", "Clean-up"], ["#/users", "Users"], ["#/settings", "Settings"]])(
@@ -218,6 +219,7 @@ test("a user's Search has no clean export, which is an admin's, and asks for not
 
 test("a user's app asks only for what a user may read, and its top bar has no savings or files in progress", async () => {
   const { asked } = server(USER, { "GET /api/items": { body: [recording(1)], total: 1 } });
+  window.location.hash = "#/library"; // a user lands on Ask; the library is one click away
   render(<App />);
   expect(await screen.findByRole("link", { name: "Open Talk 1.mp4" })).toBeInTheDocument();
   expect(screen.queryByRole("link", { name: /Scanned places/ })).toBeNull();
@@ -270,6 +272,6 @@ test("signing out starts the next person at the start, not on the last page or w
   expect(window.location.hash).toBe("");
   await waitFor(() => expect(heading).toHaveFocus()); // a new page: the keyboard is on its heading, then one types
   await signIn(user, "Bo", PASSWORD);
-  expect(await screen.findByRole("heading", { level: 1, name: "Library" })).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { level: 1, name: "Ask" })).toBeInTheDocument(); // a user's start
   expect(screen.queryByDisplayValue("salary review")).toBeNull();
 });

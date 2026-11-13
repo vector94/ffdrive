@@ -55,6 +55,21 @@ test("a user lands on Ask, asks, follows up with the conversation so far, and ca
   expect(screen.queryByText(/second quarter/)).toBeNull();
 });
 
+test("an answer's sources are numbered 1, 2 in the order it cites them, not by the passages found", async () => {
+  const eighth = { ...CITATION, n: 8, name: "Talk.mp4", where: "00:00:00" };
+  const tenth = { ...CITATION, n: 10, name: "Talk.mp4", where: "00:01:29", link: "#/library/3?t=89" };
+  server("user", [{ ...ANSWER, text: "AOT compiles ahead [10]. It starts fast [8][10].", citations: [eighth, tenth] }]);
+  window.location.hash = "#/ask";
+  const user = userEvent.setup();
+  render(<App />);
+
+  await user.type(await screen.findByLabelText("Ask a question"), "What is AOT?{Enter}");
+  const answer = await screen.findByRole("region", { name: "Answer" });
+  expect(answer).toHaveTextContent("AOT compiles ahead [1]. It starts fast [2][1].");
+  expect(within(answer).getByRole("link", { name: "[1] Talk.mp4, 00:01:29" })).toHaveAttribute("href", "#/library/3?t=89");
+  expect(within(answer).getByRole("link", { name: "[2] Talk.mp4, 00:00:00" })).toBeInTheDocument();
+});
+
 test("Ask comes first in the menu, and small talk gets the assistant's own reply with nothing to trace", async () => {
   server("admin", [HELLO]);
   window.location.hash = "#/ask";
