@@ -5,9 +5,11 @@ from pathlib import Path
 
 import pytest
 
-from fakes import speaking
+from fakes import FakeSpeech, speaking
 from ffdrive.core.catalogue import Catalogue
 from ffdrive.core.models import Sentence
+from ffdrive.core.settings import DEFAULT_ENGINES, Settings
+from ffdrive.engines import Engines
 from ffdrive.processing.pdfs import add_pdf
 from ffdrive.processing.recordings import process_recording
 
@@ -166,12 +168,24 @@ def test_slides_are_matched_while_the_pictures_are_still_being_taken(cat, sample
     # so memory holds a few pictures, not one per stretch of a long recording
     import ffdrive.processing.recordings as pipeline
     import ffdrive.engines.video.stretches.stretches as stretches
+    from ffdrive.engines.video.sections.stretches import FrameStash
     taken, first_match = [], []
     real_take, real_find = stretches._picture_at, pipeline.find_or_add_slide
     monkeypatch.setattr(stretches, "_picture_at", lambda *a: taken.append(1) or real_take(*a))
     monkeypatch.setattr(pipeline, "find_or_add_slide", lambda *a, **kw: first_match.append(len(taken)) or real_find(*a, **kw))
-    run(cat, samples, tmp_path, samples.video)
+    run(cat, samples, tmp_path, samples.video,
+        engines=Engines(Settings({**DEFAULT_ENGINES, "video": "stretches"}, {}), speech=FakeSpeech(fake_transcriber)))
     assert len(taken) == 7 and first_match[0] < 7
+
+    # sections likewise streams full-size pictures one at a time from its stash while matching runs
+    loaded, first_sec_match = [], []
+    real_load = FrameStash.load
+    monkeypatch.setattr(FrameStash, "load", lambda self, p: loaded.append(1) or real_load(self, p))
+    monkeypatch.setattr(pipeline, "find_or_add_slide",
+                        lambda *a, **kw: first_sec_match.append(len(loaded)) or real_find(*a, **kw))
+    process_recording(samples.no_blank, catalogue=cat, data_dir=tmp_path / "d2", out_dir=tmp_path / "o2",
+                      engines=speaking(fake_transcriber))
+    assert len(loaded) >= 4 and first_sec_match[0] == 1
 
 
 def recorder():
@@ -212,3 +226,17 @@ def test_a_powerpoint_editing_view_gives_one_slide_per_page(cat, samples, tmp_pa
     assert [s for s in m["slides"] if "image" in s] == []  # the black waiting screen is dropped as blank
     page3 = next(s for s in m["slides"] if s.get("pdf", {}).get("page") == 3)
     assert [[round(a), round(b)] for a, b in page3["spans"]] == [[24, 34], [52, 60]]  # the pointer moved at 29 s
+
+
+def test_silent_recording_with_sidecar_subtitles_keeps_its_sentences(cat, samples, tmp_path):
+    silent = tmp_path / "Silent demo.mp4"
+    shutil.copyfile(samples.video_no_audio, silent)
+    (tmp_path / "Silent demo.vtt").write_text(
+        "WEBVTT\n\n00:00:15.000 --> 00:00:18.500\nSilent recording with sidecar captions.\n",
+        encoding="utf-8",
+    )
+    _, ids, _, m = run(cat, samples, tmp_path, silent, engines=speaking(lambda *a: pytest.fail("no sound")))
+    assert len(m["sentences"]) == 1
+    assert m["sentences"][0]["text"] == "Silent recording with sidecar captions."
+    assert m["sentences"][0]["slide_id"] == ids[1]
+

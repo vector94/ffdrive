@@ -8,16 +8,16 @@ def test_without_a_settings_file_every_family_uses_todays_engine(tmp_path, monke
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("FFDRIVE_SETTINGS", raising=False)
     assert load_settings().engines == DEFAULT_ENGINES
-    assert DEFAULT_ENGINES == {"speech": "faster_whisper", "video": "stretches", "ocr": "tesseract",
+    assert DEFAULT_ENGINES == {"speech": "faster_whisper", "video": "sections", "ocr": "tesseract",
                                "converter": "libreoffice", "embeddings": "embeddinggemma", "answers": "ollama",
                                "search_index": "opensearch", "shrink": "standard"}
 
 
 def test_a_settings_file_chooses_an_engine_and_gives_it_its_options(tmp_path):
-    (tmp_path / "s.toml").write_text('[engines]\nvideo = "sections"\n\n[options.video.sections]\nrate = 4\n')
+    (tmp_path / "s.toml").write_text('[engines]\nvideo = "stretches"\n\n[options.video.stretches]\nrate = 4\n')
     settings = load_settings(tmp_path / "s.toml")
-    assert (settings.engine("video"), settings.engine("ocr")) == ("sections", "tesseract")
-    assert settings.options_for("video", "sections") == {"rate": 4}
+    assert (settings.engine("video"), settings.engine("ocr")) == ("stretches", "tesseract")
+    assert settings.options_for("video", "stretches") == {"rate": 4}
     assert settings.options_for("ocr", "tesseract") == {}
 
 

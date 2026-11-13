@@ -8,6 +8,8 @@ the processing log as a plain line with the numbers behind it; a run that resume
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 import uuid
 from collections.abc import Callable
 from dataclasses import asdict, replace
@@ -21,7 +23,7 @@ from ffdrive.processing.match import MatchResult, find_or_add_slide
 from ffdrive.core.models import ScreenKind, Sentence, SlideSpan
 from ffdrive.processing.package import (PackageLevel, PackageReport, build_package, find_package, package_complete,
                              package_level, read_report)
-from ffdrive.core.probe import MediaInfo, extract_audio, extract_subtitles, probe_media
+from ffdrive.core.probe import MediaInfo, UnreadableMediaError, extract_audio, extract_subtitles, probe_media
 from ffdrive.core.readable import clock, size, span
 from ffdrive.storage.scan import document_details
 from ffdrive.processing.pictures import save_thumbnail
@@ -66,40 +68,47 @@ def process_recording(recording: Path, *, catalogue: Catalogue, data_dir: Path, 
     else:
         recording_id = catalogue.add_source("recording", recording, info.size_bytes, info.sha256,
                                             document_details(recording, "recording"))
-    if force:
-        catalogue.clear_recording_results(recording_id)
-        catalogue.clear_steps(recording_id)
-        catalogue.clear_log(recording_id)  # the log lives and dies with the results it explains
-    done = [step for step in STEPS if catalogue.step_done(recording_id, step)]
-    resumed = catalogue.last_run_id(recording_id) if done else None  # carry on the run that stopped
-    if resumed is not None:  # a step that runs again tells its story again, once
-        again = [logged for step in STEPS if step not in done for logged in LOGGED_AS[step]]
-        catalogue.clear_log(recording_id, run_id=resumed, steps=again)
-    log: Log = partial(catalogue.log, recording_id, resumed or uuid.uuid4().hex)
-    if resumed is None and len(done) < len(STEPS):
-        log("check", "file", _file_line(info), {"size_bytes": info.size_bytes, "duration_s": info.duration_s,
-                                               "video": info.has_video, "audio": info.has_audio,
-                                               "subtitle_streams": info.subtitle_streams})
     work = data_dir / "work" / str(recording_id)
-    work.mkdir(parents=True, exist_ok=True)
-    sentences_json = work / "sentences.json"
+    try:
+        if force:
+            catalogue.clear_recording_results(recording_id)
+            catalogue.clear_steps(recording_id)
+            catalogue.clear_log(recording_id)  # the log lives and dies with the results it explains
+        done = [step for step in STEPS if catalogue.step_done(recording_id, step)]
+        resumed = catalogue.last_run_id(recording_id) if done else None  # carry on the run that stopped
+        if resumed is not None:  # a step that runs again tells its story again, once
+            again = [logged for step in STEPS if step not in done for logged in LOGGED_AS[step]]
+            catalogue.clear_log(recording_id, run_id=resumed, steps=again)
+        log: Log = partial(catalogue.log, recording_id, resumed or uuid.uuid4().hex)
+        if resumed is None and len(done) < len(STEPS):
+            log("check", "file", _file_line(info), {"size_bytes": info.size_bytes, "duration_s": info.duration_s,
+                                                    "video": info.has_video, "audio": info.has_audio,
+                                                    "subtitle_streams": info.subtitle_streams})
+        work.mkdir(parents=True, exist_ok=True)
+        sentences_json = work / "sentences.json"
 
-    if not catalogue.step_done(recording_id, "speech"):
-        report("speech")
-        sentences, source = _speech(recording, info, work, engines, report)
-        sentences_json.write_text(json.dumps([asdict(s) for s in sentences], ensure_ascii=False, indent=2),
-                                  encoding="utf-8")
-        log("speech", "transcript", _transcript_line(sentences, source),
-            source | {"sentences": len(sentences),
-                      "first_s": min((s.start_s for s in sentences), default=None),
-                      "last_s": max((s.end_s for s in sentences), default=None)})
-        catalogue.mark_step_done(recording_id, "speech")
+        if not catalogue.step_done(recording_id, "speech"):
+            report("speech")
+            sentences, source = _speech(recording, info, work, engines, report)
+            sentences_json.write_text(json.dumps([asdict(s) for s in sentences], ensure_ascii=False, indent=2),
+                                      encoding="utf-8")
+            log("speech", "transcript", _transcript_line(sentences, source),
+                source | {"sentences": len(sentences),
+                          "first_s": min((s.start_s for s in sentences), default=None),
+                          "last_s": max((s.end_s for s in sentences), default=None)})
+            catalogue.mark_step_done(recording_id, "speech")
 
-    if not catalogue.step_done(recording_id, "slides"):
-        report("slides")
-        if info.has_video:
-            _slides(recording, recording_id, catalogue, data_dir, work, report, log, info.duration_s, engines)
-        catalogue.mark_step_done(recording_id, "slides")
+        if not catalogue.step_done(recording_id, "slides"):
+            report("slides")
+            if info.has_video:
+                _slides(recording, recording_id, catalogue, data_dir, work, report, log, info.duration_s, engines)
+            catalogue.mark_step_done(recording_id, "slides")
+    except UnreadableMediaError:
+        if known is None:
+            for unused in catalogue.delete_source(recording_id):
+                unused.unlink(missing_ok=True)
+            shutil.rmtree(work, ignore_errors=True)
+        raise
 
     motion = catalogue.motion_warning(recording_id)
     if catalogue.step_done(recording_id, "package"):
@@ -154,17 +163,23 @@ def _speech(recording: Path, info: MediaInfo, work: Path, engines: Engines,
             report: Progress) -> tuple[list[Sentence], dict]:
     """Subtitles already in the file, then a .vtt or .srt next to it, and only then the speech engine; with where the
     sentences came from, for the log."""
-    if not info.has_audio:
-        return [], {"source": "none"}
     if info.subtitle_streams:
-        srt = extract_subtitles(recording, work / "subtitles.srt")
+        try:
+            srt = extract_subtitles(recording, work / "subtitles.srt")
+        except subprocess.CalledProcessError as exc:
+            raise UnreadableMediaError(recording, "could not read the subtitle track") from exc
         if srt is not None:
             return load_transcript(srt), {"source": "subtitles"}
     for suffix in (".vtt", ".srt"):
         sidecar = recording.with_suffix(suffix)
         if sidecar.is_file():
             return load_transcript(sidecar), {"source": "sidecar", "file": sidecar.name}
-    wav = extract_audio(recording, work / "sound.wav")
+    if not info.has_audio:
+        return [], {"source": "none"}
+    try:
+        wav = extract_audio(recording, work / "sound.wav")
+    except subprocess.CalledProcessError as exc:
+        raise UnreadableMediaError(recording, "could not read the sound track") from exc
     report("speech", None, "loading the speech model")
     speech, duration_s = engines.speech, info.duration_s
 
@@ -183,35 +198,45 @@ def _slides(recording: Path, recording_id: int, catalogue: Catalogue, data_dir: 
     """Ask the video engine what the recording showed, then match each slide, keep each speaker's thumbnail and store
     the time spans. What was shown comes one picture at a time, so memory holds a few of them, however long the
     recording is."""
-    capture = engines.video.capture(recording, duration_s=duration_s, work=work, ocr=engines.ocr,
-                                    progress=lambda fraction, text: report("slides", fraction, text),
-                                    log=lambda event, message, data: log("slides", event, message, data))
+    try:
+        capture = engines.video.capture(recording, duration_s=duration_s, work=work, ocr=engines.ocr,
+                                        progress=lambda fraction, text: report("slides", fraction, text),
+                                        log=lambda event, message, data: log("slides", event, message, data))
+    except ValueError as exc:
+        raise UnreadableMediaError(recording, str(exc)) from exc
     moving = capture.motion_share
     if moving >= MOTION_WARNING_SHARE:  # a screen demo, a scrolling terminal or a turning model: no slide talk
         log("slides", "motion_warning", f"{moving:.0%} of the video shows continuous motion; static slides alone "
             "may miss screen activity", {"motion_share": round(moving, 3)})
     catalogue.set_motion_warning(recording_id, moving >= MOTION_WARNING_SHARE)
     spans: list[SlideSpan] = []
-    for shown in capture.shown:
-        if shown.kind == "speaker":
-            thumb = data_dir / "thumbnails" / f"{recording_id}-{round(shown.start_s * 1000)}.webp"
-            spans.append(SlideSpan(None, ScreenKind.SPEAKER_ONLY, shown.start_s, shown.end_s,
-                                   thumbnail=save_thumbnail(shown.picture, thumb)))
-            log("slides", "speaker only", f"{_when(shown)} shows a speaker, not a slide: kept as a thumbnail",
-                _times(shown))
-            continue
-        text = shown.text if shown.text is not None else engines.ocr.read(shown.picture)
-        found = find_or_add_slide(catalogue, recording_id, shown.picture, text, slides_dir=data_dir / "slides",
-                                  ocr=engines.ocr)
-        log("slides", "matched", _match_line(shown, text, found),
-            _times(shown) | {"slide_id": found.slide_id, "found": found.found, "reason": found.reason,
-                             "distance": found.distance, "similarity": found.similarity})
-        if found.unread_share is not None and found.unread_share >= UNREAD_FLAG:
-            log("slides", "partly read", f"{_when(shown)} slide {found.slide_id} {_title(text)}: "
-                f"{found.unread_share:.0%} of what is drawn on it is not in its text, such as a diagram, a picture "
-                "or text too small to read", _times(shown) | {"slide_id": found.slide_id,
-                                                               "unread_share": found.unread_share})
-        spans.append(SlideSpan(found.slide_id, ScreenKind.SLIDE, shown.start_s, shown.end_s))
+    shown_iter = capture.shown
+    try:
+        for shown in shown_iter:
+            if shown.kind == "speaker":
+                thumb = data_dir / "thumbnails" / f"{recording_id}-{round(shown.start_s * 1000)}.webp"
+                spans.append(SlideSpan(None, ScreenKind.SPEAKER_ONLY, shown.start_s, shown.end_s,
+                                       thumbnail=save_thumbnail(shown.picture, thumb)))
+                log("slides", "speaker only", f"{_when(shown)} shows a speaker, not a slide: kept as a thumbnail",
+                    _times(shown))
+                continue
+            text = shown.text if shown.text is not None else engines.ocr.read(shown.picture)
+            found = find_or_add_slide(catalogue, recording_id, shown.picture, text, slides_dir=data_dir / "slides",
+                                      ocr=engines.ocr, data_dir=data_dir)
+            log("slides", "matched", _match_line(shown, text, found),
+                _times(shown) | {"slide_id": found.slide_id, "found": found.found, "reason": found.reason,
+                                 "distance": found.distance, "similarity": found.similarity})
+            if found.unread_share is not None and found.unread_share >= UNREAD_FLAG:
+                log("slides", "partly read", f"{_when(shown)} slide {found.slide_id} {_title(text)}: "
+                    f"{found.unread_share:.0%} of what is drawn on it is not in its text, such as a diagram, a picture "
+                    "or text too small to read", _times(shown) | {"slide_id": found.slide_id,
+                                                                   "unread_share": found.unread_share})
+            spans.append(SlideSpan(found.slide_id, ScreenKind.SLIDE, shown.start_s, shown.end_s))
+    except ValueError as exc:
+        raise UnreadableMediaError(recording, str(exc)) from exc
+    finally:
+        if hasattr(shown_iter, "close"):
+            shown_iter.close()
     catalogue.save_spans(recording_id, merge_adjacent(sorted(spans, key=lambda sp: sp.start_s)))
 
 

@@ -151,3 +151,36 @@ def test_a_new_slide_is_read_closely_once(cat, tmp_path):
     assert "Layer Cake" in stored.read_text and stored.text == text  # matching keeps the plain reading
     assert new.unread_share == stored.unread_share is not None
     assert find_or_add_slide(cat, rec, table, text, slides_dir=tmp_path / "s").unread_share is None  # read once
+
+
+def test_a_windowed_or_scaled_slide_matches_its_pdf_page_via_homography_without_merging_other_numbers(cat, samples,
+                                                                                                       tmp_path):
+    ids = add_pdf(cat, samples.pdf)
+    rec = cat.add_source("recording", samples.video, 1, "r" * 64)
+    page2 = frame_at(samples, 14.0, 24.0)  # Launch plan
+    win = np.full((720, 1280, 3), 38, dtype=np.uint8)
+    cv2.putText(win, "Browser Window - 14:32 - Tab (3)", (24, 42), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (220, 220, 220), 2)
+    scaled = cv2.resize(page2, (760, 428), interpolation=cv2.INTER_AREA)
+    win[120:548, 240:1000] = scaled
+    found = find_or_add_slide(cat, rec, win, ocr_text(win), slides_dir=tmp_path / "slides", data_dir=tmp_path / "data")
+    assert found == MatchResult(slide_id=ids[1], found=True)
+    assert not (tmp_path / "slides").exists() or list((tmp_path / "slides").iterdir()) == []
+
+    # Mirror-flipped (orientation-reversing) homography must be rejected even if local features look symmetric
+    mirrored = np.full((720, 1280, 3), 38, dtype=np.uint8)
+    mirrored[120:548, 240:1000] = cv2.flip(scaled, 1)
+    assert find_or_add_slide(cat, rec, mirrored, ocr_text(win), slides_dir=tmp_path / "s_mirror",
+                             data_dir=tmp_path / "data").found is False
+
+    # Same template inside a window, but only Q1 is in the catalogue while the window shows Q2: must stay a new slide
+    cat.delete_source(cat.get_slide(ids[0]).origin_source_id)
+    cat2_pdf = cat.add_source("pdf", tmp_path / "only_q1.pdf", 1, "q" * 64)
+    q1 = frame_at(samples, 24.0, 34.0)
+    q1_path = tmp_path / "q1.png"; cv2.imwrite(str(q1_path), q1)
+    cat.add_slide(cat2_pdf, phash_of(q1), ocr_text(q1), page_number=1, image_path=q1_path)
+    q2 = frame_at(samples, 34.0, 44.0)
+    win_q2 = np.full((720, 1280, 3), 38, dtype=np.uint8)
+    win_q2[120:548, 240:1000] = cv2.resize(q2, (760, 428), interpolation=cv2.INTER_AREA)
+    assert find_or_add_slide(cat, rec, win_q2, ocr_text(win_q2), slides_dir=tmp_path / "slides",
+                             data_dir=tmp_path / "data").found is False
+

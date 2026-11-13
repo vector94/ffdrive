@@ -4,10 +4,10 @@ The file is the one FFDRIVE_SETTINGS names, else ffdrive.toml in the folder ffdr
 without a line for a family, the family uses today's engine. The file looks like this:
 
     [engines]
-    video = "stretches"
+    video = "sections"
 
-    [options.video.stretches]
-    some_option = 4
+    [options.video.sections]
+    min_stretch_s = 3.0
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 # Today's engine of each family. A name is a folder under src/ffdrive/engines/<family>/.
-DEFAULT_ENGINES = {"speech": "faster_whisper", "video": "stretches", "ocr": "tesseract", "converter": "libreoffice",
+DEFAULT_ENGINES = {"speech": "faster_whisper", "video": "sections", "ocr": "tesseract", "converter": "libreoffice",
                    "embeddings": "embeddinggemma", "answers": "ollama", "search_index": "opensearch",
                    "shrink": "standard"}
 SETTINGS_FILE = "ffdrive.toml"
