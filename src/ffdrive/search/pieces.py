@@ -14,11 +14,12 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
-from ffdrive.core.catalogue import Catalogue
-from ffdrive.processing.library import recording_document
-from ffdrive.search.outbox import queue_contents
 from ffdrive.core.words import _is_number, words_of
+from ffdrive.db import outbox as db_outbox, pieces as db_pieces, versions as db_versions
+from ffdrive.db.catalogue import Catalogue
+from ffdrive.processing.library import recording_document
 from ffdrive.processing.versions import diff_versions, without_template
+from ffdrive.search.outbox import queue_contents
 
 MAX_PIECE_S = 180.0  # a longer stretch on one slide is split into several pieces, on sentence boundaries
 MAX_PIECE_CHARS = 1500  # and so is one with more speech than this
@@ -47,12 +48,10 @@ class _Draft:
 def rebuild_pieces(catalogue: Catalogue, content_id: int) -> list[int]:
     """Build a content's pieces again from the catalogue, in one transaction, and queue them for the index. The old
     pieces are queued for removal first. Returns the new pieces' ids in order."""
-    conn = catalogue.connection
     with catalogue.transaction():
-        old = [row[0] for row in conn.execute("SELECT id FROM pieces WHERE content_id = %s", (content_id,))]
-        catalogue.queue_removals(old)
-        conn.execute("DELETE FROM pieces WHERE content_id = %s", (content_id,))
-        kind = conn.execute("SELECT kind FROM contents WHERE id = %s", (content_id,)).fetchone()[0]
+        catalogue.queue_removals(db_pieces.piece_ids_of(catalogue, content_id))
+        db_pieces.delete_pieces(catalogue, content_id)
+        kind = db_pieces.content_kind_of(catalogue, content_id)
         drafts = _recording_drafts(catalogue, content_id) if kind == "recording" \
             else _document_drafts(catalogue, content_id)
         ids = _write(catalogue, content_id, kind, drafts)
@@ -112,12 +111,9 @@ def _split(start: float, end: float, said: list[dict]) -> list[tuple[float, floa
 
 
 def _write(catalogue: Catalogue, content_id: int, kind: str, drafts: list[_Draft]) -> list[int]:
-    conn = catalogue.connection
     name = catalogue.source(content_id).path.name
     revision, doc_date, date_source = catalogue.document_dates(content_id).get(content_id, (None, None, "unknown"))
-    row = conn.execute("SELECT doc_number FROM files WHERE content_id = %s AND doc_number IS NOT NULL ORDER BY id "
-                       "LIMIT 1", (content_id,)).fetchone()
-    number = row[0] if row else None
+    number = db_pieces.doc_number_of(catalogue, content_id)
     doc_number = number.lower() if number else None
     subject = next((first for d in drafts if (first := _first_line(d.slide_text))), Path(name).stem)
     carried: list[str] = []  # a recording's codes said earlier, carried until a piece names its own
@@ -127,12 +123,9 @@ def _write(catalogue: Catalogue, content_id: int, kind: str, drafts: list[_Draft
         codes = sorted(set(own) | set(codes_of(subject)) | ({doc_number} if doc_number else set()))
         header = _header(name, number, revision, doc_date, date_source, draft.slide_text, subject, carried)
         resolved = "\n".join(part for part in (header, draft.slide_text, draft.spoken_text) if part)
-        ids.append(conn.execute(
-            "INSERT INTO pieces (content_id, ordinal, slide_id, page_number, start_s, end_s, speaker, slide_text, "
-            "spoken_text, resolved_text, exact_codes, source_date, date_source) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
-            (content_id, ordinal, draft.slide_id, draft.page_number, draft.start_s, draft.end_s, draft.speaker,
-             draft.slide_text, draft.spoken_text, resolved, codes, doc_date, date_source)).fetchone()[0])
+        ids.append(db_pieces.add_piece(
+            catalogue, content_id, ordinal, draft.slide_id, draft.page_number, draft.start_s, draft.end_s,
+            draft.speaker, draft.slide_text, draft.spoken_text, resolved, codes, doc_date, date_source))
         if kind == "recording" and own:
             carried = own
     return ids
@@ -166,16 +159,13 @@ def refresh_superseded(catalogue: Catalogue, content_ids: set[int] | None = None
     revisions that were only scanned; of two at the same distance, the later dated, then the higher id. A changed or
     unchanged slide points at its copy there, so a slide kept in a revision in between still leads to the newest one,
     and a removed slide is marked with no successor. Queues the pieces whose marks changed and returns how many."""
-    conn = catalogue.connection
     newer_of: dict[int, set[int]] = defaultdict(set)
     neighbours: dict[int, set[int]] = defaultdict(set)
-    for newer, older in conn.execute("SELECT newer_id, older_id FROM content_versions"):
+    for newer, older in db_versions.version_links(catalogue):
         newer_of[older].add(newer)
         neighbours[newer].add(older)
         neighbours[older].add(newer)
-    with_pieces = {row[0] for row in conn.execute(
-        "SELECT DISTINCT p.content_id FROM pieces p JOIN contents c ON c.id = p.content_id WHERE c.kind = ANY(%s)",
-        (list(DOCUMENT_KINDS),))}
+    with_pieces = db_pieces.contents_with_pieces(catalogue, DOCUMENT_KINDS)
     if content_ids is None:
         group = set(with_pieces)
     else:
@@ -200,12 +190,10 @@ def refresh_superseded(catalogue: Catalogue, content_ids: set[int] | None = None
         for piece in pieces.values():
             wanted = marks.get(piece.id, (None, None))
             if (piece.superseded_in, piece.successor_id) != wanted:
-                conn.execute("UPDATE pieces SET superseded_in = %s, successor_id = %s WHERE id = %s",
-                             (*wanted, piece.id))
+                db_pieces.set_superseded(catalogue, piece.id, *wanted)
                 changed.append(piece.id)
     if changed:
-        with conn.cursor() as cursor:
-            cursor.executemany("INSERT INTO outbox (op, piece_id) VALUES ('upsert_piece', %s)", [(i,) for i in changed])
+        db_outbox.queue_pieces(catalogue, changed)
     return len(changed)
 
 

@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 import pymupdf
 
-from ffdrive.core.catalogue import Catalogue
+from ffdrive.db.catalogue import Catalogue
 from ffdrive.processing.fingerprint import phash_of
 from ffdrive.storage.scan import document_details
 from ffdrive.search.pieces import rebuild_pieces

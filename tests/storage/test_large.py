@@ -9,7 +9,7 @@ from ffdrive.storage import scan
 from ffdrive.cleanup import propose
 from ffdrive.cleanup.propose import find_proposals
 from ffdrive.processing.documents import process_document
-from ffdrive.storage.inventory import Inventory
+from ffdrive.db.inventory import Inventory
 from ffdrive.storage.large import LARGE_BYTES, MEDIA_INFO_VERSION, inspect_media, is_large
 from ffdrive.storage.scan import scan_place
 

@@ -3,10 +3,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from ffdrive.core.catalogue import Catalogue
-from ffdrive.cleanup.marks import REPLACING, Mark, Marks
-from ffdrive.storage.inventory import Inventory
 from ffdrive.core.models import PRESENT_STATES
+from ffdrive.db.catalogue import Catalogue
+from ffdrive.db.inventory import Inventory
+from ffdrive.db.marks import REPLACING, Mark, Marks
 
 
 @dataclass(frozen=True)

@@ -18,11 +18,10 @@ import time
 import uuid
 from dataclasses import dataclass, field
 
-from psycopg.types.json import Jsonb
-
-from ffdrive.core.catalogue import Catalogue
-from ffdrive.engines.embeddings.interface import Embedder
+from ffdrive.db import pieces as db_pieces, questions as db_questions
+from ffdrive.db.catalogue import Catalogue
 from ffdrive.engines.answers.interface import AnswersUnavailable, DecisionModel, Writer
+from ffdrive.engines.embeddings.interface import Embedder
 from ffdrive.engines.search_index.interface import SearchIndex
 from ffdrive.search.pieces import codes_of
 from ffdrive.search.search import SearchFilters, SearchHit, SearchResult, SearchUnavailable, search_pieces, where_of
@@ -130,22 +129,15 @@ def log_search(catalogue: Catalogue, query: str, principals: frozenset[str], res
 def question_trace(catalogue: Catalogue, trace_id: str, *, principals: frozenset[str]) -> dict | None:
     """How a question was answered, step by step; None when there is no such trace, or when it showed or cited a
     piece the caller may not open (logging rule 3)."""
-    row = catalogue.connection.execute(
-        "SELECT trace_id, asked_at, actor, query, mode, steps, status, answer, shown_piece_ids, cited_piece_ids, "
-        "duration_ms FROM question_log WHERE trace_id = %s", (trace_id,)).fetchone()
+    row = db_questions.logged_question(catalogue, trace_id)
     if row is None:
         return None
     pieces = set(row[8]) | set(row[9])
     if pieces:
         allowed = sorted(set(principals) | {"*"})
-        visible = {r[0] for r in catalogue.connection.execute(
-            "SELECT piece_id FROM piece_access WHERE piece_id = ANY(%s) AND allowed_principals && %s::text[]",
-            (sorted(pieces), allowed))}
-        if visible != pieces:
+        if db_pieces.open_pieces(catalogue, sorted(pieces), allowed) != pieces:
             return None
-    keys = ("trace_id", "asked_at", "actor", "query", "mode", "steps", "status", "answer", "shown_piece_ids",
-            "cited_piece_ids", "duration_ms")
-    trace = dict(zip(keys, row))
+    trace = dict(zip(db_questions.QUESTION_FIELDS, row))
     # how many passages the final check withheld stays in the log: shown, it would tell of files the caller may not open
     trace["steps"] = [{k: v for k, v in step.items() if k != "dropped"} for step in trace["steps"]]
     return trace
@@ -281,8 +273,5 @@ def _cited(reply: str, sources: list[SearchHit]) -> tuple[str, list[Citation]]:
 def _log(catalogue: Catalogue, trace_id: str, actor: str, principals: frozenset[str], query: str, mode: str,
          steps: list[dict], status: str, answer: str | None, shown: list[int], cited: list[int],
          started: float) -> None:
-    catalogue.connection.execute(
-        "INSERT INTO question_log (trace_id, actor, principals, query, mode, steps, status, answer, shown_piece_ids, "
-        "cited_piece_ids, duration_ms) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-        (trace_id, actor, sorted(set(principals) | {"*"}), query, mode, Jsonb(steps), status, answer, shown, cited,
-         round((time.monotonic() - started) * 1000)))
+    db_questions.log_question(catalogue, trace_id, actor, sorted(set(principals) | {"*"}), query, mode, steps, status,
+                              answer, shown, cited, round((time.monotonic() - started) * 1000))

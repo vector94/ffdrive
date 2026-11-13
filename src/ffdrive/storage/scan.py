@@ -18,14 +18,14 @@ from xml.etree import ElementTree
 
 import pymupdf
 
-from ffdrive.core.catalogue import Catalogue
-from ffdrive.storage.content import CURRENT_METHODS, content_fingerprint
-from ffdrive.storage.inventory import Inventory, PlaceRefused
 from ffdrive.core.kinds import LOCKED_OR_OLD_DECK, NOT_A_DECK, OLD_OFFICE, content_kind
-from ffdrive.storage.large import MEDIA_INFO_VERSION, inspect_media
 from ffdrive.core.models import PRESENT_STATES, FileRow, PlaceKind, ScanReport
-from ffdrive.processing.package import SUFFIX as PACKAGE_SUFFIX
 from ffdrive.core.probe import sha256_of
+from ffdrive.db.catalogue import Catalogue
+from ffdrive.db.inventory import Inventory, PlaceRefused
+from ffdrive.processing.package import SUFFIX as PACKAGE_SUFFIX
+from ffdrive.storage.content import CURRENT_METHODS, content_fingerprint
+from ffdrive.storage.large import MEDIA_INFO_VERSION, inspect_media
 
 try:
     import pwd  # the computer's user names, on macOS and Linux
@@ -153,17 +153,25 @@ def scan_place(catalogue: Catalogue, root: Path, *, name: str, kind: PlaceKind |
                 inventory.record_file(place_id, row.path, **details)
                 files.append((row.path, row, details))
         seen = {path for path, _, _ in files}
-        gone = {row[0] for row in catalogue.connection.execute(  # the contents whose copy here is about to go
-            "SELECT content_id FROM files WHERE place_id = %s AND state <> 'removed' "
-            "AND content_id IS NOT NULL "
-            "AND path <> ALL(%s::text[])", (place_id, [str(path) for path in seen]))}
+        gone = inventory.missing_contents(place_id, seen)
         removed = inventory.mark_missing(place_id, seen)
-        from ffdrive.search.outbox import queue_contents  # here: outbox's modules use this one
         from ffdrive.processing.versions import rebuild_version_links  # here: versions reads the names this module parses
+        from ffdrive.search.outbox import queue_contents  # here: outbox's modules use this one
 
         rebuild_version_links(catalogue)
         queue_contents(catalogue, gone | {c for _, known, details in files for c in _copy_changes(known, details)})
     return _report(place_id, name, files, unopened, removed)
+
+
+def forget_place(catalogue: Catalogue, name: str) -> int:
+    """Remove a scanned place and its recorded files from the catalogue, rebuild version links, and return how many
+    file rows went."""
+    with catalogue.transaction():
+        removed = Inventory(catalogue).forget_place(name)
+        from ffdrive.processing.versions import rebuild_version_links
+
+        rebuild_version_links(catalogue)
+    return removed
 
 
 def _copy_changes(known: FileRow | None, details: dict) -> set[int]:

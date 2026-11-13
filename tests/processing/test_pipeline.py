@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from fakes import speaking
-from ffdrive.core.catalogue import Catalogue
+from ffdrive.db.catalogue import Catalogue
 from ffdrive.core.models import Sentence
 from ffdrive.processing.pdfs import add_pdf
 from ffdrive.processing.recordings import process_recording

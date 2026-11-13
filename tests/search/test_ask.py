@@ -12,7 +12,7 @@ from ffdrive.search.ask import answer_question, question_trace
 from ffdrive.search.benchmark import run_benchmark
 from ffdrive.engines.embeddings.hashing import HashEmbedder
 from ffdrive.search.vectors import embed_pending
-from ffdrive.storage.inventory import Inventory
+from ffdrive.db.inventory import Inventory
 from ffdrive.core.models import LinkedSentence, ScreenKind, Sentence, SlideSpan
 from ffdrive.engines.answers.ollama import OllamaModels
 from ffdrive.search.outbox import drain_outbox

@@ -9,10 +9,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ffdrive.core.catalogue import Catalogue
-from ffdrive.storage.inventory import Inventory, UnknownPlaceError
 from ffdrive.core.kinds import content_kind
 from ffdrive.core.models import PRESENT_STATES, FileRow, PlaceKind
+from ffdrive.db.catalogue import Catalogue
+from ffdrive.db.inventory import Inventory, UnknownPlaceError
 
 MAX_DIRECT_FILES = 40  # keep payloads compact when one folder holds thousands of tiny files
 

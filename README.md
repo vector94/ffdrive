@@ -144,14 +144,14 @@ The tests make their own sample files with known slide timings (`tests/samples.p
 
 ## Changing the UI
 
-The app's page is a React app in `ui/`. Its build is committed in `src/ffdrive/web/ui_build/`, so running the app needs no Node; changing the page does.
+The app's page is a React app in `frontend/`. Its build is committed in `frontend/dist/`, so running the app needs no Node; changing the page does.
 
 1. Install Node 20.19 or newer: `brew install node` on macOS, `winget install --id OpenJS.NodeJS.LTS -e` on Windows, and on Linux from [nodejs.org](https://nodejs.org/en/download): the packages of many distributions are older.
-2. Install the page's packages: `npm --prefix ui ci`.
-3. While working, run `npm --prefix ui run dev` next to `uv run ffdrive app`. The page is then at http://127.0.0.1:5173, and it passes its calls to the API on to the app. Its tests run with `npm --prefix ui test -- --run`.
-4. Before committing, run `npm --prefix ui run build`. The Python tests fail when the committed build is older than `ui/`.
+2. Install the page's packages: `npm --prefix frontend ci`.
+3. While working, run `npm --prefix frontend run dev` next to `uv run ffdrive app`. The page is then at http://127.0.0.1:5173, and it passes its calls to the API on to the app. Its tests run with `npm --prefix frontend test -- --run`.
+4. Before committing, run `npm --prefix frontend run build`. The Python tests fail when the committed build is older than `frontend/`.
 
-After changing what the API replies, regenerate the page's types: `uv run python -m ffdrive.web.openapi > ui/openapi.json`, then `npm --prefix ui run types`.
+After changing what the API replies, regenerate the page's types: `uv run python -m ffdrive.web.openapi > frontend/openapi.json`, then `npm --prefix frontend run types`.
 
 ## Sample files
 

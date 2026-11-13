@@ -11,19 +11,18 @@ from PIL import Image, ImageDraw
 
 from conftest import place_with
 from fakes import speaking
-from ffdrive.core.catalogue import Catalogue
 from ffdrive.cleanup.carry import CleanupRefused, approve, cancel, decline, place_package, run_due
 from ffdrive.cleanup.groups import proposal_groups
-from ffdrive.cleanup.marks import Marks, Proposal
-from ffdrive.core.probe import video_size
 from ffdrive.cleanup.propose import (MarkRefused, admin_proposal, change_mark, find_proposals, mark_choices,
-                                       refresh_proposals, replacement_level)
+                                     refresh_proposals, replacement_level)
 from ffdrive.cleanup.stats import StageStats, cleanup_stats, placed_bytes
 from ffdrive.cli import main
+from ffdrive.core.probe import sha256_of, video_size
+from ffdrive.db.catalogue import Catalogue
+from ffdrive.db.inventory import Inventory
+from ffdrive.db.marks import Marks, Proposal
 from ffdrive.processing.documents import process_document
-from ffdrive.storage.inventory import Inventory
 from ffdrive.processing.recordings import process_recording
-from ffdrive.core.probe import sha256_of
 from ffdrive.storage.scan import scan_place
 
 from cleanup_helpers import (EVERY_SIZE, LONG_AGO, NOW, aged, by_path, pdf_with_picture, photo, picture,

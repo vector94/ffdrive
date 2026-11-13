@@ -1,6 +1,6 @@
-// Writes ui_build/source-hash.txt, a fingerprint of the page's sources and the API schema its types come from, after
+// Writes dist/source-hash.txt, a fingerprint of the page's sources and the API schema its types come from, after
 // each build. The Python tests compute the
-// same hash (tests/test_ui_build.py) and fail when the committed build is older than ui/.
+// same hash (tests/web/test_ui_build.py) and fail when the committed build is older than frontend/.
 // Each file adds its POSIX path, a NUL, its bytes (CRLF read as LF, so a Windows checkout agrees) and a NUL, in path
 // order. Hidden files, such as .DS_Store, are not sources.
 import { createHash } from "node:crypto";
@@ -29,4 +29,4 @@ for (const name of names) {
   const bytes = Buffer.from(readFileSync(join(root, name)).toString("latin1").replaceAll("\r\n", "\n"), "latin1");
   hash.update(name, "utf8").update("\0").update(bytes).update("\0");
 }
-writeFileSync(join(root, "src", "ffdrive", "web", "ui_build", "source-hash.txt"), `${hash.digest("hex")}\n`);
+writeFileSync(join(ui, "dist", "source-hash.txt"), `${hash.digest("hex")}\n`);

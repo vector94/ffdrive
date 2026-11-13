@@ -13,7 +13,7 @@ from pptx.util import Inches
 from decks import SLIDES, make_bloated_pdf, make_pdf_with_meta, make_pptx, make_signed_looking_pdf, make_signed_pdf_without_flags
 from ffdrive.storage import scan
 from ffdrive.processing import shrink_pdf as shrinking
-from ffdrive.storage.inventory import Inventory
+from ffdrive.db.inventory import Inventory
 from ffdrive.core.kinds import LOCKED_OR_OLD_DECK, NOT_A_DECK
 from ffdrive.processing.library import delete_results
 from ffdrive.processing.match import find_or_add_slide

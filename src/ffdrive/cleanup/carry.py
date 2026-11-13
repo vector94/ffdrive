@@ -5,16 +5,16 @@ import shutil
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from ffdrive.core.catalogue import Catalogue
-from ffdrive.cleanup.marks import REPLACING, CleanupRefused, Mark, Marks
 from ffdrive.cleanup.propose import ONLY_COPY, checked_package, deletes_only_copy
-from ffdrive.storage.content import content_fingerprint
-from ffdrive.storage.inventory import Inventory
 from ffdrive.core.kinds import content_kind
 from ffdrive.core.probe import sha256_of
 from ffdrive.core.readable import size
+from ffdrive.db.catalogue import Catalogue
+from ffdrive.db.inventory import Inventory
+from ffdrive.db.marks import REPLACING, CleanupRefused, Mark, Marks
 from ffdrive.engines import configured
 from ffdrive.engines.shrink.interface import CannotDowngrade, Shrinker
+from ffdrive.storage.content import content_fingerprint
 
 # How long an approved mark waits before it is carried out, unless the admin gives a day
 DEFAULT_WAIT = {"delete": timedelta(days=7), "downgrade": timedelta(days=30)}
@@ -138,14 +138,7 @@ def _placed_before(mark: Mark) -> Path | None:
 def _removed(catalogue: Catalogue, mark: Mark, note: str) -> None:
     """The file is gone from its place: its row in the catalogue says so at once, without waiting for the next scan,
     and who may find its content in search is worked out again."""
-    from ffdrive.search.outbox import queue_contents  # here: outbox uses the modules this one uses
-
-    with catalogue.transaction():
-        row = catalogue.connection.execute(
-            "UPDATE files SET state = 'removed', note = %s WHERE id = %s RETURNING content_id",
-            (note, mark.file_id)).fetchone()
-        if row and row[0] is not None:
-            queue_contents(catalogue, [row[0]])
+    Inventory(catalogue).mark_removed(mark.file_id, note)
 
 
 def _check_kept(mark: Mark) -> None:

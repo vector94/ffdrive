@@ -5,15 +5,15 @@ import shutil
 from conftest import place_with
 from decks import REV_A, REV_B, REV_C, make_deck, make_pptx
 from fakes import speaking
-from ffdrive.storage.inventory import Inventory
-from ffdrive.processing.library import delete_results
 from ffdrive.core.models import LinkedSentence, ScreenKind, Sentence, SlideSpan
-from ffdrive.search.outbox import queue_contents
-from ffdrive.processing.pdfs import add_pdf
-from ffdrive.search.pieces import rebuild_pieces
-from ffdrive.processing.recordings import process_recording
+from ffdrive.db.inventory import Inventory
 from ffdrive.processing.decks import add_pptx
-from ffdrive.storage.scan import scan_place
+from ffdrive.processing.library import delete_results
+from ffdrive.processing.pdfs import add_pdf
+from ffdrive.processing.recordings import process_recording
+from ffdrive.search.outbox import queue_contents
+from ffdrive.search.pieces import rebuild_pieces
+from ffdrive.storage.scan import forget_place, scan_place
 
 TALK = [Sentence(15.0, 18.0, "The launch moves to the second quarter."), Sentence(53.0, 55.0, "Thank you, any questions?")]
 
@@ -155,7 +155,7 @@ def test_forgetting_the_place_that_linked_two_revisions_clears_their_marks(cat, 
     shutil.copy(newer, folder / "Architecture Rev C.pdf")
     scan_place(cat, folder, name="docs")
     assert cat.pieces_of(id_b)[1].superseded_in == id_c
-    Inventory(cat).forget_place("docs")
+    forget_place(cat, "docs")
     assert cat.pieces_of(id_b)[1].superseded_in is None
 
 

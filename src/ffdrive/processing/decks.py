@@ -26,7 +26,7 @@ from pptx.shapes.graphfrm import GraphicFrame
 from pptx.shapes.group import GroupShape
 from pptx.shapes.picture import Picture
 
-from ffdrive.core.catalogue import Catalogue
+from ffdrive.db.catalogue import Catalogue
 from ffdrive.processing.fingerprint import phash_of
 from ffdrive.core.kinds import LOCKED_OR_OLD_DECK, NOT_A_DECK, OLD_OFFICE
 from ffdrive.processing.pictures import save_picture

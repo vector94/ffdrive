@@ -123,7 +123,7 @@ def test_the_migration_remembers_where_contents_are(cat, tmp_path):
     scan_place(cat, place_with(tmp_path / "hr", pdf), name="hr")
     content = added_in_app(cat, pdf)
     forget_memory(cat, content)
-    migration = resources.files("ffdrive.core").joinpath("migrations", "006_pieces_outbox_and_question_log.sql")
+    migration = resources.files("ffdrive.db").joinpath("migrations", "006_pieces_outbox_and_question_log.sql")
     backfill = next(s for s in migration.read_text(encoding="utf-8").split(";") if "SET last_place_ids" in s)
     cat.connection.execute(backfill)
     hr = cat.connection.execute("SELECT id FROM places WHERE name = 'hr'").fetchone()[0]

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from ffdrive.core.catalogue import Catalogue
+from ffdrive.db.catalogue import Catalogue
 from ffdrive.core.kinds import PAGED_KINDS
 from ffdrive.core.models import ScreenKind, SourceRecord
 from ffdrive.processing.package import find_package, read_report

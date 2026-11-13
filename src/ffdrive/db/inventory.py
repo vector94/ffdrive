@@ -9,9 +9,9 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
-from ffdrive.core.catalogue import APP_PLACE, Catalogue
-from ffdrive.storage.content import ContentFingerprint
-from ffdrive.core.models import PLACE_KINDS, FileRow, PlaceKind
+from ffdrive.core.models import PLACE_KINDS, ContentFingerprint, FileRow, PlaceKind
+from ffdrive.db.catalogue import APP_PLACE, Catalogue
+from ffdrive.db.outbox import keep_access, queue_contents
 
 # Its columns are FileRow's fields, in order.
 _FILE = ("SELECT f.id, p.name, p.kind, f.path, f.size_bytes, f.owner, f.created_at, f.modified_at, f.state, f.note, "
@@ -179,6 +179,12 @@ class Inventory:
             (place_id, str(path), size_bytes, created_at, modified_at, owner, state, note, content_id, author, title,
              revision, doc_number, doc_date, date_source)).fetchone()[0]
 
+    def missing_contents(self, place_id: int, seen: set[Path]) -> set[int]:
+        """The contents whose copy in this place is not in `seen` and has not been marked removed yet."""
+        return {row[0] for row in self._conn.execute(
+            "SELECT content_id FROM files WHERE place_id = %s AND state <> 'removed' AND content_id IS NOT NULL "
+            "AND path <> ALL(%s::text[])", (place_id, [str(path) for path in seen]))}
+
     def mark_missing(self, place_id: int, seen: set[Path]) -> int:
         """End a scan: every file of the place not in `seen` becomes removed, and the place notes the time.
 
@@ -189,6 +195,15 @@ class Inventory:
             "AND path <> ALL(%s::text[])", (place_id, [str(path) for path in seen])).rowcount
         self._conn.execute("UPDATE places SET scanned_at = now() WHERE id = %s", (place_id,))
         return removed
+
+    def mark_removed(self, file_id: int | None, note: str) -> None:
+        """Mark a file removed at once, with why, and queue its content for the search index."""
+        with self._conn.transaction():
+            row = self._conn.execute(
+                "UPDATE files SET state = 'removed', note = %s WHERE id = %s RETURNING content_id",
+                (note, file_id)).fetchone()
+            if row and row[0] is not None:
+                queue_contents(self._catalogue, [row[0]])
 
     def forget_place(self, name: str) -> int:
         """Remove a scanned place and the files recorded in it from the catalogue, and return how many file rows went.
@@ -202,15 +217,10 @@ class Inventory:
             row = self._conn.execute("SELECT id FROM places WHERE name = %s AND kind <> 'app'", (name,)).fetchone()
             if row is None:
                 raise UnknownPlaceError(f"no place called '{name}'")
-            from ffdrive.search.outbox import keep_access, queue_contents  # here: outbox's modules use this one
-
             affected = self._contents_of_place(row[0])
             keep_access(self._catalogue, affected)  # what decides who may open them once the place is gone
             removed = self._conn.execute("DELETE FROM files WHERE place_id = %s", (row[0],)).rowcount
             self._conn.execute("DELETE FROM places WHERE id = %s", (row[0],))
-            from ffdrive.processing.versions import rebuild_version_links  # here: versions uses this module
-
-            rebuild_version_links(self._catalogue)  # the links its files' names made go with them
             queue_contents(self._catalogue, affected)
         return removed
 
@@ -218,8 +228,6 @@ class Inventory:
         """Who may open the files in a place, by principal ("*" for everyone); the app's own place counts too, by
         its name. Queues the search changes it makes in the same transaction, and returns how many contents they
         touch. Raises UnknownPlaceError when no place has that name."""
-        from ffdrive.search.outbox import queue_contents  # here: outbox's modules use this one
-
         with self._conn.transaction():
             row = self._conn.execute("SELECT id FROM places WHERE name = %s", (name,)).fetchone()
             if row is None:

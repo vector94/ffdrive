@@ -11,8 +11,8 @@ import pytest
 from conftest import place_with
 from ffdrive.storage import scan
 from ffdrive.storage.content import content_fingerprint
-from ffdrive.core.db import connect
-from ffdrive.storage.inventory import Inventory, OverlappingPlaceError, PlaceRefused
+from ffdrive.db.connection import connect
+from ffdrive.db.inventory import Inventory, OverlappingPlaceError, PlaceRefused
 from ffdrive.core.kinds import content_kind
 from ffdrive.processing.pdfs import add_pdf
 from ffdrive.core.probe import sha256_of

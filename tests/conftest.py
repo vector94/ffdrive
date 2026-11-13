@@ -7,11 +7,11 @@ import psycopg.sql
 import pymupdf
 import pytest
 
-from samples import DOCUMENTS_VERSION, VERSION, XPS_FONT, DocumentSet, SampleSet, make_documents, make_samples
-from ffdrive.core.catalogue import Catalogue
 from psycopg.conninfo import conninfo_to_dict
 
-from ffdrive.core.db import DatabaseUnavailable, connect, database_url, migrate
+from ffdrive.db.catalogue import Catalogue
+from ffdrive.db.connection import DatabaseUnavailable, connect, database_url, migrate
+from samples import DOCUMENTS_VERSION, VERSION, XPS_FONT, DocumentSet, SampleSet, make_documents, make_samples
 
 
 @pytest.fixture(scope="session")

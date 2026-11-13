@@ -6,16 +6,16 @@ import pytest
 from conftest import place_with
 from decks import REV_B, REV_C, make_deck, make_pdf_with_meta, make_pptx
 from fakes import speaking
-from ffdrive.storage.inventory import Inventory
 from ffdrive.core.models import ScreenKind, Sentence, SlideSpan
+from ffdrive.core.probe import sha256_of
+from ffdrive.db.catalogue import Catalogue
+from ffdrive.db.inventory import Inventory
+from ffdrive.processing.decks import add_pptx
 from ffdrive.processing.pdfs import add_pdf
 from ffdrive.processing.recordings import process_recording
-from ffdrive.processing.decks import add_pptx
-from ffdrive.core.probe import sha256_of
-from ffdrive.storage.savings import savings_report
-from ffdrive.storage.scan import scan_place
-from ffdrive.core.catalogue import Catalogue
 from ffdrive.processing.versions import diff_versions, normalized_stem, rebuild_version_links, related_to, revision_sort_key
+from ffdrive.storage.savings import savings_report
+from ffdrive.storage.scan import forget_place, scan_place
 
 
 def add_pdf_doc(cat, path):
@@ -109,7 +109,7 @@ def test_forgetting_a_place_forgets_the_links_only_its_files_made(cat, tmp_path)
         make_pdf_with_meta(folder / f"Plan rev {n}.pdf", pages=(f"Plan {n}",))
     scan_place(cat, folder, name="Docs")
     assert len(links(cat)) == 1
-    Inventory(cat).forget_place("Docs")
+    forget_place(cat, "Docs")
     assert links(cat) == []
 
 

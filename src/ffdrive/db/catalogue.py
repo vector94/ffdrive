@@ -14,10 +14,10 @@ import numpy as np
 import psycopg
 from psycopg.types.json import Jsonb
 
-from ffdrive.core import db
 from ffdrive.core.kinds import PAGED_KINDS
 from ffdrive.core.models import (PRESENT_STATES, FigureRecord, LinkedSentence, LogEntry, PackageMeta, PieceRecord,
                             ScreenKind, Sentence, SlideRecord, SlideSpan, SourceRecord)
+from ffdrive.db import connection as db
 
 APP_PLACE = "Added in the app"  # where files added through the app or `ffdrive process` live; not storage
 
@@ -145,6 +145,22 @@ class Catalogue:
         row = self._conn.execute("SELECT id FROM contents WHERE sha256 = %s AND added_for_processing",
                                  (sha256,)).fetchone()
         return row[0] if row else None
+
+    def added_as(self, path: Path) -> int | None:
+        """The content a file was added for processing as: its row in the app's place, by the path it was added
+        under."""
+        row = self._conn.execute(
+            "SELECT f.content_id FROM files f JOIN places p ON p.id = f.place_id WHERE p.kind = 'app' AND f.path = %s",
+            (str(path),)).fetchone()
+        return row[0] if row else None
+
+    def contents_by_sha256(self, hashes: list[str]) -> set[int]:
+        """The contents with one of these SHA-256."""
+        return {row[0] for row in self._conn.execute("SELECT id FROM contents WHERE sha256 = ANY(%s)", (hashes,))}
+
+    def content_paths(self) -> list[tuple[int, str]]:
+        """Every file that has a content, as (content id, path)."""
+        return self._conn.execute("SELECT content_id, path FROM files WHERE content_id IS NOT NULL").fetchall()
 
     def sources(self) -> list[SourceRecord]:
         """Every file added for processing, oldest first."""

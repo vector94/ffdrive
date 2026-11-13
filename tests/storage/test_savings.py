@@ -5,7 +5,7 @@ import pytest
 
 from conftest import place_with
 from ffdrive.processing.documents import process_document
-from ffdrive.storage.inventory import Inventory
+from ffdrive.db.inventory import Inventory
 from ffdrive.core.models import FileSaving, ScreenKind, SlideSpan
 from ffdrive.processing.pdfs import add_pdf
 from ffdrive.core.probe import sha256_of

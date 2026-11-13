@@ -10,8 +10,8 @@ from fastapi.testclient import TestClient
 
 from conftest import place_with
 from fakes import speaking
-from ffdrive.core import db as database
-from ffdrive.core.catalogue import APP_PLACE, Catalogue
+from ffdrive.db import connection as database
+from ffdrive.db.catalogue import APP_PLACE, Catalogue
 from ffdrive.processing.pdfs import add_pdf
 from ffdrive.web.app import create_app
 
@@ -19,7 +19,7 @@ LOCAL = "http://127.0.0.1"
 UI_ROUTES = ["/api/items", "/api/items/{item_id}", "/api/jobs", "/api/places", "/api/duplicates", "/api/savings",
              "/api/health", "/api/items/{item_id}/related", "/api/items/{item_id}/diff/{other_id}",
              "/api/questions/{trace_id}"]
-SCHEMA = Path(__file__).parents[2] / "ui" / "openapi.json"
+SCHEMA = Path(__file__).parents[2] / "frontend" / "openapi.json"
 
 
 @pytest.fixture
@@ -63,9 +63,10 @@ def test_the_ui_routes_declare_their_shapes(client):
 
 
 def test_the_committed_schema_matches_the_app(client):
-    assert SCHEMA.exists(), "write it with: uv run python -m ffdrive.web.openapi > ui/openapi.json"
+    assert SCHEMA.exists(), "write it with: uv run python -m ffdrive.web.openapi > frontend/openapi.json"
     assert json.loads(SCHEMA.read_text()) == client.get("/openapi.json").json(), (
-        "the API changed: run uv run python -m ffdrive.web.openapi > ui/openapi.json, then npm --prefix ui run types")
+        "the API changed: run uv run python -m ffdrive.web.openapi > frontend/openapi.json, "
+        "then npm --prefix frontend run types")
 
 
 def test_lists_come_in_pages_with_their_total(client, two_processed_items):

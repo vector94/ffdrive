@@ -1,11 +1,13 @@
 """The structure stays as it is meant to be: who may import whom. Each breach is named as `<module> imports <module>`.
 
 1. core imports nothing else of ffdrive.
-2. An engine imports only core (never the catalogue or the database), the families' interfaces, and its own folder.
-3. Outside engines/, code imports only the loader and the interfaces, never an engine's own folder.
-4. Nothing imports web or cli, except cli starting the app.
+2. db imports only core and db, and no other package imports psycopg or holds SQL.
+3. An engine imports only core (never db), the families' interfaces, and its own folder.
+4. Outside engines/, code imports only the loader and the interfaces, never an engine's own folder.
+5. Nothing imports web or cli, except cli starting the app.
 """
 import ast
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -16,6 +18,7 @@ from ffdrive.engines import FAMILIES, available
 
 SOURCE = Path(ffdrive.__file__).parent
 TESTS = Path(__file__).parent
+_SQL = re.compile(r"\b(SELECT\s|INSERT\s+INTO\b|UPDATE\s+\w+\s+SET\b|DELETE\s+FROM\b|CREATE\s+TABLE\b|ALTER\s+TABLE\b|DROP\s+TABLE\b)")
 
 
 def _modules() -> dict[str, Path]:
@@ -74,13 +77,36 @@ def test_core_imports_nothing_else_of_ffdrive():
                      or _under(imported, "ffdrive.core")) == []
 
 
+def test_db_imports_only_core_and_itself():
+    assert _breaches(lambda module, imported: not _under(module, "ffdrive.db")
+                     or _under(imported, "ffdrive.core") or _under(imported, "ffdrive.db")) == []
+
+
+def test_no_sql_or_psycopg_outside_db():
+    breaches = []
+    for name, path in MODULES.items():
+        if _under(name, "ffdrive.db"):
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if _under(alias.name, "psycopg"):
+                        breaches.append(f"{name}:{node.lineno} imports {alias.name}")
+            elif isinstance(node, ast.ImportFrom) and node.module and _under(node.module, "psycopg"):
+                breaches.append(f"{name}:{node.lineno} imports {node.module}")
+            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
+                    and node.func.attr in ("execute", "executemany", "cursor"):
+                breaches.append(f"{name}:{node.lineno} calls .{node.func.attr}()")
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str) and _SQL.search(node.value):
+                breaches.append(f"{name}:{node.lineno} holds SQL")
+    assert breaches == []
+
+
 def test_an_engine_imports_only_core_the_interfaces_and_its_own_folder():
     def allowed(module, imported):
         folder = _engine_folder(module)
         if folder is None:
             return True
-        if imported in ("ffdrive.core.catalogue", "ffdrive.core.db"):
-            return False
         return _under(imported, "ffdrive.core") or _is_interface(imported) or _under(imported, folder)
     assert _breaches(allowed) == []
 

@@ -9,8 +9,8 @@ import pikepdf
 import pymupdf
 from PIL import Image, ImageDraw
 
-from ffdrive.core.catalogue import Catalogue
-from ffdrive.storage.inventory import Inventory
+from ffdrive.db.catalogue import Catalogue
+from ffdrive.db.inventory import Inventory
 
 NOW = datetime(2026, 11, 12, 12, 0, tzinfo=UTC)
 LONG_AGO = NOW - timedelta(days=400)

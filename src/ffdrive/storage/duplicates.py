@@ -11,10 +11,10 @@ import json
 from collections import defaultdict
 from datetime import datetime
 
-from ffdrive.core.catalogue import Catalogue
-from ffdrive.storage.content import METHODS
-from ffdrive.storage.inventory import Inventory
 from ffdrive.core.models import DuplicateGroup, FileRow, PlaceKind
+from ffdrive.db.catalogue import Catalogue
+from ffdrive.db.inventory import Inventory
+from ffdrive.storage.content import METHODS
 
 # The copy kept is the one in the kind of place that comes first here.
 KEEP_ORDER: tuple[PlaceKind, ...] = ("shared_site", "recording_platform", "folder", "personal_drive")

@@ -12,15 +12,13 @@ import hashlib
 import sys
 from pathlib import Path
 
-import psycopg
-
-from ffdrive.core import db
-from ffdrive.core.catalogue import Catalogue
 from ffdrive.cleanup import cli as cleanup_cli
-from ffdrive.core.readable import size as _size
-from ffdrive.core.db import DatabaseUnavailable
 from ffdrive.core.models import PLACE_KINDS
+from ffdrive.core.readable import size as _size
 from ffdrive.core.settings import load_settings
+from ffdrive.db import connection as db
+from ffdrive.db.catalogue import Catalogue
+from ffdrive.db.connection import ConnectionLost, DatabaseUnavailable
 from ffdrive.engines import Engines, configured
 
 MODEL_HELP = "speech-to-text model, such as tiny.en (default: the one ffdrive.toml sets, else the engine's own)"
@@ -78,7 +76,7 @@ def main(argv: list[str] | None = None) -> int:
     except DatabaseUnavailable as e:
         print(e, file=sys.stderr)
         return 2
-    except psycopg.OperationalError:  # the connection was lost during the command, such as a long scan
+    except ConnectionLost:  # the connection was lost during the command, such as a long scan
         print(db.unreachable_message(args.db), file=sys.stderr)  # never psycopg's words: they can hold details
         return 2
 
@@ -269,7 +267,7 @@ def _scan(catalogue: Catalogue, args: argparse.Namespace) -> int:
     from datetime import UTC, datetime
 
     from ffdrive.cleanup.propose import refresh_proposals
-    from ffdrive.storage.inventory import Inventory, PlaceRefused
+    from ffdrive.db.inventory import Inventory, PlaceRefused
     from ffdrive.storage.scan import scan_place, why_not_scanned
 
     try:
@@ -294,10 +292,11 @@ def _forget(catalogue: Catalogue, name: str) -> int:
     from datetime import UTC, datetime
 
     from ffdrive.cleanup.propose import refresh_proposals
-    from ffdrive.storage.inventory import Inventory, ScanRunningError, UnknownPlaceError
+    from ffdrive.db.inventory import ScanRunningError, UnknownPlaceError
+    from ffdrive.storage.scan import forget_place
 
     try:
-        removed = Inventory(catalogue).forget_place(name)
+        removed = forget_place(catalogue, name)
     except (UnknownPlaceError, ScanRunningError) as e:
         print(e, file=sys.stderr)
         return 2
@@ -426,7 +425,7 @@ def _reindex(catalogue: Catalogue) -> int:
 
 
 def _place_access(catalogue: Catalogue, name: str, principals: list[str]) -> int:
-    from ffdrive.storage.inventory import Inventory, UnknownPlaceError
+    from ffdrive.db.inventory import Inventory, UnknownPlaceError
 
     try:
         touched = Inventory(catalogue).set_place_access(name, principals)

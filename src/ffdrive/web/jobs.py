@@ -8,20 +8,18 @@ import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-import psycopg
-
-from ffdrive.core.catalogue import Catalogue
-from ffdrive.core.db import DatabaseUnavailable, unreachable_message
-from ffdrive.processing.documents import UnreadableDocumentError, process_document
-from ffdrive.engines.embeddings.interface import EmbedderUnavailable
-from ffdrive.search.vectors import embed_pending
 from ffdrive.core.kinds import kind_of
+from ffdrive.core.probe import UnreadableMediaError
+from ffdrive.db.catalogue import Catalogue
+from ffdrive.db.connection import ConnectionLost, DatabaseUnavailable, unreachable_message
+from ffdrive.engines import Engines
+from ffdrive.engines.embeddings.interface import EmbedderUnavailable
+from ffdrive.processing.decks import UnreadableDeckError, add_pptx
+from ffdrive.processing.documents import UnreadableDocumentError, process_document
 from ffdrive.processing.pdfs import UnreadablePdfError, add_pdf
 from ffdrive.processing.recordings import process_recording
-from ffdrive.processing.decks import UnreadableDeckError, add_pptx
 from ffdrive.processing.shrink_pdf import shrink_pdf
-from ffdrive.core.probe import UnreadableMediaError
-from ffdrive.engines import Engines
+from ffdrive.search.vectors import embed_pending
 
 
 # What a failed job says, in plain words; the technical reason goes into its detail, for those who want it.
@@ -121,7 +119,7 @@ class JobQueue:
                 self._set(job, status="failed", message=NOT_READABLE, detail=e.reason, finished=time.time())
             except DatabaseUnavailable as e:
                 self._set(job, status="failed", message=str(e), detail="", finished=time.time())
-            except psycopg.OperationalError:  # it stopped answering mid-way: never the driver's own words
+            except ConnectionLost:  # it stopped answering mid-way: never the driver's own words
                 self._set(job, status="failed", message=unreachable_message(self.database_url), detail="",
                           finished=time.time())
             except Exception as e:  # shown on the page; the queue carries on with the next file
@@ -158,7 +156,7 @@ class JobQueue:
             report = process_recording(path, catalogue=catalogue, data_dir=self.data_dir,
                                        out_dir=self.out_dir, engines=self.engines, progress=progress,
                                        level=job.level)
-            content_id = _added_as(catalogue, path)
+            content_id = catalogue.added_as(path.resolve())
             done = {"size_before": report.before_bytes, "size_after": report.after_bytes}
         if self.embedder is not None and content_id is not None:
             self._set(job, step="index", fraction=0.0, detail="")  # vectors, so it is found by meaning too
@@ -172,11 +170,3 @@ class JobQueue:
                 done["message"] = f"{done['message']}; {note}" if done.get("message") else note
         self._set(job, status="done", **done)
         self._set(job, fraction=1.0, detail="", finished=time.time())
-
-
-def _added_as(catalogue: Catalogue, path: Path) -> int | None:
-    """The content a file was added for processing as: its row in the app's place."""
-    row = catalogue.connection.execute(
-        "SELECT f.content_id FROM files f JOIN places p ON p.id = f.place_id WHERE p.kind = 'app' AND f.path = %s",
-        (str(path.resolve()),)).fetchone()
-    return row[0] if row else None

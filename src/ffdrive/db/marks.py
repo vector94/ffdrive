@@ -6,7 +6,7 @@ from pathlib import Path
 
 from psycopg.types.json import Jsonb
 
-from ffdrive.core.catalogue import Catalogue
+from ffdrive.db.catalogue import Catalogue
 
 OPEN = ("proposed", "approved")  # marks not finished yet; at most one per file
 # A downgrade's level, named as in the requirements: A and B replace a recording with its smaller version, which keeps

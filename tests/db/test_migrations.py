@@ -6,7 +6,7 @@ import psycopg
 import pytest
 from psycopg.sql import SQL, Identifier
 
-from ffdrive.core.db import connect, database_url, migrate
+from ffdrive.db.connection import connect, database_url, migrate
 
 
 @contextmanager
@@ -21,7 +21,7 @@ def catalogue_before(version: str):
         with connect(f"{base}/{name}") as conn:
             conn.execute("CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, "
                          "applied_at TIMESTAMPTZ NOT NULL DEFAULT now())")
-            for file in sorted(resources.files("ffdrive.core").joinpath("migrations").iterdir(), key=lambda f: f.name):
+            for file in sorted(resources.files("ffdrive.db").joinpath("migrations").iterdir(), key=lambda f: f.name):
                 if file.name < version:
                     conn.execute(file.read_text(encoding="utf-8"))
                     conn.execute("INSERT INTO schema_migrations (version) VALUES (%s)", (file.name,))
@@ -33,7 +33,7 @@ def catalogue_before(version: str):
 
 def migrations_from(version: str) -> list[str]:
     """The names of the migration numbered `version` and of every later one, in order."""
-    return sorted(file.name for file in resources.files("ffdrive.core").joinpath("migrations").iterdir()
+    return sorted(file.name for file in resources.files("ffdrive.db").joinpath("migrations").iterdir()
                   if file.name.endswith(".sql") and file.name >= version)
 
 

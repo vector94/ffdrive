@@ -8,7 +8,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from ffdrive.core.catalogue import Catalogue
+from ffdrive.db.catalogue import Catalogue
 from ffdrive.processing.fingerprint import phash_of
 from ffdrive.core.models import SlideRecord
 from ffdrive.engines import configured

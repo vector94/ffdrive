@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from ffdrive.core.catalogue import SourceInUseError
+from ffdrive.db.catalogue import SourceInUseError
 from ffdrive.core.models import LinkedSentence, ScreenKind, Sentence, SlideSpan
 
 

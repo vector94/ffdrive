@@ -71,7 +71,7 @@ def _chosen(catalogue, args: argparse.Namespace, path: Path) -> tuple[str, str |
 
 def main(catalogue, args: argparse.Namespace) -> int:
     from ffdrive.cleanup.carry import CleanupRefused, approve, cancel, decline, run_due
-    from ffdrive.cleanup.marks import Marks, describe
+    from ffdrive.db.marks import Marks, describe
     from ffdrive.cleanup.propose import MarkRefused, admin_proposal, change_mark, mark_choices, refresh_proposals
     from ffdrive.cleanup.stats import cleanup_stats
     from ffdrive.core.readable import size

@@ -6,7 +6,7 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   build: {
     // Its own folder, committed, so the app runs without Node. It holds only the build, so emptying it is safe.
-    outDir: "../src/ffdrive/web/ui_build",
+    outDir: "dist",
     emptyOutDir: true,
   },
   server: {

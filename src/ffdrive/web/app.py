@@ -13,42 +13,41 @@ from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
-import psycopg
 from fastapi import Depends, FastAPI, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-
-from ffdrive.core import db
-from ffdrive.core.catalogue import Catalogue, SourceInUseError
-from ffdrive.search.ask import answer_question, log_search, question_trace
 from ffdrive.cleanup.propose import refresh_proposals
-from ffdrive.search.vectors import meaning_status
-from ffdrive.engines.answers.interface import AnswersUnavailable
-from ffdrive.search.search import SearchFilters, SearchUnavailable, search_pieces, where_of
-from ffdrive.search.outbox import IndexWorker
-from ffdrive.storage.duplicates import find_duplicates
-from ffdrive.storage.inventory import Inventory, PlaceRefused, ScanRunningError, UnknownPlaceError
 from ffdrive.core.kinds import PAGED_KINDS, content_kind, kind_of
-from ffdrive.processing.library import (deck_document, delete_results, diff_reply, item_row, list_items, slide_picture,
-                             recording_document, version_info)
 from ffdrive.core.models import PRESENT_STATES, DuplicateGroup, FileRow, PlaceKind, SavingsReport, ScanReport, SourceRecord
+from ffdrive.db import connection as db
+from ffdrive.db.catalogue import Catalogue, SourceInUseError
+from ffdrive.db.inventory import Inventory, PlaceRefused, ScanRunningError, UnknownPlaceError
+from ffdrive.db.outbox import waiting_count
+from ffdrive.engines import Engines, configured
+from ffdrive.engines.answers.interface import AnswersUnavailable
+from ffdrive.processing.library import (deck_document, delete_results, diff_reply, item_row, list_items,
+                                        recording_document, slide_picture, version_info)
 from ffdrive.processing.package import AUDIO, find_package
-from ffdrive.storage.savings import savings_report
-from ffdrive.storage.scan import scan_place, why_not_scanned
-from ffdrive.storage.tree import folder_files, place_trees
 from ffdrive.processing.versions import diff_versions, related_to, version_order
+from ffdrive.search.ask import answer_question, log_search, question_trace
+from ffdrive.search.outbox import IndexWorker
+from ffdrive.search.search import SearchFilters, SearchUnavailable, search_pieces, where_of
+from ffdrive.search.vectors import meaning_status
+from ffdrive.storage.duplicates import find_duplicates
+from ffdrive.storage.savings import savings_report
+from ffdrive.storage.scan import forget_place, scan_place, why_not_scanned
+from ffdrive.storage.tree import folder_files, place_trees
 from ffdrive.web.cleanup import CleanupRunner, cleanup_router
 from ffdrive.web.jobs import JobQueue, find_files
-from ffdrive.engines import Engines, configured
 from ffdrive.web.schemas import (AddReply, AskReply, AskRequest, DeleteReply, Document, DuplicateGroupReply,
                                  FileLeafReply, ForgetReply, Health, JobReply, LibraryItem, LogEntry, PlaceTotals,
                                  PlaceTreeReply, QuestionTrace, RelatedReply, SavingsReply, ScanReply, SearchHitReply,
                                  SearchReply, SearchRequest, UploadReply, VersionDiffReply)
 
-UI_BUILD = Path(__file__).parent / "ui_build"  # the React app, built from ui/ and committed
+UI_BUILD = Path(__file__).resolve().parents[3] / "frontend" / "dist"  # built from frontend/ and committed
 LOCAL_NAMES = ["127.0.0.1", "localhost"]  # this laptop's own names, the only ones the app answers to
 
 
@@ -126,17 +125,18 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
     def database_unavailable(request: Request, error: db.DatabaseUnavailable) -> JSONResponse:
         return JSONResponse({"detail": str(error)}, status_code=503)  # the plain message db.py builds
 
-    @app.exception_handler(psycopg.OperationalError)
-    def connection_lost(request: Request, error: psycopg.OperationalError) -> JSONResponse:
-        # The same plain message; never psycopg's own words, which can hold details of the connection.
+    @app.exception_handler(db.ConnectionLost)
+    def connection_lost(request: Request, error: db.ConnectionLost) -> JSONResponse:
+        # The same plain message; never the driver's own words, which can hold details of the connection.
         return JSONResponse({"detail": db.unreachable_message(url)}, status_code=503)
 
     @app.get("/", include_in_schema=False)
     def page():
         index = UI_BUILD / "index.html"
         if not index.exists():  # a build that failed half-way leaves the folder empty
-            return PlainTextResponse("The app's page is not built: run npm --prefix ui ci && npm --prefix ui run build",
-                                     status_code=503)
+            return PlainTextResponse(
+                "The app's page is not built: run npm --prefix frontend ci && npm --prefix frontend run build",
+                status_code=503)
         return FileResponse(index, headers={"Cache-Control": "no-cache"})  # a new build shows on the next load
 
     @app.get("/api/health", response_model=Health)
@@ -151,10 +151,10 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
                          "meaning": "ok" if meaning_ok else "off", "meaning_message": meaning_message}
         try:
             with db.connect(url) as conn:
-                waiting = conn.execute("SELECT count(*) FROM outbox WHERE processed_at IS NULL").fetchone()[0]
+                waiting = waiting_count(conn)
         except db.DatabaseUnavailable as error:
             return Health(postgres="down", message=str(error), index_waiting=0, **services_part)  # db.py's words
-        except (psycopg.Error, OSError):
+        except (db.DriverError, OSError):
             return Health(postgres="down", message=db.unreachable_message(url), index_waiting=0, **services_part)
         return Health(postgres="ok", message="The database is running.", index_waiting=waiting, **services_part)
 
@@ -400,7 +400,7 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
         if jobs.busy():
             raise HTTPException(409, "wait until processing has finished")
         try:
-            removed = Inventory(cat).forget_place(name)  # the catalogue's rows only, never a file on disk
+            removed = forget_place(cat, name)  # the catalogue's rows only, never a file on disk
         except UnknownPlaceError as e:
             raise HTTPException(404, str(e)) from None
         except ScanRunningError as e:

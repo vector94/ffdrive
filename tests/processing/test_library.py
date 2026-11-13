@@ -3,7 +3,7 @@ import hashlib
 import pytest
 
 from fakes import speaking
-from ffdrive.core.catalogue import SourceInUseError
+from ffdrive.db.catalogue import SourceInUseError
 from decks import make_bloated_pdf, make_pptx
 from ffdrive.processing.documents import process_document
 from ffdrive.processing.library import deck_document, delete_results, list_items, recording_document

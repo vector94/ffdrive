@@ -1,5 +1,5 @@
-"""The React app is built into src/ffdrive/web/ui_build/ and committed, so the app runs without Node. These tests
-keep that build honest: served at /, up to date with ui/, and loading nothing from the internet."""
+"""The React app is built into frontend/dist/ and committed, so the app runs without Node. These tests
+keep that build honest: served at /, up to date with frontend/, and loading nothing from the internet."""
 
 import hashlib
 import re
@@ -12,10 +12,10 @@ from fakes import speaking
 from ffdrive.web.app import create_app
 
 ROOT = Path(__file__).parents[2]
-UI = ROOT / "ui"
-BUILD = ROOT / "src" / "ffdrive" / "web" / "ui_build"
+UI = ROOT / "frontend"
+BUILD = UI / "dist"
 LOCAL = "http://127.0.0.1"
-REBUILD = "the app's page is older than ui/: run npm --prefix ui run build"
+REBUILD = "the app's page is older than frontend/: run npm --prefix frontend run build"
 # Addresses in the build that only name something and are never loaded: XML namespaces, the page React's own error
 # messages point to, and the licence line at the top of Tailwind's CSS. Any other address fails the test.
 NAMES_NOT_LOADS = ("http://www.w3.org/", "https://react.dev/errors/", "https://tailwindcss.com")
@@ -29,18 +29,18 @@ def client(db, tmp_path):
 
 
 def source_names() -> list[str]:
-    """The files the build is made from: ui/'s settings, the API's schema, and every file under ui/src, by POSIX
-    path in order. Hidden files are skipped."""
-    names = ["ui/index.html", "ui/package.json", "ui/package-lock.json", "ui/vite.config.ts", "ui/tsconfig.json",
-             "ui/openapi.json"]
+    """The files the build is made from: frontend/'s settings, the API's schema, and every file under frontend/src, by
+    POSIX path in order. Hidden files are skipped."""
+    names = ["frontend/index.html", "frontend/package.json", "frontend/package-lock.json", "frontend/vite.config.ts",
+             "frontend/tsconfig.json", "frontend/openapi.json"]
     names += [path.relative_to(ROOT).as_posix() for path in (UI / "src").rglob("*")
               if path.is_file() and not any(part.startswith(".") for part in path.relative_to(UI).parts)]
     return sorted(names)
 
 
 def source_hash() -> str:
-    """The same hash ui/scripts/source-hash.mjs writes after each build: each source file's POSIX path, a NUL, its
-    bytes (CRLF read as LF, so a Windows checkout agrees) and a NUL."""
+    """The same hash frontend/scripts/source-hash.mjs writes after each build: each source file's POSIX path, a NUL,
+    its bytes (CRLF read as LF, so a Windows checkout agrees) and a NUL."""
     digest = hashlib.sha256()
     for name in source_names():
         digest.update(name.encode() + b"\0" + (ROOT / name).read_bytes().replace(b"\r\n", b"\n") + b"\0")
@@ -91,9 +91,9 @@ def test_a_missing_build_says_how_to_make_it(db, tmp_path, monkeypatch):
     app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "data" / "out", engines=speaking())
     with TestClient(app, base_url=LOCAL) as c:
         reply = c.get("/")
-    assert reply.status_code == 503 and "npm --prefix ui run build" in reply.text
+    assert reply.status_code == 503 and "npm --prefix frontend run build" in reply.text
 
 
 def test_a_new_api_schema_makes_the_build_stale():  # the build makes the types from it, so they cannot drift
-    assert "ui/openapi.json" in source_names()
+    assert "frontend/openapi.json" in source_names()
     assert '"build": "npm run types && ' in (UI / "package.json").read_text()

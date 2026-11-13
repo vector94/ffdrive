@@ -25,8 +25,10 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Literal
 
-from ffdrive.core.catalogue import Catalogue
 from ffdrive.core.models import PRESENT_STATES, FileRow, SlideRecord
+from ffdrive.db import versions as db_versions
+from ffdrive.db.catalogue import Catalogue
+from ffdrive.db.inventory import Inventory
 from ffdrive.storage.scan import _REVISION, doc_number_from_name_or_meta, revision_from_name
 
 DOCUMENT_KINDS = ("pdf", "pptx")
@@ -155,10 +157,7 @@ class _Names:
 
 def _documents(catalogue: Catalogue) -> dict[int, _Names]:
     """Every PDF and deck present in a place, or added in the app, with what its names say."""
-    rows = catalogue.connection.execute(
-        "SELECT f.content_id, f.path, f.revision, f.doc_number FROM files f JOIN contents c ON c.id = f.content_id "
-        "WHERE c.kind = ANY(%s) AND f.state = ANY(%s) ORDER BY f.content_id, f.path",
-        (list(DOCUMENT_KINDS), list(PRESENT_STATES))).fetchall()
+    rows = db_versions.document_files(catalogue, DOCUMENT_KINDS, PRESENT_STATES)
     documents: dict[int, _Names] = defaultdict(_Names)
     for content_id, path, revision, doc_number in rows:
         names, name = documents[content_id], Path(path).name
@@ -182,16 +181,13 @@ def rebuild_version_links(catalogue: Catalogue) -> int:
     with catalogue.transaction():
         # One rebuild at a time, whichever process runs it: the lock lasts until the caller's transaction ends, so a
         # second rebuild waits, then reads what the first one wrote.
-        catalogue.connection.execute("SELECT pg_advisory_xact_lock(hashtext('ffdrive-versions'))")
+        db_versions.take_rebuild_lock(catalogue)
         links = _version_links(_documents(catalogue))
-        written = set(catalogue.connection.execute("SELECT newer_id, older_id FROM content_versions").fetchall())
-        with catalogue.connection.cursor() as cursor:
-            if written - links:
-                cursor.executemany("DELETE FROM content_versions WHERE newer_id = %s AND older_id = %s",
-                                   sorted(written - links))
-            if links - written:
-                cursor.executemany("INSERT INTO content_versions (newer_id, older_id) VALUES (%s, %s) "
-                                   "ON CONFLICT DO NOTHING", sorted(links - written))
+        written = set(db_versions.version_links(catalogue))
+        if written - links:
+            db_versions.drop_version_links(catalogue, sorted(written - links))
+        if links - written:
+            db_versions.add_version_links(catalogue, sorted(links - written))
         touched = {content_id for pair in links ^ written for content_id in pair}
         if touched:  # their pieces' superseded marks follow the links
             from ffdrive.search.pieces import refresh_superseded  # here: pieces uses this module
@@ -366,18 +362,9 @@ def _tokens(older_text: str, newer_text: str) -> list[Token]:
 def related_to(catalogue: Catalogue, content_id: int) -> RelatedSummary:
     """Where a file is stored, its other versions, the recordings that show it or the documents it shows, and the
     other files that hold some of its slides."""
-    from ffdrive.storage.inventory import Inventory
-
     older, newer = _chain(catalogue, content_id, "older"), _chain(catalogue, content_id, "newer")
-    showing = _shown_in(catalogue, (
-        "SELECT spans.content_id, min(spans.start_s), count(DISTINCT spans.slide_id) FROM spans "
-        "JOIN slides ON slides.id = spans.slide_id WHERE slides.origin_content_id = %(id)s "
-        "AND spans.content_id <> %(id)s GROUP BY spans.content_id"), content_id)
-    shown = _shown_in(catalogue, (
-        "SELECT slides.origin_content_id, min(spans.start_s), count(DISTINCT slides.id) FROM spans "
-        "JOIN slides ON slides.id = spans.slide_id JOIN contents c ON c.id = slides.origin_content_id "
-        "WHERE spans.content_id = %(id)s AND slides.origin_content_id <> %(id)s AND c.kind = ANY(%(kinds)s) "
-        "GROUP BY slides.origin_content_id"), content_id)
+    showing = _shown_in(catalogue, db_versions.recordings_showing(catalogue, content_id))
+    shown = _shown_in(catalogue, db_versions.documents_shown(catalogue, content_id, DOCUMENT_KINDS))
     kind = _kind_and_name(catalogue, content_id)[0]
     # A document lists the recordings that show it apart; for a recording, the other recordings showing its slides
     # are files with the same slides.
@@ -389,11 +376,10 @@ def related_to(catalogue: Catalogue, content_id: int) -> RelatedSummary:
 
 def _chain(catalogue: Catalogue, content_id: int, direction: Literal["older", "newer"]) -> list[VersionRef]:
     """The versions before or after a file, nearest first."""
-    step = ("SELECT older_id FROM content_versions WHERE newer_id = ANY(%s)" if direction == "older"
-            else "SELECT newer_id FROM content_versions WHERE older_id = ANY(%s)")
+    step = db_versions.older_versions_of if direction == "older" else db_versions.newer_versions_of
     seen, found, frontier = {content_id}, [], [content_id]
     while frontier:
-        nearest = sorted({row[0] for row in catalogue.connection.execute(step, (frontier,)).fetchall()} - seen)
+        nearest = sorted(step(catalogue, frontier) - seen)
         seen |= set(nearest)
         found += nearest
         frontier = nearest
@@ -409,15 +395,13 @@ def _version(catalogue: Catalogue, content_id: int, names: _Names | None) -> Ver
 
 def _kind_and_name(catalogue: Catalogue, content_id: int) -> tuple[str, str]:
     """A content's kind, and the name it was added under, else the first name it has in a place."""
-    row = catalogue.connection.execute(
-        "SELECT c.kind, COALESCE(c.added_path, (SELECT min(f.path) FROM files f WHERE f.content_id = c.id)) "
-        "FROM contents c WHERE c.id = %s", (content_id,)).fetchone()
-    return row[0], Path(row[1]).name if row[1] else f"file {content_id}"
+    kind, path = db_versions.kind_and_path(catalogue, content_id)
+    return kind, Path(path).name if path else f"file {content_id}"
 
 
-def _shown_in(catalogue: Catalogue, query: str, content_id: int) -> list[ShownIn]:
+def _shown_in(catalogue: Catalogue, rows: list[tuple[int, float, int]]) -> list[ShownIn]:
     shown = []
-    for other, start, count in catalogue.connection.execute(query, {"id": content_id, "kinds": list(DOCUMENT_KINDS)}):
+    for other, start, count in rows:
         kind, name = _kind_and_name(catalogue, other)
         shown.append(ShownIn(other, name, kind, float(start), count))
     return sorted(shown, key=lambda s: (s.name.lower(), s.content_id))
@@ -429,8 +413,7 @@ def _shared(catalogue: Catalogue, content_id: int, listed: set[int]) -> list[Sha
     out."""
     from ffdrive.core.words import same_words
 
-    own = catalogue.slides_of_source(content_id) + [row[0] for row in catalogue.connection.execute(
-        "SELECT DISTINCT slide_id FROM spans WHERE content_id = %s AND slide_id IS NOT NULL", (content_id,))]
+    own = catalogue.slides_of_source(content_id) + db_versions.slides_shown_by(catalogue, content_id)
     holders: dict[int, set[int]] = defaultdict(set)  # other file -> its slides that are also this file's
     said: dict[int, dict[int, str]] = {}  # file -> its slides' words, its template left out
 
@@ -442,9 +425,7 @@ def _shared(catalogue: Catalogue, content_id: int, listed: set[int]) -> list[Sha
 
     for slide_id in dict.fromkeys(own):
         slide = catalogue.get_slide(slide_id)
-        for (other,) in catalogue.connection.execute(
-                "SELECT DISTINCT content_id FROM spans WHERE slide_id = %s AND content_id <> %s",
-                (slide_id, content_id)):
+        for other in db_versions.others_showing(catalogue, slide_id, content_id):
             holders[other].add(slide_id)
         for match_id, _ in catalogue.find_slides_by_fingerprint(slide.phash, SHARED_DISTANCE):
             if match_id == slide_id:

@@ -1,6 +1,6 @@
 import pytest
 
-from ffdrive.core.db import DatabaseUnavailable, connect, database_url, migrate
+from ffdrive.db.connection import DatabaseUnavailable, connect, database_url, migrate
 
 
 def test_migrating_twice_applies_each_file_once(test_database):

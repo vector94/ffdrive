@@ -5,11 +5,11 @@ from fakes import use_engines
 from ffdrive.cli import main
 from ffdrive.engines.embeddings.hashing import HashEmbedder
 from ffdrive.search.vectors import embed_pending
-from ffdrive.storage.inventory import Inventory
+from ffdrive.db.inventory import Inventory
 from ffdrive.processing.library import delete_results
-from ffdrive.search.outbox import drain_outbox, reindex_all
 from ffdrive.processing.pdfs import add_pdf
-from ffdrive.storage.scan import scan_place
+from ffdrive.search.outbox import drain_outbox, reindex_all
+from ffdrive.storage.scan import forget_place, scan_place
 
 
 def doc(cat, path):
@@ -51,7 +51,7 @@ def test_removing_the_open_copy_leaves_the_pieces_to_hr_only(cat, tmp_path, os_t
     content = doc(cat, pdf)
     drain_outbox(cat, os_target)
     assert access_in_index(os_target, cat, content) == {("*", "hr")}
-    Inventory(cat).forget_place("open")
+    forget_place(cat, "open")
     queued = cat.connection.execute("SELECT DISTINCT op FROM outbox WHERE processed_at IS NULL").fetchall()
     assert queued == [("upsert_piece",)]  # written by the same transaction that forgot the place
     drain_outbox(cat, os_target)
@@ -87,7 +87,7 @@ def test_tightening_the_place_of_a_deleted_original_still_applies(cat, tmp_path,
 
 def test_forgetting_the_only_storage_place_never_opens_the_pieces(cat, tmp_path, os_target):
     _, content = in_hr(cat, tmp_path)
-    Inventory(cat).forget_place("hr")
+    forget_place(cat, "hr")
     drain_outbox(cat, os_target)
     assert access_in_index(os_target, cat, content) == {("hr",)}
 
@@ -164,7 +164,7 @@ def test_commands_bring_the_index_up_to_date(cat, tmp_path, os_target):
 def test_two_drainers_at_once_leave_the_index_as_the_catalogue_is(cat, db, tmp_path, os_target, monkeypatch):
     import threading
 
-    from ffdrive.core.catalogue import Catalogue
+    from ffdrive.db.catalogue import Catalogue
     from ffdrive.search import documents
 
     _, content = in_hr(cat, tmp_path)

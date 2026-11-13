@@ -11,7 +11,8 @@ import time
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 
-from ffdrive.core.catalogue import Catalogue
+from ffdrive.db import pieces as db_pieces
+from ffdrive.db.catalogue import Catalogue
 from ffdrive.engines.embeddings.interface import Embedder, EmbedderUnavailable
 from ffdrive.engines.search_index.interface import QueryVectors, SearchFilters, SearchIndex, SearchUnavailable
 from ffdrive.processing.library import time_param
@@ -126,39 +127,10 @@ def _query_index(index: SearchIndex, embedder: Embedder | None, query: str, allo
 
 # --- the catalogue ---------------------------------------------------------------------------------------------------
 
-_PIECE = ("SELECT p.id, p.content_id, c.kind, p.page_number, p.start_s, p.end_s, p.slide_id, p.slide_text, "
-          "p.spoken_text, p.source_date, p.date_source, p.superseded_in, p.successor_id "
-          "FROM pieces p JOIN contents c ON c.id = p.content_id WHERE p.id = ANY(%s)")
-_FIELDS = ("id", "content_id", "kind", "page_number", "start_s", "end_s", "slide_id", "slide_text", "spoken_text",
-           "source_date", "date_source", "superseded_in", "successor_id")
-
-
-def _pieces(catalogue: Catalogue, piece_ids: list[int]) -> dict[int, dict]:
-    if not piece_ids:
-        return {}
-    return {row[0]: dict(zip(_FIELDS, row)) for row in catalogue.connection.execute(_PIECE, (list(piece_ids),))}
-
-
-def _open_contents(catalogue: Catalogue, content_ids: set[int], allowed: list[str]) -> set[int]:
-    if not content_ids:
-        return set()
-    return {row[0] for row in catalogue.connection.execute(
-        "SELECT content_id FROM content_access WHERE content_id = ANY(%s) AND allowed_principals && %s::text[]",
-        (sorted(content_ids), allowed))}
-
-
-def _open_places(catalogue: Catalogue, allowed: list[str]) -> set[str]:
-    """The places the person may open: only these are named on a hit, or searched on."""
-    return {row[0] for row in catalogue.connection.execute(
-        "SELECT name FROM places WHERE acl_principals && %s::text[]", (allowed,))}
-
-
-def _open_pieces(catalogue: Catalogue, piece_ids: list[int], allowed: list[str]) -> set[int]:
-    if not piece_ids:
-        return set()
-    return {row[0] for row in catalogue.connection.execute(
-        "SELECT piece_id FROM piece_access WHERE piece_id = ANY(%s) AND allowed_principals && %s::text[]",
-        (list(piece_ids), allowed))}
+_pieces = db_pieces.pieces_by_id
+_open_contents = db_pieces.open_contents
+_open_places = db_pieces.open_places
+_open_pieces = db_pieces.open_pieces
 
 
 def _newest_open(catalogue: Catalogue, piece: dict, pieces: dict[int, dict], open_contents: set[int],

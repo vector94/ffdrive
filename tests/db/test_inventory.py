@@ -2,8 +2,8 @@ from pathlib import Path
 
 import pytest
 
-from ffdrive.core.catalogue import APP_PLACE
-from ffdrive.storage.inventory import Inventory, PlaceNameTakenError, PlaceRefused, ReservedPlaceNameError, UnknownPlaceError
+from ffdrive.db.catalogue import APP_PLACE
+from ffdrive.db.inventory import Inventory, PlaceNameTakenError, PlaceRefused, ReservedPlaceNameError, UnknownPlaceError
 
 
 def test_a_place_name_scans_one_folder(cat, tmp_path):

@@ -8,6 +8,10 @@ from psycopg.conninfo import conninfo_to_dict
 
 DEFAULT_DATABASE_URL = "postgresql://ffdrive:ffdrive@127.0.0.1:5433/ffdrive"
 
+# What the driver raises, under names the rest of ffdrive can catch without importing the driver.
+ConnectionLost = psycopg.OperationalError  # the database stopped answering after the connection was open
+DriverError = psycopg.Error  # anything the driver raises
+
 
 class DatabaseUnavailable(Exception):
     """The database server cannot be reached. The message never contains the password."""
@@ -46,7 +50,7 @@ def unreachable_message(url: str | None = None) -> str:
 def migrate(conn: psycopg.Connection) -> list[str]:
     """Apply the migrations not yet recorded, in name order, each in its own transaction. Returns their names."""
     files = sorted(
-        (f for f in resources.files("ffdrive.core").joinpath("migrations").iterdir() if f.name.endswith(".sql")),
+        (f for f in resources.files("ffdrive.db").joinpath("migrations").iterdir() if f.name.endswith(".sql")),
         key=lambda f: f.name,
     )
     applied: list[str] = []

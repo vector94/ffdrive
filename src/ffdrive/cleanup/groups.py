@@ -3,8 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from ffdrive.core.catalogue import Catalogue
-from ffdrive.cleanup.marks import Mark, Marks
+from ffdrive.db.catalogue import Catalogue
+from ffdrive.db.marks import Mark, Marks
 
 
 @dataclass(frozen=True)

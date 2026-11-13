@@ -34,6 +34,8 @@ __pycache__/
 # Node
 node_modules/
 dist/
+# the app's page is committed built, so running the app needs no Node
+!frontend/dist/
 
 # Editors and operating system
 .DS_Store

@@ -13,11 +13,11 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from ffdrive.search.ask import answer_question
-from ffdrive.core.catalogue import Catalogue
-from ffdrive.engines.embeddings.interface import Embedder
+from ffdrive.db.catalogue import Catalogue
 from ffdrive.engines.answers.interface import AnswersUnavailable, DecisionModel, Writer
+from ffdrive.engines.embeddings.interface import Embedder
 from ffdrive.engines.search_index.interface import SearchIndex
+from ffdrive.search.ask import answer_question
 
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 
@@ -93,9 +93,7 @@ def _gold_contents(catalogue: Catalogue, gold: list[str]) -> set[int]:
     names = {entry for entry in gold if not _SHA256.fullmatch(entry)}
     hashes = [entry for entry in gold if _SHA256.fullmatch(entry)]
     if hashes:
-        contents |= {row[0] for row in catalogue.connection.execute(
-            "SELECT id FROM contents WHERE sha256 = ANY(%s)", (hashes,))}
+        contents |= catalogue.contents_by_sha256(hashes)
     if names:
-        contents |= {content_id for content_id, path in catalogue.connection.execute(
-            "SELECT content_id, path FROM files WHERE content_id IS NOT NULL") if Path(path).name in names}
+        contents |= {content_id for content_id, path in catalogue.content_paths() if Path(path).name in names}
     return contents

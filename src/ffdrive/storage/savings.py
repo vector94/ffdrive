@@ -15,10 +15,10 @@ from __future__ import annotations
 import stat
 from pathlib import Path
 
-from ffdrive.core.catalogue import Catalogue
-from ffdrive.storage.duplicates import find_duplicates
-from ffdrive.storage.inventory import Inventory
 from ffdrive.core.models import PRESENT_STATES, FileRow, FileSaving, SavingsReport
+from ffdrive.db.catalogue import Catalogue
+from ffdrive.db.inventory import Inventory
+from ffdrive.storage.duplicates import find_duplicates
 
 def savings_report(catalogue: Catalogue, data_dir: Path) -> SavingsReport:
     """What the scanned places take before and after, by cause, with ffdrive's own data counted in "after".

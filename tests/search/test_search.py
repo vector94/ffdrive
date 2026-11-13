@@ -9,13 +9,13 @@ from ffdrive.cli import main
 from ffdrive.engines.embeddings.hashing import HashEmbedder
 from ffdrive.engines.embeddings.interface import EmbedderUnavailable
 from ffdrive.search.vectors import embed_pending
-from ffdrive.storage.inventory import Inventory
-from ffdrive.processing.library import time_param
+from ffdrive.db.inventory import Inventory
 from ffdrive.engines.search_index.opensearch import OpenSearchIndex
-from ffdrive.search.outbox import drain_outbox
+from ffdrive.processing.library import time_param
 from ffdrive.processing.pdfs import add_pdf
-from ffdrive.storage.scan import scan_place
+from ffdrive.search.outbox import drain_outbox
 from ffdrive.search.search import SearchFilters, search_pieces
+from ffdrive.storage.scan import forget_place, scan_place
 from ffdrive.web.app import create_app
 
 GUEST, HR = frozenset({"guest"}), frozenset({"hr"})
@@ -72,7 +72,7 @@ def test_a_permission_taken_away_a_moment_ago_never_leaves_the_server(cat, tmp_p
     scanned(cat, tmp_path, "hr", pdf, principals=["hr"])
     content = doc(cat, pdf)
     ready(cat, os_target, tmp_path)
-    Inventory(cat).forget_place("open")  # not applied to the index yet: it still says everyone
+    forget_place(cat, "open")  # not applied to the index yet: it still says everyone
     assert search(cat, os_target, "pay scales").hits == []
     assert {hit.content_id for hit in search(cat, os_target, "pay scales", principals=HR).hits} == {content}
 

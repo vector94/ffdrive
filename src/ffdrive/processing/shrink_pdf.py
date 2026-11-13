@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pymupdf
 
-from ffdrive.core.catalogue import Catalogue
+from ffdrive.db.catalogue import Catalogue
 from ffdrive.processing.package import PackageReport, find_package, package_folder, read_report, size_of
 from ffdrive.core.readable import size
 

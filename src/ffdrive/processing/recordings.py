@@ -14,7 +14,7 @@ from dataclasses import asdict, replace
 from functools import partial
 from pathlib import Path
 
-from ffdrive.core.catalogue import Catalogue
+from ffdrive.db.catalogue import Catalogue
 from ffdrive.search.pieces import rebuild_pieces
 from ffdrive.processing.link import link, merge_adjacent
 from ffdrive.processing.match import MatchResult, find_or_add_slide

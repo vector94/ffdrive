@@ -8,18 +8,17 @@ from datetime import UTC, date, datetime, time
 from pathlib import Path
 from typing import Any, Literal
 
-import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
-from ffdrive.engines.shrink.interface import Shrinker
-from ffdrive.core.catalogue import Catalogue
 from ffdrive.cleanup.carry import CleanupRefused, approve, cancel, decline, run_due
 from ffdrive.cleanup.groups import proposal_groups
-from ffdrive.cleanup.marks import Mark, Marks, describe
 from ffdrive.cleanup.propose import MarkRefused, admin_proposal, change_mark, mark_choices, refresh_proposals
 from ffdrive.cleanup.stats import cleanup_stats
-from ffdrive.core.db import DatabaseUnavailable
+from ffdrive.db.catalogue import Catalogue
+from ffdrive.db.connection import ConnectionLost, DatabaseUnavailable
+from ffdrive.db.marks import Mark, Marks, describe
+from ffdrive.engines.shrink.interface import Shrinker
 
 Status = Literal["proposed", "approved", "done", "failed", "cancelled", "declined", "withdrawn"]
 
@@ -270,7 +269,7 @@ class CleanupRunner:
             return
         try:
             run_due(catalogue, self.data_dir, datetime.now(UTC), getpass.getuser(), shrink=self.shrink)
-        except (CleanupRefused, psycopg.OperationalError):  # another run is going on, or the database stopped midway
+        except (CleanupRefused, ConnectionLost):  # another run is going on, or the database stopped midway
             pass
         finally:
             catalogue.close()

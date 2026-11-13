@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from conftest import place_with, unreachable
 from decks import make_bloated_pdf, make_deck, make_pdf_with_meta, make_pptx
 from fakes import speaking
-from ffdrive.core.db import connect
+from ffdrive.db.connection import connect
 from ffdrive.processing.documents import add_document
 from ffdrive.processing.library import page_picture
 from ffdrive.core.models import Sentence
@@ -39,7 +39,7 @@ def client(db, tmp_path):
 
 
 def test_every_request_closes_its_catalogue(client, monkeypatch):
-    from ffdrive.core.catalogue import Catalogue
+    from ffdrive.db.catalogue import Catalogue
     closed = []
     real = Catalogue.close
     monkeypatch.setattr(Catalogue, "close", lambda self: (closed.append(1), real(self))[1])
@@ -71,7 +71,7 @@ def test_a_database_that_cannot_be_reached_answers_503_with_the_plain_message(cl
 
 
 def test_a_connection_lost_during_a_request_answers_503_without_psycopgs_words(client, db, monkeypatch):
-    from ffdrive.storage.inventory import Inventory
+    from ffdrive.db.inventory import Inventory
 
     def lost(self, states=("active",)):
         raise psycopg.OperationalError("consuming input failed: server closed the connection unexpectedly")
@@ -444,8 +444,8 @@ def test_forgetting_needs_a_known_place_and_no_scan_or_processing_running(client
 
 
 def test_a_place_forgotten_while_the_places_are_read_is_left_out(client, db, tmp_path, monkeypatch):
-    from ffdrive.core.catalogue import Catalogue
-    from ffdrive.storage.inventory import Inventory
+    from ffdrive.db.catalogue import Catalogue
+    from ffdrive.db.inventory import Inventory
     client.post("/api/scan", json={"path": str(place_with(tmp_path / "team", notes="minutes")), "name": "Team site"})
     real_places = Inventory.places
 

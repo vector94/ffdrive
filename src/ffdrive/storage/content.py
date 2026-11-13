@@ -8,7 +8,6 @@ import zipfile
 import zlib
 from collections import deque
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
 from xml.etree import ElementTree as ET
@@ -17,6 +16,7 @@ import pikepdf
 from PIL import Image, ImageSequence, UnidentifiedImageError
 
 from ffdrive.core.kinds import IMAGE_TYPES, RECORDING_TYPES
+from ffdrive.core.models import ContentFingerprint
 
 # Each file's content fingerprint: the SHA-256 of a fixed form of its content, leaving out only the fields that change
 # when a file is saved or downloaded. The format counts too, so a PNG is only ever the same as a PNG. The scanner
@@ -53,17 +53,6 @@ _PDF_GENERAL_FILTERS = {"/FlateDecode", "/Fl", "/LZWDecode", "/LZW", "/ASCII85De
                         "/AHx", "/RunLengthDecode", "/RL"}  # only ways of packing: compared once decoded
 _PDF_PACKING_KEYS = ("/Length", "/Filter", "/DecodeParms", "/DL")  # a decoded stream needs these no more
 _ORIENTATION = 274  # EXIF's Orientation tag
-
-
-@dataclass(frozen=True)
-class ContentFingerprint:
-    """A file's content fingerprint. `sha256` is None when the content cannot be read: `note` says why, and the file
-    is only compared by its bytes."""
-
-    method: str
-    sha256: str | None
-    left_out: dict[str, str | None] = field(default_factory=dict)  # the fields left out and their values
-    note: str | None = None
 
 
 class _Unreadable(Exception):

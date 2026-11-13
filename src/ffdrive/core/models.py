@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
@@ -12,7 +12,7 @@ PlaceKind = Literal["shared_site", "personal_drive", "recording_platform", "fold
 PLACE_KINDS: tuple[PlaceKind, ...] = get_args(PlaceKind)
 
 # The states of the files present in a place, the ones every total counts: they take space whether or not they can
-# be read. Binned and removed files are not present.
+# be read. Removed files are not present.
 PRESENT_STATES: tuple[str, ...] = ("active", "empty", "unreadable")
 
 
@@ -114,6 +114,17 @@ class FigureRecord:
     width: int  # the picture's own size in pixels
     height: int
     bbox: tuple[float, float, float, float]  # where it sits on the page, in points
+
+
+@dataclass(frozen=True)
+class ContentFingerprint:
+    """A file's content fingerprint, made by storage/content.py. `sha256` is None when the content cannot be read:
+    `note` says why, and the file is only compared by its bytes."""
+
+    method: str
+    sha256: str | None
+    left_out: dict[str, str | None] = field(default_factory=dict)  # the fields left out and their values
+    note: str | None = None
 
 
 @dataclass(frozen=True)

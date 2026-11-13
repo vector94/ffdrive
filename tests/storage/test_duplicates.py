@@ -7,7 +7,7 @@ from PIL import Image
 
 from conftest import place_with
 from ffdrive.storage.duplicates import KEEP_ORDER, find_duplicates
-from ffdrive.storage.inventory import Inventory
+from ffdrive.db.inventory import Inventory
 from ffdrive.core.models import PLACE_KINDS
 from ffdrive.processing.pdfs import add_pdf
 from ffdrive.core.probe import sha256_of

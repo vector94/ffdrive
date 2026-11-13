@@ -19,7 +19,7 @@ import numpy as np
 import pymupdf
 from PIL import Image, UnidentifiedImageError
 
-from ffdrive.core.catalogue import Catalogue
+from ffdrive.db.catalogue import Catalogue
 from ffdrive.engines import Engines, configured
 from ffdrive.engines.converter.interface import ConversionFailed, OfficeConverter
 from ffdrive.processing.fingerprint import phash_of

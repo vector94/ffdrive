@@ -26,7 +26,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
-from ffdrive.core.catalogue import Catalogue
+from ffdrive.db.catalogue import Catalogue
+from ffdrive.db.inventory import Inventory
 from ffdrive.core.models import FigureRecord, FileRow, ScreenKind
 from ffdrive.core.probe import MediaInfo
 from ffdrive.core.readable import clock, size
@@ -155,7 +156,6 @@ def build_package(catalogue: Catalogue, recording_id: int, info: MediaInfo, out_
     It is built in a hidden folder next to it and then put in place, so a stopped run leaves no half
     package, and only a package of this same recording is ever replaced.
     """
-    from ffdrive.storage.inventory import Inventory
     from ffdrive.processing.library import recording_document  # it reads the recording in order, as the viewer shows it
 
     package_dir = package_dir_for(info, out_dir)
@@ -206,8 +206,6 @@ def build_document_package(catalogue: Catalogue, source_id: int, out_dir: Path) 
     """Write the package of a document or a picture: manifest.json, with each page pointing to the file's page and
     holding its text, and the pictures embedded in it, copied into figures/. Built and put in place as a recording's
     package is."""
-    from ffdrive.storage.inventory import Inventory
-
     source = catalogue.source(source_id)
     package_dir = package_folder(out_dir, source.path, source.sha256)
     building = _start(out_dir, package_dir)
