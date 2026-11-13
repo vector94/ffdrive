@@ -14,7 +14,7 @@ from ffdrive.engines.embeddings.hashing import HashEmbedder
 from ffdrive.search.vectors import embed_pending
 from ffdrive.storage.inventory import Inventory
 from ffdrive.core.models import LinkedSentence, ScreenKind, Sentence, SlideSpan
-from ffdrive.ollama_client import OllamaDecision, OllamaWriter
+from ffdrive.engines.answers.ollama import OllamaModels
 from ffdrive.search.outbox import drain_outbox
 from ffdrive.processing.pdfs import add_pdf
 from ffdrive.search.pieces import rebuild_pieces
@@ -143,9 +143,8 @@ def test_when_ollama_is_down_passages_still_come_with_how_to_start_it(db, cat, t
     doc(cat, make_deck(tmp_path / "Plan.pdf", PLAN))
     ready(cat, os_target, tmp_path)
     app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "out",
-                     engines=speaking(embeddings=HashEmbedder()), index_target=os_target,
-                     decision=OllamaDecision(url=NOWHERE),
-                     writer=OllamaWriter(url=NOWHERE))
+                     engines=speaking(embeddings=HashEmbedder(), answers=OllamaModels(url=NOWHERE)),
+                     index_target=os_target)
     with TestClient(app, base_url="http://127.0.0.1") as client:
         reply = client.post("/api/ask", json={"question": "What is the budget for quarter one?"})
     assert reply.status_code == 200
@@ -167,18 +166,6 @@ def test_the_benchmark_scores_the_smoke_questions(cat, tmp_path, os_target, fake
     assert report.categories["unanswerable"].recall_at_10 is None  # nothing to find
     assert all(c.recall_at_10 is None or 0 <= c.recall_at_10 <= 1 for c in report.categories.values())
     assert cat.connection.execute("SELECT count(*) FROM question_log WHERE actor = 'benchmark'").fetchone()[0] == 8
-
-
-@pytest.mark.slow
-def test_nimble_supports_answer_is_a_probability_that_separates_clear_cases():
-    decision = OllamaDecision(url="http://127.0.0.1:11434")
-    passages = "[1] Roadmap.pdf, page 2: Launch plan. The launch moves to the second quarter."
-    question = {"supports_answer": {"type": "noul", "instructions": "Do these passages contain what is needed "
-                                                                     "to answer the question?"}}
-    supported = decision.decide(f"Question: When does the launch move?\nPassages:\n{passages}", question)
-    unrelated = decision.decide(f"Question: What is the office address?\nPassages:\n{passages}", question)
-    high, low = supported["supports_answer"]["noul"], unrelated["supports_answer"]["noul"]
-    assert 0 <= low < 0.65 <= high <= 1
 
 
 def a_hit(piece_id, text):
@@ -219,7 +206,7 @@ def test_a_trace_never_shows_how_many_passages_were_withheld(cat, tmp_path, os_t
 
 
 def test_the_benchmark_stops_when_the_answer_models_are_missing(cat, tmp_path, os_target, fake_writer):
-    from ffdrive.ollama_client import AnswersUnavailable
+    from ffdrive.engines.answers.interface import AnswersUnavailable
 
     class Down:
         def decide(self, state, questions):

@@ -22,7 +22,7 @@ from psycopg.types.json import Jsonb
 
 from ffdrive.core.catalogue import Catalogue
 from ffdrive.engines.embeddings.interface import Embedder
-from ffdrive.ollama_client import AnswersUnavailable, DecisionModel, Writer
+from ffdrive.engines.answers.interface import AnswersUnavailable, DecisionModel, Writer
 from ffdrive.opensearch_index import IndexTarget
 from ffdrive.search.pieces import codes_of
 from ffdrive.search.search import SearchFilters, SearchHit, SearchResult, SearchUnavailable, search_pieces, where_of

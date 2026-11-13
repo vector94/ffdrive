@@ -16,7 +16,7 @@ from pathlib import Path
 from ffdrive.search.ask import answer_question
 from ffdrive.core.catalogue import Catalogue
 from ffdrive.engines.embeddings.interface import Embedder
-from ffdrive.ollama_client import AnswersUnavailable, DecisionModel, Writer
+from ffdrive.engines.answers.interface import AnswersUnavailable, DecisionModel, Writer
 from ffdrive.opensearch_index import IndexTarget
 
 _SHA256 = re.compile(r"[0-9a-f]{64}")

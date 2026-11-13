@@ -366,16 +366,16 @@ def _search(catalogue: Catalogue, args: argparse.Namespace) -> int:
 
 def _ask(catalogue: Catalogue, args: argparse.Namespace) -> int:
     from ffdrive.search.ask import answer_question
-    from ffdrive.ollama_client import OllamaDecision, OllamaWriter
     from ffdrive.opensearch_index import IndexTarget
     from ffdrive.search.outbox import drain_now
     from ffdrive.search.search import SearchUnavailable, where_of
 
+    engines = _engines(args)
     drain_now(catalogue)
     try:
-        answer = answer_question(catalogue, IndexTarget.connect(), _engines(args).embeddings, " ".join(args.words),
-                                 principals=frozenset(args.principal), decision=OllamaDecision(),
-                                 writer=OllamaWriter())
+        answer = answer_question(catalogue, IndexTarget.connect(), engines.embeddings, " ".join(args.words),
+                                 principals=frozenset(args.principal), decision=engines.answers.decision,
+                                 writer=engines.answers.writer)
     except SearchUnavailable as e:
         print(e, file=sys.stderr)
         return 2
@@ -391,15 +391,16 @@ def _ask(catalogue: Catalogue, args: argparse.Namespace) -> int:
 
 def _benchmark(catalogue: Catalogue, args: argparse.Namespace) -> int:
     from ffdrive.search.benchmark import format_report, run_benchmark
-    from ffdrive.ollama_client import AnswersUnavailable, OllamaDecision, OllamaWriter
+    from ffdrive.engines.answers.interface import AnswersUnavailable
     from ffdrive.opensearch_index import IndexTarget
     from ffdrive.search.outbox import drain_now
     from ffdrive.search.search import SearchUnavailable
 
+    engines = _engines(args)
     drain_now(catalogue)
     try:
-        report = run_benchmark(catalogue, IndexTarget.connect(), _engines(args).embeddings, args.path,
-                               decision=OllamaDecision(), writer=OllamaWriter(),
+        report = run_benchmark(catalogue, IndexTarget.connect(), engines.embeddings, args.path,
+                               decision=engines.answers.decision, writer=engines.answers.writer,
                                principals=frozenset(args.principal) | {"*"})
     except (SearchUnavailable, AnswersUnavailable) as e:
         print(f"No benchmark: {e}", file=sys.stderr)
@@ -472,12 +473,11 @@ def _app(args: argparse.Namespace) -> int:
 
 
     url = f"http://127.0.0.1:{args.port}"
-    from ffdrive.ollama_client import OllamaDecision, OllamaWriter
     from ffdrive.opensearch_index import IndexTarget
 
     web = create_app(data_dir=args.data, out_dir=args.out or args.data / "out", engines=_engines(args),
                      database_url=args.db, index_target=IndexTarget.connect(),
-                     principals=frozenset(args.principal), decision=OllamaDecision(), writer=OllamaWriter())
+                     principals=frozenset(args.principal))
     if not args.no_browser:
         threading.Timer(1.5, webbrowser.open, (url,)).start()
     print(f"ffdrive is running at {url} (press Ctrl+C to stop)")
