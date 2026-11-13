@@ -9,7 +9,8 @@ from conftest import NOWHERE, place_with
 from decks import REV_B, REV_C, make_deck
 from fakes import speaking
 from signing_in import signed_in
-from ffdrive.search.ask import answer_question, question_trace
+from ffdrive.engines.answers.interface import AnswersUnavailable
+from ffdrive.search.ask import FOLLOW_UP_SYSTEM, Turn, answer_question, question_trace
 from ffdrive.search.benchmark import run_benchmark
 from ffdrive.engines.embeddings.hashing import HashEmbedder
 from ffdrive.search.vectors import embed_pending
@@ -361,3 +362,95 @@ def test_mvp_benchmark_covers_all_six_categories_and_scores_cleanly(cat, tmp_pat
     assert report.overall.nothing_found_correct == 1.0
     assert report.overall.recall_at_10 == 1.0
     assert report.categories["superseded_trap"].citation_precision == 1.0
+
+
+# --- a conversation: follow-up questions, and small talk ---------------------------------------------------------------
+
+class ConversationWriter:
+    """Reads a follow-up as told, and answers as told; every call remembered."""
+
+    def __init__(self, read_as: str, reply: str):
+        self.read_as, self.reply, self.calls = read_as, reply, []
+
+    def write(self, system: str, user: str) -> str:
+        self.calls.append((system, user))
+        return self.read_as if system == FOLLOW_UP_SYSTEM else self.reply
+
+
+class DownWriter:
+    def write(self, system: str, user: str) -> str:
+        raise AnswersUnavailable("start it with: ollama serve")
+
+
+def launch_talk(cat, tmp_path, os_target):
+    roadmap = make_deck(tmp_path / "Roadmap.pdf", ["Kickoff", "Launch plan"])
+    scan_place(cat, place_with(tmp_path / "team", roadmap), name="team")
+    talk(cat, tmp_path, add_pdf(cat, roadmap)[1], "The launch moves to the second quarter.")
+    ready(cat, os_target, tmp_path)
+
+
+def test_a_follow_up_is_searched_and_answered_as_a_question_that_stands_on_its_own(cat, tmp_path, os_target,
+                                                                                  fake_decision):
+    launch_talk(cat, tmp_path, os_target)
+    writer = ConversationWriter("When does the launch move?", "It moves to the second quarter [1].")
+    history = [Turn("What is on the launch plan slide?", "The launch plan for the product [1].")]
+    answer = answer_question(cat, os_target, HashEmbedder(), "and when does it move?", principals=GUEST,
+                             decision=fake_decision(), writer=writer, history=history)
+    assert answer.status == "answered"
+    system, user = writer.calls[0]
+    assert system == FOLLOW_UP_SYSTEM
+    assert "What is on the launch plan slide?" in user and "and when does it move?" in user
+    assert {"step": "follow-up", "question": "When does the launch move?"} in answer.steps
+    assert "When does the launch move?" in writer.calls[-1][1]  # the answer is written for the full question
+    assert question_trace(cat, answer.trace_id, principals=GUEST)["query"] == "and when does it move?"  # as asked
+
+
+def test_without_the_writer_a_follow_up_is_searched_with_the_question_before_it(cat, tmp_path, os_target,
+                                                                               fake_decision):
+    launch_talk(cat, tmp_path, os_target)
+    answer = answer_question(cat, os_target, HashEmbedder(), "and when does it move?", principals=GUEST,
+                             decision=fake_decision(), writer=DownWriter(),
+                             history=[Turn("What does the launch plan say?", "Nothing in the files answers this.")])
+    assert {"step": "follow-up", "question": "What does the launch plan say? and when does it move?"} in answer.steps
+    assert answer.status == "passages" and answer.hits
+
+
+def test_a_question_without_a_conversation_is_searched_as_it_is(cat, tmp_path, os_target, fake_decision):
+    launch_talk(cat, tmp_path, os_target)
+    writer = ConversationWriter("never used", "It moves to the second quarter [1].")
+    answer = answer_question(cat, os_target, HashEmbedder(), "When does the launch move?", principals=GUEST,
+                             decision=fake_decision(), writer=writer)
+    assert [system for system, _ in writer.calls] != [] and FOLLOW_UP_SYSTEM not in [s for s, _ in writer.calls]
+    assert not [step for step in answer.steps if step.get("step") == "follow-up"]
+
+
+@pytest.mark.parametrize("said", ["Hello!", "hi there", "Thanks", "what can you do?"])
+def test_small_talk_gets_a_friendly_reply_without_searching(cat, fake_decision, fake_writer, said):
+    writer = fake_writer("never used")
+    answer = answer_question(cat, None, None, said, principals=GUEST, decision=fake_decision(), writer=writer)
+    assert (answer.status, answer.citations, answer.hits) == ("chat", [], [])
+    assert answer.text and writer.calls == []
+
+
+def test_a_real_question_that_starts_like_small_talk_is_still_searched(cat, tmp_path, os_target, fake_decision,
+                                                                      fake_writer):
+    launch_talk(cat, tmp_path, os_target)
+    answer = answer_question(cat, os_target, HashEmbedder(), "Hi, when does the launch move?", principals=GUEST,
+                             decision=fake_decision(), writer=fake_writer("It moves to the second quarter [1]."))
+    assert answer.status == "answered"
+
+
+def test_the_ask_api_greets_and_takes_the_conversation_so_far(db, cat, tmp_path, os_target):
+    doc(cat, make_deck(tmp_path / "Plan.pdf", PLAN))
+    ready(cat, os_target, tmp_path)
+    app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "out",
+                     engines=speaking(embeddings=HashEmbedder(), answers=OllamaModels(url=NOWHERE),
+                                      search_index=os_target))
+    with signed_in(TestClient(app, base_url="http://127.0.0.1")) as client:
+        hello = client.post("/api/ask", json={"question": "Hello"})
+        follow = client.post("/api/ask", json={"question": "and for quarter two?", "history": [
+            {"question": "What is the budget for quarter one?", "answer": "120 thousand [1]."}]})
+        too_long = client.post("/api/ask", json={"question": "and?", "history": [{"question": "q", "answer": "a"}] * 21})
+    assert hello.status_code == 200 and hello.json()["status"] == "chat" and hello.json()["text"]
+    assert follow.status_code == 200 and follow.json()["status"] == "passages" and follow.json()["hits"]
+    assert too_long.status_code == 422

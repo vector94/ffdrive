@@ -27,7 +27,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from ffdrive.core import db
 from ffdrive.core.catalogue import Catalogue, SourceInUseError
 from ffdrive.core.settings import SETTINGS_FILE, default_settings_path
-from ffdrive.search.ask import answer_question, log_search, question_trace
+from ffdrive.search.ask import Turn, answer_question, log_search, question_trace
 from ffdrive.search.export import (BUNDLE_NAME, ExportFormat, build_clean_corpus, export_summary,
                                    format_clean_export, write_bundle)
 from ffdrive.cleanup.propose import refresh_proposals
@@ -434,7 +434,8 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
                                 before=request.before, include_older_versions=request.include_older_versions)
         try:
             answer = answer_question(cat, index, embedder, request.question, principals=who,
-                                     decision=decision, writer=writer, filters=filters)
+                                     decision=decision, writer=writer, filters=filters,
+                                     history=[Turn(turn.question, turn.answer) for turn in request.history])
         except SearchUnavailable as e:
             raise HTTPException(503, str(e)) from None
         return AskReply(status=answer.status, text=answer.text, citations=[asdict(c) for c in answer.citations],

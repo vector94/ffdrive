@@ -525,8 +525,15 @@ class SearchReply(BaseModel):
     trace_id: str | None = None
 
 
+class AskTurn(BaseModel):
+    """An earlier question in the conversation, and the answer it got."""
+    question: str = Field(max_length=2_000)
+    answer: str = Field(max_length=8_000)
+
+
 class AskRequest(BaseModel):
     question: str
+    history: list[AskTurn] = Field(default_factory=list, max_length=20)  # the turns before, oldest first
     places: list[str] | None = None
     kinds: list[Literal["recording", "pdf", "pptx", "document", "image"]] | None = None
     after: date | None = None
@@ -544,7 +551,7 @@ class CitationReply(BaseModel):
 
 
 class AskReply(BaseModel):
-    status: Literal["answered", "nothing_found", "passages"]  # passages: the answer models are not available
+    status: Literal["answered", "nothing_found", "passages", "chat"]  # passages: no answer models; chat: small talk
     text: str | None
     citations: list[CitationReply]
     hits: list[SearchHitReply]  # the passages it came from; for nothing found, the closest ones

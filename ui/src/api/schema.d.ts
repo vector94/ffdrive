@@ -1275,7 +1275,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "answered" | "nothing_found" | "passages";
+            status: "answered" | "nothing_found" | "passages" | "chat";
             /** Text */
             text: string | null;
             /** Trace Id */
@@ -1287,6 +1287,8 @@ export interface components {
             after?: string | null;
             /** Before */
             before?: string | null;
+            /** History */
+            history?: components["schemas"]["AskTurn"][];
             /**
              * Include Older Versions
              * @default false
@@ -1296,6 +1298,16 @@ export interface components {
             kinds?: ("recording" | "pdf" | "pptx" | "document" | "image")[] | null;
             /** Places */
             places?: string[] | null;
+            /** Question */
+            question: string;
+        };
+        /**
+         * AskTurn
+         * @description An earlier question in the conversation, and the answer it got.
+         */
+        AskTurn: {
+            /** Answer */
+            answer: string;
             /** Question */
             question: string;
         };

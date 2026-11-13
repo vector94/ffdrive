@@ -147,7 +147,8 @@
             "enum": [
               "answered",
               "nothing_found",
-              "passages"
+              "passages",
+              "chat"
             ],
             "title": "Status",
             "type": "string"
@@ -205,6 +206,14 @@
             ],
             "title": "Before"
           },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/AskTurn"
+            },
+            "maxItems": 20,
+            "title": "History",
+            "type": "array"
+          },
           "include_older_versions": {
             "default": false,
             "title": "Include Older Versions",
@@ -254,6 +263,27 @@
           "question"
         ],
         "title": "AskRequest",
+        "type": "object"
+      },
+      "AskTurn": {
+        "description": "An earlier question in the conversation, and the answer it got.",
+        "properties": {
+          "answer": {
+            "maxLength": 8000,
+            "title": "Answer",
+            "type": "string"
+          },
+          "question": {
+            "maxLength": 2000,
+            "title": "Question",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question",
+          "answer"
+        ],
+        "title": "AskTurn",
         "type": "object"
       },
       "BinDays": {

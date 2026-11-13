@@ -8,6 +8,10 @@
 4. Otherwise the writer gets the passages as numbered sources, newest first, and must cite each claim. Citations to
    no source are removed; an answer left citing nothing is "nothing found".
 
+In a conversation, a follow-up such as "and when does it move?" is first read in the light of the turns before it,
+by the writer, as a question that stands on its own; that question is searched and answered, and the trace says how
+it was read. Small talk ("hello", "thanks", "what can you do?") gets a friendly reply and searches nothing.
+
 Every question is logged step by step (design/logging.md); a trace that showed or cited a piece the caller may not
 open is never shown to them (logging rule 3).
 """
@@ -16,6 +20,7 @@ from __future__ import annotations
 import re
 import time
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from psycopg.types.json import Jsonb
@@ -53,6 +58,39 @@ WRITER_SYSTEM = (
     "say only that they do not. Answer in a few sentences.")
 
 
+MAX_TURNS = 3  # the turns before a follow-up that the writer reads it with
+TURN_CHARS = 600  # of each earlier answer shown to the writer
+QUESTION_CHARS = 400  # the longest question a follow-up is read as
+FOLLOW_UP_SYSTEM = (
+    "You rewrite a follow-up question from a conversation about an organisation's recordings and documents so that "
+    "it stands on its own for a search. Use the earlier questions and answers only to fill in what the follow-up "
+    "refers to, such as 'it', 'that slide' or 'the second one'. Keep codes, names and numbers exactly as written. If "
+    "the follow-up already stands on its own, return it unchanged. Return only the question, on one line.")
+
+# Small talk gets a friendly reply and searches nothing: only these whole messages, never a question that starts so.
+_GREETINGS = {"hi", "hello", "hey", "hej", "hiya", "hi there", "hello there", "hey there", "good morning",
+              "good afternoon", "good evening"}
+_THANKS = {"thanks", "thank you", "thank you very much", "thanks a lot", "many thanks", "ok", "okay", "great",
+           "cool", "nice", "perfect", "bye", "goodbye", "cheers"}
+_ABOUT = {"who are you", "what are you", "what can you do", "what do you do", "how does this work", "help",
+          "how do i use this", "what can i ask", "what can i ask you"}
+GREETING_REPLY = ("Hello! Ask me anything about the recordings and documents you can open: what was said in a "
+                  "meeting, what a slide shows, or what changed between two versions of a deck. I answer only from "
+                  "your files, and every answer links to its sources.")
+THANKS_REPLY = "You're welcome. Ask another question whenever you like."
+ABOUT_REPLY = ("I answer questions from your organisation's recordings and documents: what was said, what the "
+               "slides show, and which version says what. Each answer cites its sources, so you can open the exact "
+               "moment of a recording or page of a document. If your files don't hold the answer, I say so instead "
+               "of guessing.")
+
+
+@dataclass(frozen=True)
+class Turn:
+    """An earlier question in a conversation, and the answer it got."""
+    question: str
+    answer: str
+
+
 @dataclass(frozen=True)
 class Citation:
     n: int
@@ -76,14 +114,24 @@ class Answer:
 
 def answer_question(catalogue: Catalogue, index: SearchIndex, embedder: Embedder | None, question: str, *,
                     principals: frozenset[str], decision: DecisionModel, writer: Writer, actor: str = "user",
-                    filters: SearchFilters | None = None) -> Answer:
+                    filters: SearchFilters | None = None, history: Sequence[Turn] = ()) -> Answer:
+    """The answer to `question`. With `history`, the turns of the conversation before it, a follow-up is first read
+    as a question that stands on its own; the log keeps the question as asked."""
     started, trace_id, steps = time.monotonic(), uuid.uuid4().hex, []
+    friendly = small_talk(question)
+    if friendly is not None:
+        return Answer("chat", friendly, [], [], trace_id)
+    asked = question
+    read_as: list[dict] = []
+    if history:
+        question = standalone_question(writer, question, history)
+        read_as.append({"step": "follow-up", "question": question})
     try:
         result = search_pieces(catalogue, index, embedder, question, principals=principals, filters=filters)
     except SearchUnavailable:
-        _log(catalogue, trace_id, actor, principals, question, "ask", steps, "failed", None, [], [], started)
+        _log(catalogue, trace_id, actor, principals, asked, "ask", read_as, "failed", None, [], [], started)
         raise
-    hits, steps = result.hits, list(result.steps)
+    hits, steps = result.hits, read_as + list(result.steps)
     answer = Answer("nothing_found", None, [], hits, trace_id, steps=steps)
     try:
         supports = _supports(decision, question, hits, steps) if hits else 0.0
@@ -119,9 +167,40 @@ def answer_question(catalogue: Catalogue, index: SearchIndex, embedder: Embedder
     except AnswersUnavailable as e:
         answer.status, answer.message = "passages", str(e)
         steps.append({"step": "answers", "detail": str(e)})
-    _log(catalogue, trace_id, actor, principals, question, "ask", steps, answer.status, answer.text,
+    _log(catalogue, trace_id, actor, principals, asked, "ask", steps, answer.status, answer.text,
          [hit.piece_id for hit in answer.hits], [c.piece_id for c in answer.citations], started)
     return answer
+
+
+def small_talk(message: str) -> str | None:
+    """A friendly reply to a greeting, a thanks or a question about what this assistant does; None for anything else,
+    which is searched. Only the whole message counts, so "hi, when does the launch move?" is a question."""
+    said = " ".join(re.findall(r"[a-z']+", message.lower()))
+    if said in _GREETINGS:
+        return GREETING_REPLY
+    if said in _THANKS:
+        return THANKS_REPLY
+    if said in _ABOUT:
+        return ABOUT_REPLY
+    return None
+
+
+def standalone_question(writer: Writer, question: str, history: Sequence[Turn]) -> str:
+    """The follow-up `question` read as a question that stands on its own, by the writer, in the light of the last
+    MAX_TURNS turns. Without the writer, or when it gives nothing usable, the question before it and this one
+    together, so the search still has what the follow-up refers to."""
+    recent = list(history)[-MAX_TURNS:]
+    if not recent:
+        return question
+    conversation = "\n\n".join(f"Question: {turn.question.strip()}\nAnswer: {turn.answer.strip()[:TURN_CHARS]}"
+                                for turn in recent)
+    try:
+        reply = writer.write(FOLLOW_UP_SYSTEM, f"Conversation so far:\n{conversation}\n\nFollow-up: {question.strip()}")
+    except AnswersUnavailable:
+        reply = ""
+    read_as = next((line.strip().strip('"“”').removeprefix("Question:").strip()
+                    for line in reply.splitlines() if line.strip()), "")
+    return read_as[:QUESTION_CHARS] if read_as else f"{recent[-1].question.strip()} {question.strip()}"
 
 
 def log_search(catalogue: Catalogue, query: str, principals: frozenset[str], result: SearchResult, started: float,

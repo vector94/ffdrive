@@ -1,7 +1,8 @@
-import { HardDrive, Library, Search, Settings, Shrink, Users } from "lucide-react";
+import { HardDrive, Library, MessageCircle, Search, Settings, Shrink, Users } from "lucide-react";
 import { ADMIN_VIEWS } from "../lib/route";
 
 const VIEWS = [
+  { view: "ask", label: "Ask", Icon: MessageCircle },
   { view: "library", label: "Library", Icon: Library },
   { view: "search", label: "Search", Icon: Search },
   { view: "storage", label: "Storage", Icon: HardDrive },

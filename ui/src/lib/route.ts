@@ -1,9 +1,11 @@
 import { useMemo, useSyncExternalStore } from "react";
 
-/** Where the page is, from the address's hash: #/library (the default), #/search (?q=<what to search for>),
+/** Where the page is, from the address's hash: #/ask (a conversation with the files), #/library (the default),
+ * #/search (?q=<what to search for>),
  * #/storage, #/cleanup, #/users, #/settings, and a file in the library: #/library/<id>, at a time (?t=<seconds>), at a page
  * (?page=<n>) or compared with another version (?compare=<id>). */
 export type Route =
+  | { view: "ask" }
   | { view: "library" }
   | { view: "search"; q: string | null }
   | { view: "storage" }
@@ -17,6 +19,7 @@ export const ADMIN_VIEWS: ReadonlySet<Route["view"]> = new Set(["storage", "clea
 
 export function parseRoute(hash: string): Route {
   const [path, query = ""] = hash.replace(/^#/, "").split("?", 2);
+  if (path === "/ask") return { view: "ask" };
   if (path === "/storage") return { view: "storage" };
   if (path === "/search") {
     const q = new URLSearchParams(query).get("q");

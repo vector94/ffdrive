@@ -40,6 +40,8 @@ function describe(step: Record<string, unknown>): string {
       const codes = (step.codes as string[] | undefined)?.length ? `; codes ${(step.codes as string[]).join(", ")}` : "";
       return `OpenSearch: ${how}${codes}; ${step.found} found${ms}${step.note ? ` (${step.note})` : ""}.`;
     }
+    case "follow-up":
+      return `Read with the conversation as: "${String(step.question)}"`;
     case "extra search":
       return `Another search, for "${step.query}": ${step.found} found.`;
     case "decide":
