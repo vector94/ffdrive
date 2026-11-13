@@ -1,0 +1,15 @@
+# Which engine each family uses: the name of a folder under src/ffdrive/engines/<family>/. A family left out here uses
+# today's engine.
+[engines]
+speech = "faster_whisper"
+video = "stretches"
+ocr = "tesseract"
+converter = "libreoffice"
+embeddings = "embeddinggemma"
+answers = "ollama"
+search_index = "opensearch"
+shrink = "standard"
+
+# Each engine's own options go in a table of their own, such as:
+# [options.speech.faster_whisper]
+# model = "large-v3-turbo"
