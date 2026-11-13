@@ -15,6 +15,8 @@ function storage(replies: Record<string, Reply> = {}): Route {
     "/api/places": { body: [] },
     "/api/tree": { body: [] },
     "/api/duplicates": { body: [], total: 0 },
+    "/api/subclips": { body: [], total: 0 },
+    "/api/near-duplicates": { body: [], total: 0 },
     "/api/savings": { body: NOTHING_SCANNED },
   };
   return (url) => replies[url.pathname] ?? base[url.pathname];
@@ -375,4 +377,135 @@ test("space map switches across multiple scanned places and shows an All places 
   await user.click(within(switcher).getByRole("button", { name: /Personal drive/ }));
   expect(within(map).getByRole("img", { name: "Folder size map for Personal drive" })).toBeInTheDocument();
   expect(within(map).getByText("Thesis.pdf")).toBeInTheDocument();
+});
+
+test("savings panel renders three clean-up scenarios, bin status, and processing cost vs storage saved", async () => {
+  serve(storage({
+    "/api/savings": {
+      body: {
+        before_bytes: 1_000_000_000,
+        after_bytes: 250_000_000,
+        saved_bytes: 750_000_000,
+        saved_share: 0.75,
+        by_cause: { duplicates: 300_000_000, "smaller versions": 460_000_000 },
+        own_data_bytes: 10_000_000,
+        bin_bytes: 120_000_000,
+        cleaned_in_bin_freed_bytes: 115_000_000,
+        purged_bytes: 80_000_000,
+        scenarios: [
+          {
+            key: "duplicates_only",
+            name: "Duplicates only",
+            what: "Remove duplicate copies and empty files; keep every original untouched",
+            after_bytes: 820_000_000,
+            saved_bytes: 300_000_000,
+            saved_share: 0.268,
+            estimated: false,
+          },
+          {
+            key: "balanced",
+            name: "Balanced clean-up",
+            what: "Duplicates removed plus low-importance recordings and PDFs replaced with compact versions",
+            after_bytes: 370_000_000,
+            saved_bytes: 750_000_000,
+            saved_share: 0.67,
+            estimated: true,
+          },
+          {
+            key: "maximum",
+            name: "Maximum shrinkage",
+            what: "Duplicates removed and every recording, PDF and oversized picture replaced with its compact version",
+            after_bytes: 220_000_000,
+            saved_bytes: 900_000_000,
+            saved_share: 0.804,
+            estimated: true,
+          },
+        ],
+        compute: {
+          processed_files: 3,
+          processing_seconds: 18.4,
+          estimated_total_seconds: 24.0,
+          compute_cost_eur: 0.0005,
+          annual_storage_saved_eur: 0.1875,
+        },
+      },
+    },
+  }));
+  render(<StorageView />);
+  expect(await screen.findByText("Clean-up & bin status")).toBeInTheDocument();
+  expect(screen.getByText(/120\.0 MB is waiting in the bin/)).toBeInTheDocument();
+  expect(screen.getByText(/80\.0 MB has been permanently freed from disk/)).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Three clean-up scenarios" })).toBeInTheDocument();
+  expect(screen.getByText("Duplicates only")).toBeInTheDocument();
+  expect(screen.getByText("Balanced clean-up")).toBeInTheDocument();
+  expect(screen.getByText("Maximum shrinkage")).toBeInTheDocument();
+  expect(screen.getByText("80.4%")).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Processing cost vs storage saved" })).toBeInTheDocument();
+  expect(screen.getByText(/3 files processed in 18\.4s/)).toBeInTheDocument();
+});
+
+test("video sub-clips and near-duplicate revised decks are surfaced with 4-gate status and revision badges", async () => {
+  serve(storage({
+    "/api/subclips": {
+      body: [
+        {
+          child_content_id: 11,
+          parent_content_id: 10,
+          child: { place_name: "Personal drive", place_kind: "personal_drive", path: "/home/Highlight_30m.mp4" },
+          parent: { place_name: "Team site", place_kind: "shared_site", path: "/team/Townhall_Full_60m.mp4" },
+          child_size_bytes: 280_000_000,
+          parent_size_bytes: 620_000_000,
+          child_duration_s: 1800,
+          parent_duration_s: 3600,
+          offset_s: 720,
+          end_s: 2520,
+          matched_share: 0.99,
+          audio_coverage: 0.99,
+          visual_coverage: 0.98,
+          max_unmatched_s: 0,
+          quality_ok: true,
+          extraction_verified: true,
+          ready_to_clean: true,
+          block_reason: null,
+        },
+      ],
+      total: 1,
+    },
+    "/api/near-duplicates": {
+      body: [
+        {
+          older_content_id: 21,
+          newer_content_id: 22,
+          older: { place_name: "Team site", place_kind: "shared_site", path: "/team/Branch_Network_final2.pptx" },
+          newer: { place_name: "Team site", place_kind: "shared_site", path: "/team/Branch_Network_final.pptx" },
+          older_size_bytes: 16_000_000,
+          newer_size_bytes: 17_000_000,
+          older_revision: "A",
+          newer_revision: "B",
+          doc_number: "6/221 09-ABC 100 0001",
+          older_slides: 25,
+          newer_slides: 28,
+          shared_slides: 25,
+          added_slides: 3,
+          changed_slides: 0,
+          removed_slides: 0,
+          similarity: 1.0,
+          in_library: true,
+          summary: "Rev A → Rev B (6/221 09-ABC 100 0001); 25 unchanged, 3 added",
+        },
+      ],
+      total: 1,
+    },
+  }));
+  render(<StorageView />);
+  const subclipSec = (await screen.findByRole("heading", { name: "Video sub-clips" })).closest("section")!;
+  expect(within(subclipSec).getByText("Highlight_30m.mp4")).toBeInTheDocument();
+  expect(within(subclipSec).getByText("4/4 gates verified")).toBeInTheDocument();
+  expect(within(subclipSec).getByText(/Taken from Townhall_Full_60m\.mp4 \(12:00–42:00 of 1:00:00\)/)).toBeInTheDocument();
+
+  const nearSec = screen.getByRole("heading", { name: "Near-duplicate & revised files" }).closest("section")!;
+  expect(within(nearSec).getByText("Branch_Network_final2.pptx → Branch_Network_final.pptx")).toBeInTheDocument();
+  expect(within(nearSec).getByText("Rev A → Rev B")).toBeInTheDocument();
+  expect(within(nearSec).getByRole("link", { name: "Open & compare revisions in Library" }))
+    .toHaveAttribute("href", "#/library/22");
 });

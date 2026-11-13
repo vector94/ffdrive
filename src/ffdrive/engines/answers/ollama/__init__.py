@@ -84,7 +84,7 @@ class OllamaWriter:
     def write(self, system: str, user: str) -> str:
         try:
             reply = httpx.post(f"{self.url}/api/chat", timeout=WRITE_TIMEOUT_S, json={
-                "model": self.model, "stream": False, "options": {"temperature": 0.1},
+                "model": self.model, "stream": False, "keep_alive": "30m", "options": {"temperature": 0.1},
                 "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]})
         except httpx.HTTPError:
             raise _unavailable(self.model) from None

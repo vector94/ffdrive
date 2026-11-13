@@ -9,7 +9,7 @@ import { serve } from "./serve";
 const HEALTHY: Health = {
   postgres: "ok", message: "The database is running.", search: "ok", search_message: "Search is running.",
   answers: "ok", answers_message: "Answers are available.", index_waiting: 0, meaning: "ok",
-  meaning_message: "Search by meaning is on.",
+  meaning_message: "Search by meaning is on.", viewing_as: "Everyone", principals: ["*"],
 };
 const TECHNICAL = /OpenSearch|BM25|RRF|EmbeddingGemma|nimble|gemma4/;
 const ADMIN = { name: "Asif", role: "admin" };
@@ -170,4 +170,25 @@ test("choosing a place narrows the search to it", async () => {
   const sent = () => fetch.mock.calls.filter(([url]) => String(url).endsWith("/api/search"))
     .map(([, init]) => JSON.parse(String(init?.body)).places);
   await waitFor(() => expect(sent()).toEqual([undefined, ["Team site"]])); // every place, then the one chosen
+});
+
+test("the clean export bar summarises deduplicated passages and offers JSONL and Markdown downloads", async () => {
+  server({
+    "GET /api/places": [],
+    "GET /api/export/summary": {
+      items: 4,
+      passages: 18,
+      unique_slides: 11,
+      deduplicated_slide_uses: 5,
+      deduplicated_file_copies: 2,
+    },
+  });
+  render(<SearchView q={null} health={HEALTHY} />);
+  const bar = await screen.findByRole("region", { name: "Clean data for AI and analytics" });
+  expect(within(bar).getByText(/4 files · 18 passages · 11 unique slides/)).toBeInTheDocument();
+  expect(within(bar).getByText(/5 repeated slide uses deduplicated/)).toBeInTheDocument();
+  expect(within(bar).getByText(/2 duplicate copies collapsed/)).toBeInTheDocument();
+  expect(within(bar).getByRole("link", { name: "Download JSONL" })).toHaveAttribute("href", "/api/export?format=jsonl");
+  expect(within(bar).getByRole("link", { name: "Download Markdown" })).toHaveAttribute("href", "/api/export?format=markdown");
+  expect(bar.textContent).not.toMatch(TECHNICAL);
 });

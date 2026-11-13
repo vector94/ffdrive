@@ -64,6 +64,7 @@ class FileLeafReply(BaseModel):
     path: str
     bytes: int
     kind: ContentKind
+    important: bool = False
 
 
 class FolderNodeReply(BaseModel):
@@ -109,12 +110,73 @@ class DuplicateGroupReply(BaseModel):
     differs_in: list[str]  # the fields the content fingerprint leaves out whose values differ between the copies
 
 
+class SubclipReply(BaseModel):
+    child_content_id: int
+    parent_content_id: int
+    child: CopyReply
+    parent: CopyReply
+    child_size_bytes: int
+    parent_size_bytes: int
+    child_duration_s: float
+    parent_duration_s: float
+    offset_s: float
+    end_s: float
+    matched_share: float
+    audio_coverage: float
+    visual_coverage: float
+    max_unmatched_s: float
+    quality_ok: bool
+    extraction_verified: bool
+    ready_to_clean: bool
+    block_reason: str | None
+
+
+class NearDuplicateReply(BaseModel):
+    older_content_id: int
+    newer_content_id: int
+    older: CopyReply
+    newer: CopyReply
+    older_size_bytes: int
+    newer_size_bytes: int
+    older_revision: str | None
+    newer_revision: str | None
+    doc_number: str | None
+    older_slides: int
+    newer_slides: int
+    shared_slides: int
+    added_slides: int
+    changed_slides: int
+    removed_slides: int
+    similarity: float
+    in_library: bool
+    summary: str
+
+
 class FileSavingReply(BaseModel):
     path: str
     place_name: str
     before_bytes: int
     after_bytes: int
     cause: Literal["duplicate", "smaller version", "kept"]
+
+
+class ScenarioSavingReply(BaseModel):
+    key: Literal["duplicates_only", "balanced", "maximum"]
+    name: str
+    what: str
+    before_bytes: int
+    after_bytes: int
+    saved_bytes: int
+    saved_share: float
+    estimated: bool
+
+
+class ComputeCostReply(BaseModel):
+    processed_files: int
+    processing_seconds: float
+    estimated_total_seconds: float
+    compute_cost_eur: float
+    annual_storage_saved_eur: float
 
 
 class SavingsReply(BaseModel):
@@ -124,6 +186,11 @@ class SavingsReply(BaseModel):
     saved_share: float
     by_cause: dict[str, int]
     own_data_bytes: int
+    bin_bytes: int = 0
+    cleaned_in_bin_freed_bytes: int = 0
+    purged_bytes: int = 0
+    scenarios: list[ScenarioSavingReply] = []
+    compute: ComputeCostReply
     files: list[FileSavingReply] | None = None  # only when asked for, with ?files=1
 
 
@@ -357,6 +424,29 @@ class LogEntry(BaseModel):
     data: dict[str, Any]
 
 
+class PersonaOptionReply(BaseModel):
+    name: str
+    principals: list[str]
+
+
+class DemoPersonaRequest(BaseModel):
+    name: str
+
+
+class DemoPersonaReply(BaseModel):
+    viewing_as: str
+    principals: list[str]
+
+
+class ExportSummaryReply(BaseModel):
+    items: int
+    passages: int
+    unique_slides: int
+    deduplicated_slide_uses: int
+    deduplicated_file_copies: int
+    superseded_passages_skipped: int
+
+
 class Health(BaseModel):
     postgres: Literal["ok", "down"]
     message: str
@@ -367,6 +457,9 @@ class Health(BaseModel):
     index_waiting: int  # changes not yet in the search index
     meaning: Literal["ok", "off"]  # search by meaning: off when the search model is not on this laptop
     meaning_message: str
+    viewing_as: str = "Everyone"
+    principals: list[str] = ["*"]
+    demo_personas: list[PersonaOptionReply] | None = None
 
 
 class SearchRequest(BaseModel):

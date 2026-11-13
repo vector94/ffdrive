@@ -59,6 +59,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cleanup/approve-and-run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve And Run */
+        post: operations["approve_and_run_api_cleanup_approve_and_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cleanup/bin": {
         parameters: {
             query?: never;
@@ -127,6 +144,109 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cleanup/expedite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Expedite Marks */
+        post: operations["expedite_marks_api_cleanup_expedite_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cleanup/important": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Important */
+        get: operations["list_important__api_cleanup_important_get"];
+        put?: never;
+        /** Set Important */
+        post: operations["set_important__api_cleanup_important_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cleanup/keep": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Keep Marks */
+        post: operations["keep_marks_api_cleanup_keep_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cleanup/leaver": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Leaver */
+        get: operations["leaver__api_cleanup_leaver_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cleanup/leaver/propose": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Leaver Propose */
+        post: operations["leaver_propose__api_cleanup_leaver_propose_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cleanup/leaver/targets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Leaver Targets */
+        get: operations["leaver_targets__api_cleanup_leaver_targets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cleanup/marks": {
         parameters: {
             query?: never;
@@ -188,6 +308,23 @@ export interface paths {
         };
         /** History */
         get: operations["history_api_cleanup_marks__mark_id__history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cleanup/notices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Notices */
+        get: operations["notices_api_cleanup_notices_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -281,6 +418,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/demo-persona": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Switch Demo Persona */
+        post: operations["switch_demo_persona_api_demo_persona_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/duplicates": {
         parameters: {
             query?: never;
@@ -290,6 +444,40 @@ export interface paths {
         };
         /** Duplicates */
         get: operations["duplicates_api_duplicates_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export Route */
+        get: operations["export_route_api_export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/export/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export Summary Route */
+        get: operations["export_summary_route_api_export_summary_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -509,6 +697,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/near-duplicates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Near Duplicates */
+        get: operations["near_duplicates_api_near_duplicates_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/places": {
         parameters: {
             query?: never;
@@ -618,6 +823,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Settings */
+        get: operations["get_settings_api_settings_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/places-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Place Access */
+        put: operations["put_place_access_api_settings_places_access_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Rules */
+        put: operations["put_rules_api_settings_rules_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/rules/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Preview */
+        post: operations["post_preview_api_settings_rules_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/settings/video": {
         parameters: {
             query?: never;
@@ -645,6 +918,23 @@ export interface paths {
         };
         /** Slide Image */
         get: operations["slide_image_api_slides__slide_id__image_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/subclips": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Subclips */
+        get: operations["subclips_api_subclips_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -818,6 +1108,11 @@ export interface components {
             due_on?: string | null;
             /** Ids */
             ids: number[];
+            /**
+             * Now
+             * @default false
+             */
+            now: boolean;
         };
         /** AskReply */
         AskReply: {
@@ -998,6 +1293,19 @@ export interface components {
             /** Scanned Files */
             scanned_files: number;
         };
+        /** ComputeCostReply */
+        ComputeCostReply: {
+            /** Annual Storage Saved Eur */
+            annual_storage_saved_eur: number;
+            /** Compute Cost Eur */
+            compute_cost_eur: number;
+            /** Estimated Total Seconds */
+            estimated_total_seconds: number;
+            /** Processed Files */
+            processed_files: number;
+            /** Processing Seconds */
+            processing_seconds: number;
+        };
         /**
          * CopyReply
          * @description Where one copy of a file is.
@@ -1017,6 +1325,18 @@ export interface components {
         DeleteReply: {
             /** Deleted */
             deleted: number;
+        };
+        /** DemoPersonaReply */
+        DemoPersonaReply: {
+            /** Principals */
+            principals: string[];
+            /** Viewing As */
+            viewing_as: string;
+        };
+        /** DemoPersonaRequest */
+        DemoPersonaRequest: {
+            /** Name */
+            name: string;
         };
         /** DiffCounts */
         DiffCounts: {
@@ -1104,6 +1424,21 @@ export interface components {
             /** Size Bytes */
             size_bytes: number;
         };
+        /** ExportSummaryReply */
+        ExportSummaryReply: {
+            /** Deduplicated File Copies */
+            deduplicated_file_copies: number;
+            /** Deduplicated Slide Uses */
+            deduplicated_slide_uses: number;
+            /** Items */
+            items: number;
+            /** Passages */
+            passages: number;
+            /** Superseded Passages Skipped */
+            superseded_passages_skipped: number;
+            /** Unique Slides */
+            unique_slides: number;
+        };
         /**
          * FileLeafReply
          * @description A file in the folder map.
@@ -1111,6 +1446,11 @@ export interface components {
         FileLeafReply: {
             /** Bytes */
             bytes: number;
+            /**
+             * Important
+             * @default false
+             */
+            important: boolean;
             /**
              * Kind
              * @enum {string}
@@ -1213,6 +1553,8 @@ export interface components {
             answers: "ok" | "down";
             /** Answers Message */
             answers_message: string;
+            /** Demo Personas */
+            demo_personas?: components["schemas"]["PersonaOptionReply"][] | null;
             /** Index Waiting */
             index_waiting: number;
             /**
@@ -1230,12 +1572,24 @@ export interface components {
              */
             postgres: "ok" | "down";
             /**
+             * Principals
+             * @default [
+             *       "*"
+             *     ]
+             */
+            principals: string[];
+            /**
              * Search
              * @enum {string}
              */
             search: "ok" | "down";
             /** Search Message */
             search_message: string;
+            /**
+             * Viewing As
+             * @default Everyone
+             */
+            viewing_as: string;
         };
         /** HistoryReply */
         HistoryReply: {
@@ -1252,6 +1606,35 @@ export interface components {
             };
             /** Event */
             event: string;
+        };
+        /** ImportantFileReply */
+        ImportantFileReply: {
+            /** File Id */
+            file_id: number;
+            /** Important */
+            important: boolean;
+            /** Important Note */
+            important_note: string | null;
+            /** Owner */
+            owner: string | null;
+            /** Path */
+            path: string;
+            /** Place Name */
+            place_name: string;
+            /** Size Bytes */
+            size_bytes: number;
+        };
+        /** ImportantRequest */
+        ImportantRequest: {
+            /**
+             * Important
+             * @default true
+             */
+            important: boolean;
+            /** Note */
+            note?: string | null;
+            /** Path */
+            path: string;
         };
         /** JobReply */
         JobReply: {
@@ -1294,6 +1677,100 @@ export interface components {
             bytes: number;
             /** Files */
             files: number;
+        };
+        /** LeaverOnlyCopyReply */
+        LeaverOnlyCopyReply: {
+            /** Content Id */
+            content_id: number | null;
+            /** File Id */
+            file_id: number;
+            /** Important */
+            important: boolean;
+            /** In Library */
+            in_library: boolean;
+            /** Path */
+            path: string;
+            /** Place Name */
+            place_name: string;
+            /** Size Bytes */
+            size_bytes: number;
+        };
+        /** LeaverProposeReply */
+        LeaverProposeReply: {
+            /** Added */
+            added: components["schemas"]["MarkReply"][];
+            report: components["schemas"]["LeaverReportReply"];
+        };
+        /** LeaverProposeRequest */
+        LeaverProposeRequest: {
+            /** Owner */
+            owner?: string | null;
+            /** Place */
+            place?: string | null;
+        };
+        /** LeaverReportReply */
+        LeaverReportReply: {
+            /** Only Copies */
+            only_copies: components["schemas"]["LeaverOnlyCopyReply"][];
+            /** Only Copies Bytes */
+            only_copies_bytes: number;
+            /** Owner */
+            owner: string | null;
+            /** Place */
+            place: string | null;
+            /** Safe Freed Bytes */
+            safe_freed_bytes: number;
+            /** Safe To Remove */
+            safe_to_remove: components["schemas"]["LeaverSafeCopyReply"][];
+            /** Total Bytes */
+            total_bytes: number;
+            /** Total Files */
+            total_files: number;
+            /** Unreadable */
+            unreadable: components["schemas"]["LeaverUnreadableReply"][];
+        };
+        /** LeaverSafeCopyReply */
+        LeaverSafeCopyReply: {
+            /** Already Marked */
+            already_marked: boolean;
+            /** File Id */
+            file_id: number;
+            /** Keep File Id */
+            keep_file_id: number | null;
+            /** Keep Path */
+            keep_path: string | null;
+            /** Keep Place */
+            keep_place: string | null;
+            /** Path */
+            path: string;
+            /** Place Name */
+            place_name: string;
+            /** Reason */
+            reason: string;
+            /** Sha256 */
+            sha256: string | null;
+            /** Size Bytes */
+            size_bytes: number;
+        };
+        /** LeaverTargetsReply */
+        LeaverTargetsReply: {
+            /** Owners */
+            owners: components["schemas"]["OwnerTargetReply"][];
+            /** Places */
+            places: components["schemas"]["PlaceTargetReply"][];
+        };
+        /** LeaverUnreadableReply */
+        LeaverUnreadableReply: {
+            /** File Id */
+            file_id: number;
+            /** Note */
+            note: string | null;
+            /** Path */
+            path: string;
+            /** Place Name */
+            place_name: string;
+            /** Size Bytes */
+            size_bytes: number;
         };
         /**
          * LogEntry
@@ -1360,6 +1837,10 @@ export interface components {
             freed_estimated: boolean;
             /** Id */
             id: number;
+            /** Keep End S */
+            keep_end_s?: number | null;
+            /** Keep Offset S */
+            keep_offset_s?: number | null;
             /** Keep Path */
             keep_path: string | null;
             /** Level */
@@ -1394,7 +1875,7 @@ export interface components {
              * Why
              * @enum {string}
              */
-            why: "copy" | "empty" | "large" | "unchanged" | "admin";
+            why: "copy" | "subclip" | "empty" | "large" | "unchanged" | "admin" | "leaver";
         };
         /** MarkRequest */
         MarkRequest: {
@@ -1424,6 +1905,43 @@ export interface components {
              */
             role: "admin" | "user";
         };
+        /** NearDuplicateReply */
+        NearDuplicateReply: {
+            /** Added Slides */
+            added_slides: number;
+            /** Changed Slides */
+            changed_slides: number;
+            /** Doc Number */
+            doc_number: string | null;
+            /** In Library */
+            in_library: boolean;
+            newer: components["schemas"]["CopyReply"];
+            /** Newer Content Id */
+            newer_content_id: number;
+            /** Newer Revision */
+            newer_revision: string | null;
+            /** Newer Size Bytes */
+            newer_size_bytes: number;
+            /** Newer Slides */
+            newer_slides: number;
+            older: components["schemas"]["CopyReply"];
+            /** Older Content Id */
+            older_content_id: number;
+            /** Older Revision */
+            older_revision: string | null;
+            /** Older Size Bytes */
+            older_size_bytes: number;
+            /** Older Slides */
+            older_slides: number;
+            /** Removed Slides */
+            removed_slides: number;
+            /** Shared Slides */
+            shared_slides: number;
+            /** Similarity */
+            similarity: number;
+            /** Summary */
+            summary: string;
+        };
         /** NewUserBody */
         NewUserBody: {
             /** Name */
@@ -1435,6 +1953,67 @@ export interface components {
              * @enum {string}
              */
             role: "admin" | "user";
+        };
+        /** NoticeItemReply */
+        NoticeItemReply: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "delete" | "downgrade";
+            /** Due At */
+            due_at: string | null;
+            /** Effects */
+            effects: string;
+            /** Freed Bytes */
+            freed_bytes: number;
+            /** Freed Estimated */
+            freed_estimated: boolean;
+            /** Keep Path */
+            keep_path: string | null;
+            /** Mark Id */
+            mark_id: number;
+            /** Path */
+            path: string;
+            /** Place Name */
+            place_name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "proposed" | "approved";
+            /** What */
+            what: string;
+        };
+        /** OwnerNoticeReply */
+        OwnerNoticeReply: {
+            /** Deletions */
+            deletions: number;
+            /** Downgrades */
+            downgrades: number;
+            /** Earliest Due At */
+            earliest_due_at: string | null;
+            /** Files */
+            files: number;
+            /** Freed Bytes */
+            freed_bytes: number;
+            /** Freed Estimated */
+            freed_estimated: boolean;
+            /** Items */
+            items: components["schemas"]["NoticeItemReply"][];
+            /** Message */
+            message: string;
+            /** Owner */
+            owner: string;
+        };
+        /** OwnerTargetReply */
+        OwnerTargetReply: {
+            /** Bytes */
+            bytes: number;
+            /** Files */
+            files: number;
+            /** Owner */
+            owner: string;
         };
         /** PasswordBody */
         PasswordBody: {
@@ -1487,6 +2066,13 @@ export interface components {
             /** Pdf */
             pdf: string;
         };
+        /** PersonaOptionReply */
+        PersonaOptionReply: {
+            /** Name */
+            name: string;
+            /** Principals */
+            principals: string[];
+        };
         /** PictureSource */
         PictureSource: {
             /**
@@ -1494,6 +2080,44 @@ export interface components {
              * @constant
              */
             picture: true;
+        };
+        /** PlaceAccessReply */
+        PlaceAccessReply: {
+            /** Kind */
+            kind: string;
+            /** Name */
+            name: string;
+            /** Principals */
+            principals: string[];
+        };
+        /** PlaceAccessRequest */
+        PlaceAccessRequest: {
+            /** Affected Contents */
+            affected_contents?: number | null;
+            /** Name */
+            name: string;
+            /** Principals */
+            principals: string[];
+        };
+        /** PlaceAccessUpdatedReply */
+        PlaceAccessUpdatedReply: {
+            /** Affected Contents */
+            affected_contents: number;
+            /** Name */
+            name: string;
+            /** Principals */
+            principals: string[];
+        };
+        /** PlaceTargetReply */
+        PlaceTargetReply: {
+            /** Bytes */
+            bytes: number;
+            /** Files */
+            files: number;
+            /** Kind */
+            kind: string;
+            /** Name */
+            name: string;
         };
         /** PlaceTotals */
         PlaceTotals: {
@@ -1539,8 +2163,8 @@ export interface components {
         };
         /**
          * ProposalsReply
-         * @description The marks still proposed, in three groups: duplicate groups (the largest first, and of the same size, the one
-         *     with most copies first), downgrades (the largest file first) and empty files.
+         * @description The marks still proposed: duplicate groups (the largest first, and of the same size, the one with most copies
+         *     first), verified video sub-clips, downgrades (the largest file first) and empty files.
          */
         ProposalsReply: {
             /** Downgrades */
@@ -1549,6 +2173,11 @@ export interface components {
             duplicates: components["schemas"]["DuplicateProposalsReply"][];
             /** Empty */
             empty: components["schemas"]["MarkReply"][];
+            /**
+             * Subclips
+             * @default []
+             */
+            subclips: components["schemas"]["MarkReply"][];
         };
         /** QuestionTrace */
         QuestionTrace: {
@@ -1652,24 +2281,93 @@ export interface components {
             /** Shared Slides */
             shared_slides: components["schemas"]["SharedReply"][];
         };
+        /** RulesPreviewReply */
+        RulesPreviewReply: {
+            /** Protected Bytes */
+            protected_bytes: number;
+            /** Protected Files */
+            protected_files: number;
+            /** Would Propose Bytes */
+            would_propose_bytes: number;
+            /** Would Propose Files */
+            would_propose_files: number;
+        };
+        /** RulesReply */
+        RulesReply: {
+            /**
+             * Auto Approve Subclips
+             * @default true
+             */
+            auto_approve_subclips: boolean;
+            /** Important Globs */
+            important_globs: string[];
+            /** Large Bytes */
+            large_bytes: {
+                [key: string]: number;
+            };
+            /** Leave Alone From */
+            leave_alone_from: number;
+            /** Protected Places */
+            protected_places: string[];
+            /** Unchanged Days */
+            unchanged_days: number;
+        };
+        /** RulesRequest */
+        RulesRequest: {
+            /** Auto Approve Subclips */
+            auto_approve_subclips?: boolean | null;
+            /** Important Globs */
+            important_globs?: string[] | null;
+            /** Large Bytes */
+            large_bytes?: {
+                [key: string]: number;
+            } | null;
+            /** Leave Alone From */
+            leave_alone_from?: number | null;
+            /** Protected Places */
+            protected_places?: string[] | null;
+            /** Unchanged Days */
+            unchanged_days?: number | null;
+        };
         /** SavingsReply */
         SavingsReply: {
             /** After Bytes */
             after_bytes: number;
             /** Before Bytes */
             before_bytes: number;
+            /**
+             * Bin Bytes
+             * @default 0
+             */
+            bin_bytes: number;
             /** By Cause */
             by_cause: {
                 [key: string]: number;
             };
+            /**
+             * Cleaned In Bin Freed Bytes
+             * @default 0
+             */
+            cleaned_in_bin_freed_bytes: number;
+            compute: components["schemas"]["ComputeCostReply"];
             /** Files */
             files?: components["schemas"]["FileSavingReply"][] | null;
             /** Own Data Bytes */
             own_data_bytes: number;
+            /**
+             * Purged Bytes
+             * @default 0
+             */
+            purged_bytes: number;
             /** Saved Bytes */
             saved_bytes: number;
             /** Saved Share */
             saved_share: number;
+            /**
+             * Scenarios
+             * @default []
+             */
+            scenarios: components["schemas"]["ScenarioSavingReply"][];
         };
         /** ScanReply */
         ScanReply: {
@@ -1708,6 +2406,28 @@ export interface components {
             name: string;
             /** Path */
             path: string;
+        };
+        /** ScenarioSavingReply */
+        ScenarioSavingReply: {
+            /** After Bytes */
+            after_bytes: number;
+            /** Before Bytes */
+            before_bytes: number;
+            /** Estimated */
+            estimated: boolean;
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "duplicates_only" | "balanced" | "maximum";
+            /** Name */
+            name: string;
+            /** Saved Bytes */
+            saved_bytes: number;
+            /** Saved Share */
+            saved_share: number;
+            /** What */
+            what: string;
         };
         /** SearchHitReply */
         SearchHitReply: {
@@ -1812,6 +2532,13 @@ export interface components {
             /** Unsure */
             unsure: boolean;
         };
+        /** SettingsReply */
+        SettingsReply: {
+            bin_days: components["schemas"]["BinDays"];
+            /** Places */
+            places: components["schemas"]["PlaceAccessReply"][];
+            rules: components["schemas"]["RulesReply"];
+        };
         /**
          * SharedReply
          * @description Another file holding some of the same slides.
@@ -1888,6 +2615,43 @@ export interface components {
             freed_bytes: number;
             /** Freed Estimated */
             freed_estimated: boolean;
+        };
+        /** SubclipReply */
+        SubclipReply: {
+            /** Audio Coverage */
+            audio_coverage: number;
+            /** Block Reason */
+            block_reason: string | null;
+            child: components["schemas"]["CopyReply"];
+            /** Child Content Id */
+            child_content_id: number;
+            /** Child Duration S */
+            child_duration_s: number;
+            /** Child Size Bytes */
+            child_size_bytes: number;
+            /** End S */
+            end_s: number;
+            /** Extraction Verified */
+            extraction_verified: boolean;
+            /** Matched Share */
+            matched_share: number;
+            /** Max Unmatched S */
+            max_unmatched_s: number;
+            /** Offset S */
+            offset_s: number;
+            parent: components["schemas"]["CopyReply"];
+            /** Parent Content Id */
+            parent_content_id: number;
+            /** Parent Duration S */
+            parent_duration_s: number;
+            /** Parent Size Bytes */
+            parent_size_bytes: number;
+            /** Quality Ok */
+            quality_ok: boolean;
+            /** Ready To Clean */
+            ready_to_clean: boolean;
+            /** Visual Coverage */
+            visual_coverage: number;
         };
         /** UnopenedFolder */
         UnopenedFolder: {
@@ -2154,6 +2918,39 @@ export interface operations {
             };
         };
     };
+    approve_and_run_api_cleanup_approve_and_run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarkIds"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarkReply"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     bin__api_cleanup_bin_get: {
         parameters: {
             query?: never;
@@ -2269,6 +3066,210 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    expedite_marks_api_cleanup_expedite_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarkIds"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarkReply"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_important__api_cleanup_important_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportantFileReply"][];
+                };
+            };
+        };
+    };
+    set_important__api_cleanup_important_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportantRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportantFileReply"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    keep_marks_api_cleanup_keep_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarkIds"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarkReply"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    leaver__api_cleanup_leaver_get: {
+        parameters: {
+            query?: {
+                owner?: string | null;
+                place?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeaverReportReply"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    leaver_propose__api_cleanup_leaver_propose_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LeaverProposeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeaverProposeReply"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    leaver_targets__api_cleanup_leaver_targets_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeaverTargetsReply"];
                 };
             };
         };
@@ -2434,6 +3435,37 @@ export interface operations {
             };
         };
     };
+    notices_api_cleanup_notices_get: {
+        parameters: {
+            query?: {
+                owner?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnerNoticeReply"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     proposals_api_cleanup_proposals_get: {
         parameters: {
             query?: never;
@@ -2547,6 +3579,39 @@ export interface operations {
             };
         };
     };
+    switch_demo_persona_api_demo_persona_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DemoPersonaRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DemoPersonaReply"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     duplicates_api_duplicates_get: {
         parameters: {
             query?: {
@@ -2566,6 +3631,73 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DuplicateGroupReply"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_route_api_export_get: {
+        parameters: {
+            query?: {
+                format?: "jsonl" | "json" | "markdown";
+                places?: string[] | null;
+                kinds?: ("recording" | "pdf" | "pptx" | "document" | "image")[] | null;
+                include_older_versions?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_summary_route_api_export_summary_get: {
+        parameters: {
+            query?: {
+                places?: string[] | null;
+                kinds?: ("recording" | "pdf" | "pptx" | "document" | "image")[] | null;
+                include_older_versions?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportSummaryReply"];
                 };
             };
             /** @description Validation Error */
@@ -2909,6 +4041,38 @@ export interface operations {
             };
         };
     };
+    near_duplicates_api_near_duplicates_get: {
+        parameters: {
+            query?: {
+                limit?: number | null;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NearDuplicateReply"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     places_api_places_get: {
         parameters: {
             query?: never;
@@ -3088,6 +4252,125 @@ export interface operations {
             };
         };
     };
+    get_settings_api_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsReply"];
+                };
+            };
+        };
+    };
+    put_place_access_api_settings_places_access_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlaceAccessRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaceAccessUpdatedReply"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_rules_api_settings_rules_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RulesRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RulesReply"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_preview_api_settings_rules_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RulesRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RulesPreviewReply"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_video_settings_api_settings_video_get: {
         parameters: {
             query?: never;
@@ -3159,6 +4442,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    subclips_api_subclips_get: {
+        parameters: {
+            query?: {
+                limit?: number | null;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubclipReply"][];
                 };
             };
             /** @description Validation Error */

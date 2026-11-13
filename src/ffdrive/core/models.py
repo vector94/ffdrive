@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
@@ -143,6 +143,8 @@ class FileRow:
     left_out: tuple[tuple[str, str | None], ...] = ()  # the fields the fingerprint leaves out, and values, by name
     media_info: dict[str, Any] | None = None  # sizes, length, embedded pictures read when scanning; None: not read yet
     importance: float | None = None  # how important the file is, from 0 to 1; None: not known
+    important: bool = False  # explicitly locked as important by an owner or admin (6.2)
+    important_note: str | None = None  # why it was marked important
 
 
 @dataclass(frozen=True)
@@ -212,6 +214,31 @@ class FileSaving:
 
 
 @dataclass(frozen=True)
+class ScenarioSaving:
+    """One clean-up scenario across the scanned places (Pitch #3): what remains, what is freed, and its % reduction."""
+
+    key: str  # "duplicates_only", "balanced", "maximum"
+    name: str
+    what: str
+    before_bytes: int
+    after_bytes: int
+    saved_bytes: int
+    saved_share: float
+    estimated: bool = False
+
+
+@dataclass(frozen=True)
+class ComputeCost:
+    """Processing time and estimated one-time compute cost vs recurring storage saved (N5.1)."""
+
+    processed_files: int
+    processing_seconds: float
+    estimated_total_seconds: float
+    compute_cost_eur: float
+    annual_storage_saved_eur: float
+
+
+@dataclass(frozen=True)
 class SavingsReport:
     """How much space the scanned places take before and after (9.1, 9.2, 9.4).
 
@@ -228,3 +255,8 @@ class SavingsReport:
     by_cause: dict[str, int]
     own_data_bytes: int
     files: list[FileSaving]
+    bin_bytes: int = 0
+    cleaned_in_bin_freed_bytes: int = 0
+    purged_bytes: int = 0
+    scenarios: list[ScenarioSaving] = field(default_factory=list)
+    compute: ComputeCost = field(default_factory=lambda: ComputeCost(0, 0.0, 0.0, 0.0, 0.0))

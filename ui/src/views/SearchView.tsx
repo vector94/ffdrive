@@ -1,8 +1,12 @@
+import { Download } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
-  ApiError, type AskReply, failureText, getJson, type Health, messageOf, type PlaceTotals, type SearchReply, sendJson,
+  ApiError, type AskReply, type ExportSummaryReply, failureText, getJson, type Health, messageOf, type PlaceTotals,
+  type SearchReply, sendJson,
 } from "../api/client";
 import { Message, Notice } from "../components/Notice";
+import { useChanges } from "../lib/changes";
+import { count } from "../lib/format";
 import { usePolling } from "../lib/usePolling";
 import { AnswerCard } from "./search/AnswerCard";
 import { HowFound } from "./search/HowFound";
@@ -31,7 +35,8 @@ const KINDS: Record<Choices["kind"], string[] | null> = {
 type Load<T> = { state: "idle" } | { state: "loading" } | { state: "done"; reply: T } | { state: "failed"; error: string };
 
 /** One box for anything: passages with where each one is, and for a question an answer built only from them. */
-export function SearchView({ q, health }: { q: string | null; health: Health | undefined }) {
+/** `admin`: the clean export, which takes everything out, is an admin's; a user searches and reads. */
+export function SearchView({ q, health, admin = true }: { q: string | null; health: Health | undefined; admin?: boolean }) {
   const [text, setText] = useState(q ?? "");
   const [choices, setChoices] = useState<Choices>({ kind: "all", place: "", older: false });
   const [search, setSearch] = useState<Load<SearchReply>>({ state: "idle" });
@@ -77,6 +82,11 @@ export function SearchView({ q, health }: { q: string | null; health: Health | u
     }
   }, [q]); // a new address runs its search; the choices apply to the next one
 
+  useChanges(() => {
+    places.reload();
+    if (asked.trim()) void run(asked);
+  });
+
   function submit(query: string) {
     const hash = `#/search?q=${encodeURIComponent(query)}`;
     if (window.location.hash === hash) void run(query);
@@ -116,6 +126,62 @@ export function SearchView({ q, health }: { q: string | null; health: Health | u
         </>
       )}
       {trace && <HowFound key={trace} traceId={trace} />}
+      {admin && <CleanExportBar choices={choices} />}
     </div>
+  );
+}
+
+function exportQuery(choices: Choices, format?: "jsonl" | "markdown"): string {
+  const params = new URLSearchParams();
+  if (format) params.set("format", format);
+  const kinds = KINDS[choices.kind];
+  if (kinds) {
+    for (const k of kinds) params.append("kinds", k);
+  }
+  if (choices.place) params.append("places", choices.place);
+  if (choices.older) params.set("include_older_versions", "true");
+  const qs = params.toString();
+  return qs ? `?${qs}` : "";
+}
+
+function CleanExportBar({ choices }: { choices: Choices }) {
+  const qs = exportQuery(choices);
+  const summary = usePolling(
+    (signal) => getJson<ExportSummaryReply>(`/api/export/summary${qs}`, { signal }).then((r) => r.data),
+    0,
+    false,
+  );
+  useEffect(() => {
+    summary.reload();
+  }, [qs]);
+  useChanges(summary.reload);
+
+  if (!summary.data || summary.data.items === 0) return null;
+  const s = summary.data;
+  return (
+    <section aria-label="Clean data for AI and analytics"
+      className="mt-8 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-surface px-4 py-3 text-sm">
+      <div>
+        <h2 className="font-medium">Clean data for AI &amp; analytics</h2>
+        <p className="text-muted tabular-nums">
+          {`${count(s.items)} ${s.items === 1 ? "file" : "files"} · ${count(s.passages)} ${s.passages === 1 ? "passage" : "passages"} · `
+            + `${count(s.unique_slides)} unique ${s.unique_slides === 1 ? "slide" : "slides"}`}
+          {s.deduplicated_slide_uses > 0 && ` (${count(s.deduplicated_slide_uses)} repeated slide uses deduplicated)`}
+          {s.deduplicated_file_copies > 0 && ` · ${count(s.deduplicated_file_copies)} duplicate copies collapsed`}
+        </p>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <a href={`/api/export${exportQuery(choices, "jsonl")}`} download
+          className="inline-flex items-center gap-1.5 rounded-md border border-line bg-paper px-3 py-1.5 font-medium hover:border-cobalt">
+          <Download aria-hidden="true" className="size-4 text-cobalt" />
+          Download JSONL
+        </a>
+        <a href={`/api/export${exportQuery(choices, "markdown")}`} download
+          className="inline-flex items-center gap-1.5 rounded-md border border-line bg-paper px-3 py-1.5 font-medium hover:border-cobalt">
+          <Download aria-hidden="true" className="size-4 text-cobalt" />
+          Download Markdown
+        </a>
+      </div>
+    </section>
   );
 }

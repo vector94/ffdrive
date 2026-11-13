@@ -36,7 +36,8 @@ def test_documents_and_pictures_become_kinds_and_a_deck_stays_a_deck(test_databa
         conn.execute("INSERT INTO contents (sha256, kind, size_bytes) VALUES (%s, 'pptx', 9)", ("a" * 64,))
         assert migrate(conn) == [
             "007_documents.sql", "008_content_fingerprint.sql", "009_cleanup.sql", "010_media_info.sql",
-            "011_importance.sql", "012_changed_marks.sql", "013_bin.sql", "014_accounts.sql"
+            "011_importance.sql", "012_changed_marks.sql", "013_bin.sql", "014_accounts.sql",
+            "014_leaver_and_governance.sql", "015_subclips_and_near_duplicates.sql",
         ]
         assert conn.execute("SELECT kind FROM contents").fetchall() == [("pptx",)]
         for n, kind in enumerate(("pdf", "pptx", "document", "image", "recording", "other")):
@@ -49,7 +50,8 @@ def test_contents_from_before_the_fingerprint_have_none_until_the_next_scan(test
     with catalogue_before("008") as url, connect(url) as conn:
         conn.execute("INSERT INTO contents (sha256, kind, size_bytes) VALUES (%s, 'pdf', 9)", ("a" * 64,))
         assert migrate(conn) == ["008_content_fingerprint.sql", "009_cleanup.sql", "010_media_info.sql",
-                                 "011_importance.sql", "012_changed_marks.sql", "013_bin.sql", "014_accounts.sql"]
+                                 "011_importance.sql", "012_changed_marks.sql", "013_bin.sql", "014_accounts.sql",
+                                 "014_leaver_and_governance.sql", "015_subclips_and_near_duplicates.sql"]
         assert conn.execute(
             "SELECT content_sha256, content_method, left_out, content_note, media_info FROM contents"
         ).fetchall() == [(None, None, {}, None, None)]
@@ -77,7 +79,8 @@ def test_files_from_before_the_importance_level_have_none_and_a_level_stays_betw
         place = conn.execute("INSERT INTO places (name, kind, root) VALUES ('Team site', 'folder', '/t') "
                              "RETURNING id").fetchone()[0]
         conn.execute("INSERT INTO files (place_id, path, size_bytes) VALUES (%s, '/t/a.pdf', 1)", (place,))
-        assert migrate(conn) == ["011_importance.sql", "012_changed_marks.sql", "013_bin.sql", "014_accounts.sql"]
+        assert migrate(conn) == ["011_importance.sql", "012_changed_marks.sql", "013_bin.sql", "014_accounts.sql",
+                                 "014_leaver_and_governance.sql", "015_subclips_and_near_duplicates.sql"]
         assert conn.execute("SELECT importance FROM files").fetchall() == [(None,)]
         conn.execute("UPDATE files SET importance = 0.25")
         assert conn.execute("SELECT importance FROM files").fetchall() == [(0.25,)]
@@ -90,7 +93,10 @@ def test_marks_from_before_changes_were_possible_have_not_been_changed(test_data
         conn.execute("INSERT INTO cleanup_marks (path, place_name, size_bytes, action, why, reason, effects, "
                      "freed_bytes, freed_estimated, status, proposed_by) VALUES ('/t/a.pdf', 'Team site', 1, 'delete', "
                      "'empty', 'an empty file', 'nothing', 0, false, 'proposed', 'ffdrive')")
-        assert migrate(conn) == ["012_changed_marks.sql", "013_bin.sql", "014_accounts.sql"]
+        assert migrate(conn) == [
+            "012_changed_marks.sql", "013_bin.sql", "014_accounts.sql", "014_leaver_and_governance.sql",
+            "015_subclips_and_near_duplicates.sql",
+        ]
         assert conn.execute("SELECT changed_by, changed_at FROM cleanup_marks").fetchall() == [(None, None)]
 
 
@@ -108,7 +114,9 @@ def test_a_mark_can_be_restored_and_the_bin_and_the_settings_have_tables_of_thei
                     "'copy', 'a copy', 'nothing', 1, false, 'restored', 'ffdrive')")
         with pytest.raises(psycopg.errors.CheckViolation):  # each statement commits on its own
             conn.execute(restored)
-        assert migrate(conn) == ["013_bin.sql", "014_accounts.sql"]
+        assert migrate(conn) == [
+            "013_bin.sql", "014_accounts.sql", "014_leaver_and_governance.sql", "015_subclips_and_near_duplicates.sql",
+        ]
         conn.execute(restored)
         assert [conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0] for table in ("cleanup_bin", "settings")] == [
             0, 0]
@@ -116,7 +124,7 @@ def test_a_mark_can_be_restored_and_the_bin_and_the_settings_have_tables_of_thei
 
 def test_an_account_is_an_admin_or_a_user_with_a_name_of_its_own_and_its_sessions_go_with_it(test_database):
     with catalogue_before("014") as url, connect(url) as conn:
-        assert migrate(conn) == ["014_accounts.sql"]
+        assert migrate(conn) == ["014_accounts.sql", "014_leaver_and_governance.sql", "015_subclips_and_near_duplicates.sql"]
         add = "INSERT INTO users (name, password_hash, role) VALUES (%s, 'scrypt$16384$8$1$00$00', %s) RETURNING id"
         ada = conn.execute(add, ("Ada", "admin")).fetchone()[0]
         conn.execute(add, ("Grace", "user"))
@@ -128,3 +136,36 @@ def test_an_account_is_an_admin_or_a_user_with_a_name_of_its_own_and_its_session
         assert conn.execute("SELECT created_at <= now() FROM users WHERE id = %s", (ada,)).fetchone()[0]
         conn.execute("DELETE FROM users WHERE id = %s", (ada,))
         assert conn.execute("SELECT count(*) FROM sessions").fetchone()[0] == 0
+
+
+def test_leaver_why_and_important_note_migrate_cleanly(test_database):
+    with catalogue_before("014") as url, connect(url) as conn:
+        leaver = ("INSERT INTO cleanup_marks (path, place_name, size_bytes, action, why, reason, effects, "
+                  "freed_bytes, freed_estimated, status, proposed_by) VALUES ('/t/a.pdf', 'Personal', 1, 'delete', "
+                  "'leaver', 'copy elsewhere', 'nothing', 1, false, 'proposed', 'ffdrive')")
+        with pytest.raises(psycopg.errors.CheckViolation):
+            conn.execute(leaver)
+        assert migrate(conn) == [
+            "014_accounts.sql", "014_leaver_and_governance.sql", "015_subclips_and_near_duplicates.sql",
+        ]
+        conn.execute(leaver)
+        place = conn.execute("INSERT INTO places (name, kind, root) VALUES ('Team', 'shared_site', '/t') RETURNING id").fetchone()[0]
+        conn.execute("INSERT INTO files (place_id, path, size_bytes, important, important_note) "
+                     "VALUES (%s, '/t/c.pdf', 1, TRUE, 'Signed contract')", (place,))
+        assert conn.execute("SELECT important, important_note FROM files").fetchall() == [(True, "Signed contract")]
+
+
+def test_subclips_tables_and_why_migrate_cleanly(test_database):
+    with catalogue_before("015") as url, connect(url) as conn:
+        subclip = ("INSERT INTO cleanup_marks (path, place_name, size_bytes, action, why, reason, effects, "
+                   "freed_bytes, freed_estimated, status, proposed_by) VALUES ('/t/clip.mp4', 'Personal', 10, "
+                   "'delete', 'subclip', 'contained in full recording', 'nothing', 10, false, 'proposed', 'ffdrive')")
+        with pytest.raises(psycopg.errors.CheckViolation):
+            conn.execute(subclip)
+        assert migrate(conn) == ["015_subclips_and_near_duplicates.sql"]
+        conn.execute(subclip)
+        assert conn.execute(
+            "SELECT keep_offset_s, keep_end_s FROM cleanup_marks WHERE why = 'subclip'"
+        ).fetchall() == [(None, None)]
+        assert [conn.execute(f"SELECT count(*) FROM {t}").fetchone()[0]
+                for t in ("recording_signatures", "recording_subclips")] == [0, 0]

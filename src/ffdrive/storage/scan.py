@@ -23,6 +23,7 @@ from ffdrive.cleanup.bin import POINTER_SUFFIX
 from ffdrive.storage.content import CURRENT_METHODS, content_fingerprint
 from ffdrive.storage.inventory import Inventory, PlaceRefused
 from ffdrive.core.kinds import LOCKED_OR_OLD_DECK, NOT_A_DECK, OLD_OFFICE, content_kind
+from ffdrive.core.msg import read_msg
 from ffdrive.storage.large import MEDIA_INFO_VERSION, inspect_media
 from ffdrive.core.models import PRESENT_STATES, FileRow, PlaceKind, ScanReport
 from ffdrive.processing.package import SUFFIX as PACKAGE_SUFFIX
@@ -42,6 +43,12 @@ _REVISION = re.compile(
 # for spaces. Written in full or not at all: a product name such as "RBS-6000" is no document number.
 _DOC_NUMBER = re.compile(r"(?<![\d/])(?:(\d{1,4})[/_])?(\d{3}(?:[ _]?\d{1,2})?)-([A-Z]{3})[ _](\d{3})(?:[ _](\d{1,4}))?"
                          r"(?!\d)")
+_FOOTER_REVISION = re.compile(
+    r"\bUen\s*(?:[,|]\s*)?(?:Rev(?:ision)?\.?\s*)?(P[A-Z]\d+|R\d+[A-Z]{1,2}|[A-Z]{1,2})"
+    r"(?=\s*(?:\||,|\d{4}-\d{2}-\d{2}|$))",
+    re.IGNORECASE,
+)
+_OOXML_ESCAPE = re.compile(r"_x[0-9a-fA-F]{4}_")
 _CODE = re.compile(r"[A-Z]{2,5}-\d{3,6}")  # such as "ERS-4490": counts only as a whole property field
 _NAME_DATE = re.compile(r"(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)")  # 2026-01-20
 _PDF_DATE = re.compile(r"(?:D:)?(\d{4})(\d{2})?(\d{2})?(\d{2})?(\d{2})?(\d{2})?(?:(Z)|([+-])(\d{2})'?(\d{2})?)?")
@@ -58,6 +65,20 @@ def revision_from_name(name: str) -> str | None:
     """The revision a file's name gives, such as B for "Roadmap rev B.pdf", or None. The extension is left out."""
     match = _REVISION.search(Path(name).stem)
     return next(group for group in match.groups() if group).upper() if match else None
+
+
+def revision_from_fields(fields: tuple[str, ...]) -> str | None:
+    """The revision written alongside an Ericsson document number in a document's own properties or slide footers,
+    such as '6/221 09-ABC 100 0001 Uen Rev B' or '6/221 09-ABC 100 0001 Uen | A | 2026-01-20'."""
+    for raw in fields:
+        cleaned = _OOXML_ESCAPE.sub(" ", raw or "")
+        if not _DOC_NUMBER.search(cleaned):
+            continue
+        if match := _REVISION.search(cleaned):
+            return next(group for group in match.groups() if group).upper()
+        if match := _FOOTER_REVISION.search(cleaned):
+            return match.group(1).upper()
+    return None
 
 
 def pdf_date(raw: str | None) -> datetime | None:
@@ -99,7 +120,8 @@ def doc_number_from_name_or_meta(name: str, subject: str | None = None) -> str |
     ("1/155 19-FGC 101 0490"); the language suffix ("Uen") is left out. A short code such as "ERS-4490" counts only
     when it is the whole field, never in a name, where it is more often a product's name.
     """
-    for text in (Path(name).stem, subject or ""):
+    texts = (Path(name).stem, _OOXML_ESCAPE.sub(" ", subject)) if subject else (Path(name).stem,)
+    for text in texts:
         match = _DOC_NUMBER.search(text)
         if match:
             prefix, decimal, letters, first, second = match.groups()
@@ -114,7 +136,7 @@ def document_details(path: Path, kind: str) -> dict[str, Any]:
     date came from. A file whose properties cannot be read gets the date its name or its modified time gives."""
     details = {"modified_at": _utc(path.stat().st_mtime)}
     try:
-        inside = _read_pdf(path) if kind == "pdf" else _read_pptx(path) if kind == "pptx" else _Inside()
+        inside = _inside_of(path, kind)
     except OSError:
         inside = _Inside()
     return {"revision": revision_from_name(path.name)} | _dated(path, inside, details)
@@ -261,13 +283,13 @@ def _look_at(path: Path, st: os.stat_result, known: FileRow | None, inventory: I
             return details | kept | {"doc_number": known.doc_number, "doc_date": known.doc_date,
                                      "date_source": known.date_source}
         try:  # scanned before dates were kept: read only its properties now
-            inside = _read_pdf(path) if kind == "pdf" else _read_pptx(path) if kind == "pptx" else _Inside()
+            inside = _inside_of(path, kind)
         except OSError:
             inside = _Inside()
         return details | kept | _dated(path, inside, details)
     try:
         sha256 = sha256_of(path)
-        inside = _read_pdf(path) if kind == "pdf" else _read_pptx(path) if kind == "pptx" else _Inside()
+        inside = _inside_of(path, kind)
     except OSError as error:
         return details | _dated(path, _Inside(), details) | {"state": "unreadable",
                                                             "note": error.strerror or str(error)}
@@ -282,10 +304,13 @@ def _look_at(path: Path, st: os.stat_result, known: FileRow | None, inventory: I
 
 
 def _dated(path: Path, inside: _Inside, details: dict[str, Any]) -> dict[str, Any]:
-    """A file's document number, its own date and where that date came from."""
+    """A file's document number, revision (from its name first, else its Ericsson footer/properties), own date and
+    where that date came from."""
     numbers = (doc_number_from_name_or_meta(path.name, field) for field in (*inside.fields, None))
     doc_date, date_source = resolve_doc_date(inside.date, path.name, details["modified_at"])
-    return {"doc_number": next((n for n in numbers if n), None), "doc_date": doc_date, "date_source": date_source}
+    rev = details.get("revision") or revision_from_name(path.name) or revision_from_fields(inside.fields)
+    return {"revision": rev, "doc_number": next((n for n in numbers if n), None), "doc_date": doc_date,
+            "date_source": date_source}
 
 
 def _common_details(st: os.stat_result) -> dict[str, Any]:
@@ -302,8 +327,33 @@ def _as_recorded(row: FileRow) -> dict[str, Any]:
             "doc_date": row.doc_date, "date_source": row.date_source}
 
 
+def _inside_of(path: Path, kind: str) -> _Inside:
+    if kind == "pdf":
+        return _read_pdf(path)
+    if kind == "pptx":
+        return _read_pptx(path)
+    if path.suffix.lower() == ".msg":
+        return _read_msg(path)
+    return _Inside()
+
+
+def _read_msg(path: Path) -> _Inside:
+    """An Outlook .msg file's sender, subject and MAPI date, or why it cannot be opened."""
+    try:
+        msg = read_msg(path)
+    except ValueError as error:
+        return _Inside(problem=str(error))
+    subject = _text(msg.subject)
+    return _Inside(
+        author=_text(msg.sender),
+        title=subject,
+        fields=(subject,) if subject else (),
+        date=msg.date,
+    )
+
+
 def _read_pdf(path: Path) -> _Inside:
-    """A PDF's author, title, subject and own date, or why it cannot be opened."""
+    """A PDF's author, title, subject, footer document number and own date, or why it cannot be opened."""
     try:
         doc = pymupdf.open(path)
     except pymupdf.FileDataError:
@@ -313,34 +363,60 @@ def _read_pdf(path: Path) -> _Inside:
             return _Inside(problem="password-protected")
         metadata = doc.metadata or {}
         subject = _text(metadata.get("subject"))
+        keywords = _text(metadata.get("keywords"))
+        fields: list[str] = [v for v in (subject, keywords) if v]
+        if not any(_DOC_NUMBER.search(f) for f in fields):
+            for page_idx in range(min(3, doc.page_count)):
+                page_txt = _text(doc[page_idx].get_text())
+                if page_txt and _DOC_NUMBER.search(page_txt):
+                    fields.append(page_txt)
+                    break
         return _Inside(author=_text(metadata.get("author")), title=_text(metadata.get("title")),
-                       fields=(subject,) if subject else (),
+                       fields=tuple(fields),
                        date=pdf_date(metadata.get("modDate")) or pdf_date(metadata.get("creationDate")))
 
 
 def _read_pptx(path: Path) -> _Inside:
-    """A PowerPoint deck's author, title, subject, identifier and own date from its properties, or why it cannot be
-    opened. Only the small properties part is read, never the slides."""
+    """A PowerPoint deck's author, title, subject, description, identifier, slide footer doc number and own date from
+    its properties, or why it cannot be opened."""
     with path.open("rb") as file:
         if file.read(len(OLD_OFFICE)) == OLD_OFFICE:
             return _Inside(problem=LOCKED_OR_OLD_DECK)
+    slide_fields: list[str] = []
     try:
         with zipfile.ZipFile(path) as deck:
             names = set(deck.namelist())
             if "ppt/presentation.xml" not in names:
                 return _Inside(problem=NOT_A_DECK)
-            if (_PPTX_PROPERTIES not in names
-                    or deck.getinfo(_PPTX_PROPERTIES).file_size > _MAX_PROPERTIES_BYTES):
-                return _Inside()
-            root = ElementTree.fromstring(deck.read(_PPTX_PROPERTIES))
+            root = None
+            if (_PPTX_PROPERTIES in names
+                    and deck.getinfo(_PPTX_PROPERTIES).file_size <= _MAX_PROPERTIES_BYTES):
+                root = ElementTree.fromstring(deck.read(_PPTX_PROPERTIES))
+            slide_xmls = sorted(
+                (n for n in names if n.startswith("ppt/slides/slide") and n.endswith(".xml")),
+                key=lambda s: int(digits) if (digits := s.removeprefix("ppt/slides/slide").removesuffix(".xml")).isdigit() else 9999,
+            )
+            for slide_name in slide_xmls[:5]:
+                if deck.getinfo(slide_name).file_size <= _MAX_PROPERTIES_BYTES:
+                    s_root = ElementTree.fromstring(deck.read(slide_name))
+                    joined = _text(" | ".join(t.strip() for t in s_root.itertext() if t and t.strip()))
+                    if joined and _DOC_NUMBER.search(joined):
+                        slide_fields.append(joined)
+                        break
     except (zipfile.BadZipFile, ElementTree.ParseError, RuntimeError, ValueError, EOFError):
         return _Inside(problem=NOT_A_DECK)  # RuntimeError: an encrypted member; EOFError: a cut-off file
 
+    if root is None:
+        return _Inside(fields=tuple(slide_fields))
+
     def field(name: str) -> str | None:
         element = root.find(name, _XML)
-        return _text(element.text) if element is not None else None
+        return _text(_OOXML_ESCAPE.sub(" ", element.text)) if element is not None and element.text else None
 
-    fields = tuple(value for value in (field("dc:subject"), field("dc:identifier")) if value)
+    fields = tuple(
+        value for value in (field("dc:subject"), field("dc:identifier"), field("dc:description"), *slide_fields)
+        if value
+    )
     return _Inside(author=field("dc:creator"), title=field("dc:title"), fields=fields,
                    date=_w3c_date(field("dcterms:modified")) or _w3c_date(field("dcterms:created")))
 

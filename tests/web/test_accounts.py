@@ -36,7 +36,9 @@ PLAN_OPEN_TO_USERS = {("GET", "/api/items"), ("GET", "/api/items/{item_id}"), ("
                       ("GET", "/api/places")}
 PLAN_ADMIN_ONLY = ["POST /api/add", "POST /api/upload", "GET /api/jobs", "DELETE /api/items/{item_id}",
                    "GET /api/items/{item_id}/log", "POST /api/scan", "* /api/places*", "* /api/tree*",
-                   "GET /api/duplicates", "GET /api/savings", "* /api/cleanup/*", "* /api/users*", "* /api/settings/*"]
+                   "GET /api/duplicates", "GET /api/savings", "* /api/cleanup/*", "* /api/users*", "* /api/settings*",
+                   "GET /api/subclips", "GET /api/near-duplicates",  # the Storage page's
+                   "GET /api/export*", "POST /api/demo-persona"]  # taking everything out; the persona demo tool
 
 
 @pytest.fixture

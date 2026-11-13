@@ -70,7 +70,7 @@ function View({ route, me, health }: { route: Route; me: MeReply; health: Health
     case "storage":
       return <StorageView />;
     case "search":
-      return <SearchView q={route.q} health={health} />;
+      return <SearchView q={route.q} health={health} admin={admin} />;
     case "cleanup":
       return <CleanupView />;
     case "users":

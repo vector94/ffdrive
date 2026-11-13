@@ -1,8 +1,10 @@
-import { CircleUserRound, LoaderCircle, LogOut } from "lucide-react";
+import { CircleUserRound, LoaderCircle, LogOut, UserCheck } from "lucide-react";
 import { useState } from "react";
-import { getJson, messageOf, type Health, type JobReply, type MeReply, type SavingsReply } from "../api/client";
+import {
+  getJson, messageOf, sendJson, type DemoPersonaReply, type Health, type JobReply, type MeReply, type SavingsReply,
+} from "../api/client";
 import { barWidths } from "../lib/bars";
-import { useChanges } from "../lib/changes";
+import { announceChange, useChanges } from "../lib/changes";
 import { percent, size } from "../lib/format";
 import { healthState, type HealthState } from "../lib/health";
 import { SECONDARY } from "../lib/styles";
@@ -29,6 +31,7 @@ export function TopBar({ health, me, onSignOut }: {
         </span>
         ffdrive
       </p>
+      {admin && <PersonaPill health={health} />}
       {admin && <SavingsPill />}
       {admin && <JobsPill />}
       <HealthLight health={health} />
@@ -76,6 +79,46 @@ function SignedIn({ me, onSignOut }: { me: MeReply; onSignOut: () => Promise<voi
       )}
     </>
   );
+}
+
+function PersonaPill({ health }: { health: Polled<Health> }) {
+  const personas = health.data?.demo_personas;
+  const viewingAs = health.data?.viewing_as;
+  if (personas && personas.length > 0) {
+    async function switchPersona(name: string) {
+      await sendJson<DemoPersonaReply>("POST", "/api/demo-persona", { name });
+      health.reload();
+      announceChange();
+    }
+    return (
+      <label className={`${PILL} gap-1.5`}>
+        <UserCheck aria-hidden="true" className="size-4 text-cobalt" />
+        <span className="text-muted">Viewing as:</span>
+        <select
+          aria-label="Viewing as"
+          value={viewingAs ?? personas[0].name}
+          onChange={(e) => void switchPersona(e.target.value)}
+          className="bg-transparent font-medium text-ink outline-none"
+        >
+          {personas.map((p) => (
+            <option key={p.name} value={p.name}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+      </label>
+    );
+  }
+  if (viewingAs && viewingAs !== "Everyone") {
+    return (
+      <span className={PILL}>
+        <UserCheck aria-hidden="true" className="size-4 text-cobalt" />
+        <span className="text-muted">Viewing as:</span>
+        <span className="font-medium">{viewingAs}</span>
+      </span>
+    );
+  }
+  return null;
 }
 
 /** Before and after for the scanned storage, as two bars: the whole, and what is left. */

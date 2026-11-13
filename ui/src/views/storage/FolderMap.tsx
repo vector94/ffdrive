@@ -632,7 +632,8 @@ function buildBreakdown(
     }));
   for (const item of extra) {
     listed.push({ key: `file:${focus.place}:${item.path}`, name: item.name, bytes: item.bytes, files: 1,
-      kind: item.kind, isFolder: false, drillTo: null, subtitle: KIND_META[item.kind].label });
+      kind: item.kind, isFolder: false, drillTo: null,
+      subtitle: `${KIND_META[item.kind].label}${item.important ? " · Important" : ""}` });
   }
   listed.sort((a, b) => b.bytes - a.bytes || a.name.localeCompare(b.name));
   const leftFiles = root.smaller_files - extra.length;
@@ -697,7 +698,7 @@ function immediateChildren(
       kind: item.kind,
       isFolder: false,
       drillTo: null,
-      subtitle: KIND_META[item.kind].label,
+      subtitle: `${KIND_META[item.kind].label}${item.important ? " · Important" : ""}`,
     });
   }
 

@@ -1,0 +1,28 @@
+{"id": "mvp-s1", "category": "single_file", "question": "When does the launch move?", "gold": ["Roadmap.pdf"], "expect_nothing_found": false}
+{"id": "mvp-s2", "category": "single_file", "question": "What is the budget for quarter 1?", "gold": ["Roadmap.pdf"], "expect_nothing_found": false}
+{"id": "mvp-s3", "category": "single_file", "question": "Which site hosts the pilot deployment in Göteborg?", "gold": ["Deployment Guide.pdf"], "expect_nothing_found": false}
+{"id": "mvp-s4", "category": "single_file", "question": "What did the speaker say about the field trial freeze date?", "gold": ["Townhall.mp4"], "expect_nothing_found": false}
+{"id": "mvp-s5", "category": "single_file", "question": "What maintenance window is allowed during the Göteborg pilot?", "gold": ["Deployment Guide.pdf"], "expect_nothing_found": false}
+{"id": "mvp-s6", "category": "single_file", "question": "Why did the speaker delay antenna calibration in the townhall?", "gold": ["Townhall.mp4"], "expect_nothing_found": false}
+{"id": "mvp-n1", "category": "number_trap", "question": "What is the quarter 2 budget in euro?", "gold": ["Roadmap.pdf"], "expect_nothing_found": false}
+{"id": "mvp-n2", "category": "number_trap", "question": "What maximum junction temperature is permitted for chip X10?", "gold": ["Thermal Spec.pdf"], "expect_nothing_found": false}
+{"id": "mvp-n3", "category": "number_trap", "question": "What fibre link speed is required for Radio 4490 fronthaul?", "gold": ["Deployment Guide.pdf"], "expect_nothing_found": false}
+{"id": "mvp-n4", "category": "number_trap", "question": "At what ambient temperature must fan duty reach 80 percent on X10?", "gold": ["Thermal Spec.pdf"], "expect_nothing_found": false}
+{"id": "mvp-n5", "category": "number_trap", "question": "How many carrier sectors are active in the Göteborg pilot?", "gold": ["Deployment Guide.pdf"], "expect_nothing_found": false}
+{"id": "mvp-v1", "category": "superseded_trap", "question": "Which chip does the Radio 4490 baseband use?", "gold": ["Architecture Rev C.pdf"], "expect_nothing_found": false}
+{"id": "mvp-v2", "category": "superseded_trap", "question": "How much power does the Radio 4490 baseband draw?", "gold": ["Architecture Rev C.pdf"], "expect_nothing_found": false}
+{"id": "mvp-v3", "category": "superseded_trap", "question": "Which chip X9 or X10 is in the current Radio 4490 revision?", "gold": ["Architecture Rev C.pdf"], "expect_nothing_found": false}
+{"id": "mvp-v4", "category": "superseded_trap", "question": "Does the current Radio 4490 architecture include the new thermal overview slide?", "gold": ["Architecture Rev C.pdf"], "expect_nothing_found": false}
+{"id": "mvp-f1", "category": "forward_chain", "question": "What is the maximum junction temperature of chip X10 used in Radio 4490?", "gold": ["Architecture Rev C.pdf", "Thermal Spec.pdf"], "expect_nothing_found": false}
+{"id": "mvp-f2", "category": "forward_chain", "question": "For Radio 4490's current baseband chip X10, what fan duty applies at 45 degrees?", "gold": ["Architecture Rev C.pdf", "Thermal Spec.pdf"], "expect_nothing_found": false}
+{"id": "mvp-f3", "category": "forward_chain", "question": "When the launch moves in Q2, which Göteborg site runs the 25G fronthaul pilot?", "gold": ["Roadmap.pdf", "Deployment Guide.pdf"], "expect_nothing_found": false}
+{"id": "mvp-f4", "category": "forward_chain", "question": "What spoken freeze date in Townhall precedes the Q2 launch plan?", "gold": ["Townhall.mp4", "Roadmap.pdf"], "expect_nothing_found": false}
+{"id": "mvp-b1", "category": "backward_chain", "question": "Which radio unit uses the chip X10 rated for 105 degrees junction temperature?", "gold": ["Thermal Spec.pdf", "Architecture Rev C.pdf"], "expect_nothing_found": false}
+{"id": "mvp-b2", "category": "backward_chain", "question": "Which architecture revision introduced the 115W baseband budget?", "gold": ["Architecture Rev C.pdf"], "expect_nothing_found": false}
+{"id": "mvp-b3", "category": "backward_chain", "question": "Which project roadmap funds the 3-sector Göteborg pilot?", "gold": ["Deployment Guide.pdf", "Roadmap.pdf"], "expect_nothing_found": false}
+{"id": "mvp-b4", "category": "backward_chain", "question": "Which recording explains the calibration delay on the Göteborg pilot?", "gold": ["Townhall.mp4", "Deployment Guide.pdf"], "expect_nothing_found": false}
+{"id": "mvp-u1", "category": "unanswerable", "question": "What is the street address of the Tokyo office?", "gold": [], "expect_nothing_found": true}
+{"id": "mvp-u2", "category": "unanswerable", "question": "Who won the corporate football tournament in 2025?", "gold": [], "expect_nothing_found": true}
+{"id": "mvp-u3", "category": "unanswerable", "question": "What is the canteen lunch menu on Friday?", "gold": [], "expect_nothing_found": true}
+{"id": "mvp-u4", "category": "unanswerable", "question": "What salary band applies to summer interns in Madrid?", "gold": [], "expect_nothing_found": true}
+{"id": "mvp-u5", "category": "unanswerable", "question": "Which airline operates the shuttle flight to Kiruna?", "gold": [], "expect_nothing_found": true}

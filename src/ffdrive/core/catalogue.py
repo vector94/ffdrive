@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
@@ -16,6 +17,7 @@ from psycopg.types.json import Jsonb
 
 from ffdrive.core import db
 from ffdrive.core.kinds import PAGED_KINDS
+from ffdrive.core.words import words_of
 from ffdrive.core.models import (PRESENT_STATES, FigureRecord, LinkedSentence, LogEntry, PackageMeta, PieceRecord,
                             ScreenKind, Sentence, SlideRecord, SlideSpan, SourceRecord)
 
@@ -23,7 +25,7 @@ APP_PLACE = "Added in the app"  # where files added through the app or `ffdrive 
 
 TABLES = ("places", "contents", "files", "content_versions", "slides", "spans", "sentences", "steps", "process_log",
           "pieces", "piece_vectors", "outbox", "question_log", "figures", "cleanup_marks", "cleanup_history",
-          "cleanup_bin", "settings")
+          "cleanup_bin", "settings", "recording_signatures", "recording_subclips")
 
 _PIECE = ("SELECT id, content_id, ordinal, slide_id, page_number, start_s, end_s, speaker, slide_text, spoken_text, "
           "resolved_text, exact_codes, source_date, date_source, superseded_in, successor_id FROM pieces")
@@ -212,6 +214,12 @@ class Catalogue:
             self._conn.execute("UPDATE contents SET added_for_processing = FALSE, added_path = NULL, "
                                "package_uri = NULL, package_bytes = NULL, package_level = NULL, "
                                "motion_warning = FALSE WHERE id = %s", (source_id,))
+            self._conn.execute(
+                "UPDATE recording_subclips SET extraction_verified = FALSE, "
+                "block_reason = 'waiting for parent recording to be processed and verified first' "
+                "WHERE parent_content_id = %s",
+                (source_id,),
+            )
             self._conn.execute("DELETE FROM files WHERE content_id = %s AND place_id IN "
                                "(SELECT id FROM places WHERE kind = 'app')", (source_id,))
             if self._conn.execute("SELECT 1 FROM files WHERE content_id = %s LIMIT 1", (source_id,)).fetchone() is None:
@@ -420,6 +428,34 @@ class Catalogue:
         found = sorted((int(distances[i]), int(ids[i])) for i in hits)
         return [(slide_id, distance) for distance, slide_id in found]
 
+    def find_slides_by_words(self, text: str, limit: int = 12) -> list[int]:
+        """Candidate slides sharing distinctive words with `text`, ordered by word overlap."""
+        words = words_of(text)
+        distinctive = sorted({w for w in words if len(w) >= 4}, key=len, reverse=True)[:24]
+        if not distinctive:
+            return []
+        ts_query = " | ".join(f"'{w}'" for w in distinctive)
+        rows = self._conn.execute(
+            "SELECT id, text FROM slides WHERE text <> '' "
+            "AND to_tsvector('simple', lower(text)) @@ to_tsquery('simple', %s)",
+            (ts_query,),
+        ).fetchall()
+        if not rows:
+            return []
+        bag = Counter(words)
+        scored: list[tuple[float, int, int]] = []
+        for slide_id, slide_text in rows:
+            slide_words = words_of(slide_text)
+            if not slide_words:
+                continue
+            shared = sum((bag & Counter(slide_words)).values())
+            if shared == 0:
+                continue
+            containment = shared / len(slide_words)
+            scored.append((containment, shared, -int(slide_id)))
+        scored.sort(reverse=True)
+        return [-neg_id for _, _, neg_id in scored[:limit]]
+
     def _all_fingerprints(self) -> tuple[np.ndarray, np.ndarray]:
         if self._fingerprints is None:
             rows = self._conn.execute("SELECT id, phash FROM slides").fetchall()
@@ -491,6 +527,12 @@ class Catalogue:
                 "DELETE FROM slides WHERE origin_content_id = %s "
                 "AND id NOT IN (SELECT slide_id FROM spans WHERE slide_id IS NOT NULL) "
                 "AND id NOT IN (SELECT slide_id FROM sentences WHERE slide_id IS NOT NULL)", (recording_id,))
+            self._conn.execute(
+                "UPDATE recording_subclips SET extraction_verified = FALSE, "
+                "block_reason = 'waiting for parent recording to be processed and verified first' "
+                "WHERE parent_content_id = %s",
+                (recording_id,),
+            )
         self._fingerprints = None
         self._slide_summaries = None
 

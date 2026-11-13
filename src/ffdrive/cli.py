@@ -50,7 +50,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "duplicates":
             return _duplicates(catalogue)
         if args.command == "savings":
-            return _savings(catalogue, args.data)
+            return _savings(catalogue, args.data, scenarios=args.scenarios)
         if args.command == "reindex":
             return _reindex(catalogue)
         if args.command == "search":
@@ -59,6 +59,8 @@ def main(argv: list[str] | None = None) -> int:
             return _ask(catalogue, args)
         if args.command == "benchmark":
             return _benchmark(catalogue, args)
+        if args.command == "export":
+            return _export(catalogue, args)
         if args.command == "add":
             status = _add(catalogue, args)
         elif args.command == "pdf":
@@ -129,8 +131,10 @@ def _parser() -> argparse.ArgumentParser:
     forget.add_argument("name", metavar="NAME", help="the place's name, as given when it was scanned")
     commands.add_parser("duplicates",
                         help="list the files stored more than once in the scanned places, and the copy to keep")
-    commands.add_parser("savings",
-                        help="show what the scanned places take before and after, and what saves the space")
+    savings = commands.add_parser("savings",
+                                  help="show what the scanned places take before and after, and what saves the space")
+    savings.add_argument("--scenarios", action="store_true",
+                         help="also show the three clean-up scenarios and the processing cost vs storage saved")
     commands.add_parser("reindex", help="build the search index again from the catalogue, without running the "
                                         "search model")
     access = commands.add_parser("place-access", help="say who may open the files in a place, in search and answers")
@@ -147,6 +151,14 @@ def _parser() -> argparse.ArgumentParser:
     bench = commands.add_parser("benchmark", help="score search and answers on test questions (JSON lines)")
     bench.add_argument("path", type=Path, metavar="FILE")
     bench.add_argument("--principal", action="append", default=[], help="ask as someone allowed where this principal is")
+    export = commands.add_parser("export", help="export clean, deduplicated, permission-filtered data for AI & analytics (UC12)")
+    export.add_argument("--format", choices=("jsonl", "json", "markdown"), default="jsonl",
+                        help="output format (default: jsonl)")
+    export.add_argument("--out", type=Path, metavar="FILE", help="write to this file instead of stdout")
+    export.add_argument("--principal", action="append", default=[],
+                        help="export only what this principal (plus *) may open; repeat for more")
+    export.add_argument("--include-older-versions", action="store_true",
+                        help="keep passages superseded by a newer revision the caller may open")
     commands.add_parser("index", help="give files processed before search their search pieces, and add search vectors "
                                       "to every piece without them (downloads the search model the first time)")
     cleanup_cli.add_parser(commands)
@@ -166,6 +178,8 @@ def _parser() -> argparse.ArgumentParser:
     app.add_argument("--principal", action="append", default=[],
                      help="who uses this app, for search and answers: they see what is open to everyone and to each "
                           "principal given; repeat for more (default: only what is open to everyone)")
+    app.add_argument("--demo-personas", metavar="SPEC",
+                     help="opt-in live persona switcher for demos, e.g. 'Everyone=*|RAN Team=ran-team|HR=hr-only'")
     return parser
 
 
@@ -339,7 +353,7 @@ def _duplicates(catalogue: Catalogue) -> int:
     return 0
 
 
-def _savings(catalogue: Catalogue, data_dir: Path) -> int:
+def _savings(catalogue: Catalogue, data_dir: Path, *, scenarios: bool = False) -> int:
     from ffdrive.storage.savings import savings_report
 
     report = savings_report(catalogue, data_dir)
@@ -351,6 +365,19 @@ def _savings(catalogue: Catalogue, data_dir: Path) -> int:
         print(f"  {cause}: {_size(saved)}")
     print(f"Repeated slides stored once: {_size(repeated)}, in ffdrive's own data; not part of \"saved\".")
     print(f"ffdrive's own data: {_size(report.own_data_bytes)}, counted in \"after\".")
+    if scenarios:
+        if report.bin_bytes or report.purged_bytes:
+            print(f"Bin status: {_size(report.bin_bytes)} waiting in bin "
+                  f"(frees {_size(report.cleaned_in_bin_freed_bytes)} when purged); "
+                  f"{_size(report.purged_bytes)} permanently freed.")
+        for scenario in report.scenarios:
+            est = " (estimated)" if scenario.estimated else ""
+            print(f"Scenario — {scenario.name}: frees {_size(scenario.saved_bytes)} "
+                  f"({scenario.saved_share:.1%} of {_size(scenario.before_bytes)}){est}")
+        c = report.compute
+        print(f"Processing vs storage (N5.1): {c.processed_files} processed ({c.processing_seconds:.1f}s measured, "
+              f"{c.estimated_total_seconds:.1f}s est. total, ~EUR {c.compute_cost_eur:.4f} one-time) vs "
+              f"~EUR {c.annual_storage_saved_eur:.4f}/year saved.")
     return 0
 
 
@@ -424,6 +451,50 @@ def _benchmark(catalogue: Catalogue, args: argparse.Namespace) -> int:
         return 2
     print(format_report(report))
     return 0
+
+
+def _export(catalogue: Catalogue, args: argparse.Namespace) -> int:
+    from ffdrive.search.export import build_clean_corpus, format_clean_export
+
+    corpus = build_clean_corpus(
+        catalogue,
+        principals=frozenset(args.principal),
+        include_older_versions=args.include_older_versions,
+    )
+    rendered = format_clean_export(corpus, args.format)
+    if args.out is not None:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(rendered, encoding="utf-8")
+    else:
+        sys.stdout.write(rendered)
+    s = corpus.summary
+    print(
+        f"Exported {s.items} items, {s.passages} passages, {s.unique_slides} unique slides "
+        f"({s.deduplicated_slide_uses} repeated slide appearances deduplicated, "
+        f"{s.deduplicated_file_copies} duplicate file copies collapsed).",
+        file=sys.stderr,
+    )
+    return 0
+
+
+def parse_demo_personas(spec: str) -> dict[str, frozenset[str]]:
+    """Parse 'Everyone=*|RAN Team=ran-team|HR & Legal=hr,ran-team' into {label: frozenset(principals)}."""
+    personas: dict[str, frozenset[str]] = {}
+    for raw_entry in spec.split("|"):
+        entry = raw_entry.strip()
+        if not entry:
+            continue
+        if "=" not in entry:
+            raise ValueError(f"invalid --demo-personas entry '{entry}' (expected Name=p1,p2)")
+        label, raw_principals = entry.split("=", 1)
+        clean_label = label.strip()
+        if not clean_label:
+            raise ValueError("persona name cannot be empty")
+        ps = frozenset(p.strip() for p in raw_principals.split(",") if p.strip()) | {"*"}
+        personas[clean_label] = ps
+    if not personas:
+        raise ValueError("--demo-personas must list at least one persona")
+    return personas
 
 
 def _reindex(catalogue: Catalogue) -> int:
@@ -535,10 +606,19 @@ def _app(args: argparse.Namespace) -> int:
     from ffdrive.web.app import create_app
 
 
+    persona_map = None
+    if args.demo_personas:
+        try:
+            persona_map = parse_demo_personas(args.demo_personas)
+        except ValueError as wrong:
+            print(f"--demo-personas: {wrong}", file=sys.stderr)
+            return 2
+    enforce_access = bool(args.principal or persona_map)
     url = f"http://127.0.0.1:{args.port}"
     web = create_app(data_dir=args.data, out_dir=args.out or args.data / "out", engines=_engines(args),
                      database_url=args.db, principals=frozenset(args.principal),
-                     settings_path=default_settings_path())
+                     settings_path=default_settings_path(),
+                     demo_personas=persona_map, enforce_library_access=enforce_access)
     with db.connect(args.db) as conn:  # no one can add files or accounts until an admin signs in
         if not any(user.role == "admin" for user in all_users(conn)):
             print(NO_ADMIN, file=sys.stderr)

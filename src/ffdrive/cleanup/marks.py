@@ -19,7 +19,7 @@ REPLACING = tuple(KEPT)  # the levels that replace a recording with its smaller 
 
 _COLUMNS = ("id, file_id, path, place_name, sha256, size_bytes, action, level, target, keep_file_id, keep_path, why, "
             "reason, effects, freed_bytes, freed_estimated, status, proposed_by, proposed_at, approved_by, "
-            "approved_at, due_at, finished_at, outcome, changed_by, changed_at")
+            "approved_at, due_at, finished_at, outcome, changed_by, changed_at, keep_offset_s, keep_end_s")
 
 
 class CleanupRefused(Exception):
@@ -45,11 +45,13 @@ class Proposal:
     target: int | None  # the size level C shrinks to, such as 720
     keep_file_id: int | None  # the copy kept, when a copy is deleted
     keep_path: Path | None
-    why: str  # copy, empty, large, unchanged or admin
+    why: str  # copy, subclip, empty, large, unchanged or admin
     reason: str
     effects: str
     freed_bytes: int
     freed_estimated: bool
+    keep_offset_s: float | None = None
+    keep_end_s: float | None = None
 
 
 @dataclass(frozen=True)
@@ -80,6 +82,8 @@ class Mark:
     outcome: str | None
     changed_by: str | None  # the admin who changed this proposal; ffdrive leaves it alone when proposing again
     changed_at: datetime | None
+    keep_offset_s: float | None = None
+    keep_end_s: float | None = None
 
     @property
     def what(self) -> str:
@@ -114,11 +118,14 @@ class Marks:
     def add(self, proposal: Proposal, by_whom: str) -> Mark:
         row = self._conn.execute(
             f"INSERT INTO cleanup_marks (file_id, path, place_name, sha256, size_bytes, action, level, target, "
-            f"keep_file_id, keep_path, why, reason, effects, freed_bytes, freed_estimated, status, proposed_by) "
-            f"VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'proposed', %s) RETURNING {_COLUMNS}",
+            f"keep_file_id, keep_path, keep_offset_s, keep_end_s, why, reason, effects, freed_bytes, freed_estimated, "
+            f"status, proposed_by) "
+            f"VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'proposed', %s) "
+            f"RETURNING {_COLUMNS}",
             (proposal.file_id, str(proposal.path), proposal.place_name, proposal.sha256, proposal.size_bytes,
              proposal.action, proposal.level, proposal.target, proposal.keep_file_id,
-             str(proposal.keep_path) if proposal.keep_path else None, proposal.why, proposal.reason, proposal.effects,
+             str(proposal.keep_path) if proposal.keep_path else None, proposal.keep_offset_s, proposal.keep_end_s,
+             proposal.why, proposal.reason, proposal.effects,
              proposal.freed_bytes, proposal.freed_estimated, by_whom)).fetchone()
         mark = _mark(row)
         self.note(mark.id, "proposed", by_whom, {"what": mark.what, "reason": mark.reason})
@@ -127,22 +134,23 @@ class Marks:
     def refresh(self, mark_id: int, proposal: Proposal) -> None:
         """Give a mark that is still proposed the latest reason, effects and space freed."""
         self._conn.execute(
-            "UPDATE cleanup_marks SET sha256 = %s, size_bytes = %s, keep_file_id = %s, keep_path = %s, reason = %s, "
-            "effects = %s, freed_bytes = %s, freed_estimated = %s WHERE id = %s AND status = 'proposed'",
+            "UPDATE cleanup_marks SET sha256 = %s, size_bytes = %s, keep_file_id = %s, keep_path = %s, "
+            "keep_offset_s = %s, keep_end_s = %s, reason = %s, effects = %s, freed_bytes = %s, freed_estimated = %s "
+            "WHERE id = %s AND status = 'proposed'",
             (proposal.sha256, proposal.size_bytes, proposal.keep_file_id,
-             str(proposal.keep_path) if proposal.keep_path else None, proposal.reason, proposal.effects,
-             proposal.freed_bytes, proposal.freed_estimated, mark_id))
+             str(proposal.keep_path) if proposal.keep_path else None, proposal.keep_offset_s, proposal.keep_end_s,
+             proposal.reason, proposal.effects, proposal.freed_bytes, proposal.freed_estimated, mark_id))
 
     def change(self, mark: Mark, proposal: Proposal, by_whom: str, now: datetime) -> Mark:
         """The admin changes a mark that is still proposed to something else: delete, or downgrade to a level and
         size. The reason stays; the effects and the space freed are replaced."""
         self._conn.execute(
             "UPDATE cleanup_marks SET action = %s, level = %s, target = %s, keep_file_id = %s, keep_path = %s, "
-            "effects = %s, freed_bytes = %s, freed_estimated = %s, changed_by = %s, changed_at = %s "
-            "WHERE id = %s AND status = 'proposed'",
+            "keep_offset_s = %s, keep_end_s = %s, effects = %s, freed_bytes = %s, freed_estimated = %s, "
+            "changed_by = %s, changed_at = %s WHERE id = %s AND status = 'proposed'",
             (proposal.action, proposal.level, proposal.target, proposal.keep_file_id,
-             str(proposal.keep_path) if proposal.keep_path else None, proposal.effects, proposal.freed_bytes,
-             proposal.freed_estimated, by_whom, now, mark.id))
+             str(proposal.keep_path) if proposal.keep_path else None, proposal.keep_offset_s, proposal.keep_end_s,
+             proposal.effects, proposal.freed_bytes, proposal.freed_estimated, by_whom, now, mark.id))
         changed = self.get(mark.id)
         self.note(mark.id, "changed", by_whom, {"from": mark.what, "to": changed.what})
         return changed

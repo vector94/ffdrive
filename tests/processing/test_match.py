@@ -291,3 +291,84 @@ def test_spotlighted_cards_and_zoomed_out_overviews_stay_distinct_in_recordings(
     assert r_sub.found is False and r_full.found is False and r_full.slide_id != r_sub.slide_id
 
 
+def _rich_diagram_slide(title: str, metric_line: str) -> np.ndarray:
+    img = np.full((540, 960, 3), 248, np.uint8)
+    cv2.rectangle(img, (30, 25), (930, 95), (25, 55, 120), -1)
+    cv2.putText(img, title, (50, 72), cv2.FONT_HERSHEY_SIMPLEX, 1.15, (255, 255, 255), 3)
+    cv2.putText(img, metric_line, (50, 145), cv2.FONT_HERSHEY_SIMPLEX, 0.85, (20, 20, 20), 2)
+    # Rich diagram boxes, grid nodes and arrows so local keypoints span the slide body.
+    for idx, label in enumerate(("Edge Gateway", "Orchestrator", "Policy Engine", "Telemetry Bus")):
+        x0 = 55 + idx * 215
+        cv2.rectangle(img, (x0, 200), (x0 + 185, 340), (40, 90, 160), 3)
+        cv2.putText(img, label, (x0 + 12, 265), cv2.FONT_HERSHEY_SIMPLEX, 0.58, (15, 15, 15), 2)
+        cv2.circle(img, (x0 + 92, 305), 18, (60, 130, 90), 2)
+        if idx < 3:
+            cv2.arrowedLine(img, (x0 + 185, 270), (x0 + 215, 270), (30, 30, 30), 3)
+    cv2.putText(
+        img,
+        "Zero touch provisioning across hybrid branches with deterministic failover",
+        (50, 430),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.68,
+        (30, 30, 30),
+        2,
+    )
+    return img
+
+
+def test_slide_inside_teams_window_chrome_matches_catalogue_slide_via_geometry_and_words(cat, tmp_path):
+    deck_src = cat.add_source("pptx", tmp_path / "deck.pptx", 1, "d" * 64)
+    rec = cat.add_source("recording", tmp_path / "teams.mp4", 1, "r" * 64)
+    clean_slide = _rich_diagram_slide("SD WAN Architecture", "Branch rollout across 42 sites")
+    slide_text = (
+        "SD WAN Architecture Branch rollout across 42 sites Edge Gateway Orchestrator Policy Engine "
+        "Telemetry Bus Zero touch provisioning across hybrid branches with deterministic failover"
+    )
+    slide_path = tmp_path / "slides" / "deck1.webp"
+    slide_path.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(slide_path), clean_slide)
+    deck_slide_id = cat.add_slide(deck_src, phash_of(clean_slide), slide_text, page_number=1, image_path=slide_path)
+
+    # Frame the slide inside dark Teams chrome (top control bar + right speaker rail), shifting global pHash > 12 bits.
+    framed = np.full((720, 1280, 3), 28, np.uint8)
+    cv2.rectangle(framed, (0, 0), (1280, 58), (20, 20, 24), -1)
+    cv2.putText(framed, "01:14:22  |  People  Chat  Reactions  Leave", (680, 38), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (220, 220, 220), 2)
+    scaled = cv2.resize(clean_slide, (880, 495), interpolation=cv2.INTER_AREA)
+    framed[95 : 95 + 495, 40 : 40 + 880] = scaled
+    cv2.rectangle(framed, (960, 95), (1240, 290), (55, 65, 85), -1)
+    cv2.circle(framed, (1100, 192), 46, (180, 160, 140), -1)
+
+    assert (phash_of(framed) ^ phash_of(clean_slide)).bit_count() > 12
+    framed_ocr = slide_text + " People Chat Reactions Leave Recording in progress"
+    matched = find_or_add_slide(cat, rec, framed, framed_ocr, slides_dir=tmp_path / "slides")
+    assert matched == MatchResult(slide_id=deck_slide_id, found=True)
+
+
+def test_slide_with_live_red_presenter_ink_matches_without_merging_conflicting_numbers(cat, tmp_path):
+    deck_src = cat.add_source("pptx", tmp_path / "deck.pptx", 1, "e" * 64)
+    rec = cat.add_source("recording", tmp_path / "talk.mp4", 1, "f" * 64)
+    clean_slide = _rich_diagram_slide("Quarter 1 Network KPI", "Throughput target 120 Gbps")
+    slide_text = (
+        "Quarter 1 Network KPI Throughput target 120 Gbps Edge Gateway Orchestrator Policy Engine "
+        "Telemetry Bus Zero touch provisioning across hybrid branches with deterministic failover"
+    )
+    slide_path = tmp_path / "slides" / "kpi.webp"
+    slide_path.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(slide_path), clean_slide)
+    deck_slide_id = cat.add_slide(deck_src, phash_of(clean_slide), slide_text, page_number=2, image_path=slide_path)
+
+    # Draw thick red presenter ink circles/underlines over > 2% of pixels and simulate partial OCR dropout.
+    inked = clean_slide.copy()
+    cv2.ellipse(inked, (380, 270), (150, 85), 0, 0, 360, (0, 0, 235), 9)
+    cv2.line(inked, (50, 160), (560, 160), (0, 0, 235), 8)
+    cv2.arrowedLine(inked, (720, 410), (530, 320), (0, 0, 235), 8)
+    partial_ocr = "Quarter 1 Network KPI Throughput target 120 Gbps Edge Gateway Policy Engine deterministic failover"
+
+    matched = find_or_add_slide(cat, rec, inked, partial_ocr, slides_dir=tmp_path / "slides")
+    assert matched == MatchResult(slide_id=deck_slide_id, found=True)
+
+    # Conflicting numbers on the same visual layout must still be kept separate!
+    other_kpi = _rich_diagram_slide("Quarter 2 Network KPI", "Throughput target 150 Gbps")
+    other_text = slide_text.replace("Quarter 1", "Quarter 2").replace("120", "150")
+    different = find_or_add_slide(cat, rec, other_kpi, other_text, slides_dir=tmp_path / "slides")
+    assert different.found is False

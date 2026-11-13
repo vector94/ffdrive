@@ -1,7 +1,9 @@
 import { useEffect, useId, useState, type FormEvent } from "react";
 import {
   getJson, messageOf, sendJson, type BinDays, type BinEntryReply, type BinReply, type ChoiceReply,
-  type CleanupStatsReply, type DuplicateProposalsReply, type MarkReply, type ProposalsReply, type RefreshReply,
+  type CleanupStatsReply, type DuplicateProposalsReply, type ImportantFileReply, type LeaverProposeReply,
+  type LeaverReportReply, type LeaverTargetsReply, type MarkReply, type OwnerNoticeReply, type ProposalsReply,
+  type RefreshReply,
 } from "../api/client";
 import { Failure } from "../components/Failure";
 import { Message, Notice } from "../components/Notice";
@@ -22,6 +24,12 @@ export function CleanupView() {
     10_000);
   const stats = usePolling((signal) => getJson<CleanupStatsReply>("/api/cleanup/stats", { signal }).then((r) => r.data), 10_000);
   const bin = usePolling((signal) => getJson<BinReply>("/api/cleanup/bin", { signal }).then((r) => r.data), 10_000);
+  const notices = usePolling(
+    (signal) => getJson<OwnerNoticeReply[]>("/api/cleanup/notices", { signal }).then((r) => r.data), 15_000,
+  );
+  const leaverTargets = usePolling(
+    (signal) => getJson<LeaverTargetsReply>("/api/cleanup/leaver/targets", { signal }).then((r) => r.data), 15_000,
+  );
   const [unticked, setUnticked] = useState<Set<number>>(new Set());
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<Said>(null);
@@ -30,14 +38,17 @@ export function CleanupView() {
     groups.reload();
     stats.reload();
     bin.reload();
+    notices.reload();
+    leaverTargets.reload();
   });
   const keeps = bin.data?.days ?? { copies: 30, replaced: 90 };
 
   const all = marks.data ?? [];
   const duplicates = groups.data?.duplicates ?? [];
+  const subclips = groups.data?.subclips ?? [];
   const downgrades = groups.data?.downgrades ?? [];
   const empty = groups.data?.empty ?? [];
-  const proposed = [...duplicates.flatMap((group) => group.copies), ...downgrades, ...empty];
+  const proposed = [...duplicates.flatMap((group) => group.copies), ...subclips, ...downgrades, ...empty];
   const waiting = all.filter((mark) => mark.status === "approved");
   const finished = all.filter((mark) => mark.status !== "proposed" && mark.status !== "approved");
   const done = all.filter((mark) => mark.status === "done");
@@ -64,6 +75,27 @@ export function CleanupView() {
   const send = (path: string, ids: number[], word: string) => act(async () => {
     const reply = await sendJson<MarkReply[]>("POST", path, { ids });
     return `${count(reply.length)} ${reply.length === 1 ? "mark" : "marks"} ${word}.`;
+  });
+  const approveAndRun = (ids: number[]) => act(async () => {
+    const reply = await sendJson<MarkReply[]>("POST", "/api/cleanup/approve-and-run", { ids });
+    const carried = reply.filter((m) => m.status === "done").length;
+    const failed = reply.filter((m) => m.status === "failed").length;
+    return `${count(carried)} carried out right away${failed ? `, ${count(failed)} could not be` : ""}.`;
+  });
+  const carryOutNow = (id: number) => act(async () => {
+    await sendJson<MarkReply[]>("POST", "/api/cleanup/expedite", { ids: [id] });
+    const reply = await sendJson<MarkReply[]>("POST", "/api/cleanup/run");
+    const carried = reply.filter((m) => m.status === "done").length;
+    const failed = reply.filter((m) => m.status === "failed").length;
+    return `${count(carried)} carried out${failed ? `, ${count(failed)} could not be` : ""}.`;
+  });
+  const markImportant = (mark: MarkReply) => act(async () => {
+    await sendJson<ImportantFileReply>("POST", "/api/cleanup/important", { path: mark.path, important: true });
+    return `${name(mark)} is locked as important and withdrawn from clean-up.`;
+  });
+  const keepOriginal = (markId: number) => act(async () => {
+    await sendJson<MarkReply[]>("POST", "/api/cleanup/keep", { ids: [markId] });
+    return "1 original kept; its clean-up mark was withdrawn.";
   });
   const run = () => act(async () => {
     const reply = await sendJson<MarkReply[]>("POST", "/api/cleanup/run");
@@ -112,18 +144,29 @@ export function CleanupView() {
               {!duplicates.length ? <p className="text-muted">No duplicates.</p> : (
                 <ul className="grid gap-3">
                   {duplicates.map((group) => (
-                    <DuplicateGroup key={group.keep_path} group={group}>
+                    <DuplicateGroup key={group.keep_path} group={group} onMarkImportant={markImportant}>
                       {(mark) => <Tick mark={mark} unticked={unticked} toggle={toggle} />}
                     </DuplicateGroup>
                   ))}
                 </ul>
               )}
             </Group>
+            {subclips.length > 0 && (
+              <Group title="Video sub-clips" note="Shorter cuts contained in a verified longer recording; a timestamped pointer takes their place.">
+                <ul className="grid gap-3">
+                  {subclips.map((mark) => (
+                    <Mark key={mark.id} mark={mark} heading="h4" onMarkImportant={markImportant}>
+                      <Tick mark={mark} unticked={unticked} toggle={toggle} />
+                    </Mark>
+                  ))}
+                </ul>
+              </Group>
+            )}
             <Group title="Downgrades" note="The largest files first.">
               {!downgrades.length ? <p className="text-muted">No downgrades.</p> : (
                 <ul className="grid gap-3">
                   {downgrades.map((mark) => (
-                    <Mark key={mark.id} mark={mark} heading="h4" changeable>
+                    <Mark key={mark.id} mark={mark} heading="h4" changeable onMarkImportant={markImportant}>
                       <Tick mark={mark} unticked={unticked} toggle={toggle} />
                     </Mark>
                   ))}
@@ -134,7 +177,7 @@ export function CleanupView() {
               <Group title="Empty files" note="Nothing is in them, so deleting them frees no space.">
                 <ul className="grid gap-3">
                   {empty.map((mark) => (
-                    <Mark key={mark.id} mark={mark} heading="h4">
+                    <Mark key={mark.id} mark={mark} heading="h4" onMarkImportant={markImportant}>
                       <Tick mark={mark} unticked={unticked} toggle={toggle} />
                     </Mark>
                   ))}
@@ -145,6 +188,10 @@ export function CleanupView() {
               <button type="button" disabled={busy || !selected.length} className={PRIMARY}
                 onClick={() => send("/api/cleanup/approve", selected.map((m) => m.id), "approved")}>
                 Approve selected
+              </button>
+              <button type="button" disabled={busy || !selected.length} className={SECONDARY}
+                onClick={() => approveAndRun(selected.map((m) => m.id))}>
+                Approve &amp; carry out now
               </button>
               <button type="button" disabled={busy || !selected.length} className={SECONDARY}
                 onClick={() => send("/api/cleanup/decline", selected.map((m) => m.id), "declined")}>
@@ -158,14 +205,26 @@ export function CleanupView() {
         )}
       </Section>
 
+      {notices.data && notices.data.length > 0 && (
+        <OwnerNoticesSection notices={notices.data} busy={busy} onKeepOriginal={keepOriginal} />
+      )}
+
+      {leaverTargets.data && (leaverTargets.data.owners.length > 0 || leaverTargets.data.places.length > 0) && (
+        <LeaverSection targets={leaverTargets.data} />
+      )}
+
       <Section title="Waiting for their day" aside={
         <button type="button" onClick={run} disabled={busy} className={SECONDARY}>Carry out what is due</button>}>
         {!waiting.length ? <p className="text-muted">Nothing approved is waiting.</p> : (
           <ul className="grid gap-3">
             {waiting.map((mark) => (
               <Mark key={mark.id} mark={mark}>
-                <button type="button" disabled={busy} className={SECONDARY} aria-label={`Cancel ${name(mark)}`}
-                  onClick={() => send("/api/cleanup/cancel", [mark.id], "cancelled")}>Cancel</button>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" disabled={busy} className={SECONDARY} aria-label={`Carry out ${name(mark)} now`}
+                    onClick={() => carryOutNow(mark.id)}>Carry out now</button>
+                  <button type="button" disabled={busy} className={SECONDARY} aria-label={`Cancel ${name(mark)}`}
+                    onClick={() => send("/api/cleanup/cancel", [mark.id], "cancelled")}>Cancel</button>
+                </div>
               </Mark>
             ))}
           </ul>
@@ -368,8 +427,9 @@ function Group({ title, note, children }: { title: string; note: string; childre
 }
 
 /** A group of identical files: the copy kept at the top, and below it each copy proposed for deletion. */
-function DuplicateGroup({ group, children }: {
+function DuplicateGroup({ group, onMarkImportant, children }: {
   group: DuplicateProposalsReply;
+  onMarkImportant?: (mark: MarkReply) => void;
   children: (mark: MarkReply) => React.ReactNode;
 }) {
   const kept = group.keep_path.split(/[\\/]/).pop() || group.keep_path;
@@ -385,7 +445,11 @@ function DuplicateGroup({ group, children }: {
         {`Kept: ${group.keep_path}${group.keep_place ? ` · ${group.keep_place}` : ""}`}
       </p>
       <ul className="mt-3 grid gap-2">
-        {group.copies.map((mark) => <Mark key={mark.id} mark={mark} heading="h5" changeable>{children(mark)}</Mark>)}
+        {group.copies.map((mark) => (
+          <Mark key={mark.id} mark={mark} heading="h5" changeable onMarkImportant={onMarkImportant}>
+            {children(mark)}
+          </Mark>
+        ))}
       </ul>
     </li>
   );
@@ -400,10 +464,11 @@ function Tick({ mark, unticked, toggle }: { mark: MarkReply; unticked: Set<numbe
 }
 
 /** A mark: the file, what is to be done, why, the effects, the space it frees, and its day or its outcome. */
-function Mark({ mark, heading: Heading = "h3", changeable = false, children }: {
+function Mark({ mark, heading: Heading = "h3", changeable = false, onMarkImportant, children }: {
   mark: MarkReply;
   heading?: "h3" | "h4" | "h5";
   changeable?: boolean; // while the mark is still proposed, the admin can change it to something else
+  onMarkImportant?: (mark: MarkReply) => void;
   children?: React.ReactNode;
 }) {
   const [changing, setChanging] = useState(false);
@@ -420,15 +485,227 @@ function Mark({ mark, heading: Heading = "h3", changeable = false, children }: {
         <p className="text-sm text-muted">{`${mark.place_name} · ${size(mark.size_bytes)} · ${mark.status === "approved" && mark.due_at
           ? `on ${day(mark.due_at)}` : STATES[mark.status]}${mark.changed_by ? ` · changed by ${mark.changed_by}` : ""}`}</p>
         <p className="mt-1 text-sm">{`Why: ${mark.reason}.`}</p>
+        {mark.why === "subclip" && mark.keep_offset_s != null && mark.keep_end_s != null && (
+          <p className="text-sm font-medium text-cobalt tabular-nums">
+            {`Parent window: ${clock(mark.keep_offset_s)}–${clock(mark.keep_end_s)}${mark.keep_path ? ` in ${base(mark.keep_path)}` : ""}`}
+          </p>
+        )}
         <p className="text-sm">{mark.effects}</p>
         {mark.outcome && <p className={`mt-1 text-sm ${mark.status === "failed" ? "text-bad" : ""}`}>{capital(mark.outcome)}.</p>}
-        {changeable && mark.status === "proposed" && (changing
+        {mark.status === "proposed" && (changeable || onMarkImportant) && (changing
           ? <ChangeForm mark={mark} onClose={() => setChanging(false)} />
-          : <button type="button" onClick={() => setChanging(true)} aria-label={`Change ${name(mark)}`}
-            className={`${SECONDARY} mt-2`}>Change</button>)}
+          : (
+            <div className="mt-2 flex flex-wrap gap-2">
+              {changeable && (
+                <button type="button" onClick={() => setChanging(true)} aria-label={`Change ${name(mark)}`}
+                  className={SECONDARY}>Change</button>
+              )}
+              {onMarkImportant && (
+                <button type="button" onClick={() => onMarkImportant(mark)}
+                  aria-label={`Mark ${name(mark)} as important`} className={SECONDARY}>
+                  Mark important
+                </button>
+              )}
+            </div>
+          ))}
       </div>
       {children && mark.status === "approved" && <div className="shrink-0">{children}</div>}
     </li>
+  );
+}
+
+/** Pre-replacement owner notices (8.10): grouped by file owner, with one-click opt-out to keep the original. */
+function OwnerNoticesSection({ notices, busy, onKeepOriginal }: {
+  notices: OwnerNoticeReply[];
+  busy: boolean;
+  onKeepOriginal: (markId: number) => void;
+}) {
+  const [copiedOwner, setCopiedOwner] = useState<string | null>(null);
+
+  async function copyNotice(owner: string, message: string) {
+    try {
+      await navigator.clipboard?.writeText(message);
+      setCopiedOwner(owner);
+    } catch {
+      setCopiedOwner(null);
+    }
+  }
+
+  return (
+    <Section title="Owner notices">
+      <p className="mb-3 max-w-2xl text-sm text-muted">
+        Before clean-up replaces or removes a file, its owner can see what will happen and keep the original untouched.
+      </p>
+      <ul className="grid gap-3">
+        {notices.map((notice) => (
+          <li key={notice.owner} className="rounded-md border border-line bg-surface px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-medium">{`Owner: ${notice.owner}`}</h3>
+                <p className="text-sm text-muted tabular-nums">
+                  {`${files(notice.files)} · frees ${notice.freed_estimated && notice.freed_bytes > 0 ? "about " : ""}${size(notice.freed_bytes)}`
+                    + `${notice.earliest_due_at ? ` · earliest on ${day(notice.earliest_due_at)}` : ""}`}
+                </p>
+              </div>
+              <button type="button" onClick={() => void copyNotice(notice.owner, notice.message)}
+                aria-label={`Copy notice for ${notice.owner}`} className={SECONDARY}>
+                {copiedOwner === notice.owner ? "Copied notice" : "Copy notice"}
+              </button>
+            </div>
+            <ul className="mt-3 grid gap-2">
+              {notice.items.map((item) => (
+                <li key={item.mark_id} className="flex flex-wrap items-center justify-between gap-2 rounded border border-line bg-paper px-3 py-2 text-sm">
+                  <div className="min-w-0 flex-1">
+                    <span className="font-medium break-all" title={item.path}>{base(item.path)}</span>
+                    <span className="text-muted">{` · ${item.place_name} · ${capital(item.what)}`}</span>
+                  </div>
+                  <button type="button" disabled={busy} aria-label={`Keep original ${base(item.path)}`}
+                    onClick={() => onKeepOriginal(item.mark_id)} className={SECONDARY}>
+                    Keep original
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
+/** Departing person's files (8.4): safe duplicate copies vs unique files preserved untouched for handover. */
+function LeaverSection({ targets }: { targets: LeaverTargetsReply }) {
+  const [owner, setOwner] = useState(targets.owners[0]?.owner ?? "");
+  const [place, setPlace] = useState(!targets.owners.length ? (targets.places[0]?.name ?? "") : "");
+  const [report, setReport] = useState<LeaverReportReply | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState<Said>(null);
+
+  async function inspect() {
+    setBusy(true);
+    setSaid(null);
+    try {
+      const params = new URLSearchParams();
+      if (owner) params.set("owner", owner);
+      if (place) params.set("place", place);
+      const reply = await getJson<LeaverReportReply>(`/api/cleanup/leaver?${params.toString()}`);
+      setReport(reply.data);
+    } catch (failure) {
+      setSaid({ text: messageOf(failure), problem: true });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function proposeSafe() {
+    setBusy(true);
+    setSaid(null);
+    try {
+      const reply = await sendJson<LeaverProposeReply>("POST", "/api/cleanup/leaver/propose", {
+        owner: owner || null,
+        place: place || null,
+      });
+      setReport(reply.report);
+      setSaid({
+        text: `${count(reply.added.length)} ${reply.added.length === 1 ? "proposal" : "proposals"} added for safe copies; unique files stay untouched.`,
+        problem: false,
+      });
+      announceChange();
+    } catch (failure) {
+      setSaid({ text: messageOf(failure), problem: true });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const unmarkedSafe = report?.safe_to_remove.filter((s) => !s.already_marked).length ?? 0;
+
+  return (
+    <Section title="Departing person's files">
+      <p className="mb-3 max-w-2xl text-sm text-muted">
+        Check a departing person's files or personal drive: copies that already exist in shared places can be proposed
+        for deletion, while unique files are kept untouched for handover.
+      </p>
+      <div className="flex flex-wrap items-end gap-3">
+        {targets.owners.length > 0 && (
+          <label className="grid gap-1 text-sm">
+            Departing owner
+            <select aria-label="Departing owner" value={owner} onChange={(e) => setOwner(e.target.value)}
+              className="rounded-md border border-line bg-surface px-3 py-2 text-sm">
+              <option value="">Any owner</option>
+              {targets.owners.map((o) => (
+                <option key={o.owner} value={o.owner}>{`${o.owner} (${files(o.files)})`}</option>
+              ))}
+            </select>
+          </label>
+        )}
+        {targets.places.length > 0 && (
+          <label className="grid gap-1 text-sm">
+            Departing place
+            <select aria-label="Departing place" value={place} onChange={(e) => setPlace(e.target.value)}
+              className="rounded-md border border-line bg-surface px-3 py-2 text-sm">
+              <option value="">Any place</option>
+              {targets.places.map((p) => (
+                <option key={p.name} value={p.name}>{`${p.name} (${files(p.files)})`}</option>
+              ))}
+            </select>
+          </label>
+        )}
+        <button type="button" disabled={busy || (!owner && !place)} onClick={() => void inspect()} className={SECONDARY}>
+          Check files
+        </button>
+      </div>
+
+      {said && (
+        <p role={said.problem ? "alert" : "status"} className={`mt-3 text-sm ${said.problem ? "text-bad" : ""}`}>
+          {said.problem ? <Message text={said.text} /> : said.text}
+        </p>
+      )}
+
+      {report && (
+        <div className="mt-4 grid gap-3 rounded-md border border-line bg-surface px-4 py-3 text-sm">
+          <p className="font-medium tabular-nums">
+            {`${files(report.total_files)} (${size(report.total_bytes)}) checked: `
+              + `${files(report.safe_to_remove.length)} safe to remove (freeing ${size(report.safe_freed_bytes)}), `
+              + `${files(report.only_copies.length)} unique kept untouched for handover (${size(report.only_copies_bytes)}).`}
+          </p>
+          {report.safe_to_remove.length > 0 && (
+            <div>
+              <h3 className="font-semibold">Safe to remove (copies exist elsewhere)</h3>
+              <ul className="mt-1 grid gap-1">
+                {report.safe_to_remove.map((item) => (
+                  <li key={item.file_id} className="text-muted">
+                    <span className="font-medium text-ink">{base(item.path)}</span>
+                    {` (${size(item.size_bytes)}) — kept at ${item.keep_path ?? item.keep_place ?? "shared place"}`}
+                    {item.already_marked && " · already proposed"}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {report.only_copies.length > 0 && (
+            <div>
+              <h3 className="font-semibold">Only copies — kept untouched for handover</h3>
+              <ul className="mt-1 grid gap-1">
+                {report.only_copies.map((item) => (
+                  <li key={item.file_id} className="text-muted">
+                    <span className="font-medium text-ink">{base(item.path)}</span>
+                    {` (${size(item.size_bytes)}) — unique file, never proposed for deletion`}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {unmarkedSafe > 0 && (
+            <div>
+              <button type="button" disabled={busy} onClick={() => void proposeSafe()} className={PRIMARY}>
+                Propose deleting safe copies
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </Section>
   );
 }
 
@@ -510,4 +787,14 @@ const bytesOf = (marks: MarkReply[]) => marks.reduce((sum, mark) => sum + mark.f
 function freed(marks: MarkReply[]): string {
   const total = bytesOf(marks);
   return `${marks.some((mark) => mark.freed_estimated) && total > 0 ? "about " : ""}${size(total)}`;
+}
+
+function clock(seconds: number): string {
+  const total = Math.max(0, Math.round(seconds));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  return h > 0
+    ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`
+    : `${m}:${String(s).padStart(2, "0")}`;
 }

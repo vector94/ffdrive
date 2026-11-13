@@ -16,6 +16,8 @@ export type ContentKind = FolderNodeReply["items"][number]["kind"];
 export type FlaggedFile = Shapes["FlaggedFile"];
 export type ScanReply = Shapes["ScanReply"];
 export type DuplicateGroupReply = Shapes["DuplicateGroupReply"];
+export type SubclipReply = Shapes["SubclipReply"];
+export type NearDuplicateReply = Shapes["NearDuplicateReply"];
 export type RecordingItem = Shapes["RecordingItem"];
 export type DocumentItem = Shapes["DocumentItem"]; // a file read page by page: a PDF, a deck, a document, a picture
 export type RecordingDocument = Shapes["RecordingDocument"];
@@ -50,6 +52,22 @@ export type NewUserBody = Shapes["NewUserBody"];
 export type PasswordBody = Shapes["PasswordBody"];
 export type VideoSettingsReply = Shapes["VideoSettingsReply"];
 export type VideoSettingsBody = Shapes["VideoSettingsBody"];
+export type OwnerNoticeReply = Shapes["OwnerNoticeReply"];
+export type NoticeItemReply = Shapes["NoticeItemReply"];
+export type LeaverTargetsReply = Shapes["LeaverTargetsReply"];
+export type LeaverReportReply = Shapes["LeaverReportReply"];
+export type LeaverProposeReply = Shapes["LeaverProposeReply"];
+export type ImportantFileReply = Shapes["ImportantFileReply"];
+export type ScenarioSavingReply = Shapes["ScenarioSavingReply"];
+export type ComputeCostReply = Shapes["ComputeCostReply"];
+export type SettingsReply = Shapes["SettingsReply"];
+export type RulesReply = Shapes["RulesReply"];
+export type RulesPreviewReply = Shapes["RulesPreviewReply"];
+export type PlaceAccessReply = Shapes["PlaceAccessReply"];
+export type PlaceAccessUpdatedReply = Shapes["PlaceAccessUpdatedReply"];
+export type ExportSummaryReply = Shapes["ExportSummaryReply"];
+export type PersonaOptionReply = Shapes["PersonaOptionReply"];
+export type DemoPersonaReply = Shapes["DemoPersonaReply"];
 
 /** A failed call: the HTTP status (0 when the server cannot be reached) and the server's own message. */
 export class ApiError extends Error {

@@ -218,3 +218,146 @@ def test_the_benchmark_stops_when_the_answer_models_are_missing(cat, tmp_path, o
     with pytest.raises(AnswersUnavailable, match="ollama serve"):
         run_benchmark(cat, os_target, HashEmbedder(), FIXTURES / "benchmark_smoke.jsonl", decision=Down(),
                       writer=fake_writer("unused"))
+
+
+def test_high_support_question_skips_extra_search_call_and_logs_why(cat, tmp_path, os_target, fake_decision, fake_writer):
+    doc(cat, make_deck(tmp_path / "Plan.pdf", PLAN))
+    ready(cat, os_target, tmp_path)
+    decision = fake_decision(supports=0.98, extra="two")
+    answer = ask(cat, os_target, "What is the budget for quarter one?", decision,
+                 fake_writer("The budget is 120 thousand [1]."))
+    assert answer.status == "answered"
+    # Only 1 decision call (supports_answer); needs_another_search was skipped!
+    assert len(decision.states) == 1
+    skipped = [s for s in answer.steps if s.get("question") == "needs_another_search"]
+    assert skipped == [{"step": "decide", "question": "needs_another_search", "choice": "none", "skipped": "high support"}]
+
+
+def test_demo_persona_switching_is_off_by_default_and_filters_live_when_enabled(db, cat, tmp_path, os_target):
+    open_pdf = make_deck(tmp_path / "Open Roadmap.pdf", ["Public overview", "Open milestone in Q2"])
+    hr_pdf = make_deck(tmp_path / "HR Compensation.pdf", ["HR overview", "Restricted bonus band 9"])
+    open_site = place_with(tmp_path / "open", open_pdf)
+    hr_site = place_with(tmp_path / "hr", hr_pdf)
+    scan_place(cat, open_site, name="Open site", kind="shared_site")
+    scan_place(cat, hr_site, name="HR site", kind="shared_site")
+    Inventory(cat).set_place_access("HR site", ["hr-only"])
+    doc(cat, open_site / open_pdf.name)
+    doc(cat, hr_site / hr_pdf.name)
+    ready(cat, os_target, tmp_path)
+
+    # 1. Default app: switching personas is disabled (404).
+    default_app = create_app(
+        data_dir=tmp_path / "data",
+        out_dir=tmp_path / "out",
+        engines=speaking(embeddings=HashEmbedder(), search_index=os_target),
+    )
+    with signed_in(TestClient(default_app, base_url="http://127.0.0.1")) as client:
+        assert client.get("/api/health").json()["demo_personas"] is None
+        assert client.post("/api/demo-persona", json={"name": "HR"}).status_code == 404
+
+    # 2. Opt-in demo_personas + enforce_library_access: live switching filters Library, Search, and Export!
+    demo_app = create_app(
+        data_dir=tmp_path / "data",
+        out_dir=tmp_path / "out",
+        engines=speaking(embeddings=HashEmbedder(), search_index=os_target),
+        demo_personas={"Everyone": frozenset({"*"}), "HR Lead": frozenset({"hr-only"})},
+        enforce_library_access=True,
+    )
+    with signed_in(TestClient(demo_app, base_url="http://127.0.0.1")) as client:
+        health = client.get("/api/health").json()
+        assert health["viewing_as"] == "Everyone"
+        assert [p["name"] for p in health["demo_personas"]] == ["Everyone", "HR Lead"]
+        assert [i["name"] for i in client.get("/api/items").json()] == ["Open Roadmap.pdf"]
+        guest_hits = client.post("/api/search", json={"query": "bonus band 9"}).json()["hits"]
+        assert all(h["name"] != "HR Compensation.pdf" for h in guest_hits)
+        assert client.get("/api/export/summary").json()["items"] == 1
+
+        # Reject unlisted persona names so callers can never inject arbitrary principals.
+        assert client.post("/api/demo-persona", json={"name": "admin"}).status_code == 400
+
+        # Switch to HR Lead and verify Library, Search, and Export immediately reflect HR access.
+        switched = client.post("/api/demo-persona", json={"name": "HR Lead"})
+        assert switched.status_code == 200 and switched.json()["viewing_as"] == "HR Lead"
+        assert {i["name"] for i in client.get("/api/items").json()} == {"Open Roadmap.pdf", "HR Compensation.pdf"}
+        hits = client.post("/api/search", json={"query": "bonus band 9"}).json()["hits"]
+        assert hits and hits[0]["name"] == "HR Compensation.pdf"
+        assert client.get("/api/export/summary").json()["items"] == 2
+
+
+def test_mvp_benchmark_covers_all_six_categories_and_scores_cleanly(cat, tmp_path, os_target, fake_writer):
+    from decks import REV_A
+
+    roadmap_slides = add_pdf(cat, make_deck(tmp_path / "Roadmap.pdf", [
+        "Kickoff",
+        "Launch plan: the launch moves to the second quarter",
+        "Quarter 1 budget is 120 thousand euro",
+        "Quarter 2 budget is 150 thousand euro",
+    ]))
+    doc(cat, make_deck(tmp_path / "Architecture Rev A.pdf", REV_A))
+    doc(cat, make_deck(tmp_path / "Architecture Rev B.pdf", REV_B))
+    doc(cat, make_deck(tmp_path / "Architecture Rev C.pdf", REV_C))
+    doc(cat, make_deck(tmp_path / "Thermal Spec.pdf", [
+        "Chip X10 thermal envelope: maximum junction temperature is 105 degrees",
+        "Chip X10 cooling curve: at 45 degrees ambient, fan duty must reach 80 percent",
+    ]))
+    doc(cat, make_deck(tmp_path / "Deployment Guide.pdf", [
+        "Pilot deployment in Göteborg runs at Lindholmen tower with 3 active carrier sectors",
+        "Radio 4490 fronthaul requires 25G fibre links; maintenance window is 02:00 to 04:00 CET",
+    ]))
+    townhall_path = tmp_path / "Townhall.mp4"
+    townhall_path.write_bytes(b"townhall-recording-bytes")
+    rec_id = cat.add_source(
+        "recording", townhall_path, townhall_path.stat().st_size,
+        hashlib.sha256(townhall_path.read_bytes()).hexdigest(),
+    )
+    cat.add_span(rec_id, SlideSpan(roadmap_slides[1], ScreenKind.SLIDE, 10.0, 35.0))
+    cat.save_sentences(rec_id, [
+        LinkedSentence(
+            Sentence(12.0, 20.0, "The field trial freeze date is 18 March before the Q2 launch."),
+            roadmap_slides[1],
+        ),
+        LinkedSentence(
+            Sentence(21.0, 30.0, "We delayed antenna calibration on the Göteborg pilot due to icing winds."),
+            roadmap_slides[1],
+        ),
+    ])
+    rebuild_pieces(cat, rec_id)
+    ready(cat, os_target, tmp_path)
+
+    unanswerable_terms = ("Tokyo", "football", "canteen", "Madrid", "Kiruna")
+
+    class DomainDecision:
+        def decide(self, state: str, questions: dict) -> dict:
+            is_unanswerable = any(term in state for term in unanswerable_terms)
+            score = 0.08 if is_unanswerable else 0.99
+            out = {}
+            if "supports_answer" in questions:
+                out["supports_answer"] = {"type": "noul", "noul": score}
+            if "needs_another_search" in questions:
+                out["needs_another_search"] = {
+                    "type": "choice",
+                    "choice": "none",
+                    "confidence": 1.0,
+                    "probabilities": {"none": 1.0, "one": 0.0, "two": 0.0},
+                }
+            return out
+
+    class DomainWriter:
+        def write(self, system: str, user: str) -> str:
+            for line in user.splitlines():
+                if line.startswith("[") and "Architecture Rev C.pdf" in line:
+                    tag = line.split("]", 1)[0] + "]"
+                    return f"Supported by {tag}."
+            return "Supported by [1]."
+
+    report = run_benchmark(
+        cat, os_target, HashEmbedder(), FIXTURES / "benchmark_mvp.jsonl",
+        decision=DomainDecision(), writer=DomainWriter(),
+    )
+    assert set(report.categories) == {
+        "single_file", "number_trap", "superseded_trap", "forward_chain", "backward_chain", "unanswerable",
+    }
+    assert report.overall.questions == 28
+    assert report.overall.nothing_found_correct == 1.0
+    assert report.overall.recall_at_10 == 1.0
+    assert report.categories["superseded_trap"].citation_precision == 1.0

@@ -26,12 +26,15 @@ from ffdrive.core import db
 from ffdrive.core.catalogue import Catalogue, SourceInUseError
 from ffdrive.core.settings import SETTINGS_FILE, default_settings_path
 from ffdrive.search.ask import answer_question, log_search, question_trace
+from ffdrive.search.export import ExportFormat, build_clean_corpus, export_summary, format_clean_export
 from ffdrive.cleanup.propose import refresh_proposals
 from ffdrive.search.vectors import meaning_status
 from ffdrive.engines.answers.interface import AnswersUnavailable
 from ffdrive.search.search import SearchFilters, SearchUnavailable, search_pieces, where_of
 from ffdrive.search.outbox import IndexWorker
 from ffdrive.storage.duplicates import find_duplicates
+from ffdrive.storage.near_duplicates import NearDuplicatePair, find_near_duplicates
+from ffdrive.processing.subclips import SubclipRecord, list_subclips, refresh_subclips
 from ffdrive.storage.inventory import Inventory, PlaceRefused, ScanRunningError, UnknownPlaceError
 from ffdrive.core.kinds import PAGED_KINDS, content_kind, kind_of
 from ffdrive.processing.library import (deck_document, delete_results, diff_reply, item_row, list_items, slide_picture,
@@ -45,12 +48,14 @@ from ffdrive.processing.versions import diff_versions, related_to, version_order
 from ffdrive.web.accounts import accounts_router, guard, public_page, unreadable_request
 from ffdrive.web.cleanup import CleanupRunner, cleanup_router
 from ffdrive.web.jobs import JobQueue, find_files
+from ffdrive.web.settings import settings_router
 from ffdrive.web.video_settings import video_settings_router
 from ffdrive.engines import Engines, configured
-from ffdrive.web.schemas import (AddReply, AskReply, AskRequest, DeleteReply, Document, DuplicateGroupReply,
-                                 FileLeafReply, ForgetReply, Health, JobReply, LibraryItem, LogEntry, PlaceTotals,
-                                 PlaceTreeReply, QuestionTrace, RelatedReply, SavingsReply, ScanReply, SearchHitReply,
-                                 SearchReply, SearchRequest, UploadReply, VersionDiffReply)
+from ffdrive.web.schemas import (AddReply, AskReply, AskRequest, DeleteReply, DemoPersonaReply, DemoPersonaRequest,
+                                 Document, DuplicateGroupReply, ExportSummaryReply, FileLeafReply, ForgetReply, Health,
+                                 JobReply, LibraryItem, LogEntry, NearDuplicateReply, PersonaOptionReply, PlaceTotals, PlaceTreeReply,
+                                 QuestionTrace, RelatedReply, SavingsReply, ScanReply, SearchHitReply, SearchReply,
+                                 SearchRequest, SubclipReply, UploadReply, VersionDiffReply)
 
 UI_BUILD = Path(__file__).parent / "ui_build"  # the React app, built from ui/ and committed
 LOCAL_NAMES = ["127.0.0.1", "localhost"]  # this laptop's own names, the only ones the app answers to
@@ -69,15 +74,30 @@ class ScanRequest(BaseModel):
 
 def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None, database_url: str | None = None,
                principals: frozenset[str] = frozenset({"*"}), cleanup_every_s: float = 60.0,
-               settings_path: Path | None = None) -> FastAPI:
+               settings_path: Path | None = None,
+               demo_personas: dict[str, frozenset[str]] | None = None,
+               enforce_library_access: bool = False) -> FastAPI:
     """The app, with `engines`, else those ffdrive.toml chooses. A search part given as None is off: with no search
     model (engines.embeddings), processing has no index step; with no answer models (engines.answers), a question gets
     the passages found and why there is no answer; with no search index (engines.search_index), nothing keeps it in
     step and search answers 503. Whoever uses the app searches as `principals`, set when it starts; never from a
-    request. "*" (open to everyone) is always among them. While the app runs, the clean-up marks that are due are
+    request unless opt-in `demo_personas` is configured at startup (where the browser can only pick among pre-named
+    personas). "*" (open to everyone) is always among them. While the app runs, the clean-up marks that are due are
     carried out every `cleanup_every_s` seconds. Every route but a few needs a signed-in account, and most of them
     an admin's: the guard in web/accounts.py checks each request before its route runs."""
     principals = frozenset(principals) | {"*"}
+    persona_map: dict[str, frozenset[str]] | None = (
+        {name: frozenset(ps) | {"*"} for name, ps in demo_personas.items()} if demo_personas else None
+    )
+    if persona_map:
+        first_name = next(iter(persona_map))
+        active_state = {"name": first_name, "principals": persona_map[first_name]}
+    else:
+        non_wild = sorted(principals - {"*"})
+        active_state = {"name": ", ".join(non_wild) if non_wild else "Everyone", "principals": principals}
+
+    def active_principals() -> frozenset[str]:
+        return active_state["principals"]
     data_dir, out_dir = Path(data_dir).resolve(), Path(out_dir).resolve()
     if settings_path is not None:
         resolved_settings_path = Path(settings_path).resolve()
@@ -141,6 +161,7 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
 
     app.include_router(cleanup_router(catalogue, data_dir, engines.shrink))
     app.include_router(accounts_router())
+    app.include_router(settings_router(catalogue))
     app.include_router(video_settings_router(jobs, resolved_settings_path))  # admin-only: not open to users
     app.add_exception_handler(RequestValidationError, unreadable_request)  # never echoes what was sent
 
@@ -171,7 +192,13 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
         meaning_ok, meaning_message = meaning_status(embedder)
         services_part = {"search": "ok" if search_ok else "down", "search_message": search_message,
                          "answers": "ok" if answers_ok else "down", "answers_message": answers_message,
-                         "meaning": "ok" if meaning_ok else "off", "meaning_message": meaning_message}
+                         "meaning": "ok" if meaning_ok else "off", "meaning_message": meaning_message,
+                         "viewing_as": active_state["name"],
+                         "principals": sorted(active_principals()),
+                         "demo_personas": (
+                             [PersonaOptionReply(name=k, principals=sorted(v)) for k, v in persona_map.items()]
+                             if persona_map is not None else None
+                         )}
         try:
             with db.connect(url) as conn:
                 waiting = conn.execute("SELECT count(*) FROM outbox WHERE processed_at IS NULL").fetchone()[0]
@@ -180,6 +207,17 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
         except (psycopg.Error, OSError):
             return Health(postgres="down", message=db.unreachable_message(url), index_waiting=0, **services_part)
         return Health(postgres="ok", message="The database is running.", index_waiting=waiting, **services_part)
+
+    @app.post("/api/demo-persona", response_model=DemoPersonaReply)
+    def switch_demo_persona(request: DemoPersonaRequest):
+        if persona_map is None:
+            raise HTTPException(404, "demo persona switching is not enabled")
+        chosen = persona_map.get(request.name)
+        if chosen is None:
+            raise HTTPException(400, f"unknown demo persona: {request.name}")
+        active_state["name"] = request.name
+        active_state["principals"] = chosen
+        return {"viewing_as": active_state["name"], "principals": sorted(chosen)}
 
     @app.post("/api/add", response_model=AddReply)
     def add(request: AddRequest):
@@ -225,13 +263,29 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
     def job_list():
         return jobs.snapshot()
 
+    def _allowed_contents(cat: Catalogue) -> set[int]:
+        allowed = sorted(set(active_principals()) | {"*"})
+        return {
+            row[0]
+            for row in cat.connection.execute(
+                "SELECT content_id FROM content_access WHERE allowed_principals && %s::text[]",
+                (allowed,),
+            )
+        }
+
     @app.get("/api/items", response_model=list[LibraryItem])
     def library(response: Response, limit: int | None = Query(None, ge=1), offset: int = Query(0, ge=0),
                 cat: Catalogue = Depends(catalogue)):
-        return _page(list_items(cat, out_dir), response, limit, offset)
+        rows = list_items(cat, out_dir)
+        if enforce_library_access:
+            allowed_ids = _allowed_contents(cat)
+            rows = [item for item in rows if item["id"] in allowed_ids]
+        return _page(rows, response, limit, offset)
 
     @app.get("/api/items/{item_id}", response_model=Document)
     def document(item_id: int, cat: Catalogue = Depends(catalogue)):
+        if enforce_library_access and item_id not in _allowed_contents(cat):
+            raise HTTPException(404, "not in the library")
         try:
             kind = cat.source(item_id).kind
         except KeyError:
@@ -240,6 +294,8 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
         return document | {"item": item_row(cat, item_id, out_dir)}  # for the viewer's header
 
     def known_item(cat: Catalogue, item_id: int) -> SourceRecord:
+        if enforce_library_access and item_id not in _allowed_contents(cat):
+            raise HTTPException(404, "not in the library")
         try:
             return cat.source(item_id)
         except KeyError:
@@ -314,15 +370,16 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
             raise HTTPException(400, "type something to search for")
         if index is None:
             raise HTTPException(503, NO_INDEX)
+        who = active_principals()
         filters = SearchFilters(places=request.places, kinds=request.kinds, after=request.after,
                                 before=request.before, include_older_versions=request.include_older_versions)
         started = time.monotonic()
         try:
-            result = search_pieces(cat, index, embedder, request.query, principals=principals,
+            result = search_pieces(cat, index, embedder, request.query, principals=who,
                                    filters=filters, limit=request.limit)
         except SearchUnavailable as e:
             raise HTTPException(503, str(e)) from None
-        trace_id = log_search(cat, request.query, principals, result, started)
+        trace_id = log_search(cat, request.query, who, result, started)
         return SearchReply(hits=[hit_reply(hit) for hit in result.hits], steps=result.steps, trace_id=trace_id)
 
     @app.post("/api/ask", response_model=AskReply)
@@ -333,10 +390,11 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
             raise HTTPException(400, "type a question")
         if index is None:
             raise HTTPException(503, NO_INDEX)
+        who = active_principals()
         filters = SearchFilters(places=request.places, kinds=request.kinds, after=request.after,
                                 before=request.before, include_older_versions=request.include_older_versions)
         try:
-            answer = answer_question(cat, index, embedder, request.question, principals=principals,
+            answer = answer_question(cat, index, embedder, request.question, principals=who,
                                      decision=decision, writer=writer, filters=filters)
         except SearchUnavailable as e:
             raise HTTPException(503, str(e)) from None
@@ -348,10 +406,41 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
     def question_route(trace_id: str, cat: Catalogue = Depends(catalogue)):
         """How a search or an answer was found, step by step; never one that showed a file the caller may not
         open."""
-        trace = question_trace(cat, trace_id, principals=principals)
+        trace = question_trace(cat, trace_id, principals=active_principals())
         if trace is None:
             raise HTTPException(404, "no such question")
         return trace
+
+    @app.get("/api/export/summary", response_model=ExportSummaryReply)
+    def export_summary_route(places: list[str] | None = Query(None),
+                             kinds: list[Literal["recording", "pdf", "pptx", "document", "image"]] | None = Query(None),
+                             include_older_versions: bool = False,
+                             cat: Catalogue = Depends(catalogue)):
+        filters = SearchFilters(places=places, kinds=kinds, include_older_versions=include_older_versions)
+        return asdict(export_summary(cat, principals=active_principals(), filters=filters,
+                                     include_older_versions=include_older_versions))
+
+    @app.get("/api/export")
+    def export_route(format: ExportFormat = "jsonl",
+                     places: list[str] | None = Query(None),
+                     kinds: list[Literal["recording", "pdf", "pptx", "document", "image"]] | None = Query(None),
+                     include_older_versions: bool = False,
+                     cat: Catalogue = Depends(catalogue)):
+        filters = SearchFilters(places=places, kinds=kinds, include_older_versions=include_older_versions)
+        corpus = build_clean_corpus(cat, principals=active_principals(), filters=filters,
+                                    include_older_versions=include_older_versions)
+        body = format_clean_export(corpus, format)
+        ext = {"jsonl": "jsonl", "json": "json", "markdown": "md"}[format]
+        media = {
+            "jsonl": "application/x-ndjson; charset=utf-8",
+            "json": "application/json; charset=utf-8",
+            "markdown": "text/markdown; charset=utf-8",
+        }[format]
+        return Response(
+            content=body,
+            media_type=media,
+            headers={"Content-Disposition": f'attachment; filename="ffdrive-clean-data.{ext}"'},
+        )
 
     @app.get("/api/slides/{slide_id}/image")
     def slide_image(slide_id: int, cat: Catalogue = Depends(catalogue)):
@@ -392,6 +481,7 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
             raise HTTPException(409, why_not_scanned(e)) from None
         except OSError as e:  # no such folder, or one that cannot be opened
             raise HTTPException(400, why_not_scanned(e)) from None
+        refresh_subclips(cat)
         refresh_proposals(cat, datetime.now(UTC))
         return _scan_reply(report) | {"root": Inventory(cat).place_roots()[report.place_name]}
 
@@ -435,6 +525,16 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
     def duplicates(response: Response, limit: int | None = Query(None, ge=1), offset: int = Query(0, ge=0),
                    cat: Catalogue = Depends(catalogue)):
         return _page([_group_reply(group) for group in find_duplicates(cat)], response, limit, offset)
+
+    @app.get("/api/subclips", response_model=list[SubclipReply])
+    def subclips(response: Response, limit: int | None = Query(None, ge=1), offset: int = Query(0, ge=0),
+                 cat: Catalogue = Depends(catalogue)):
+        return _page([_subclip_reply(rec) for rec in list_subclips(cat)], response, limit, offset)
+
+    @app.get("/api/near-duplicates", response_model=list[NearDuplicateReply])
+    def near_duplicates(response: Response, limit: int | None = Query(None, ge=1), offset: int = Query(0, ge=0),
+                        cat: Catalogue = Depends(catalogue)):
+        return _page([_near_duplicate_reply(pair) for pair in find_near_duplicates(cat)], response, limit, offset)
 
     @app.get("/api/savings", response_model=SavingsReply, response_model_exclude_none=True)
     def savings(files: bool = False, cat: Catalogue = Depends(catalogue)):
@@ -491,6 +591,52 @@ def _group_reply(group: DuplicateGroup) -> dict:
 def _copy_reply(row: FileRow) -> dict:
     """Where one copy of a file is."""
     return {"place_name": row.place_name, "place_kind": row.place_kind, "path": str(row.path)}
+
+
+def _subclip_reply(rec: SubclipRecord) -> dict:
+    return {
+        "child_content_id": rec.child_content_id,
+        "parent_content_id": rec.parent_content_id,
+        "child": _copy_reply(rec.child_file),
+        "parent": _copy_reply(rec.parent_file),
+        "child_size_bytes": rec.child_file.size_bytes,
+        "parent_size_bytes": rec.parent_file.size_bytes,
+        "child_duration_s": rec.child_duration_s,
+        "parent_duration_s": rec.parent_duration_s,
+        "offset_s": rec.offset_s,
+        "end_s": rec.end_s,
+        "matched_share": rec.matched_share,
+        "audio_coverage": rec.audio_coverage,
+        "visual_coverage": rec.visual_coverage,
+        "max_unmatched_s": rec.max_unmatched_s,
+        "quality_ok": rec.quality_ok,
+        "extraction_verified": rec.extraction_verified,
+        "ready_to_clean": rec.ready_to_clean,
+        "block_reason": rec.block_reason,
+    }
+
+
+def _near_duplicate_reply(pair: NearDuplicatePair) -> dict:
+    return {
+        "older_content_id": pair.older_content_id,
+        "newer_content_id": pair.newer_content_id,
+        "older": _copy_reply(pair.older_file),
+        "newer": _copy_reply(pair.newer_file),
+        "older_size_bytes": pair.older_file.size_bytes,
+        "newer_size_bytes": pair.newer_file.size_bytes,
+        "older_revision": pair.older_revision,
+        "newer_revision": pair.newer_revision,
+        "doc_number": pair.doc_number,
+        "older_slides": pair.older_slides,
+        "newer_slides": pair.newer_slides,
+        "shared_slides": pair.shared_slides,
+        "added_slides": int(pair.added_slides or 0),
+        "changed_slides": int(pair.changed_slides or 0),
+        "removed_slides": int(pair.removed_slides or 0),
+        "similarity": pair.similarity,
+        "in_library": pair.in_library,
+        "summary": pair.summary,
+    }
 
 
 def _savings_reply(report: SavingsReport, *, with_files: bool) -> dict:

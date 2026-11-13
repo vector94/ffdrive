@@ -515,7 +515,11 @@ def test_savings_leave_out_the_files_unless_asked(client, samples, tmp_path):
     client.post("/api/scan", json={"path": str(team), "name": "Team site", "kind": "shared_site"})
     client.post("/api/scan", json={"path": str(home), "name": "Personal drive", "kind": "personal_drive"})
     report = client.get("/api/savings").json()
-    assert set(report) == {"before_bytes", "after_bytes", "saved_bytes", "saved_share", "by_cause", "own_data_bytes"}
+    assert "files" not in report
+    assert set(report) == {
+        "before_bytes", "after_bytes", "saved_bytes", "saved_share", "by_cause", "own_data_bytes",
+        "bin_bytes", "cleaned_in_bin_freed_bytes", "purged_bytes", "scenarios", "compute",
+    }
     size = samples.pdf.stat().st_size
     assert client.get("/api/savings?files=1").json()["files"] == [
         {"path": str((home / "Roadmap (1).pdf").resolve()), "place_name": "Personal drive", "before_bytes": size,

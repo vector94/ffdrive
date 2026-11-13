@@ -35,6 +35,8 @@ const RUNNING: Replies = {
   "/api/places": { body: [] },
   "/api/tree": { body: [] },
   "/api/duplicates": { body: [] },
+  "/api/subclips": { body: [] },
+  "/api/near-duplicates": { body: [] },
 };
 
 test("the menu shows only the views that work", async () => {
@@ -121,6 +123,8 @@ test("parts that could not load in an outage load again once the database is bac
     if (url.pathname === "/api/places") return { body: [place] };
     if (url.pathname === "/api/tree") return { body: [] };
     if (url.pathname === "/api/duplicates") return { body: [], total: 0 };
+    if (url.pathname === "/api/subclips") return { body: [], total: 0 };
+    if (url.pathname === "/api/near-duplicates") return { body: [], total: 0 };
     if (url.pathname === "/api/savings") return { body: SAVINGS };
     return undefined;
   });
@@ -158,4 +162,58 @@ test("moving to another view puts the keyboard on its heading", async () => {
     window.dispatchEvent(new HashChangeEvent("hashchange"));
   });
   await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Storage" })).toHaveFocus());
+});
+
+test("a user's top bar never offers Viewing as, even with demo personas on", async () => {
+  serveRoutes((url) => {
+    if (url.pathname === "/api/me") return { body: { name: "Grace", role: "user" } };
+    if (url.pathname === "/api/health") {
+      return { body: { postgres: "ok", message: "The database is running.", viewing_as: "Guest", principals: [],
+                       demo_personas: [{ name: "Guest", principals: [] }, { name: "HR Lead", principals: ["hr-lead"] }] } };
+    }
+    if (url.pathname === "/api/items") return { body: [], total: 0 };
+    return undefined;
+  });
+  render(<App />);
+  expect(await screen.findByText("Grace")).toBeInTheDocument();
+  expect(screen.queryByRole("combobox", { name: "Viewing as" })).not.toBeInTheDocument();
+});
+
+test("when demo personas are enabled, switching Viewing as updates the active persona live", async () => {
+  let viewingAs = "Guest";
+  const personas = [
+    { name: "Guest", principals: [] },
+    { name: "HR Lead", principals: ["hr-lead"] },
+  ];
+  const fetch = serveRoutes((url, init) => {
+    if (url.pathname === "/api/me") return { body: ADMIN }; // switching personas is an admin's demo tool
+    if (url.pathname === "/api/health") {
+      return {
+        body: {
+          postgres: "ok",
+          message: "The database is running.",
+          viewing_as: viewingAs,
+          principals: viewingAs === "HR Lead" ? ["hr-lead"] : [],
+          demo_personas: personas,
+        },
+      };
+    }
+    if (url.pathname === "/api/demo-persona" && init?.method === "POST") {
+      const requested = JSON.parse(String(init.body)).name as string;
+      viewingAs = requested;
+      return { body: { viewing_as: viewingAs, principals: ["hr-lead"] } };
+    }
+    if (url.pathname === "/api/savings") return { body: SAVINGS };
+    if (url.pathname === "/api/jobs") return { body: [] };
+    if (url.pathname === "/api/items") return { body: [] };
+    return undefined;
+  });
+  const user = userEvent.setup();
+  render(<App />);
+  const switcher = await screen.findByRole("combobox", { name: "Viewing as" });
+  expect(switcher).toHaveValue("Guest");
+  await user.selectOptions(switcher, "HR Lead");
+  await waitFor(() => expect(switcher).toHaveValue("HR Lead"));
+  const sent = fetch.mock.calls.find(([input]) => String(input).endsWith("/api/demo-persona"));
+  expect(JSON.parse(String(sent?.[1]?.body))).toEqual({ name: "HR Lead" });
 });

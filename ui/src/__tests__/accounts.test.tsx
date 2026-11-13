@@ -207,6 +207,15 @@ test.each([["#/storage", "Storage"], ["#/cleanup", "Clean-up"], ["#/users", "Use
     expect(forAdmins(asked())).toEqual([]);
   });
 
+test("a user's Search has no clean export, which is an admin's, and asks for nothing an admin's", async () => {
+  const { asked } = server(USER);
+  window.location.hash = "#/search";
+  render(<App />);
+  expect(await screen.findByRole("heading", { level: 1, name: "Search" })).toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Clean data for AI and analytics" })).not.toBeInTheDocument();
+  expect(forAdmins(asked())).toEqual([]);
+});
+
 test("a user's app asks only for what a user may read, and its top bar has no savings or files in progress", async () => {
   const { asked } = server(USER, { "GET /api/items": { body: [recording(1)], total: 1 } });
   render(<App />);
