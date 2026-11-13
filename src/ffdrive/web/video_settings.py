@@ -95,9 +95,10 @@ def video_settings_router(jobs: JobQueue, settings_path: Path) -> APIRouter:
         with write_lock:
             try:
                 base = _current_settings(jobs, settings_path)
+                merged_sections_opts = {**base.options_for("video", "sections"), **sections_opts}
                 updated = (
                     base.with_engine("video", body.video_engine.strip())
-                    .with_engine_options("video", "sections", sections_opts)
+                    .with_engine_options("video", "sections", merged_sections_opts)
                 )
                 Engines(updated).check()
                 load("video", updated)
@@ -111,7 +112,7 @@ def video_settings_router(jobs: JobQueue, settings_path: Path) -> APIRouter:
 
             runtime = (
                 jobs.engines.settings.with_engine("video", updated.engine("video"))
-                .with_engine_options("video", "sections", sections_opts)
+                .with_engine_options("video", "sections", merged_sections_opts)
             )
             jobs.set_settings(runtime, reload_families=("video",))
             return _to_reply(updated)

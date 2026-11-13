@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import replace
 from pathlib import Path
 
 import cv2
 import numpy as np
 
+from ffdrive.core.models import Sentence
 from ffdrive.core.readable import span
-from ffdrive.core.words import words_of
+from ffdrive.core.words import same_words, words_of
 from ffdrive.engines.ocr.interface import OcrEngine
 from ffdrive.engines.video.interface import Log, Progress, Shown, VideoCapture
 from ffdrive.engines.video.sections.area import (
@@ -22,6 +23,10 @@ from ffdrive.engines.video.sections.area import (
     prepare_slide_crop,
     remove_black_borders,
     split_static_by_structural_edges,
+)
+from ffdrive.engines.video.sections.attention import (
+    find_uncovered_brief_holds,
+    should_rescue_hold_by_cross_attention,
 )
 from ffdrive.engines.video.sections.builds import consolidate_spans
 from ffdrive.engines.video.sections.detectors import (
@@ -81,6 +86,7 @@ class SectionsEngine:
         min_subhold_s: float = 2.0,
         occlusion_bridge_s: float = 6.0,
         merge_builds: bool = True,
+        use_attention: bool = True,
     ):
         self.timeline_fps = float(timeline_fps)
         self.timeline_width = int(timeline_width)
@@ -88,9 +94,10 @@ class SectionsEngine:
         self.min_subhold_s = float(min_subhold_s)
         self.occlusion_bridge_s = float(occlusion_bridge_s)
         self.merge_builds = bool(merge_builds)
+        self.use_attention = bool(use_attention)
 
     def capture(self, video: Path, *, duration_s: float, work: Path, ocr: OcrEngine,
-                progress: Progress, log: Log) -> VideoCapture:
+                progress: Progress, log: Log, speech: Sequence[Sentence] = ()) -> VideoCapture:
         tell = _MonotonicProgress(progress)
         tell(0.0, "finding the slide area")
         session = VideoSession(video)
@@ -105,7 +112,12 @@ class SectionsEngine:
                 stream_index=session.stream_index, expected_video_s=session.stream_duration_s,
             ) as frames:
                 tell(0.08, "measuring visual changes")
-                tt = compute_timeline_tensors(frames, keyframe_pts=session.keyframe_pts, fps=self.timeline_fps)
+                tt = compute_timeline_tensors(
+                    frames,
+                    keyframe_pts=session.keyframe_pts,
+                    fps=self.timeline_fps,
+                    use_attention=self.use_attention,
+                )
                 tell(0.14, "finding visual sections")
                 regime_runs = decode_regimes_viterbi(tt)
 
@@ -181,6 +193,13 @@ class SectionsEngine:
                     tell(0.55, "checking speaker shots")
                     del pending_slides[:]
 
+                # 1b. Speech-to-screen cross-attention: rescue brief settled holds grounded by spoken sentences
+                if self.use_attention and speech and self.min_stretch_s > 1.3:
+                    tell(0.56, "aligning speech with candidate slides")
+                    _rescue_spoken_holds_via_cross_attention(
+                        session, tt, stash, ocr, collected, logged_areas, speech, self.min_stretch_s, eff_dur, log
+                    )
+
                 # 2. Merge adjacent blank spans before consolidation so a single blank interval is logged once
                 merged_blanks: list[SpanCandidate] = []
                 for sp in collected:
@@ -199,6 +218,8 @@ class SectionsEngine:
                     on_join=lambda earlier, later: join_events.append((earlier.start_s, earlier.end_s, later.start_s)),
                     occlusion_bridge_s=self.occlusion_bridge_s,
                     merge_builds=self.merge_builds,
+                    speech=speech,
+                    use_attention=self.use_attention,
                 )
 
                 # 4. Merge adjacent verified camera runs
@@ -569,3 +590,125 @@ def _area_line(area: SectionArea) -> str:
     if area.how == "groups":
         return f"{where}: around the changes, grown over the slide's background"
     return f"{where}: the whole picture, as almost nothing on it changes"
+
+
+def _rescue_spoken_holds_via_cross_attention(
+    session: VideoSession,
+    tt: TimelineTensors,
+    stash: FrameStash,
+    ocr: OcrEngine,
+    collected: list[SpanCandidate],
+    logged_areas: list[tuple[SectionArea, float, float]],
+    speech: Sequence[Sentence],
+    min_stretch_s: float,
+    eff_dur: float,
+    log: Log,
+) -> None:
+    """Inspect brief settled holds (`1.25s..min_stretch_s`) and rescue those grounded by spoken cross-attention."""
+    brief_holds = find_uncovered_brief_holds(
+        tt, collected, speech, min_hold_s=1.25, max_hold_s=min_stretch_s
+    )
+    if not brief_holds:
+        return
+
+    orig_w, orig_h = session.width, session.height
+    staged: list[tuple[float, float, tuple[int, int, int, int], np.ndarray, np.ndarray, np.ndarray | None]] = []
+    for bh in brief_holds:
+        mid_t = 0.5 * (bh.start_s + bh.end_s)
+        cbox = (0, 0, orig_w, orig_h)
+        for sec_area, a0, a1 in logged_areas:
+            if a0 - 0.5 <= mid_t <= a1 + 0.5:
+                cbox = sec_area.box
+                break
+        cap_t = select_sharpest_timestamp(tt, bh.start_s, bh.seen_s, bh.end_s)
+        if is_live_closeup_frame(tt, cap_t):
+            continue
+        full_bgr = session.frame_at(cap_t)
+        if full_bgr is None:
+            continue
+        x0, y0, x1, y1 = cbox
+        cropped = full_bgr[y0:y1, x0:x1].copy()
+        if is_blank(cropped):
+            continue
+
+        # Refine start/end boundaries around the brief hold
+        i_start = max(0, min(len(tt.frames) - 1, int(round(bh.start_s * tt.fps))))
+        i_end = max(i_start + 1, min(len(tt.frames) - 1, int(round(bh.seen_s * tt.fps)) + 1))
+        r_start = refine_boundary_pts(
+            session, bh.start_s, _boundary_mask(tt, i_start), tt.tw, tt.th, tt.thresh,
+            px_delta=tt.px_delta, max_end_s=eff_dur, step_s=tt.step_s,
+        )
+        r_end = refine_boundary_pts(
+            session, min(eff_dur, i_end * tt.step_s), _boundary_mask(tt, i_end), tt.tw, tt.th, tt.thresh,
+            direction="exit", px_delta=tt.px_delta, max_end_s=eff_dur, step_s=tt.step_s,
+        )
+        if r_end - r_start < 1.0:
+            r_start, r_end = bh.start_s, min(eff_dur, bh.end_s)
+
+        clean, clean_ocr, static_mask = prepare_slide_crop(cropped, None)
+        staged.append((r_start, r_end, cbox, clean, clean_ocr, static_mask))
+
+    if not staged:
+        return
+
+    texts = batch_polarity_read(ocr, [item[4] for item in staged])
+    for (r_start, r_end, cbox, clean, _clean_ocr, static_mask), txt in zip(staged, texts):
+        if len(words_of(txt)) <= 5 and is_live_speaker_shot(session, clean, txt, r_start, r_end, cbox):
+            continue
+
+        # Check nearest slide neighbors both visually (not a duplicate) and lexically (cross-attention competition)
+        neighbors = sorted(
+            (sp for sp in collected if sp.kind in ("slide", "slide_with_motion") and sp.thumb_bgr is not None),
+            key=lambda sp: min(abs(sp.end_s - r_start), abs(sp.start_s - r_end)),
+        )[:2]
+        thumb_h = cv2.resize(clean, (320, 180), interpolation=cv2.INTER_AREA)
+        if any(
+            nb.thumb_bgr is not None
+            and compute_ssim(nb.thumb_bgr, thumb_h) >= 0.985
+            and same_words(nb.text, txt) is not False
+            for nb in neighbors
+        ):
+            continue
+
+        keep, score = should_rescue_hold_by_cross_attention(
+            r_start, r_end, txt, speech, [nb.text for nb in neighbors]
+        )
+        if not keep:
+            continue
+
+        rescued_cand = make_candidate(stash, "slide", r_start, r_end, cbox, clean, txt, static_mask)
+        _insert_rescued_span_non_overlapping(collected, rescued_cand)
+        log(
+            "attention",
+            f"{span(r_start, r_end)} kept by speech-to-screen cross-attention ({score:.2f})",
+            {"start_s": float(r_start), "end_s": float(r_end), "score": round(score, 3)},
+        )
+
+
+def _insert_rescued_span_non_overlapping(collected: list[SpanCandidate], rescued: SpanCandidate) -> None:
+    """Insert `rescued` chronologically into `collected`, trimming or splitting any enclosing bridge span."""
+    r0, r1 = rescued.start_s, rescued.end_s
+    updated: list[SpanCandidate] = []
+    inserted = False
+    for sp in collected:
+        if sp.end_s <= r0 + 0.02:
+            updated.append(sp)
+            continue
+        if sp.start_s >= r1 - 0.02:
+            if not inserted:
+                updated.append(rescued)
+                inserted = True
+            updated.append(sp)
+            continue
+        left_dur = r0 - sp.start_s
+        right_dur = sp.end_s - r1
+        if left_dur >= 0.4:
+            updated.append(replace(sp, end_s=r0))
+        if not inserted:
+            updated.append(rescued)
+            inserted = True
+        if right_dur >= 0.4:
+            updated.append(replace(sp, start_s=r1))
+    if not inserted:
+        updated.append(rescued)
+    collected[:] = updated

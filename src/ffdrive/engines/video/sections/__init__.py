@@ -14,6 +14,7 @@ DEFAULT_MIN_STRETCH_S = 3.0
 DEFAULT_MIN_SUBHOLD_S = 2.0
 DEFAULT_OCCLUSION_BRIDGE_S = 6.0
 DEFAULT_MERGE_BUILDS = True
+DEFAULT_USE_ATTENTION = True
 
 _ALLOWED_OPTIONS = frozenset({
     "timeline_fps",
@@ -22,6 +23,7 @@ _ALLOWED_OPTIONS = frozenset({
     "min_subhold_s",
     "occlusion_bridge_s",
     "merge_builds",
+    "use_attention",
 })
 
 
@@ -67,6 +69,10 @@ def create(options: dict) -> VideoEngine:
     if not isinstance(merge_builds, bool):
         raise ValueError(f"merge_builds must be true or false, got {merge_builds!r}")
 
+    use_attention = options.get("use_attention", DEFAULT_USE_ATTENTION)
+    if not isinstance(use_attention, bool):
+        raise ValueError(f"use_attention must be true or false, got {use_attention!r}")
+
     return SectionsEngine(
         timeline_fps=timeline_fps,
         timeline_width=raw_width,
@@ -74,4 +80,5 @@ def create(options: dict) -> VideoEngine:
         min_subhold_s=min_subhold_s,
         occlusion_bridge_s=occlusion_bridge_s,
         merge_builds=merge_builds,
+        use_attention=use_attention,
     )

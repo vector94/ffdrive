@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
+from ffdrive.engines.video.sections.attention import compute_timeline_self_attention
 from ffdrive.engines.video.sections.session import TIMELINE_FPS, TimelineFrames
 
 MIN_BT_THRESH = 16.0
@@ -38,6 +39,8 @@ class TimelineTensors:
     phase_dx: np.ndarray = field(default_factory=lambda: np.zeros(1, dtype=np.float32))
     phase_dy: np.ndarray = field(default_factory=lambda: np.zeros(1, dtype=np.float32))
     phase_conf: np.ndarray = field(default_factory=lambda: np.zeros(1, dtype=np.float32))
+    frame_keys: np.ndarray = field(default_factory=lambda: np.zeros((0, 64), dtype=np.float32))
+    attn_novelty: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.float32))
     fps: float = TIMELINE_FPS
 
     @property
@@ -281,6 +284,7 @@ def compute_timeline_tensors(
     keyframe_pts: np.ndarray | None = None,
     *,
     fps: float = TIMELINE_FPS,
+    use_attention: bool = True,
 ) -> TimelineTensors:
     """Compute streaming `uint8` Birchfield-Tomasi dissimilarity, phase correlation, and Welch overlay masks."""
     fps = float(fps)
@@ -429,13 +433,21 @@ def compute_timeline_tensors(
         cell_score, thresh, n, gh, gw, spectral_overlay=spectral_ov | caption_band, fps=fps,
     )
     blank_step = _blank_steps_outside_overlays(frames, blk_ptp, overlay_mask)
+    if use_attention:
+        frame_keys, attn_novelty = compute_timeline_self_attention(
+            frames, overlay_mask, caption_band, blank_step, fps=fps, chunk_size=_STREAM_CHUNK
+        )
+    else:
+        frame_keys = np.zeros((0, 64), dtype=np.float32)
+        attn_novelty = np.zeros(0, dtype=np.float32)
 
     return TimelineTensors(
         frames=frames, cell_score=cell_score, cell_max=cell_max, cut_impulse=cut_impulse,
         motion_mask=motion_mask, overlay_mask=overlay_mask, blk_ptp=blk_ptp, sharp_share=sharp_share,
         hpp_comb=hpp_comb, scc_score=scc_score, blank_step=blank_step, thresh=thresh, px_delta=px_delta,
         tw=tw, th=th, caption_band_mask=caption_band, focus_scores=focus_scores,
-        phase_dx=phase_dx, phase_dy=phase_dy, phase_conf=phase_conf, fps=fps,
+        phase_dx=phase_dx, phase_dy=phase_dy, phase_conf=phase_conf,
+        frame_keys=frame_keys, attn_novelty=attn_novelty, fps=fps,
     )
 
 
@@ -449,9 +461,13 @@ def decode_regimes_viterbi(tt: TimelineTensors) -> list[tuple[int, int, str]]:
     m_steps = tt.cell_score.shape[0]
     k3 = np.ones((3, 3), np.uint8)
     gate = np.float16(tt.thresh)
+    has_attn = len(tt.attn_novelty) == n
 
     for t in range(n):
         if tt.blank_step[t]:
+            continue
+        # Self-attention identifies multi-step cross-dissolves between coherent slide plateaus (not live action)
+        if has_attn and tt.attn_novelty[t] >= 0.42 and tt.scc_score[t] >= 0.48:
             continue
         ov_dil = cv2.dilate(tt.overlay_mask[t].astype(np.uint8), k3) > 0
         t_step = min(m_steps - 1, t)
