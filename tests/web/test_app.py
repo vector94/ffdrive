@@ -865,3 +865,20 @@ def test_video_settings_get_and_put_persist_to_toml_and_reload_job_queue(samples
     doc = client.get(f"/api/items/{items(client, 'recording')[0]['id']}").json()
     slides = [s for s in doc["sections"] if s["kind"] == "slide"]
     assert slides[1]["sentences"][0]["text"] == "The launch moves to the second quarter."
+
+
+def test_the_folder_picker_answers_an_admin_and_refuses_a_user(client, tmp_path):
+    (tmp_path / "Sub").mkdir()
+    (tmp_path / "Report.pdf").write_bytes(b"%PDF")
+
+    reply = client.get("/api/fs/browse", params={"path": str(tmp_path)})
+    assert reply.status_code == 200
+    assert [e["name"] for e in reply.json()["entries"]] == ["Sub", "Report.pdf"]
+
+    missing = client.get("/api/fs/browse", params={"path": str(tmp_path / "missing")})
+    assert missing.status_code == 400
+    assert missing.json()["detail"].startswith("no such file or folder: ")
+
+    user_client = signed_in(TestClient(client.app, base_url=LOCAL), name="user", role="user")
+    assert user_client.get("/api/fs/browse", params={"path": str(tmp_path)}).status_code == 403
+    assert user_client.get("/api/fs/inspect", params={"path": str(tmp_path)}).status_code == 403

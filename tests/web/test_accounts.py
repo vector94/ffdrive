@@ -38,6 +38,7 @@ PLAN_ADMIN_ONLY = ["POST /api/add", "POST /api/upload", "GET /api/jobs", "DELETE
                    "GET /api/items/{item_id}/log", "POST /api/scan", "* /api/places*", "* /api/tree*",
                    "GET /api/duplicates", "GET /api/savings", "* /api/cleanup/*", "* /api/users*", "* /api/settings*",
                    "GET /api/subclips", "GET /api/near-duplicates",  # the Storage page's
+                   "GET /api/fs/*",  # the admin's folder picker
                    "GET /api/export*", "POST /api/demo-persona"]  # taking everything out; the persona demo tool
 
 

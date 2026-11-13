@@ -32,6 +32,7 @@ from ffdrive.search.vectors import meaning_status
 from ffdrive.engines.answers.interface import AnswersUnavailable
 from ffdrive.search.search import SearchFilters, SearchUnavailable, search_pieces, where_of
 from ffdrive.search.outbox import IndexWorker
+from ffdrive.storage.browse import BrowseRefused, browse_path, inspect_path
 from ffdrive.storage.duplicates import find_duplicates
 from ffdrive.storage.near_duplicates import NearDuplicatePair, find_near_duplicates
 from ffdrive.processing.subclips import SubclipRecord, list_subclips, refresh_subclips
@@ -51,11 +52,12 @@ from ffdrive.web.jobs import JobQueue, find_files
 from ffdrive.web.settings import settings_router
 from ffdrive.web.video_settings import video_settings_router
 from ffdrive.engines import Engines, configured
-from ffdrive.web.schemas import (AddReply, AskReply, AskRequest, DeleteReply, DemoPersonaReply, DemoPersonaRequest,
-                                 Document, DuplicateGroupReply, ExportSummaryReply, FileLeafReply, ForgetReply, Health,
-                                 JobReply, LibraryItem, LogEntry, NearDuplicateReply, PersonaOptionReply, PlaceTotals, PlaceTreeReply,
-                                 QuestionTrace, RelatedReply, SavingsReply, ScanReply, SearchHitReply, SearchReply,
-                                 SearchRequest, SubclipReply, UploadReply, VersionDiffReply)
+from ffdrive.web.schemas import (AddReply, AskReply, AskRequest, BrowseReply, DeleteReply, DemoPersonaReply,
+                                 DemoPersonaRequest, Document, DuplicateGroupReply, ExportSummaryReply, FileLeafReply,
+                                 ForgetReply, Health, JobReply, LibraryItem, LogEntry, NearDuplicateReply,
+                                 PathInspectReply, PersonaOptionReply, PlaceTotals, PlaceTreeReply, QuestionTrace,
+                                 RelatedReply, SavingsReply, ScanReply, SearchHitReply, SearchReply, SearchRequest,
+                                 SubclipReply, UploadReply, VersionDiffReply)
 
 UI_BUILD = Path(__file__).parent / "ui_build"  # the React app, built from ui/ and committed
 LOCAL_NAMES = ["127.0.0.1", "localhost"]  # this laptop's own names, the only ones the app answers to
@@ -233,6 +235,29 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
             raise HTTPException(400, f"no such file or folder: {request.path}")
         queued = jobs.add([p.resolve() for p in found], level=request.level)
         return {"queued": [job.name for job in queued], "skipped": [p.name for p in skipped]}
+
+    @app.get("/api/fs/browse", response_model=BrowseReply)
+    def browse(path: str = ""):
+        try:
+            listing = browse_path(path)
+        except BrowseRefused as e:
+            raise HTTPException(400, str(e)) from None
+        except OSError as e:
+            raise HTTPException(400, why_not_scanned(e)) from None
+        return {
+            "path": str(listing.path),
+            "parent": str(listing.parent) if listing.parent is not None else None,
+            "selected_file": str(listing.selected_file) if listing.selected_file is not None else None,
+            "entries": [{"name": entry.name, "path": str(entry.path), "kind": entry.kind,
+                         "size_bytes": entry.size_bytes} for entry in listing.entries],
+        }
+
+    @app.get("/api/fs/inspect", response_model=PathInspectReply)
+    def inspect(path: str = ""):
+        found = inspect_path(path)
+        return {"exists": found.exists, "kind": found.kind,
+                "resolved": str(found.resolved) if found.resolved is not None else None,
+                "processable": found.processable}
 
     @app.post("/api/upload", response_model=UploadReply)
     def upload(files: list[UploadFile], level: Annotated[Literal["A", "B"], Form()] = "A",

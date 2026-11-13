@@ -486,6 +486,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/fs/browse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Browse */
+        get: operations["browse_api_fs_browse_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/fs/inspect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Inspect */
+        get: operations["inspect_api_fs_inspect_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -1220,6 +1254,31 @@ export interface components {
             level: "A" | "B";
             /** Modified */
             modified?: number[] | null;
+        };
+        /** BrowseEntryReply */
+        BrowseEntryReply: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "folder" | "file";
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+            /** Size Bytes */
+            size_bytes?: number | null;
+        };
+        /** BrowseReply */
+        BrowseReply: {
+            /** Entries */
+            entries: components["schemas"]["BrowseEntryReply"][];
+            /** Parent */
+            parent: string | null;
+            /** Path */
+            path: string;
+            /** Selected File */
+            selected_file?: string | null;
         };
         /** ChangeRequest */
         ChangeRequest: {
@@ -2019,6 +2078,17 @@ export interface components {
         PasswordBody: {
             /** Password */
             password: string;
+        };
+        /** PathInspectReply */
+        PathInspectReply: {
+            /** Exists */
+            exists: boolean;
+            /** Kind */
+            kind: ("folder" | "file") | null;
+            /** Processable */
+            processable: boolean;
+            /** Resolved */
+            resolved: string | null;
         };
         /**
          * PdfDocument
@@ -3698,6 +3768,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ExportSummaryReply"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    browse_api_fs_browse_get: {
+        parameters: {
+            query?: {
+                path?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowseReply"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    inspect_api_fs_inspect_get: {
+        parameters: {
+            query?: {
+                path?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PathInspectReply"];
                 };
             };
             /** @description Validation Error */

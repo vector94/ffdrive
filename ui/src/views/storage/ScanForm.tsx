@@ -5,6 +5,7 @@ import { messageOf, sendJson, type FlaggedFile, type PlaceKind, type ScanReply }
 import { Field } from "../../components/Field";
 import { Message } from "../../components/Notice";
 import { Path } from "../../components/Path";
+import { PathPicker } from "../../components/PathPicker";
 import { Section } from "../../components/Section";
 import { count, size, within } from "../../lib/format";
 import { INPUT, PRIMARY } from "../../lib/styles";
@@ -23,6 +24,7 @@ export function ScanForm({ onScanned }: { onScanned: (reply: ScanReply) => void 
   const [name, setName] = useState("");
   const [kind, setKind] = useState<PlaceKind | "">("");
   const [busy, setBusy] = useState(false);
+  const [browsing, setBrowsing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const ids = { path: useId(), name: useId(), kind: useId() };
 
@@ -46,8 +48,14 @@ export function ScanForm({ onScanned }: { onScanned: (reply: ScanReply) => void 
         className="grid gap-4 md:grid-cols-[minmax(0,2fr)_minmax(0,1.2fr)_minmax(0,1.3fr)_auto] md:items-end"
       >
         <Field id={ids.path} label="Folder to scan">
-          <input id={ids.path} className={INPUT} value={path} onChange={(e) => setPath(e.target.value)} required
-            placeholder="/Volumes/Team/Projects" autoComplete="off" spellCheck={false} />
+          <div className="flex gap-2">
+            <input id={ids.path} className={INPUT} value={path} onChange={(e) => setPath(e.target.value)} required
+              placeholder="/Volumes/Team/Projects" autoComplete="off" spellCheck={false} />
+            <button type="button" onClick={() => setBrowsing(true)} aria-label="Browse for folder to scan"
+              className={SECONDARY}>
+              Browse…
+            </button>
+          </div>
         </Field>
         <Field id={ids.name} label="Name of the place">
           <input id={ids.name} className={INPUT} value={name} onChange={(e) => setName(e.target.value)} required
@@ -76,6 +84,12 @@ export function ScanForm({ onScanned }: { onScanned: (reply: ScanReply) => void 
           </p>
         )}
       </form>
+      <PathPicker open={browsing} title="Choose a folder to scan" initialPath={path} allowFiles={false}
+        onClose={() => setBrowsing(false)}
+        onChoose={(chosen) => {
+          setPath(chosen);
+          setBrowsing(false);
+        }} />
     </Section>
   );
 }

@@ -405,6 +405,27 @@ class UploadReply(BaseModel):
     queued: list[str]
 
 
+class BrowseEntryReply(BaseModel):
+    name: str
+    path: str
+    kind: Literal["folder", "file"]
+    size_bytes: int | None = None
+
+
+class BrowseReply(BaseModel):
+    path: str
+    parent: str | None
+    selected_file: str | None = None
+    entries: list[BrowseEntryReply]
+
+
+class PathInspectReply(BaseModel):
+    exists: bool
+    kind: Literal["folder", "file"] | None
+    resolved: str | None
+    processable: bool
+
+
 class DeleteReply(BaseModel):
     deleted: int
 

@@ -328,3 +328,52 @@ test("a user's library lists and opens files, with no adding, processing or dele
   expect(screen.queryByRole("button", { name: "Delete Talk 1.mp4" })).toBeNull();
   expect(fetch.mock.calls.map(([url]) => String(url)).filter((url) => !url.startsWith("/api/items?"))).toEqual([]);
 });
+
+test("browsing for a file to add fills the path field", async () => {
+  serve((url, init) => {
+    if (url.pathname === "/api/fs/browse") {
+      return {
+        body: {
+          path: "/Users/me/Recordings",
+          parent: "/Users/me",
+          selected_file: null,
+          entries: [
+            { name: "Kick off.mp4", path: "/Users/me/Recordings/Kick off.mp4", kind: "file", size_bytes: 1024 },
+          ],
+        },
+      };
+    }
+    return library()(url, init);
+  });
+  const user = userEvent.setup();
+  render(<LibraryView admin />);
+  await user.click(await screen.findByRole("button", { name: "Browse for a file or folder to add" }));
+  const dialog = await screen.findByRole("dialog", { name: "Choose a file or folder to add" });
+  await user.click(within(dialog).getByRole("button", { name: /Kick off\.mp4/ }));
+  await user.click(within(dialog).getByRole("button", { name: "Choose Kick off.mp4" }));
+  expect(screen.getByLabelText("File or folder on this computer")).toHaveValue("/Users/me/Recordings/Kick off.mp4");
+});
+
+test("a typed path that does not exist says so", async () => {
+  serve((url, init) => {
+    if (url.pathname === "/api/fs/inspect") {
+      const target = url.searchParams.get("path") ?? "";
+      if (target.endsWith(".xyz")) {
+        return { body: { exists: true, kind: "file", resolved: target, processable: false } };
+      }
+      return { body: { exists: false, kind: null, resolved: null, processable: false } };
+    }
+    return library()(url, init);
+  });
+  const user = userEvent.setup();
+  render(<LibraryView admin />);
+  const input = await screen.findByLabelText("File or folder on this computer");
+  await user.type(input, "/Users/me/missing");
+  await user.tab();
+  expect(await screen.findByText("No such file or folder.")).toBeInTheDocument();
+
+  await user.clear(input);
+  await user.type(input, "/Users/me/notes.xyz");
+  await user.tab();
+  expect(await screen.findByText("ffdrive cannot read this kind of file.")).toBeInTheDocument();
+});

@@ -509,3 +509,35 @@ test("video sub-clips and near-duplicate revised decks are surfaced with 4-gate 
   expect(within(nearSec).getByRole("link", { name: "Open & compare revisions in Library" }))
     .toHaveAttribute("href", "#/library/22");
 });
+
+test("browsing for a folder to scan opens the folder picker without files and fills the folder input", async () => {
+  serve((url, init) => {
+    if (url.pathname === "/api/fs/browse") {
+      const target = url.searchParams.get("path") ?? "";
+      if (target === "/Volumes/Team") {
+        return { body: { path: "/Volumes/Team", parent: "/Volumes", selected_file: null, entries: [] } };
+      }
+      return {
+        body: {
+          path: "/Volumes",
+          parent: "/",
+          selected_file: null,
+          entries: [
+            { name: "Team", path: "/Volumes/Team", kind: "folder", size_bytes: null },
+            { name: "README.txt", path: "/Volumes/README.txt", kind: "file", size_bytes: 120 },
+          ],
+        },
+      };
+    }
+    return storage()(url, init);
+  });
+  const user = userEvent.setup();
+  render(<StorageView />);
+  await user.click(screen.getByRole("button", { name: "Browse for folder to scan" }));
+  const dialog = await screen.findByRole("dialog", { name: "Choose a folder to scan" });
+  expect(within(dialog).queryByText("README.txt")).toBeNull();
+  await user.click(within(dialog).getByRole("button", { name: "Team/" }));
+  await waitFor(() => expect(within(dialog).getByText("/Volumes/Team")).toBeInTheDocument());
+  await user.click(within(dialog).getByRole("button", { name: "Choose this folder" }));
+  expect(screen.getByLabelText("Folder to scan")).toHaveValue("/Volumes/Team");
+});
