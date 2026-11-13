@@ -91,6 +91,23 @@ def remove_black_borders(image_bgr: np.ndarray) -> np.ndarray:
     return remove_black_borders_with_box(image_bgr)[0]
 
 
+def prepare_slide_crop(raw_crop: np.ndarray,
+                       crop_non_stat: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
+    """Trim outer black bars once and mask active overlays/captions on the OCR copy only."""
+    clean, (rx0, ry0, rx1, ry1) = remove_black_borders_with_box(raw_crop)
+    if crop_non_stat is None or crop_non_stat.shape != raw_crop.shape[:2] or not crop_non_stat.any():
+        return clean, clean, None
+    trimmed_non_stat = crop_non_stat[ry0:ry1, rx0:rx1]
+    if not trimmed_non_stat.any():
+        return clean, clean, None
+    static_mask = ~trimmed_non_stat
+    clean_ocr = clean.copy()
+    bg_fill = (np.median(clean_ocr[static_mask], axis=0).astype(np.uint8)
+               if static_mask.any() else np.median(clean_ocr, axis=(0, 1)).astype(np.uint8))
+    clean_ocr[trimmed_non_stat] = bg_fill
+    return clean, clean_ocr, static_mask
+
+
 def phash_int(image_bgr: np.ndarray) -> int:
     """64-bit perceptual DCT hash of a BGR picture."""
     rgb = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB)
@@ -162,7 +179,7 @@ def monotonic_edge_inclusion(earlier_bgr: np.ndarray, later_bgr: np.ndarray,
 
 def split_static_by_structural_edges(frames: np.ndarray, blank_step: np.ndarray,
                                      f0: int, f1: int) -> list[tuple[int, int]]:
-    """Split a static section when the outer meeting or window chrome switches layout."""
+    """Split a static section at the exact transition step where outer meeting or window chrome switches layout."""
     if f1 - f0 < 24:
         return [(f0, f1)]
     sub = frames[f0:f1]
@@ -172,15 +189,25 @@ def split_static_by_structural_edges(frames: np.ndarray, blank_step: np.ndarray,
     sm_mask[:3, :] = sm_mask[-3:, :] = sm_mask[:, :4] = sm_mask[:, -4:] = True
 
     win = 10
+    scores = np.zeros(len(sub), dtype=np.float32)
+    for t in range(win, len(sub) - win):
+        if int(nb[t - win : t].sum()) >= 7 and int(nb[t : t + win].sum()) >= 7:
+            before = small[t - win : t][nb[t - win : t]][:, sm_mask]
+            after = small[t : t + win][nb[t : t + win]][:, sm_mask]
+            vb = np.median(before, axis=0)
+            va = np.median(after, axis=0)
+            step = float(np.mean(np.abs(vb - va)))
+            if step > 38.0:
+                spread = 0.5 * (float(np.mean(np.abs(before - vb))) + float(np.mean(np.abs(after - va))))
+                scores[t] = max(1e-3, step - spread)
+
     cuts = [0]
     for t in range(win, len(sub) - win):
-        if t - cuts[-1] < 12:
+        if scores[t] <= 0.0 or t - cuts[-1] < 12:
             continue
-        if int(nb[t - win : t].sum()) >= 7 and int(nb[t : t + win].sum()) >= 7:
-            vb = np.median(small[t - win : t][nb[t - win : t]][:, sm_mask], axis=0)
-            va = np.median(small[t : t + win][nb[t : t + win]][:, sm_mask], axis=0)
-            if float(np.mean(np.abs(vb - va))) > 38.0:
-                cuts.append(t)
+        lo, hi = max(win, t - win), min(len(sub) - win, t + win + 1)
+        if scores[t] >= float(scores[lo:hi].max()):
+            cuts.append(t)
     cuts.append(len(sub))
     return [(f0 + cuts[k], f0 + cuts[k + 1]) for k in range(len(cuts) - 1)]
 

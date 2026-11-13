@@ -25,6 +25,40 @@ def _still_shown_thumb(earlier: np.ndarray, later: np.ndarray) -> bool:
     return bool(kept.sum() >= 0.90 * drawn.sum())
 
 
+def _first_line(text: str) -> str:
+    for ln in text.splitlines():
+        if ln.strip():
+            return ln.strip()
+    return ""
+
+
+def _is_purely_additive_visual_build(earlier: np.ndarray, later: np.ndarray,
+                                     valid_mask: np.ndarray | None = None) -> bool:
+    """Whether >= 98% of `earlier`'s foreground strokes persist in `later` while substantial new content is added."""
+    if earlier.shape != later.shape:
+        later = cv2.resize(later, (earlier.shape[1], earlier.shape[0]), interpolation=cv2.INTER_AREA)
+    a = cv2.cvtColor(earlier, cv2.COLOR_BGR2GRAY)
+    b = cv2.cvtColor(later, cv2.COLOR_BGR2GRAY)
+    bg = int(np.median(a))
+    drawn_a = np.abs(a.astype(np.int16) - bg) > 36
+    drawn_b = np.abs(b.astype(np.int16) - bg) > 36
+    if valid_mask is not None:
+        m = (valid_mask if valid_mask.shape == a.shape
+             else cv2.resize(valid_mask.astype(np.uint8), (a.shape[1], a.shape[0]), interpolation=cv2.INTER_NEAREST) > 0)
+        drawn_a &= m
+        drawn_b &= m
+    n_a = int(drawn_a.sum())
+    if n_a < 200:
+        return False
+    k3 = np.ones((3, 3), np.uint8)
+    ai, bi = a.astype(np.int16), b.astype(np.int16)
+    bt_ab = np.maximum(0, np.maximum(ai - cv2.dilate(b, k3).astype(np.int16), cv2.erode(b, k3).astype(np.int16) - ai))
+    erased = int((drawn_a & (bt_ab > 32)).sum())
+    a_dil = cv2.dilate(drawn_a.astype(np.uint8), k3) > 0
+    added = int((drawn_b & (~a_dil) & (np.abs(bi - ai) > 36)).sum())
+    return erased <= 0.02 * n_a and added >= max(250, int(0.12 * n_a)) and added >= 10 * max(1, erased)
+
+
 def _intersect_static_masks(mask_a: np.ndarray | None, mask_b: np.ndarray | None,
                             target_hw: tuple[int, int]) -> np.ndarray | None:
     """Intersection of two optional static masks resized to `target_hw = (h, w)`."""
@@ -138,18 +172,32 @@ def consolidate_spans(spans: list[SpanCandidate],
                 and sp.kind in ("slide", "slide_with_motion")
                 and (sp.start_s - prog[-1].end_s) <= 4.0
                 and prog[-1].thumb_bgr is not None
-                and sp.thumb_bgr is not None
-                and not numbers_conflict(prog[-1].text, sp.text)):
+                and sp.thumb_bgr is not None):
             prev = prog[-1]
             assert prev.thumb_bgr is not None
             build_mask = _intersect_static_masks(prev.static_mask, sp.static_mask, prev.thumb_bgr.shape[:2])
+            num_conflict = numbers_conflict(prev.text, sp.text)
+            additive_visual = False
+            if num_conflict:
+                fl_a, fl_b = _first_line(prev.text), _first_line(sp.text)
+                if (numbers_conflict(fl_a, fl_b)
+                        or (words_in_common(fl_a, fl_b) or 0.0) < 0.80
+                        or not _is_purely_additive_visual_build(prev.thumb_bgr, sp.thumb_bgr, build_mask)):
+                    prog.append(sp)
+                    continue
+                additive_visual = True
+
             ok_edge, containment = monotonic_edge_inclusion(prev.thumb_bgr, sp.thumb_bgr, valid_mask=build_mask)
             we, wl = Counter(words_of(prev.text)), Counter(words_of(sp.text))
             word_contain = (sum((we & wl).values()) / we.total()) if we else 1.0
-            lexical_build = (abs(sp.start_s - prev.end_s) <= 0.6 and bool(we) and we.total() < wl.total()
-                             and not (we - wl) and _still_shown_thumb(prev.thumb_bgr, sp.thumb_bgr))
-            edge_build = (ok_edge and (we.total() < 3 or word_contain >= 0.75)
-                          and (containment >= 0.92 or (wl.total() >= we.total() and word_contain >= 0.80)))
+            lexical_build = (not num_conflict and abs(sp.start_s - prev.end_s) <= 0.6 and bool(we)
+                             and we.total() < wl.total() and not (we - wl)
+                             and _still_shown_thumb(prev.thumb_bgr, sp.thumb_bgr))
+            edge_build = ok_edge and (
+                (not num_conflict and (we.total() < 3 or word_contain >= 0.75)
+                 and (containment >= 0.92 or (wl.total() >= we.total() and word_contain >= 0.80)))
+                or (additive_visual and containment >= 0.91 and word_contain >= 0.60)
+            )
             if lexical_build or edge_build:
                 if on_join is not None:
                     on_join(prev, sp)

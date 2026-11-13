@@ -211,3 +211,45 @@ def extract_settled_stretches(session: VideoSession, tt: TimelineTensors, f0: in
         final_end = prev_end_before(r_end_s, joint_mask(ref_idx, min(max(f0, f1 - 1), ref_seen_idx + 1)))
     stretches.append((cur_start_s, final_end, ref_seen_idx * TIMELINE_STEP_S))
     return stretches
+
+
+def recover_gap_subholds(session: VideoSession, tt: TimelineTensors, gap_start_s: float, gap_end_s: float,
+                         outside_crop: np.ndarray, min_hold_s: float = 2.0) -> list[tuple[float, float, float]]:
+    """Recover settled intermediate holds (`>= min_hold_s`) inside a multi-click gap between longer stretches."""
+    min_steps = max(4, int(round(min_hold_s / TIMELINE_STEP_S)))
+    n_frames = len(tt.frames)
+    s0 = max(0, min(n_frames - 1, int(math.ceil(gap_start_s * TIMELINE_FPS))))
+    s1 = max(s0, min(n_frames, int(math.floor(gap_end_s * TIMELINE_FPS)) + 1))
+    if s1 - s0 < min_steps:
+        return []
+
+    k3 = np.ones((3, 3), np.uint8)
+
+    def jmask(fa: int, fb: int) -> np.ndarray:
+        oa = tt.overlay_mask[min(len(tt.overlay_mask) - 1, fa)]
+        ob = tt.overlay_mask[min(len(tt.overlay_mask) - 1, fb)]
+        return outside_crop | (cv2.dilate((oa | ob | tt.caption_band_mask).astype(np.uint8), k3) > 0)
+
+    holds: list[tuple[int, int]] = []
+    run_start = s0
+    for fi in range(s0 + 1, s1):
+        if cells_differ(tt.frames[fi], tt.frames[run_start], jmask(run_start, fi), tt.thresh, tt.px_delta):
+            if fi - run_start >= min_steps:
+                holds.append((run_start, fi - 1))
+            run_start = fi
+    if s1 - run_start >= min_steps:
+        holds.append((run_start, s1 - 1))
+
+    out: list[tuple[float, float, float]] = []
+    for h0, h1 in holds:
+        hs = (gap_start_s if h0 == s0 else max(gap_start_s, refine_boundary_pts(
+            session, h0 * TIMELINE_STEP_S, jmask(max(0, h0 - 1), h0), tt.tw, tt.th, tt.thresh,
+            px_delta=tt.px_delta, max_end_s=gap_end_s,
+        )))
+        he = (gap_end_s if h1 == s1 - 1 else min(gap_end_s, refine_boundary_pts(
+            session, (h1 + 1) * TIMELINE_STEP_S, jmask(h1, min(n_frames - 1, h1 + 1)), tt.tw, tt.th, tt.thresh,
+            direction="exit", px_delta=tt.px_delta, max_end_s=gap_end_s,
+        )))
+        if he - hs >= min_hold_s - 0.15:
+            out.append((hs, he, h1 * TIMELINE_STEP_S))
+    return out

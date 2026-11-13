@@ -10,6 +10,7 @@ from ffdrive.engines.ocr.interface import OcrEngine
 from ffdrive.engines.video.sections.area import (
     compute_ssim,
     locate_section_area,
+    prepare_slide_crop,
     remove_black_borders,
     remove_black_borders_with_box,
 )
@@ -190,17 +191,9 @@ def analyze_dynamic_segment(session: VideoSession, tt: TimelineTensors, stash: F
                 if bgr is None:
                     continue
                 raw_crop = bgr[cbox[1] : cbox[3], cbox[0] : cbox[2]].copy()
-                ocr_crop = raw_crop.copy()
-                crop_non_stat = non_static_full[cbox[1] : cbox[3], cbox[0] : cbox[2]]
-                static_mask = ~crop_non_stat
-                if crop_non_stat.shape == ocr_crop.shape[:2] and crop_non_stat.any():
-                    bg_fill = (np.median(ocr_crop[static_mask], axis=0).astype(np.uint8)
-                               if static_mask.any() else np.median(ocr_crop, axis=(0, 1)).astype(np.uint8))
-                    ocr_crop[crop_non_stat] = bg_fill
-
-                clean, (rx0, ry0, rx1, ry1) = remove_black_borders_with_box(raw_crop)
-                clean_ocr = ocr_crop[ry0:ry1, rx0:rx1]
-                static_mask = static_mask[ry0:ry1, rx0:rx1]
+                clean, clean_ocr, static_mask = prepare_slide_crop(
+                    raw_crop, non_static_full[cbox[1] : cbox[3], cbox[0] : cbox[2]]
+                )
                 ocr_inputs.append(clean_ocr)
                 pending_meta.append((st_s, en_s, clean, static_mask))
 

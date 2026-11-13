@@ -184,3 +184,50 @@ def test_a_windowed_or_scaled_slide_matches_its_pdf_page_via_homography_without_
     assert find_or_add_slide(cat, rec, win_q2, ocr_text(win_q2), slides_dir=tmp_path / "slides",
                              data_dir=tmp_path / "data").found is False
 
+
+def test_shifted_crop_diagram_with_corner_page_number_matches_exact_build_page_not_later_step(cat, tmp_path):
+    pdf_src = cat.add_source("pdf", tmp_path / "talk.pdf", 1, "d" * 64)
+    rec = cat.add_source("recording", tmp_path / "talk.mp4", 1, "e" * 64)
+
+    # Page 12 & Page 13: progressive diagram pages with standalone corner page numbers + raster chart labels
+    p12 = picture("Replication Phase", "Leader replicates metadata across follower nodes", "Throughput 50 ops")
+    cv2.rectangle(p12, (80, 340), (360, 470), (40, 80, 160), 2)
+    cv2.putText(p12, "99th latency 24 us", (98, 415), cv2.FONT_HERSHEY_SIMPLEX, 0.75, (20, 20, 20), 2)
+    cv2.putText(p12, "12", (910, 520), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (90, 90, 90), 1)
+
+    p13 = p12.copy()
+    cv2.rectangle(p13, (895, 495), (945, 530), (255, 255, 255), -1)
+    cv2.putText(p13, "13", (910, 520), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (90, 90, 90), 1)
+    cv2.rectangle(p13, (420, 360), (540, 430), (160, 50, 50), 2)
+
+    p12_path = tmp_path / "p12.png"
+    p13_path = tmp_path / "p13.png"
+    cv2.imwrite(str(p12_path), p12)
+    cv2.imwrite(str(p13_path), p13)
+
+    # Simulate PDF vector text layer: includes corner page number + diagram token 't1', omits raster chart numbers
+    id12 = cat.add_slide(pdf_src, phash_of(p12),
+                         "Replication Phase\n12\nt1\nLeader replicates metadata across follower nodes",
+                         page_number=12, image_path=p12_path)
+    id13 = cat.add_slide(pdf_src, phash_of(p13),
+                         "Replication Phase\n13\nt1\nLeader replicates metadata across follower nodes",
+                         page_number=13, image_path=p13_path)
+
+    # Simulate OBS 8px left-edge crop of Page 12 resized to 1018x576
+    obs_crop_12 = cv2.resize(p12[:, 8:], (1018, 576), interpolation=cv2.INTER_LINEAR)
+    res12 = find_or_add_slide(cat, rec, obs_crop_12, ocr_text(obs_crop_12),
+                              slides_dir=tmp_path / "slides", data_dir=tmp_path / "data")
+    assert res12 == MatchResult(slide_id=id12, found=True)
+
+    obs_crop_13 = cv2.resize(p13[:, 8:], (1018, 576), interpolation=cv2.INTER_LINEAR)
+    res13 = find_or_add_slide(cat, rec, obs_crop_13, ocr_text(obs_crop_13),
+                              slides_dir=tmp_path / "slides", data_dir=tmp_path / "data")
+    assert res13 == MatchResult(slide_id=id13, found=True)
+
+    # Changing a body number ("50 ops" -> "80 ops") with the same 8px OBS crop must never match Page 12 or 13
+    p_other = picture("Replication Phase", "Leader replicates metadata across follower nodes", "Throughput 80 ops")
+    cv2.rectangle(p_other, (80, 340), (360, 470), (40, 80, 160), 2)
+    obs_other = cv2.resize(p_other[:, 8:], (1018, 576), interpolation=cv2.INTER_LINEAR)
+    assert find_or_add_slide(cat, rec, obs_other, ocr_text(obs_other),
+                             slides_dir=tmp_path / "slides", data_dir=tmp_path / "data").found is False
+

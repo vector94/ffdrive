@@ -47,22 +47,49 @@ def find_or_add_slide(catalogue: Catalogue, recording_id: int, image_bgr: np.nda
     text_norm = _norm_math(text)
     phash = phash_of(image_bgr)
     nearest: tuple[int, float | None] | None = None  # the closest slide's distance and words in common
+    best_deck_waver: tuple[float, int, MatchResult] | None = None
+    best_seen_waver: tuple[float, int, SlideRecord, MatchResult] | None = None
     for slide_id, distance in catalogue.find_slides_by_fingerprint(phash, SEARCH_DISTANCE):  # closest first
         slide = catalogue.get_slide(slide_id)
         similarity = words_in_common(text_norm, _norm_math(slide.text))
         nearest = nearest or (distance, similarity)
-        why = _why_same(image_bgr, text, slide, distance,
-                        stored_getter=lambda sid=slide_id: _safe_slide_picture(catalogue, sid, eff_data_dir))
+        pic_getter = lambda sid=slide_id: _safe_slide_picture(catalogue, sid, eff_data_dir)
+        why = _why_same(image_bgr, text, slide, distance, stored_getter=pic_getter)
         if why is None:
+            continue
+        origin = _origin(catalogue, slide)
+        hit = MatchResult(slide_id, True, f"{origin}, {why}", distance, similarity)
+        if why == "words wavered, pictures nearly identical":
+            stored_p = slide.image_path if (slide.image_path and slide.image_path.exists()) else pic_getter()
+            diff_s = _bt_diff_share(image_bgr, stored_p, bt_tolerant=slide.page_number is not None)
+            if slide.page_number is not None:
+                if best_deck_waver is None or diff_s < best_deck_waver[0]:
+                    best_deck_waver = (diff_s, slide_id, hit)
+            elif best_seen_waver is None or diff_s < best_seen_waver[0]:
+                best_seen_waver = (diff_s, slide_id, slide, hit)
             continue
         if slide.page_number is None and (slide.image_path is None or not slide.image_path.exists()):
             # an earlier run stopped before this slide's picture was written: write it now
             catalogue.set_slide_image(slide_id, save_picture(image_bgr, slides_dir, slide_id))
-        origin = _origin(catalogue, slide)
-        return MatchResult(slide_id, True, f"{origin}, {why}", distance, similarity)
-    geo = _match_geometrically(catalogue, image_bgr, text, phash, ocr=ocr, data_dir=eff_data_dir)
-    if geo is not None:
-        return geo
+        return hit
+
+    if best_deck_waver is not None:
+        return best_deck_waver[2]
+
+    geo_deck = _match_geometrically(catalogue, image_bgr, text, phash, ocr=ocr, data_dir=eff_data_dir, only_deck=True)
+    if geo_deck is not None:
+        return geo_deck
+
+    if best_seen_waver is not None:
+        _, w_id, w_slide, w_hit = best_seen_waver
+        if w_slide.image_path is None or not w_slide.image_path.exists():
+            catalogue.set_slide_image(w_id, save_picture(image_bgr, slides_dir, w_id))
+        return w_hit
+
+    geo_seen = _match_geometrically(catalogue, image_bgr, text, phash, ocr=ocr, data_dir=eff_data_dir, only_deck=False)
+    if geo_seen is not None:
+        return geo_seen
+
     slide_id = catalogue.add_slide(recording_id, phash, text)
     catalogue.set_slide_image(slide_id, save_picture(image_bgr, slides_dir, slide_id))
     reading = (ocr or configured().ocr).read_closely(image_bgr)  # once per new slide: its words at double size, and what they leave out
@@ -93,46 +120,64 @@ def _norm_math(text: str) -> str:
     return text.replace("×", "x").replace("−", "-")
 
 
+def _slide_texts(slide: SlideRecord) -> tuple[str, ...]:
+    """`slide.text` normalized, plus a variant without a standalone corner `page_number` line when >= 3 words remain."""
+    full = _norm_math(slide.text)
+    if slide.page_number is None:
+        return (full,)
+    p_str = str(slide.page_number)
+    kept = [ln for ln in full.splitlines() if ln.strip() != p_str]
+    if len(kept) < len(full.splitlines()):
+        stripped = "\n".join(kept)
+        if len(words_of(stripped)) >= 3:
+            return (full, stripped)
+    return (full,)
+
+
 def _why_same(image_bgr: np.ndarray, text: str, slide: SlideRecord, distance: int, *,
               stored_getter=None) -> str | None:
     """What shows the picture is this slide, or None when it is not."""
-    a_norm, b_norm = _norm_math(text), _norm_math(slide.text)
-    verdict = same_words(a_norm, b_norm)
-    if verdict:
+    a_norm = _norm_math(text)
+    b_texts = _slide_texts(slide)
+    if any(same_words(a_norm, b_norm) is True for b_norm in b_texts):
         return "words agree"
-    if verdict is None:  # too few words to tell
+    if same_words(a_norm, b_texts[0]) is None:  # too few words to tell
         return "few words, close fingerprint" if distance <= SURE_DISTANCE else None
-    if not numbers_conflict(a_norm, b_norm):
+    if any(not numbers_conflict(a_norm, b_norm) for b_norm in b_texts):
         if slide.image_path is not None and slide.image_path.exists():
             if _nearly_identical(image_bgr, slide.image_path):
                 return "words wavered, pictures nearly identical"  # the reading wavered; the pictures decide
-        elif stored_getter is not None and max(len(words_of(a_norm)), len(words_of(b_norm))) >= 3:
+        elif stored_getter is not None and max(len(words_of(a_norm)), len(words_of(b_texts[0]))) >= 3:
             if _nearly_identical(image_bgr, stored_getter(), bt_tolerant=True):
                 return "words wavered, pictures nearly identical"
     return None
 
 
-def _nearly_identical(image_bgr: np.ndarray, stored: Path | None, *,
-                      max_diff_share: float = NEARLY_IDENTICAL, bt_tolerant: bool = False) -> bool:
-    """Whether a picture is the stored picture of a slide up to a few pixels such as the mouse pointer; `bt_tolerant`
-    adds 3x3 Birchfield-Tomasi subpixel tolerance when comparing against a separately rendered PDF page or warp."""
+def _bt_diff_share(image_bgr: np.ndarray, stored: Path | None, *, bt_tolerant: bool = False) -> float:
+    """Share of pixels differing by more than `PIXEL_DELTA` (with optional 3x3 Birchfield-Tomasi subpixel tolerance)."""
     if stored is None or not stored.exists() or image_bgr.size == 0:
-        return False
+        return 1.0
     other = cv2.imread(str(stored), cv2.IMREAD_COLOR)
     if other is None or other.size == 0:
-        return False
+        return 1.0
     resized = other.shape != image_bgr.shape
     if resized:
         other = cv2.resize(other, (image_bgr.shape[1], image_bgr.shape[0]), interpolation=cv2.INTER_AREA)
     a = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2GRAY)
     b = cv2.cvtColor(other, cv2.COLOR_BGR2GRAY)
     if not bt_tolerant and not resized:
-        return float((np.abs(a.astype(np.int16) - b.astype(np.int16)) > PIXEL_DELTA).mean()) < max_diff_share
+        return float((np.abs(a.astype(np.int16) - b.astype(np.int16)) > PIXEL_DELTA).mean())
     k3 = np.ones((3, 3), np.uint8)
     ai, bi = a.astype(np.int16), b.astype(np.int16)
     d_ab = np.maximum(0, np.maximum(ai - cv2.dilate(b, k3).astype(np.int16), cv2.erode(b, k3).astype(np.int16) - ai))
     d_ba = np.maximum(0, np.maximum(bi - cv2.dilate(a, k3).astype(np.int16), cv2.erode(a, k3).astype(np.int16) - bi))
-    return float((np.maximum(d_ab, d_ba) > PIXEL_DELTA).mean()) < max_diff_share
+    return float((np.maximum(d_ab, d_ba) > PIXEL_DELTA).mean())
+
+
+def _nearly_identical(image_bgr: np.ndarray, stored: Path | None, *,
+                      max_diff_share: float = NEARLY_IDENTICAL, bt_tolerant: bool = False) -> bool:
+    """Whether a picture is the stored picture of a slide up to a few pixels such as the mouse pointer."""
+    return _bt_diff_share(image_bgr, stored, bt_tolerant=bt_tolerant) < max_diff_share
 
 
 def _rootsift_features(image_bgr: np.ndarray) -> tuple[tuple[int, int], np.ndarray | None, np.ndarray | None]:
@@ -170,8 +215,73 @@ def _cached_slide_rootsift(
     return _rootsift_features(img)
 
 
-def _valid_projected_quad(H: np.ndarray, sw: int, sh: int, fw: int, fh: int) -> np.ndarray | None:
-    """Return the projected 4x2 quad when `H` is orientation-preserving, non-wrapping, sane in aspect, and inside the frame."""
+_RENDERED_OCR_CACHE: dict[tuple[str, int, int, str], str] = {}
+
+
+def _read_rendered_picture(path_str: str, mtime_ns: int, size_bytes: int, reader: OcrEngine) -> str:
+    key = (path_str, mtime_ns, size_bytes, f"{type(reader).__module__}.{type(reader).__qualname__}")
+    cached = _RENDERED_OCR_CACHE.get(key)
+    if cached is not None:
+        return cached
+    img = cv2.imread(path_str, cv2.IMREAD_COLOR)
+    out = _norm_math(reader.read(img)) if img is not None else ""
+    if len(_RENDERED_OCR_CACHE) >= 128:
+        _RENDERED_OCR_CACHE.pop(next(iter(_RENDERED_OCR_CACHE)))
+    _RENDERED_OCR_CACHE[key] = out
+    return out
+
+
+def _high_contrast_diff_pixels(warped_bgr: np.ndarray, stored: Path, fov_mask: np.ndarray) -> int:
+    """Count of inner-FOV pixels differing by > 90 gray levels beyond 3x3 subpixel tolerance (< 80 rules out digit swaps)."""
+    other = cv2.imread(str(stored), cv2.IMREAD_COLOR)
+    if other is None or other.size == 0:
+        return 999_999
+    if other.shape != warped_bgr.shape:
+        other = cv2.resize(other, (warped_bgr.shape[1], warped_bgr.shape[0]), interpolation=cv2.INTER_AREA)
+    a = cv2.cvtColor(warped_bgr, cv2.COLOR_BGR2GRAY)
+    b = cv2.cvtColor(other, cv2.COLOR_BGR2GRAY)
+    k3 = np.ones((3, 3), np.uint8)
+    ai, bi = a.astype(np.int16), b.astype(np.int16)
+    dab = np.maximum(0, np.maximum(ai - cv2.dilate(b, k3).astype(np.int16), cv2.erode(b, k3).astype(np.int16) - ai))
+    dba = np.maximum(0, np.maximum(bi - cv2.dilate(a, k3).astype(np.int16), cv2.erode(a, k3).astype(np.int16) - bi))
+    inner = cv2.erode(fov_mask.astype(np.uint8), np.ones((9, 9), np.uint8)) > 0
+    return int(((np.maximum(dab, dba) > 90) & inner).sum())
+
+
+def _subset_of_deck_page(warped_bgr: np.ndarray, stored: Path, fov_mask: np.ndarray | None = None) -> bool:
+    """Whether `warped_bgr` is an unrevealed or callout-overlay build state of `stored` inside `fov_mask`."""
+    if not stored.exists() or warped_bgr.size == 0:
+        return False
+    other = cv2.imread(str(stored), cv2.IMREAD_COLOR)
+    if other is None or other.size == 0:
+        return False
+    if other.shape != warped_bgr.shape:
+        other = cv2.resize(other, (warped_bgr.shape[1], warped_bgr.shape[0]), interpolation=cv2.INTER_AREA)
+    a = cv2.cvtColor(warped_bgr, cv2.COLOR_BGR2GRAY)
+    b = cv2.cvtColor(other, cv2.COLOR_BGR2GRAY)
+    valid = (cv2.erode(fov_mask.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+             if fov_mask is not None and fov_mask.shape == a.shape else np.ones_like(a, dtype=bool))
+    if int(valid.sum()) < 400:
+        return False
+    bg = int(np.median(a[valid]))
+    drawn_a = (np.abs(a.astype(np.int16) - bg) > PIXEL_DELTA) & valid
+    if int(drawn_a.sum()) < 200:
+        return False
+    k3 = np.ones((3, 3), np.uint8)
+    ai, bi = a.astype(np.int16), b.astype(np.int16)
+    d_ab = np.maximum(0, np.maximum(ai - cv2.dilate(b, k3).astype(np.int16), cv2.erode(b, k3).astype(np.int16) - ai))
+    d_ba = np.maximum(0, np.maximum(bi - cv2.dilate(a, k3).astype(np.int16), cv2.erode(a, k3).astype(np.int16) - bi))
+    both_diff = float((np.maximum(d_ab, d_ba)[valid] > PIXEL_DELTA).mean())
+    if both_diff <= 0.22:
+        return True
+    if both_diff > 0.35 or float((drawn_a & (d_ab > PIXEL_DELTA)).sum()) / float(drawn_a.sum()) >= 0.02:
+        return False
+    diff_ba = (d_ba > PIXEL_DELTA) & valid
+    return not diff_ba.any() or float((~drawn_a)[diff_ba].mean()) >= 0.95
+
+
+def _valid_projected_quad(H: np.ndarray, sw: int, sh: int, fw: int, fh: int) -> tuple[np.ndarray, float] | None:
+    """Return `(Hn, oriented_area)` when `H` is orientation-preserving, non-wrapping, sane in aspect, and inside the frame."""
     if abs(float(H[2, 2])) < 1e-6:
         return None
     Hn = H / float(H[2, 2])
@@ -204,12 +314,12 @@ def _valid_projected_quad(H: np.ndarray, sw: int, sh: int, fw: int, fh: int) -> 
     vis_area, _ = cv2.intersectConvexConvex(proj, frame_quad)
     if float(vis_area) < 0.75 * oriented_area:
         return None
-    return Hn
+    return Hn, oriented_area
 
 
 def _match_geometrically(catalogue: Catalogue, image_bgr: np.ndarray, text: str, phash: int, *,
-                         ocr: OcrEngine | None, data_dir: Path) -> MatchResult | None:
-    """Match an uncropped window or skewed camera view of a known slide via RootSIFT + USAC_MAGSAC rectification."""
+                         ocr: OcrEngine | None, data_dir: Path, only_deck: bool | None = None) -> MatchResult | None:
+    """Match a shifted crop, uncropped window, or skewed view of a known slide via RootSIFT + USAC_MAGSAC rectification."""
     all_candidates = catalogue.find_slides_by_fingerprint(phash, 64)
     if not all_candidates:
         return None
@@ -217,13 +327,22 @@ def _match_geometrically(catalogue: Catalogue, image_bgr: np.ndarray, text: str,
     shortlist: list[tuple[float, int, int]] = []
     for sid, dist in all_candidates:
         slide = catalogue.get_slide(sid)
-        wb = Counter(words_of(_norm_math(slide.text)))
-        if wb.total() >= 3:
-            recall = sum((wa & wb).values()) / wb.total()
-            if recall >= 0.50 or (len(all_candidates) <= 16 and recall >= 0.35):
-                shortlist.append((-recall, dist, sid))
+        if only_deck is not None and (slide.page_number is not None) != only_deck:
+            continue
+        b_texts = _slide_texts(slide)
+        wb0 = Counter(words_of(b_texts[0]))
+        if wb0.total() >= 3:
+            best_rec = max(sum((wa & Counter(words_of(bt))).values()) / max(1, Counter(words_of(bt)).total()) for bt in b_texts)
+            best_con = (max(sum((wa & Counter(words_of(bt))).values()) / wa.total() for bt in b_texts)
+                        if wa.total() > 0 else 0.0)
+            if (best_rec >= 0.45
+                    or (wa.total() >= 3 and best_con >= 0.70 and dist <= 22)
+                    or dist <= 16
+                    or (len(all_candidates) <= 16 and best_rec >= 0.35)):
+                score = max(best_rec, best_con * 0.85) - 0.01 * dist
+                shortlist.append((-score, dist, sid))
         elif dist <= 28 or len(all_candidates) <= 16:
-            shortlist.append((0.0, dist, sid))
+            shortlist.append((0.01 * dist, dist, sid))
     if not shortlist:
         return None
     shortlist.sort()
@@ -234,7 +353,8 @@ def _match_geometrically(catalogue: Catalogue, image_bgr: np.ndarray, text: str,
     matcher = cv2.BFMatcher(cv2.NORM_L2)
     reader = ocr or configured().ocr
 
-    for _, _, slide_id in shortlist[:8]:
+    best_hit: tuple[int, float, int, MatchResult] | None = None
+    for _, _, slide_id in shortlist[:10]:
         slide = catalogue.get_slide(slide_id)
         pic_path = _safe_slide_picture(catalogue, slide_id, data_dir)
         if pic_path is None or not pic_path.exists():
@@ -258,27 +378,80 @@ def _match_geometrically(catalogue: Catalogue, image_bgr: np.ndarray, text: str,
         inliers = int(inlier_mask.sum())
         if inliers < MIN_HOMOGRAPHY_INLIERS or inliers < 0.35 * len(good):
             continue
-        Hn = _valid_projected_quad(H, sw, sh, fw, fh)
-        if Hn is None:
+        quad_ok = _valid_projected_quad(H, sw, sh, fw, fh)
+        if quad_ok is None:
             continue
+        Hn, oriented_area = quad_ok
         try:
             H_inv = np.linalg.inv(Hn)
         except np.linalg.LinAlgError:
             continue
         warped = cv2.warpPerspective(image_bgr, H_inv, (sw, sh), flags=cv2.INTER_LINEAR,
                                      borderMode=cv2.BORDER_REPLICATE)
+        fov = cv2.warpPerspective(np.ones((fh, fw), np.uint8), H_inv, (sw, sh), flags=cv2.INTER_NEAREST) > 0
         warped_dist = hamming(phash_of(warped), slide.phash)
-        warped_text = text if same_words(_norm_math(text), _norm_math(slide.text)) is True else reader.read(warped)
-        why = _why_same(warped, warped_text, slide, warped_dist, stored_getter=lambda p=pic_path: p)
-        if why is None and not numbers_conflict(_norm_math(warped_text), _norm_math(slide.text)):
-            wb = Counter(words_of(_norm_math(slide.text)))
-            ww = Counter(words_of(_norm_math(warped_text)))
-            recall = (sum((ww & wb).values()) / wb.total()) if wb else 1.0
-            if recall >= 0.65 and _nearly_identical(warped, pic_path, max_diff_share=WARPED_MAX_DIFF, bt_tolerant=True):
-                why = "geometric match"
+        diff_share = _bt_diff_share(warped, pic_path, bt_tolerant=True)
+        b_texts = list(_slide_texts(slide))
+        if any(same_words(_norm_math(text), bt) is True for bt in b_texts):
+            cand_texts = [text]
+        else:
+            warped_ocr = reader.read(warped)
+            cand_texts = [text, warped_ocr] if oriented_area >= 0.70 * fw * fh else [warped_ocr]
+            if (slide.page_number is not None and diff_share < WARPED_MAX_DIFF
+                    and all(numbers_conflict(_norm_math(ct), bt) for ct in cand_texts for bt in b_texts)):
+                rendered_ocr = _read_rendered_picture(str(pic_path), st.st_mtime_ns, st.st_size, reader)
+                if rendered_ocr:
+                    b_texts.append(rendered_ocr)
+
+        why: str | None = None
+        tier = 0
+        matched_text = cand_texts[0]
+        hc_pixels: int | None = None
+        for c_txt in cand_texts:
+            a_norm = _norm_math(c_txt)
+            wc = Counter(words_of(a_norm))
+            for bt in b_texts:
+                if numbers_conflict(a_norm, bt):
+                    if not (slide.page_number is not None and inliers >= 100 and diff_share < WARPED_MAX_DIFF
+                            and (words_in_common(a_norm, bt) or 0.0) >= 0.85):
+                        continue
+                    if hc_pixels is None:
+                        hc_pixels = _high_contrast_diff_pixels(warped, pic_path, fov)
+                    if hc_pixels > 80:
+                        continue
+                wb = Counter(words_of(bt))
+                common = sum((wc & wb).values())
+                recall = (common / wb.total()) if wb else 1.0
+                contain = (common / wc.total()) if wc else 0.0
+                verdict = same_words(a_norm, bt)
+                if verdict is True and diff_share < 0.15:
+                    why, tier = "words agree", 0
+                elif verdict is None and warped_dist <= SURE_DISTANCE and diff_share < WARPED_MAX_DIFF:
+                    why, tier = "few words, close fingerprint", 0
+                elif (wb.total() == 0 or contain >= 0.65 or recall >= 0.45) and diff_share < NEARLY_IDENTICAL:
+                    why, tier = "words wavered, pictures nearly identical", 0
+                elif ((recall >= 0.65 or (wc.total() >= 3 and contain >= 0.80 and recall >= 0.30))
+                      and diff_share < WARPED_MAX_DIFF):
+                    why, tier = "geometric match", 0
+                elif (slide.page_number is not None and inliers >= 60 and wc.total() >= 4
+                      and contain >= 0.85 and recall >= 0.40
+                      and (inliers >= 100 or diff_share <= 0.12)
+                      and _subset_of_deck_page(warped, pic_path, fov)):
+                    why, tier = "geometric match", 1
+                if why is not None:
+                    matched_text = c_txt
+                    break
+            if why is not None:
+                break
+
         if why is None:
             continue
         origin = _origin(catalogue, slide)
-        sim = words_in_common(_norm_math(warped_text), _norm_math(slide.text))
-        return MatchResult(slide_id, True, f"{origin}, {why}", warped_dist, sim)
-    return None
+        sim = words_in_common(_norm_math(matched_text), _norm_math(slide.text))
+        res = MatchResult(slide_id, True, f"{origin}, {why}", warped_dist, sim)
+        key = (tier, diff_share, warped_dist)
+        if best_hit is None or key < best_hit[:3]:
+            best_hit = (tier, diff_share, warped_dist, res)
+            if tier == 0 and diff_share < 0.0005:
+                break
+    return best_hit[3] if best_hit is not None else None

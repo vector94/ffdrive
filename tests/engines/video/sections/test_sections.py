@@ -283,7 +283,9 @@ def test_burned_in_bottom_captions_stay_one_slide_and_overlay_cards_are_indexed(
     )
     shown = list(cap.shown)
     assert len(shown) == 1
-    assert "karlskrona" in words_of(shown[0].text or "")
+    shown_words = set(words_of(shown[0].text or ""))
+    assert "karlskrona" in shown_words
+    assert shown_words.isdisjoint({"welcome", "staging", "blockers", "friday"})
 
     # Broadcast camera clip with natural optical texture + lower-third KPI card -> cropped & indexed into pieces
     rng = np.random.default_rng(7)
@@ -581,3 +583,40 @@ def test_sections_never_loads_pyav_or_onnxruntime(samples, tmp_path):
         "assert len(shown) >= 4"
     )
     subprocess.run([sys.executable, "-c", code], check=True)
+
+
+def test_layout_cut_peak_timing_and_multi_click_gap_recovery(tmp_path):
+    from ffdrive.engines.video.sections.area import split_static_by_structural_edges
+
+    # 1. Step change in outer chrome at step 18 must split at step 18 (not 4 steps early on the median rising edge)
+    frames = np.full((34, 360, 640), 240, dtype=np.uint8)
+    frames[18:] = 25
+    frames[:, 70:290, 90:550] = 245
+    blanks = np.zeros(34, dtype=bool)
+    assert split_static_by_structural_edges(frames, blanks, 0, 34) == [(0, 18), (18, 34)]
+
+    # 2. A 2.5 s settled slide inside a >= 5.0 s multi-click transition is recovered, while < 2.0 s clicks stay ignored
+    def slide_img(title: str) -> np.ndarray:
+        im = np.full((720, 1280, 3), 255, dtype=np.uint8)
+        cv2.putText(im, title, (90, 260), cv2.FONT_HERSHEY_SIMPLEX, 1.7, (10, 10, 10), 3)
+        cv2.putText(im, "Distributed cluster consensus protocol", (90, 360), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (25, 25, 25), 2)
+        return im
+
+    seq = [
+        (slide_img("Phase Alpha Architecture"), 5.0),
+        (slide_img("Transient Scrubbed Page"), 1.0),
+        (slide_img("Phase Beta Replication"), 2.5),
+        (slide_img("Transient Scrubbed Two"), 1.5),
+        (slide_img("Phase Gamma Evaluation"), 5.0),
+    ]
+    vid = _concat_segments(tmp_path, "multi_click_gap", seq)
+    shown = list(
+        SectionsEngine().capture(
+            vid, duration_s=15.0, work=tmp_path / "w_gap", ocr=Engines().ocr, progress=lambda *a: None, log=lambda *a: None
+        ).shown
+    )
+    all_words = [set(words_of(s.text or "")) for s in shown if s.kind == "slide"]
+    assert any("alpha" in w for w in all_words)
+    assert any("beta" in w for w in all_words)
+    assert any("gamma" in w for w in all_words)
+    assert all("transient" not in w for w in all_words)
