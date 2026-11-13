@@ -15,17 +15,12 @@ import pymupdf
 from PIL import Image, UnidentifiedImageError
 
 from ffdrive.core.kinds import IMAGE_TYPES, RECORDING_TYPES
+from ffdrive.core.models import DEFAULT_LARGE_BYTES
 
 MEDIA_INFO_VERSION = 1
 
 # Minimum size (in decimal bytes) for each content kind to count as a large file.
-LARGE_BYTES: dict[str, int] = {
-    "recording": 200_000_000,
-    "pdf": 20_000_000,
-    "document": 20_000_000,
-    "image": 5_000_000,
-    "other": 100_000_000,
-}
+LARGE_BYTES: dict[str, int] = dict(DEFAULT_LARGE_BYTES)
 
 ZIP_DOCUMENT_TYPES = {".docx", ".pptx", ".xlsx", ".xps", ".odt", ".odp", ".epub", ".cbz"}
 _EMBEDDED_MEDIA_TYPES = IMAGE_TYPES | RECORDING_TYPES | {".emf", ".wmf", ".svg"}

@@ -506,6 +506,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read */
+        get: operations["read_api_settings_get"];
+        /** Save */
+        put: operations["save_api_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/access-log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Access Log */
+        post: operations["access_log_api_settings_access_log_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/slides/{slide_id}/image": {
         parameters: {
             query?: never;
@@ -662,6 +697,24 @@ export interface components {
             places?: string[] | null;
             /** Question */
             question: string;
+        };
+        /** AuditImportReply */
+        AuditImportReply: {
+            /** Lines */
+            lines: number;
+            /** Recorded */
+            recorded: number;
+            /** Repeated */
+            repeated: number;
+            /** Unknown */
+            unknown: number;
+            /** Unknown Examples */
+            unknown_examples: string[];
+        };
+        /** Body_access_log_api_settings_access_log_post */
+        Body_access_log_api_settings_access_log_post: {
+            /** Log */
+            log: string;
         };
         /** Body_upload_api_upload_post */
         Body_upload_api_upload_post: {
@@ -1137,7 +1190,7 @@ export interface components {
              * Why
              * @enum {string}
              */
-            why: "copy" | "empty" | "large" | "unchanged" | "admin";
+            why: "copy" | "empty" | "large" | "unchanged" | "unimportant" | "admin";
         };
         /** MarkRequest */
         MarkRequest: {
@@ -1405,6 +1458,11 @@ export interface components {
             removed: number;
             /** Root */
             root: string;
+            /**
+             * Skipped
+             * @default 0
+             */
+            skipped: number;
             /** Total Bytes */
             total_bytes: number;
             /** Unopened Folders */
@@ -1523,6 +1581,36 @@ export interface components {
             text: string;
             /** Unsure */
             unsure: boolean;
+        };
+        /** SettingsBody */
+        SettingsBody: {
+            /** Important Rules */
+            important_rules: string[];
+            /** Large Bytes */
+            large_bytes: {
+                [key: string]: number;
+            };
+            /** Leave Alone From */
+            leave_alone_from: number;
+            /** Skip Rules */
+            skip_rules: string[];
+        };
+        /** SettingsReply */
+        SettingsReply: {
+            /** Changed At */
+            changed_at: string | null;
+            /** Changed By */
+            changed_by: string | null;
+            /** Important Rules */
+            important_rules: string[];
+            /** Large Bytes */
+            large_bytes: {
+                [key: string]: number;
+            };
+            /** Leave Alone From */
+            leave_alone_from: number;
+            /** Skip Rules */
+            skip_rules: string[];
         };
         /**
          * SharedReply
@@ -2552,6 +2640,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SearchReply"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_api_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsReply"];
+                };
+            };
+        };
+    };
+    save_api_settings_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingsBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsReply"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    access_log_api_settings_access_log_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_access_log_api_settings_access_log_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditImportReply"];
                 };
             };
             /** @description Validation Error */

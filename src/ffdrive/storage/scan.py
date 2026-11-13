@@ -21,11 +21,14 @@ import pymupdf
 from ffdrive.core.kinds import LOCKED_OR_OLD_DECK, NOT_A_DECK, OLD_OFFICE, content_kind
 from ffdrive.core.models import PRESENT_STATES, FileRow, PlaceKind, ScanReport
 from ffdrive.core.probe import sha256_of
+from ffdrive.db.accesses import record_access
 from ffdrive.db.catalogue import Catalogue
 from ffdrive.db.inventory import Inventory, PlaceRefused
+from ffdrive.db.rules import load_rules
 from ffdrive.processing.package import SUFFIX as PACKAGE_SUFFIX
 from ffdrive.storage.content import CURRENT_METHODS, content_fingerprint
 from ffdrive.storage.large import MEDIA_INFO_VERSION, inspect_media
+from ffdrive.storage.rules import matching_rule, skips_file, skips_folder
 
 try:
     import pwd  # the computer's user names, on macOS and Linux
@@ -49,6 +52,7 @@ _MAX_PROPERTIES_BYTES = 1 << 20  # a deck's properties are a few hundred bytes; 
 _XML = {"dc": "http://purl.org/dc/elements/1.1/", "dcterms": "http://purl.org/dc/terms/"}
 
 BEHIND_A_FOLDER = "its folder cannot be opened"  # a file seen earlier inside a folder that can no longer be opened
+ALL_STATES = ("active", "removed", "empty", "unreadable")
 
 _Found = tuple[Path, FileRow | None, dict[str, Any]]  # a file, what the last scan recorded there, what is recorded now
 
@@ -138,29 +142,44 @@ def scan_place(catalogue: Catalogue, root: Path, *, name: str, kind: PlaceKind |
     inventory = Inventory(catalogue)
     files: list[_Found] = []
     unopened: list[tuple[Path, str]] = []
+    skipped: list[Path] = []
     with catalogue.transaction():
         inventory.take_scan_lock()  # first, so a second scan is refused before it waits on anything
+        rules = load_rules(catalogue)
         place_id = inventory.ensure_place(name, kind, root)
         root = inventory.root_of(place_id)  # the same folder, as first written, so each file keeps its path
-        for path, st in _walk(root, unopened):
+        for path, st in _walk(root, unopened, rules.skip_rules, skipped):
             known = inventory.known_file(place_id, path)
             details = _look_at(path, st, known, inventory)
-            inventory.record_file(place_id, path, **details)
+            _record_with_access(catalogue, inventory, place_id, path, known, details)
             files.append((path, known, details))
         for folder, _ in unopened:  # what was seen in it is probably still there: unreadable, not removed
             for row in inventory.files_under(place_id, folder, PRESENT_STATES):
+                if matching_rule(rules.skip_rules, root, row.path):
+                    continue
                 details = _as_recorded(row) | {"state": "unreadable", "note": BEHIND_A_FOLDER}
                 inventory.record_file(place_id, row.path, **details)
                 files.append((row.path, row, details))
+        dropped = inventory.drop_files([row.id for row in inventory.files_under(place_id, root, ALL_STATES)
+                                        if matching_rule(rules.skip_rules, root, row.path)])
         seen = {path for path, _, _ in files}
-        gone = inventory.missing_contents(place_id, seen)
+        gone = inventory.missing_contents(place_id, seen) | dropped
         removed = inventory.mark_missing(place_id, seen)
         from ffdrive.processing.versions import rebuild_version_links  # here: versions reads the names this module parses
         from ffdrive.search.outbox import queue_contents  # here: outbox's modules use this one
 
         rebuild_version_links(catalogue)
         queue_contents(catalogue, gone | {c for _, known, details in files for c in _copy_changes(known, details)})
-    return _report(place_id, name, files, unopened, removed)
+    return _report(place_id, name, files, unopened, removed, len(skipped))
+
+
+def _record_with_access(catalogue: Catalogue, inventory: Inventory, place_id: int, path: Path, known: FileRow | None,
+                        details: dict[str, Any]) -> int:
+    accessed_at = _utc(path.lstat().st_atime)
+    file_id = inventory.record_file(place_id, path, accessed_at=accessed_at, **details)
+    if known is not None and known.accessed_at is not None and accessed_at > known.accessed_at:
+        record_access(catalogue, file_id, accessed_at, "scan")
+    return file_id
 
 
 def forget_place(catalogue: Catalogue, name: str) -> int:
@@ -189,17 +208,22 @@ def why_not_scanned(error: PlaceRefused | OSError) -> str:
     return str(error)  # a refusal, or "no such folder: …"
 
 
-def _walk(root: Path, unopened: list[tuple[Path, str]]) -> Iterator[tuple[Path, os.stat_result]]:
+def _walk(root: Path, unopened: list[tuple[Path, str]], skip_rules: tuple[str, ...] = (),
+          skipped: list[Path] | None = None) -> Iterator[tuple[Path, os.stat_result]]:
     """Every regular file under the folder, with its details.
 
     Each subfolder that cannot be opened goes in `unopened` with the reason, and nothing in it is looked at. One whose
     names can be listed but whose entries cannot be looked at counts as one that cannot be opened. A subfolder gone
     since it was listed is skipped. When the folder itself cannot be opened, its OSError is raised.
     """
+    if skipped is None:
+        skipped = []
     errors: list[OSError] = []
     for folder, subfolders, names in os.walk(root, onerror=errors.append, followlinks=False):
-        subfolders[:] = sorted(sub for sub in subfolders if not sub.startswith(".")
-                               and not _placed_by_cleanup(Path(folder) / sub))
+        visible = sorted(sub for sub in subfolders if not sub.startswith(".")
+                         and not _placed_by_cleanup(Path(folder) / sub))
+        skipped.extend(Path(folder) / sub for sub in visible if skips_folder(skip_rules, sub))
+        subfolders[:] = [sub for sub in visible if not skips_folder(skip_rules, sub)]
         try:
             entries = _entries(Path(folder), names)
         except OSError as error:
@@ -209,8 +233,12 @@ def _walk(root: Path, unopened: list[tuple[Path, str]]) -> Iterator[tuple[Path, 
             unopened.append((Path(folder), error.strerror or str(error)))
             continue
         for path, st in entries:
-            if stat.S_ISREG(st.st_mode):  # not a symbolic link, pipe or device
-                yield path, st
+            if not stat.S_ISREG(st.st_mode):  # not a symbolic link, pipe or device
+                continue
+            if skips_file(skip_rules, path.name):
+                skipped.append(path)
+                continue
+            yield path, st
     for error in errors:
         if error.filename is None or Path(error.filename) == root:
             raise error  # rather than mark every file of the place removed
@@ -386,7 +414,7 @@ def _utc(seconds: float) -> datetime:
 
 
 def _report(place_id: int, name: str, files: list[_Found], unopened: list[tuple[Path, str]],
-            removed: int) -> ScanReport:
+            removed: int, skipped: int) -> ScanReport:
     """The totals of a scan: every file present counts, in whatever state. A file is new if the last scan did not
     see it, changed if its content or state differ."""
     new = changed = 0
@@ -403,4 +431,4 @@ def _report(place_id: int, name: str, files: list[_Found], unopened: list[tuple[
     return ScanReport(place_id=place_id, place_name=name, files=len(files), new=new, changed=changed, removed=removed,
                       empty=states.count("empty"), unreadable=states.count("unreadable"),
                       total_bytes=sum(size for _, size in by_kind.values()), by_kind=by_kind,
-                      unopened_folders=unopened)
+                      unopened_folders=unopened, skipped=skipped)

@@ -1,7 +1,7 @@
 """Print the API's OpenAPI schema, from which the React app's TypeScript types are generated:
 
-    uv run python -m ffdrive.web.openapi > ui/openapi.json
-    npm --prefix ui run types
+    uv run python -m ffdrive.web.openapi > frontend/openapi.json
+    npm --prefix frontend run types
 
 It builds the app once, so the database must be running, as it is for the app itself.
 """

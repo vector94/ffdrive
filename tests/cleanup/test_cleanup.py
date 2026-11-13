@@ -1,6 +1,7 @@
 import os
 import shutil
 import subprocess
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -23,10 +24,11 @@ from ffdrive.db.inventory import Inventory
 from ffdrive.db.marks import Marks, Proposal
 from ffdrive.processing.documents import process_document
 from ffdrive.processing.recordings import process_recording
+from ffdrive.storage.importance import record_access
 from ffdrive.storage.scan import scan_place
 
-from cleanup_helpers import (EVERY_SIZE, LONG_AGO, NOW, aged, by_path, pdf_with_picture, photo, picture,
-                             rated, video)
+from cleanup_helpers import (LONG_AGO, LOW, NOW, aged, aged_all, by_path, every_size, pdf_with_picture, photo,
+                             picture, proposals_now, rated, video)
 
 
 # --- proposals ----------------------------------------------------------------------------------------
@@ -37,7 +39,7 @@ def test_copies_not_kept_and_empty_files_are_proposed_for_deletion(cat, samples,
     (home / "empty.txt").touch()
     scan_place(cat, team, name="Team site", kind="shared_site")
     scan_place(cat, home, name="Personal drive", kind="personal_drive")
-    found = by_path(find_proposals(cat, NOW))
+    found = by_path(proposals_now(cat))
     copy = found["Roadmap (1).pdf"]
     assert (copy.action, copy.why, copy.keep_path, copy.freed_bytes) == (
         "delete", "copy", (team / "Roadmap.pdf").resolve(), samples.pdf.stat().st_size)
@@ -54,11 +56,11 @@ def test_an_old_recording_is_shrunk_first_and_an_old_document_is_never_replaced_
     aged(team / "no audio.mp4", team / "Report.docx")
     scan_place(cat, team, name="Team site", kind="shared_site")
     process_document(team / "Report.docx", catalogue=cat, data_dir=tmp_path / "data", out_dir=tmp_path / "out")
-    found = by_path(find_proposals(cat, NOW))
+    found = by_path(proposals_now(cat))
     shrink = found["no audio.mp4"]
     assert (shrink.action, shrink.level, shrink.target, shrink.why, shrink.freed_estimated) == (
-        "downgrade", "C", 480, "unchanged", True)  # a 720p recording can be shrunk before it is processed
-    assert shrink.reason == f"not changed since {LONG_AGO:%d %B %Y}"
+        "downgrade", "C", 480, "unimportant", True)  # a 720p recording can be shrunk before it is processed
+    assert shrink.reason == f"{LOW}: last changed {LONG_AGO:%d %B %Y}, opened 0 times in the last 3 weeks"
     assert "Report.docx" not in found  # its text and pictures alone would lose its pages as they are (7.2, 11.3)
 
 
@@ -72,11 +74,11 @@ def test_an_old_recording_that_cannot_be_shrunk_enough_keeps_only_its_text_and_s
                     "-c:v", "libx264", str(small)], check=True)
     aged(small)
     scan_place(cat, team, name="Team site", kind="shared_site")
-    assert find_proposals(cat, NOW) == []  # not processed yet, so it cannot keep only its text and slides
+    assert proposals_now(cat) == []  # not processed yet, so it cannot keep only its text and slides
     recording = process_recording(small, catalogue=cat, data_dir=tmp_path / "data", out_dir=tmp_path / "out")
-    [text] = find_proposals(cat, NOW)
+    [text] = proposals_now(cat)
     assert (text.level, text.why, text.freed_bytes, text.freed_estimated) == (
-        "A", "unchanged", recording.before_bytes - recording.after_bytes, False)
+        "A", "unimportant", recording.before_bytes - recording.after_bytes, False)
     assert text.effects.startswith("The moving picture and the sound are gone; every sentence and every slide stay")
 
 
@@ -86,14 +88,16 @@ def test_large_videos_pictures_and_pdfs_are_proposed_one_step_down(cat, tmp_path
     video(team / "talk.mp4")
     picture(team / "photo.png")
     pdf_with_picture(team / "report.pdf", picture(tmp_path / "inside.png", size=(3840, 2160)))
+    aged_all(team)
     scan_place(cat, team, name="Team site", kind="shared_site")
-    rated(cat, 0.2)
-    found = by_path(find_proposals(cat, NOW, large_bytes=EVERY_SIZE))
-    assert {name: (p.level, p.target, p.freed_estimated) for name, p in found.items()} == {
-        "talk.mp4": ("C", 720, True), "photo.png": ("C", 1440, True), "report.pdf": ("C", 1440, True)}
+    found = by_path(proposals_now(cat, every_size(cat)))
+    assert {name: (p.level, p.target, p.freed_estimated, p.why) for name, p in found.items()} == {
+        "talk.mp4": ("C", 720, True, "large"), "photo.png": ("C", 1440, True, "large"),
+        "report.pdf": ("C", 1440, True, "large")}
     assert found["talk.mp4"].effects == ("The picture is scaled down from 1080p to 720p; the sound, the length and "
                                          "the subtitles stay.")
-    assert found["talk.mp4"].reason.endswith(", and of low importance (0.20 of 1)")
+    assert found["talk.mp4"].reason == (f"{LOW}: last changed {LONG_AGO:%d %B %Y}, opened 0 times in the last 3 weeks; "
+                                        f"large: {found['talk.mp4'].reason.rsplit('large: ', 1)[1]}")
     assert all(0 < p.freed_bytes < p.size_bytes for p in found.values())
 
 
@@ -106,7 +110,27 @@ def test_a_large_file_is_left_alone_when_its_importance_is_high_enough_or_not_kn
     rated(cat, 0.49, "low.png")
     rated(cat, 0.5, "middle.png")
     rated(cat, 1.0, "high.png")
-    assert list(by_path(find_proposals(cat, NOW, large_bytes=EVERY_SIZE))) == ["low.png"]
+    assert list(by_path(find_proposals(cat, NOW, every_size(cat)))) == ["low.png"]
+
+
+def test_a_file_is_downgraded_only_when_its_importance_from_change_and_use_is_below_the_cut_off(cat, tmp_path):
+    team = tmp_path / "team"
+    team.mkdir()
+    for name in ("old.png", "old but opened.png", "new.png"):
+        photo(team / name, size=(2000, 1600))
+    aged(team / "old.png", team / "old but opened.png")
+    scan_place(cat, team, name="Team site", kind="shared_site")
+    opened = next(r.id for r in Inventory(cat).files() if r.path.name == "old but opened.png")
+    for day in range(1, 7):  # six openings in the last three weeks: 1 - 0.79 * 0.25 = 0.80
+        record_access(cat, opened, NOW - timedelta(days=day), "audit", "anna")
+    record_access(cat, opened, NOW - timedelta(days=30), "audit", "anna")  # too long ago to count
+    assert list(by_path(proposals_now(cat, every_size(cat)))) == ["old.png"]
+    importance = {r.path.name: r.importance for r in Inventory(cat).files()}
+    assert importance == {"old.png": pytest.approx(0.2143, abs=1e-4),
+                          "old but opened.png": pytest.approx(0.8036, abs=1e-4),
+                          "new.png": pytest.approx(1.0, abs=1e-3)}
+    assert sorted(by_path(proposals_now(cat, replace(every_size(cat), leave_alone_from=0.9)))) == [
+        "old but opened.png", "old.png"]
 
 
 def test_every_copy_of_a_duplicate_stays_in_its_duplicate_group_and_the_kept_one_is_not_downgraded(cat, tmp_path):
@@ -117,10 +141,10 @@ def test_every_copy_of_a_duplicate_stays_in_its_duplicate_group_and_the_kept_one
     shutil.copy2(team / "site.png", home / "site (1).png")
     shutil.copy2(team / "site.png", home / "site (2).png")
     photo(team / "other.png", size=(2000, 1600))
+    aged_all(team, home)
     scan_place(cat, team, name="Team site", kind="shared_site")
     scan_place(cat, home, name="Personal drive", kind="personal_drive")
-    rated(cat, 0.1)
-    found = by_path(find_proposals(cat, NOW, large_bytes=EVERY_SIZE))
+    found = by_path(proposals_now(cat, every_size(cat)))
     assert {name: (p.action, p.why) for name, p in found.items()} == {
         "site (1).png": ("delete", "copy"), "site (2).png": ("delete", "copy"), "other.png": ("downgrade", "large")}
 
@@ -137,10 +161,10 @@ def test_proposals_are_grouped_duplicates_by_size_then_copies_downgrades_by_size
     photo(team / "square.png", size=(1600, 1600))
     (team / "b.txt").touch()
     (team / "a.txt").touch()
+    aged_all(team, home)
     scan_place(cat, team, name="Team site", kind="shared_site")
     scan_place(cat, home, name="Personal drive", kind="personal_drive")
-    rated(cat, 0.1)
-    refresh_proposals(cat, NOW, large_bytes=EVERY_SIZE)
+    refresh_proposals(cat, NOW, every_size(cat))
     groups = proposal_groups(cat)
     assert [(g.keep_path.name, g.keep_place, g.size_bytes, g.files, g.freed_bytes) for g in groups.duplicates] == [
         ("big.txt", "Team site", 5000, 2, 5000), ("many.txt", "Team site", 2000, 3, 4000),
@@ -154,7 +178,7 @@ def test_proposals_are_grouped_duplicates_by_size_then_copies_downgrades_by_size
 def test_small_files_and_files_that_cannot_be_read_are_not_proposed(cat, samples, documents, tmp_path):
     team = place_with(tmp_path / "team", samples.video, documents.broken[".png"], documents.files[".png"])
     scan_place(cat, team, name="Team site", kind="shared_site")
-    assert find_proposals(cat, NOW) == []  # with the default sizes, nothing here is large
+    assert proposals_now(cat) == []  # with the default sizes, nothing here is large
 
 
 def test_proposing_again_keeps_marks_withdraws_what_no_longer_applies_and_never_repeats_a_declined_one(cat, samples,
@@ -260,9 +284,9 @@ def test_the_admin_changes_a_shrink_to_a_smaller_size_but_never_to_deleting_the_
     team = tmp_path / "team"
     team.mkdir()
     photo(team / "site.png", size=(2000, 1600))
+    aged_all(team)
     scan_place(cat, team, name="Team site", kind="shared_site")
-    rated(cat, 0.1)
-    refresh_proposals(cat, NOW, large_bytes=EVERY_SIZE)
+    refresh_proposals(cat, NOW, every_size(cat))
     [mark] = Marks(cat).all(("proposed",))
     assert mark.what == "shrink to 1440p"
     _, found = mark_choices(cat, mark.id)
@@ -274,7 +298,7 @@ def test_the_admin_changes_a_shrink_to_a_smaller_size_but_never_to_deleting_the_
         "shrink to 360p", "proposed", "anna", NOW)
     assert smaller.reason == mark.reason and smaller.freed_bytes > mark.freed_bytes
     assert smaller.effects.startswith("The picture is scaled down from 1600p to 360p")
-    assert refresh_proposals(cat, NOW, large_bytes=EVERY_SIZE) == (0, 0, 0)  # changed by the admin, so left alone
+    assert refresh_proposals(cat, NOW, every_size(cat)) == (0, 0, 0)  # changed by the admin, so left alone
     assert Marks(cat).get(mark.id).target == 360
 
     with pytest.raises(MarkRefused, match="^site.png cannot be changed to delete; it can be changed to shrink to 1440p"):
@@ -327,10 +351,10 @@ def proposed(cat, samples, tmp_path):
     team = place_with(tmp_path / "team", samples.pdf)
     home = place_with(tmp_path / "home", samples.pdf_copy)
     video(home / "talk.mp4", size="1280x720", seconds=2)
+    aged(home / "talk.mp4")
     scan_place(cat, team, name="Team site", kind="shared_site")
     scan_place(cat, home, name="Personal drive", kind="personal_drive")
-    rated(cat, 0.2)
-    refresh_proposals(cat, NOW, large_bytes=EVERY_SIZE)
+    refresh_proposals(cat, NOW, every_size(cat))
     return {m.action: m for m in Marks(cat).all(("proposed",))}
 
 
@@ -494,9 +518,9 @@ def test_level_c_makes_a_video_a_picture_and_a_pdf_smaller_in_their_place(cat, t
     snapshot = photo(team / "photo.png")
     report = pdf_with_picture(team / "report.pdf", picture(tmp_path / "inside.png", size=(3840, 2160)))
     before = {path.name: path.stat().st_size for path in (talk, snapshot, report)}
+    aged_all(team)
     scan_place(cat, team, name="Team site", kind="shared_site")
-    rated(cat, 0.2)
-    refresh_proposals(cat, NOW, large_bytes=EVERY_SIZE)
+    refresh_proposals(cat, NOW, every_size(cat))
     approve(cat, [m.id for m in Marks(cat).all(("proposed",))], "anna", NOW)
     done = run_due(cat, tmp_path / "data", NOW + timedelta(days=30), "anna")
     assert [m.status for m in done] == ["done", "done", "done"], [m.outcome for m in done]
@@ -514,9 +538,9 @@ def test_a_smaller_version_that_is_not_smaller_leaves_the_file_as_it_was(cat, tm
     team.mkdir()
     photo = picture(team / "photo.jpg", size=(3000, 2000), quality=5)
     before = photo.read_bytes()
+    aged_all(team)
     scan_place(cat, team, name="Team site", kind="shared_site")
-    rated(cat, 0.2)
-    refresh_proposals(cat, NOW, large_bytes=EVERY_SIZE)
+    refresh_proposals(cat, NOW, every_size(cat))
     approve(cat, [m.id for m in Marks(cat).all(("proposed",))], "anna", NOW)
     [mark] = run_due(cat, tmp_path / "data", NOW + timedelta(days=30), "anna")
     assert (mark.status, mark.outcome.split(" (")[0]) == ("failed", "the 1440p version is not smaller")

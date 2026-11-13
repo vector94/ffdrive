@@ -57,7 +57,7 @@ test("the menu has Search between Library and Storage", () => {
   render(<App />);
   const menu = screen.getByRole("navigation", { name: "Views" });
   expect(within(menu).getAllByRole("link").map((link) => link.textContent))
-    .toEqual(["Library", "Search", "Storage", "Clean-up"]);
+    .toEqual(["Library", "Search", "Storage", "Clean-up", "Settings"]);
 });
 
 test("a question shows a cited answer whose source opens the moment in the recording", async () => {

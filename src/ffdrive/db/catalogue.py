@@ -23,7 +23,7 @@ APP_PLACE = "Added in the app"  # where files added through the app or `ffdrive 
 
 TABLES = ("places", "contents", "files", "content_versions", "slides", "spans", "sentences", "steps", "process_log",
           "pieces", "piece_vectors", "outbox", "question_log", "figures", "cleanup_marks", "cleanup_history",
-          "settings")
+          "settings", "file_accesses")
 
 _PIECE = ("SELECT id, content_id, ordinal, slide_id, page_number, start_s, end_s, speaker, slide_text, spoken_text, "
           "resolved_text, exact_codes, source_date, date_source, superseded_in, successor_id FROM pieces")

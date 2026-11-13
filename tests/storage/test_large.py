@@ -5,11 +5,12 @@ import pymupdf
 from PIL import Image
 
 from conftest import place_with
-from ffdrive.storage import scan
 from ffdrive.cleanup import propose
 from ffdrive.cleanup.propose import find_proposals
-from ffdrive.processing.documents import process_document
+from ffdrive.core.models import Rules
 from ffdrive.db.inventory import Inventory
+from ffdrive.processing.documents import process_document
+from ffdrive.storage import scan
 from ffdrive.storage.large import LARGE_BYTES, MEDIA_INFO_VERSION, inspect_media, is_large
 from ffdrive.storage.scan import scan_place
 
@@ -115,7 +116,7 @@ def test_proposals_use_scanned_media_info_without_reprobing_disk_and_leave_large
         for p in find_proposals(
             cat,
             NOW,
-            large_bytes={"recording": 1, "image": 1, "pdf": 1, "document": 1},
+            Rules(large_bytes={"recording": 1, "image": 1, "pdf": 1, "document": 1, "other": 1}),
         )
     }
     assert (found["Kick off.mp4"].level, found["Kick off.mp4"].target) == ("C", 480)

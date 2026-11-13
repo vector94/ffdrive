@@ -8,6 +8,7 @@ export type Route =
   | { view: "search"; q: string | null }
   | { view: "storage" }
   | { view: "cleanup" }
+  | { view: "settings" }
   | { view: "item"; id: number; t: number | null; page: number | null; compare: number | null };
 
 export function parseRoute(hash: string): Route {
@@ -18,6 +19,7 @@ export function parseRoute(hash: string): Route {
     return { view: "search", q: q?.trim() ? q : null };
   }
   if (path === "/cleanup") return { view: "cleanup" };
+  if (path === "/settings") return { view: "settings" };
   const item = /^\/library\/(\d+)$/.exec(path);
   if (item) {
     const params = new URLSearchParams(query);

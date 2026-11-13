@@ -2,6 +2,7 @@
 made to measure."""
 import os
 import subprocess
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -9,18 +10,39 @@ import pikepdf
 import pymupdf
 from PIL import Image, ImageDraw
 
+from ffdrive.cleanup.propose import find_proposals
+from ffdrive.core.models import Rules
 from ffdrive.db.catalogue import Catalogue
 from ffdrive.db.inventory import Inventory
+from ffdrive.db.rules import load_rules
+from ffdrive.storage.importance import update_importance
 
 NOW = datetime(2026, 11, 12, 12, 0, tzinfo=UTC)
 LONG_AGO = NOW - timedelta(days=400)
-EVERY_SIZE = {"recording": 1, "image": 1, "pdf": 1}  # every recording, picture and PDF counts as large
+LOW = "importance 0.21 of 1"
+EVERY_SIZE = {"recording": 1, "pdf": 1, "document": 1, "image": 1, "other": 1}
+
+
+def every_size(cat: Catalogue) -> Rules:
+    """The stored rules, except every recording, picture and PDF counts as large."""
+    return replace(load_rules(cat), large_bytes=EVERY_SIZE)
+
+
+def proposals_now(cat: Catalogue, rules: Rules | None = None):
+    """Work out each file's importance first, then find proposals, just as refresh_proposals does."""
+    update_importance(cat, NOW)
+    return find_proposals(cat, NOW, rules or load_rules(cat))
 
 
 def aged(*paths: Path) -> None:
-    """Make the files look as if they have not changed in 400 days."""
+    """Make the files look as if they have neither changed nor been opened in 400 days."""
     for path in paths:
         os.utime(path, (LONG_AGO.timestamp(), LONG_AGO.timestamp()))
+
+
+def aged_all(*folders: Path) -> None:
+    """Make every file inside these folders look as if it has not changed in 400 days."""
+    aged(*(path for folder in folders for path in folder.rglob("*") if path.is_file()))
 
 
 def rated(cat: Catalogue, importance: float | None, *names: str) -> None:

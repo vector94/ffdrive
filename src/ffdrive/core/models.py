@@ -15,6 +15,27 @@ PLACE_KINDS: tuple[PlaceKind, ...] = get_args(PlaceKind)
 # be read. Removed files are not present.
 PRESENT_STATES: tuple[str, ...] = ("active", "empty", "unreadable")
 
+DEFAULT_LARGE_BYTES: dict[str, int] = {
+    "recording": 200_000_000,
+    "pdf": 20_000_000,
+    "document": 20_000_000,
+    "image": 5_000_000,
+    "other": 100_000_000,
+}
+
+
+@dataclass(frozen=True)
+class Rules:
+    """The rules on the Settings page: what counts as large, the importance cut-off, what scans skip, and what
+    counts as important."""
+
+    large_bytes: dict[str, int] = field(default_factory=lambda: dict(DEFAULT_LARGE_BYTES))
+    leave_alone_from: float = 0.5
+    skip_rules: tuple[str, ...] = ()
+    important_rules: tuple[str, ...] = ()
+    changed_by: str | None = None
+    changed_at: datetime | None = None
+
 
 class ScreenKind(StrEnum):
     BLANK = "blank"
@@ -154,6 +175,7 @@ class FileRow:
     left_out: tuple[tuple[str, str | None], ...] = ()  # the fields the fingerprint leaves out, and values, by name
     media_info: dict[str, Any] | None = None  # sizes, length, embedded pictures read when scanning; None: not read yet
     importance: float | None = None  # how important the file is, from 0 to 1; None: not known
+    accessed_at: datetime | None = None  # when the file was last opened on disk, as the last scan saw it
 
 
 @dataclass(frozen=True)
@@ -176,6 +198,7 @@ class ScanReport:
     total_bytes: int
     by_kind: dict[str, tuple[int, int]]
     unopened_folders: list[tuple[Path, str]]
+    skipped: int = 0
 
 
 @dataclass(frozen=True)

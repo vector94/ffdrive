@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
 
@@ -10,21 +10,21 @@ import pymupdf
 
 from ffdrive.cleanup.measure import STEPS, pdf_pictures, picture_size, step_below
 from ffdrive.core.kinds import content_kind
-from ffdrive.core.models import DuplicateGroup, FileRow
+from ffdrive.core.models import DuplicateGroup, FileRow, Rules
 from ffdrive.core.probe import UnreadableMediaError, video_size
 from ffdrive.core.readable import size
 from ffdrive.db.catalogue import Catalogue
 from ffdrive.db.inventory import Inventory
 from ffdrive.db.marks import KEPT, REPLACING, Mark, Marks, Proposal, describe
+from ffdrive.db.rules import load_rules
 from ffdrive.engines import configured
 from ffdrive.engines.shrink.interface import CannotDowngrade
 from ffdrive.processing.package import SUFFIX, package_level, package_sha256
 from ffdrive.storage.duplicates import find_duplicates
-from ffdrive.storage.large import LARGE_BYTES, MEDIA_INFO_VERSION, is_large
+from ffdrive.storage.importance import recent_accesses, update_importance
+from ffdrive.storage.large import MEDIA_INFO_VERSION, is_large
 
 FFDRIVE = "ffdrive"  # what proposed_by says for a mark ffdrive proposed itself
-UNCHANGED_DAYS = 365  # a file not changed for this long looks no longer important
-LEAVE_ALONE_FROM = 0.5  # a large file of at least this importance is left alone; below it, a downgrade is proposed
 ENOUGH_SAVED = 0.25  # a recording shrunk one size must save at least this share, or its smaller version replaces it
 PROCESSING_STEPS = ("speech", "slides", "package")  # these are all done when a recording's package passes its check
 # N1.1: the tool never deletes the only copy of any information. An empty file holds none, so it may go.
@@ -68,36 +68,36 @@ def checked_package(catalogue: Catalogue, content_id: int | None, sha256: str | 
     return package, package_bytes
 
 
-def find_proposals(catalogue: Catalogue, now: datetime, unchanged_days: int = UNCHANGED_DAYS,
-                   large_bytes: dict[str, int] = LARGE_BYTES) -> list[Proposal]:
+def find_proposals(catalogue: Catalogue, now: datetime, rules: Rules | None = None) -> list[Proposal]:
     """Everything ffdrive proposes for the scanned places: delete the exact copies not kept, and empty files;
-    downgrade large files of low importance and files not changed for a long time. Every copy in a duplicate group,
-    the one kept too, is dealt with in its group only and never proposed for a downgrade. It only reads files and
-    changes nothing (N1.5). A file that cannot be read is never proposed (8.8). `large_bytes` is the size from which
-    a file of each kind counts as large."""
+    downgrade files whose importance is below the cut-off. Every copy in a duplicate group, the one kept too, is dealt
+    with in its group only and never proposed for a downgrade. It only reads files and changes nothing (N1.5). A file
+    that cannot be read is never proposed (8.8). The large-file sizes and importance cut-off come from `rules`."""
+    rules = rules or load_rules(catalogue)
     proposals: list[Proposal] = []
     grouped: set[int] = set()
     for group in find_duplicates(catalogue):
         grouped.update(copy.id for copy in group.copies)
         for copy in group.copies[1:]:
             proposals.append(_copy_proposal(copy, group, "copy"))
+    accesses = recent_accesses(catalogue, now)
     for row in Inventory(catalogue).files(("active", "empty")):
         if row.state == "empty":
             proposals.append(_empty_proposal(row, "empty"))
         elif row.id not in grouped:
-            downgrade = _downgrade(catalogue, row, now, unchanged_days, large_bytes)
+            downgrade = _downgrade(catalogue, row, rules, accesses.get(row.id, 0))
             if downgrade is not None:
                 proposals.append(downgrade)
     return proposals
 
 
-def refresh_proposals(catalogue: Catalogue, now: datetime, unchanged_days: int = UNCHANGED_DAYS,
-                      large_bytes: dict[str, int] = LARGE_BYTES) -> RefreshReport:
-    """Bring ffdrive's proposals up to date: add the new ones, give those that still hold the latest numbers, and
-    withdraw those that no longer hold. The admin's own marks, approved marks and things declined before are left
-    alone."""
+def refresh_proposals(catalogue: Catalogue, now: datetime, rules: Rules | None = None) -> RefreshReport:
+    """Work out each file's importance, then bring ffdrive's proposals up to date: add the new ones, give those that
+    still hold the latest numbers, and withdraw those that no longer hold. The admin's own marks, approved marks and
+    things declined before are left alone."""
     marks = Marks(catalogue)
-    proposals = find_proposals(catalogue, now, unchanged_days, large_bytes)
+    update_importance(catalogue, now)
+    proposals = find_proposals(catalogue, now, rules or load_rules(catalogue))
     added = updated = withdrawn = 0
     with catalogue.transaction():
         open_marks = marks.open_marks()
@@ -242,21 +242,21 @@ def _empty_proposal(row: FileRow, why: str) -> Proposal:
                     "Nothing is lost: the file is empty.", 0, False)
 
 
-def _downgrade(catalogue: Catalogue, row: FileRow, now: datetime, unchanged_days: int,
-               large_bytes: dict[str, int]) -> Proposal | None:
-    """The downgrade a file should get, or None. Only files not changed for a long time, and large files of
-    importance below LEAVE_ALONE_FROM, are downgraded; a large file important enough, or whose importance is not
-    worked out yet, is left alone. A recording is first shrunk one size (C); only if it cannot be, or that saves less
-    than ENOUGH_SAVED of the file, is it replaced by its smaller version (A or B). A document is left alone. Large
-    pictures and PDFs are shrunk one size (C)."""
+def _downgrade(catalogue: Catalogue, row: FileRow, rules: Rules, accesses: int) -> Proposal | None:
+    """The downgrade a file should get, or None. Only files whose importance is below the cut-off are downgraded; one
+    important enough, or whose importance cannot be worked out yet, is left alone. A recording is first shrunk one size
+    (C); only if it cannot be, or that saves less than ENOUGH_SAVED of the file, is it replaced by its smaller version
+    (A or B). A document is left alone. Large pictures and PDFs are shrunk one size (C)."""
+    if row.importance is None or row.importance >= rules.leave_alone_from:
+        return None
     kind = content_kind(row.path)
-    unchanged = row.modified_at is not None and now - row.modified_at >= timedelta(days=unchanged_days)
-    large = (is_large(row.size_bytes, kind, large_bytes) and row.importance is not None
-             and row.importance < LEAVE_ALONE_FROM)
-    reasons = ([f"not changed since {row.modified_at:%d %B %Y}"] if unchanged else []) + (
-        [f"large: {size(row.size_bytes)}, and of low importance ({row.importance:.2f} of 1)"] if large else [])
-    why = "large" if large else "unchanged"
-    if kind == "recording" and reasons:
+    large = is_large(row.size_bytes, kind, rules.large_bytes)
+    reasons = [f"importance {row.importance:.2f} of 1: last changed {row.modified_at:%d %B %Y}, opened "
+               f"{accesses} {'time' if accesses == 1 else 'times'} in the last 3 weeks"]
+    if large:
+        reasons.append(f"large: {size(row.size_bytes)}")
+    why = "large" if large else "unimportant"
+    if kind == "recording":
         shrink = _level(catalogue, row, "C", None, why, reasons)
         if not isinstance(shrink, str) and shrink.freed_bytes >= ENOUGH_SAVED * row.size_bytes:
             return shrink

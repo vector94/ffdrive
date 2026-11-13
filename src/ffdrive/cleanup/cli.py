@@ -18,9 +18,7 @@ def add_parser(commands) -> None:
     cancelling each take the marks' numbers."""
     cleanup = commands.add_parser("cleanup", help="propose, approve and carry out deletions and downgrades")
     sub = cleanup.add_subparsers(dest="cleanup_command", required=True)
-    propose = sub.add_parser("propose", help="find what could go or be made smaller in the scanned places")
-    propose.add_argument("--unchanged-days", type=int, default=365,
-                         help="a file not changed for this many days seems no longer important (default: 365)")
+    sub.add_parser("propose", help="find what could go or be made smaller in the scanned places")
     listing = sub.add_parser("list", help="list the marks, the newest first")
     listing.add_argument("--status", choices=STATUSES, action="append",
                          help="only marks in this state; give it again for more states")
@@ -81,7 +79,7 @@ def main(catalogue, args: argparse.Namespace) -> int:
     command = args.cleanup_command
     try:
         if command == "propose":
-            report = refresh_proposals(catalogue, now, args.unchanged_days)
+            report = refresh_proposals(catalogue, now)
             print(f"{report.added} new, {report.updated} still standing, {report.withdrawn} withdrawn")
             _print(Marks(catalogue).all(("proposed",)))
             _print_headline(cleanup_stats(catalogue))

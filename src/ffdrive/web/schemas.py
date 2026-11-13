@@ -1,5 +1,5 @@
 """The shapes of the API's replies. Declared so FastAPI checks every reply against them and publishes them in its
-OpenAPI schema, from which the React app's TypeScript types are generated (ui/openapi.json)."""
+OpenAPI schema, from which the React app's TypeScript types are generated (frontend/openapi.json)."""
 
 from __future__ import annotations
 
@@ -37,6 +37,7 @@ class ScanReply(BaseModel):
     total_bytes: int
     by_kind: dict[str, KindTotals]
     unopened_folders: list[UnopenedFolder]
+    skipped: int = 0
 
 
 class FlaggedFile(BaseModel):

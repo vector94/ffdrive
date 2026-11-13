@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import getpass
 import os
 import shutil
 import time
@@ -37,11 +38,13 @@ from ffdrive.search.outbox import IndexWorker
 from ffdrive.search.search import SearchFilters, SearchUnavailable, search_pieces, where_of
 from ffdrive.search.vectors import meaning_status
 from ffdrive.storage.duplicates import find_duplicates
+from ffdrive.storage.importance import record_opening
 from ffdrive.storage.savings import savings_report
 from ffdrive.storage.scan import forget_place, scan_place, why_not_scanned
 from ffdrive.storage.tree import folder_files, place_trees
 from ffdrive.web.cleanup import CleanupRunner, cleanup_router
 from ffdrive.web.jobs import JobQueue, find_files
+from ffdrive.web.settings import settings_router
 from ffdrive.web.schemas import (AddReply, AskReply, AskRequest, DeleteReply, Document, DuplicateGroupReply,
                                  FileLeafReply, ForgetReply, Health, JobReply, LibraryItem, LogEntry, PlaceTotals,
                                  PlaceTreeReply, QuestionTrace, RelatedReply, SavingsReply, ScanReply, SearchHitReply,
@@ -120,6 +123,7 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
             cat.close()
 
     app.include_router(cleanup_router(catalogue, data_dir, engines.shrink))
+    app.include_router(settings_router(catalogue))
 
     @app.exception_handler(db.DatabaseUnavailable)
     def database_unavailable(request: Request, error: db.DatabaseUnavailable) -> JSONResponse:
@@ -213,6 +217,7 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
             kind = cat.source(item_id).kind
         except KeyError:
             raise HTTPException(404, "not in the library") from None
+        record_opening(cat, item_id, getpass.getuser(), datetime.now(UTC))
         document = deck_document(cat, item_id) if kind in PAGED_KINDS else recording_document(cat, item_id)
         return document | {"item": item_row(cat, item_id, out_dir)}  # for the viewer's header
 

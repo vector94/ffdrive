@@ -122,7 +122,30 @@ def test_without_the_bin_a_binned_file_is_removed_a_restored_mark_cancelled_and_
         assert conn.execute("SELECT state, note FROM files").fetchall() == [("removed", "moved to the bin in clean-up")]
         assert conn.execute("SELECT status, outcome FROM cleanup_marks ORDER BY id").fetchall() == [
             ("cancelled", "put back from the bin"), ("done", "replaced by Kick off.ffdrive")]
-        assert conn.execute("SELECT to_regclass('cleanup_bin')::text, (SELECT count(*) FROM settings)").fetchone() == (
-            None, 0)
+        assert conn.execute(
+            "SELECT to_regclass('cleanup_bin')::text, (SELECT count(*) FROM settings WHERE name = 'bin_days')"
+        ).fetchone() == (None, 0)
         with pytest.raises(psycopg.errors.CheckViolation):
             conn.execute(mark, ("/t/b.pdf", "delete", None, "restored", None))
+
+
+def test_importance_from_use_and_default_rules_are_added_by_015_and_016(test_database):
+    with catalogue_before("015") as url, connect(url) as conn:
+        place = conn.execute("INSERT INTO places (name, kind, root) VALUES ('Team site', 'folder', '/t') "
+                             "RETURNING id").fetchone()[0]
+        file_id = conn.execute("INSERT INTO files (place_id, path, size_bytes) VALUES (%s, '/t/a.mp4', 1) RETURNING id",
+                               (place,)).fetchone()[0]
+        applied = migrate(conn)
+        assert applied[:2] == ["015_importance_from_use.sql", "016_rules.sql"]
+        assert conn.execute("SELECT accessed_at FROM files WHERE id = %s", (file_id,)).fetchone() == (None,)
+        for source in ("audit", "scan", "viewer"):
+            conn.execute("INSERT INTO file_accesses (file_id, at, source) VALUES (%s, now(), %s) "
+                         "ON CONFLICT DO NOTHING", (file_id, source))
+        with pytest.raises(psycopg.errors.CheckViolation):
+            conn.execute("INSERT INTO file_accesses (file_id, at, source) VALUES (%s, now(), 'unknown')", (file_id,))
+        conn.execute("INSERT INTO cleanup_marks (file_id, path, place_name, size_bytes, action, level, why, reason, "
+                     "effects, freed_bytes, freed_estimated, status, proposed_by) VALUES (%s, '/t/a.mp4', 'Team site', "
+                     "1, 'downgrade', 'C', 'unimportant', 'low importance', 'smaller', 0, true, 'proposed', 'ffdrive')",
+                     (file_id,))
+        keys = [r[0] for r in conn.execute("SELECT name FROM settings ORDER BY name")]
+        assert keys == ["important_rules", "large_bytes", "leave_alone_from", "skip_rules"]

@@ -215,6 +215,56 @@
         "title": "AskRequest",
         "type": "object"
       },
+      "AuditImportReply": {
+        "properties": {
+          "lines": {
+            "title": "Lines",
+            "type": "integer"
+          },
+          "recorded": {
+            "title": "Recorded",
+            "type": "integer"
+          },
+          "repeated": {
+            "title": "Repeated",
+            "type": "integer"
+          },
+          "unknown": {
+            "title": "Unknown",
+            "type": "integer"
+          },
+          "unknown_examples": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unknown Examples",
+            "type": "array"
+          }
+        },
+        "required": [
+          "lines",
+          "recorded",
+          "repeated",
+          "unknown",
+          "unknown_examples"
+        ],
+        "title": "AuditImportReply",
+        "type": "object"
+      },
+      "Body_access_log_api_settings_access_log_post": {
+        "properties": {
+          "log": {
+            "contentMediaType": "application/octet-stream",
+            "title": "Log",
+            "type": "string"
+          }
+        },
+        "required": [
+          "log"
+        ],
+        "title": "Body_access_log_api_settings_access_log_post",
+        "type": "object"
+      },
       "Body_upload_api_upload_post": {
         "properties": {
           "files": {
@@ -1488,6 +1538,7 @@
               "empty",
               "large",
               "unchanged",
+              "unimportant",
               "admin"
             ],
             "title": "Why",
@@ -2224,6 +2275,11 @@
             "title": "Root",
             "type": "string"
           },
+          "skipped": {
+            "default": 0,
+            "title": "Skipped",
+            "type": "integer"
+          },
           "total_bytes": {
             "title": "Total Bytes",
             "type": "integer"
@@ -2660,6 +2716,123 @@
           "speaker"
         ],
         "title": "SentenceReply",
+        "type": "object"
+      },
+      "SettingsBody": {
+        "properties": {
+          "important_rules": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Important Rules",
+            "type": "array"
+          },
+          "large_bytes": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "enum": [
+                "recording",
+                "pdf",
+                "document",
+                "image",
+                "other"
+              ]
+            },
+            "title": "Large Bytes",
+            "type": "object"
+          },
+          "leave_alone_from": {
+            "title": "Leave Alone From",
+            "type": "number"
+          },
+          "skip_rules": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Skip Rules",
+            "type": "array"
+          }
+        },
+        "required": [
+          "large_bytes",
+          "leave_alone_from",
+          "skip_rules",
+          "important_rules"
+        ],
+        "title": "SettingsBody",
+        "type": "object"
+      },
+      "SettingsReply": {
+        "properties": {
+          "changed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changed At"
+          },
+          "changed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changed By"
+          },
+          "important_rules": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Important Rules",
+            "type": "array"
+          },
+          "large_bytes": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "enum": [
+                "recording",
+                "pdf",
+                "document",
+                "image",
+                "other"
+              ]
+            },
+            "title": "Large Bytes",
+            "type": "object"
+          },
+          "leave_alone_from": {
+            "title": "Leave Alone From",
+            "type": "number"
+          },
+          "skip_rules": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Skip Rules",
+            "type": "array"
+          }
+        },
+        "required": [
+          "large_bytes",
+          "leave_alone_from",
+          "skip_rules",
+          "important_rules",
+          "changed_by",
+          "changed_at"
+        ],
+        "title": "SettingsReply",
         "type": "object"
       },
       "SharedReply": {
@@ -4279,6 +4452,98 @@
           }
         },
         "summary": "Search Route"
+      }
+    },
+    "/api/settings": {
+      "get": {
+        "operationId": "read_api_settings_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Read"
+      },
+      "put": {
+        "operationId": "save_api_settings_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save"
+      }
+    },
+    "/api/settings/access-log": {
+      "post": {
+        "operationId": "access_log_api_settings_access_log_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_access_log_api_settings_access_log_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditImportReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Access Log"
       }
     },
     "/api/slides/{slide_id}/image": {

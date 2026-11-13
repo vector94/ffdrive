@@ -51,6 +51,8 @@ def main(argv: list[str] | None = None) -> int:
             return _ask(catalogue, args)
         if args.command == "benchmark":
             return _benchmark(catalogue, args)
+        if args.command == "access-log":
+            return _access_log(catalogue, args.path)
         if args.command == "add":
             status = _add(catalogue, args)
         elif args.command == "pdf":
@@ -142,6 +144,10 @@ def _parser() -> argparse.ArgumentParser:
     commands.add_parser("index", help="give files processed before search their search pieces, and add search vectors "
                                       "to every piece without them (downloads the search model the first time)")
     cleanup_cli.add_parser(commands)
+    access_log = commands.add_parser(
+        "access-log", help="import a storage system's access log (CSV with path and time columns, user optional): each "
+                           "line counts as one opening of that file when ffdrive works out its importance")
+    access_log.add_argument("path", type=Path, metavar="PATH")
     app = commands.add_parser("app", help="open the app in your browser: add files, follow them, read the results")
     app.add_argument("--out", type=Path, help="folder for the packages (default: <data>/out)")
     app.add_argument("--port", type=int, default=8000)
@@ -302,6 +308,26 @@ def _forget(catalogue: Catalogue, name: str) -> int:
         return 2
     refresh_proposals(catalogue, datetime.now(UTC))  # proposals for the place's files are withdrawn
     print(f"Forgot the place '{name}' and its {_files(removed)}. The files on disk are untouched.")
+    return 0
+
+
+def _access_log(catalogue: Catalogue, path: Path) -> int:
+    from datetime import UTC, datetime
+
+    from ffdrive.cleanup.propose import refresh_proposals
+    from ffdrive.storage.importance import AuditRefused, import_audit_log
+
+    try:
+        with path.open(encoding="utf-8-sig", newline="") as log:
+            report = import_audit_log(catalogue, log)
+    except (AuditRefused, OSError) as error:
+        print(f"cannot import: {path}: {getattr(error, 'strerror', None) or error}", file=sys.stderr)
+        return 2
+    refresh_proposals(catalogue, datetime.now(UTC))
+    print(f"{report.lines} lines: {report.recorded} openings recorded, {report.repeated} imported before, "
+          f"{report.unknown} not a scanned file")
+    for example in report.unknown_examples:
+        print(f"  not scanned: {example}")
     return 0
 
 

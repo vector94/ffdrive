@@ -377,7 +377,7 @@ def test_a_scan_replies_with_its_report(client, samples, locked_pdf, tmp_path):
     pdf, locked = samples.pdf.stat().st_size, locked_pdf.stat().st_size
     assert reply == {"place_id": reply["place_id"], "place_name": "Team site", "root": str(team.resolve()),
                      "files": 4, "new": 4, "changed": 0,
-                     "removed": 0, "empty": 1, "unreadable": 1, "total_bytes": pdf + locked + 7,
+                     "removed": 0, "empty": 1, "unreadable": 1, "skipped": 0, "total_bytes": pdf + locked + 7,
                      "by_kind": {"pdf": {"files": 2, "bytes": pdf + locked}, "document": {"files": 2, "bytes": 7}},
                      "unopened_folders": [{"path": str((team / "HR").resolve()), "reason": "Permission denied"}]}
 
@@ -546,14 +546,14 @@ def test_only_one_scan_runs_at_a_time(client, tmp_path, monkeypatch):
     def ask_for_a_second_scan():
         second["reply"] = client.post("/api/scan", json={"path": str(home), "name": "Home"})
 
-    def walk_while_a_second_scan_is_asked_for(root, unopened):  # inside the first scan's transaction
+    def walk_while_a_second_scan_is_asked_for(root, unopened, *args):  # inside the first scan's transaction
         if not second:  # only the first scan asks; a second one let through must not ask again
             second["asked"] = True
             asking = threading.Thread(target=ask_for_a_second_scan, daemon=True)
             asking.start()
             asking.join(5)  # a second scan that waited for the first one to end would still be waiting
             second["answered"] = not asking.is_alive()
-        yield from real_walk(root, unopened)
+        yield from real_walk(root, unopened, *args)
 
     monkeypatch.setattr(scan, "_walk", walk_while_a_second_scan_is_asked_for)
     assert client.post("/api/scan", json={"path": str(team), "name": "Team site"}).status_code == 200

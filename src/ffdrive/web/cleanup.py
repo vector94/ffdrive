@@ -34,7 +34,7 @@ class MarkReply(BaseModel):
     what: str  # what it does in plain words, such as "shrink to 720p"; people never see the level's name
     keep_path: str | None
     size_bytes: int  # the file's size when it was marked
-    why: Literal["copy", "empty", "large", "unchanged", "admin"]
+    why: Literal["copy", "empty", "large", "unchanged", "unimportant", "admin"]
     reason: str
     effects: str
     freed_bytes: int

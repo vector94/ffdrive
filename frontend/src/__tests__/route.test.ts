@@ -26,6 +26,7 @@ test("search has its own view, and runs what the address says", () => {
   expect(parseRoute("#/search?q=")).toEqual({ view: "search", q: null });
 });
 
-test("storage has its own view", () => {
+test("storage and settings have their own views", () => {
   expect(parseRoute("#/storage")).toEqual({ view: "storage" });
+  expect(parseRoute("#/settings")).toEqual({ view: "settings" });
 });

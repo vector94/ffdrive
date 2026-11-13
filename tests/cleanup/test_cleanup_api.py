@@ -148,7 +148,9 @@ def test_the_app_carries_out_what_is_due_by_itself(db, folders, tmp_path):
         ids = [m["id"] for m in client.get("/api/cleanup/marks").json()]
         client.post("/api/cleanup/approve", json={"ids": ids, "due_on": str(date(2000, 1, 1))})
         end = time.monotonic() + 10
-        while time.monotonic() < end and (folders[1] / "Roadmap (1).pdf").exists():
+        while time.monotonic() < end and (
+            (folders[1] / "Roadmap (1).pdf").exists() or (folders[1] / "empty.txt").exists()
+        ):
             time.sleep(0.1)
         assert not (folders[1] / "Roadmap (1).pdf").exists()
         assert {m["status"] for m in client.get("/api/cleanup/marks").json()} == {"done"}
