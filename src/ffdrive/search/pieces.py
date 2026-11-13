@@ -16,7 +16,7 @@ from pathlib import Path
 
 from ffdrive.core.catalogue import Catalogue
 from ffdrive.processing.library import recording_document
-from ffdrive.search.outbox import queue_contents, queue_removals
+from ffdrive.search.outbox import queue_contents
 from ffdrive.core.words import _is_number, words_of
 from ffdrive.processing.versions import diff_versions, without_template
 
@@ -50,7 +50,7 @@ def rebuild_pieces(catalogue: Catalogue, content_id: int) -> list[int]:
     conn = catalogue.connection
     with catalogue.transaction():
         old = [row[0] for row in conn.execute("SELECT id FROM pieces WHERE content_id = %s", (content_id,))]
-        queue_removals(catalogue, old)
+        catalogue.queue_removals(old)
         conn.execute("DELETE FROM pieces WHERE content_id = %s", (content_id,))
         kind = conn.execute("SELECT kind FROM contents WHERE id = %s", (content_id,)).fetchone()[0]
         drafts = _recording_drafts(catalogue, content_id) if kind == "recording" \

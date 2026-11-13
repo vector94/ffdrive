@@ -101,16 +101,6 @@ def reindex_all(catalogue: Catalogue, index: SearchIndex) -> int:
     return pieces
 
 
-def queue_removals(catalogue: Catalogue, piece_ids: Iterable[int]) -> int:
-    """Queue pieces that are about to be deleted, so the index drops them too. Returns the rows queued."""
-    ids = sorted(set(piece_ids))
-    if not ids:
-        return 0
-    with catalogue.connection.cursor() as cursor:
-        cursor.executemany("INSERT INTO outbox (op, piece_id) VALUES ('delete_piece', %s)", [(i,) for i in ids])
-    return len(ids)
-
-
 class IndexWorker:
     """Applies the outbox to the index every second while the app runs. When the search engine or the database does
     not answer, it tries again ten seconds later; the rows wait meanwhile."""

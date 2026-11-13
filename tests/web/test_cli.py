@@ -301,3 +301,12 @@ def test_the_command_lines_model_overrides_the_settings(db, samples, tmp_path, m
     assert main(["--data", data, "process", "--model", "tiny.en", str(samples.video)]) == 0
     assert main(["--data", data, "process", str(samples.video)]) == 0
     assert asked == [{"model": "tiny.en"}, {"model": "a"}]
+
+
+def test_an_engine_that_does_not_exist_stops_the_command_line_with_the_names_there_are(db, tmp_path, monkeypatch,
+                                                                                      capsys):
+    settings = tmp_path / "ffdrive.toml"
+    settings.write_text('[engines]\nvideo = "nope"\n')
+    monkeypatch.setenv("FFDRIVE_SETTINGS", str(settings))
+    assert main(["--data", str(tmp_path / "data"), "savings"]) == 2
+    assert "no video engine called nope; there are: stretches" in capsys.readouterr().err

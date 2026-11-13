@@ -28,6 +28,11 @@ MODEL_HELP = "speech-to-text model, such as tiny.en (default: the one ffdrive.to
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    try:
+        Engines().check()  # before anything starts: an engine named in ffdrive.toml that has no folder
+    except ValueError as error:  # also a family that does not exist, or a file that is not TOML
+        print(f"ffdrive.toml: {error}", file=sys.stderr)
+        return 2
     old_catalogue = args.data / "catalogue.db"
     if old_catalogue.exists():  # the first version's SQLite file; moving it is the admin's call, never ours
         print(f"{old_catalogue} is the catalogue from before Postgres; ffdrive no longer reads it. Move it away, "

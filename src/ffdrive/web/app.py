@@ -74,6 +74,7 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
     principals = frozenset(principals) | {"*"}
     data_dir, out_dir = Path(data_dir).resolve(), Path(out_dir).resolve()
     engines = engines or configured()
+    engines.check()  # an engine named in ffdrive.toml that has no folder stops the app at once
     embedder = engines.embeddings
     answers = engines.answers
     index = engines.search_index

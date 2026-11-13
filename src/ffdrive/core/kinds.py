@@ -8,7 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 
 PDF_TYPES = {".pdf"}
-DECK_TYPES = {".pptx"}  # PowerPoint decks have their own pipeline (pptx.py): slide pictures, notes, versions
+DECK_TYPES = {".pptx"}  # decks have their own pipeline (processing/decks.py): slide pictures, notes, versions
 IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".webp"}
 TEXT_TYPES = {".txt", ".md", ".html", ".htm", ".xhtml", ".svg"}  # text and web pages, laid out as pages by PyMuPDF
 EBOOK_TYPES = {".epub", ".xps", ".fb2", ".mobi", ".cbz"}  # e-books and comic archives, opened by PyMuPDF

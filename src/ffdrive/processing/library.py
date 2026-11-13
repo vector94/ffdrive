@@ -204,8 +204,15 @@ def delete_results(catalogue: Catalogue, source_id: int, *, data_dir: Path, out_
     src = catalogue.source(source_id)
     pages = ([catalogue.get_slide(slide_id).page_number for slide_id in catalogue.slides_of_source(source_id)]
              if src.kind in PAGED_KINDS else [])
+    from ffdrive.search.pieces import refresh_superseded  # here: pieces uses this module
+
     data_dir = data_dir.resolve()
-    for picture in catalogue.delete_source(source_id):
+    with catalogue.transaction():
+        neighbours = catalogue.version_neighbours(source_id)
+        removed = catalogue.delete_source(source_id)
+        if neighbours:  # an older version this one superseded is no longer superseded by it
+            refresh_superseded(catalogue, neighbours)
+    for picture in removed:
         if picture.resolve().is_relative_to(data_dir):  # only ever ffdrive's own copies
             picture.unlink(missing_ok=True)
     rebuild_version_links(catalogue)  # its name in the app no longer links versions

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from functools import partial
@@ -182,15 +182,13 @@ class Catalogue:
         A slide another recording still shows stays, and passes to that recording. A file read page by page (a PDF, a
         deck, a document or a picture) whose pages a recording shows is refused with SourceInUseError. Returns the
         pictures no one uses any more: those of the slides removed, and the embedded pictures no other file uses.
+        The versions next to it are marked again by whoever deletes it (processing.library.delete_results).
         """
         kind = self.source(source_id).kind
         users = self.users_of(source_id)
         if kind in PAGED_KINDS and users:
             raise SourceInUseError(source_id, [self.source_path(u).name for u in users])
         with self.transaction():
-            neighbours = {row[0] for row in self._conn.execute(
-                "SELECT newer_id FROM content_versions WHERE older_id = %s "
-                "UNION SELECT older_id FROM content_versions WHERE newer_id = %s", (source_id, source_id))}
             self._drop_pieces(source_id)
             self._give_back_uses(source_id)
             figures = [path for (path,) in self._conn.execute(
@@ -218,20 +216,29 @@ class Catalogue:
                 self._conn.execute("DELETE FROM content_versions WHERE newer_id = %s OR older_id = %s",
                                    (source_id, source_id))
                 self._conn.execute("DELETE FROM contents WHERE id = %s", (source_id,))
-            if neighbours:  # an older version this one superseded is no longer superseded by it
-                from ffdrive.search.pieces import refresh_superseded  # here: pieces uses this module
-
-                refresh_superseded(self, neighbours)
         self._fingerprints = None
         return [Path(p) for (p,) in gone if p] + [Path(p) for p in figures if p not in shared]
 
     def _drop_pieces(self, content_id: int) -> None:
         """Delete a content's pieces, and queue their removal from the search index."""
-        from ffdrive.search.outbox import queue_removals  # here: outbox uses this module
-
-        queue_removals(self, [row[0] for row in self._conn.execute("SELECT id FROM pieces WHERE content_id = %s",
-                                                                   (content_id,))])
+        self.queue_removals([row[0] for row in self._conn.execute("SELECT id FROM pieces WHERE content_id = %s",
+                                                                  (content_id,))])
         self._conn.execute("DELETE FROM pieces WHERE content_id = %s", (content_id,))
+
+    def queue_removals(self, piece_ids: Iterable[int]) -> int:
+        """Queue pieces that are about to be deleted, so the search index drops them too. Returns the rows queued."""
+        ids = sorted(set(piece_ids))
+        if not ids:
+            return 0
+        with self._conn.cursor() as cursor:
+            cursor.executemany("INSERT INTO outbox (op, piece_id) VALUES ('delete_piece', %s)", [(i,) for i in ids])
+        return len(ids)
+
+    def version_neighbours(self, content_id: int) -> set[int]:
+        """The contents linked to this one as a newer or an older version of it."""
+        return {row[0] for row in self._conn.execute(
+            "SELECT newer_id FROM content_versions WHERE older_id = %s "
+            "UNION SELECT older_id FROM content_versions WHERE newer_id = %s", (content_id, content_id))}
 
     def pieces_of(self, content_id: int) -> list[PieceRecord]:
         """A content's pieces, in order."""
