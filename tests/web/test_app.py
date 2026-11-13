@@ -882,3 +882,17 @@ def test_the_folder_picker_answers_an_admin_and_refuses_a_user(client, tmp_path)
     user_client = signed_in(TestClient(client.app, base_url=LOCAL), name="user", role="user")
     assert user_client.get("/api/fs/browse", params={"path": str(tmp_path)}).status_code == 403
     assert user_client.get("/api/fs/inspect", params={"path": str(tmp_path)}).status_code == 403
+
+
+def test_the_rules_say_which_admin_changed_them_last(client):
+    initial = client.get("/api/settings").json()["rules"]
+    assert initial["changed_by"] is None
+    assert initial["changed_at"] is None
+
+    saved = client.put("/api/settings/rules", json={"unchanged_days": 200}).json()
+    assert saved["changed_by"] == "admin"
+    assert saved["changed_at"] is not None
+
+    again = client.get("/api/settings").json()["rules"]
+    assert again["changed_by"] == "admin"
+    assert again["changed_at"] == saved["changed_at"]

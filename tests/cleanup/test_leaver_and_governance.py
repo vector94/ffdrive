@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -5,6 +6,7 @@ from fastapi.testclient import TestClient
 from conftest import place_with
 from fakes import speaking
 from signing_in import signed_in
+from ffdrive.cleanup.rules import cleanup_rules, set_cleanup_rules
 from ffdrive.cli import main as cli_main
 from ffdrive.core.catalogue import Catalogue
 from ffdrive.web.app import create_app
@@ -171,3 +173,12 @@ def test_governance_rules_preview_save_and_place_access_editor(db, samples, tmp_
         assert acl.json()["affected_contents"] == 1
         places_acl = {p["name"]: p["principals"] for p in client.get("/api/settings").json()["places"]}
         assert places_acl["Team site"] == ["alice", "ran-team"]
+
+
+def test_saving_the_rules_records_who_saved_them_and_when(cat):
+    when = datetime(2026, 11, 13, 9, 30, tzinfo=UTC)
+    assert (cleanup_rules(cat).changed_by, cleanup_rules(cat).changed_at) == (None, None)
+    saved = set_cleanup_rules(cat, unchanged_days=200, changed_by="anna", changed_at=when)
+    assert (saved.changed_by, saved.changed_at) == ("anna", when)
+    loaded = cleanup_rules(cat)
+    assert (loaded.changed_by, loaded.changed_at) == ("anna", when)

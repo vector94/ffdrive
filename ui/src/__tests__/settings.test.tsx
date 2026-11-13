@@ -12,6 +12,8 @@ const SETTINGS = {
     protected_places: [],
     important_globs: ["*contract*"],
     auto_approve_subclips: true,
+    changed_by: null,
+    changed_at: null,
   },
   bin_days: { copies: 30, replaced: 90 },
   places: [
@@ -107,4 +109,30 @@ test("settings previews rule impact, saves rules, unlocks important files, and u
   );
   const putAccess = fetch.mock.calls.find(([input]) => String(input).endsWith("/api/settings/places-access"));
   expect(JSON.parse(String(putAccess?.[1]?.body))).toEqual({ name: "HR Vault", principals: ["hr-lead", "legal"] });
+});
+
+test("the rules say who changed them last", async () => {
+  let changed = false;
+  serve((url, init) => {
+    if (url.pathname === "/api/settings" && (!init?.method || init.method === "GET")) {
+      return {
+        body: changed
+          ? {
+              ...SETTINGS,
+              rules: { ...SETTINGS.rules, changed_by: "admin", changed_at: "2026-11-13T09:30:00Z" },
+            }
+          : SETTINGS,
+      };
+    }
+    if (url.pathname === "/api/cleanup/important") return { body: [] };
+    return undefined;
+  });
+
+  const { unmount } = render(<SettingsView />);
+  expect(await screen.findByText("Not changed yet: these are ffdrive's defaults.")).toBeInTheDocument();
+  unmount();
+
+  changed = true;
+  render(<SettingsView />);
+  expect(await screen.findByText("Last changed by admin on 13 Nov 2026")).toBeInTheDocument();
 });

@@ -8,7 +8,7 @@ import { Failure } from "../components/Failure";
 import { Message, Notice } from "../components/Notice";
 import { Section } from "../components/Section";
 import { announceChange, useChanges } from "../lib/changes";
-import { count, size } from "../lib/format";
+import { count, day, size } from "../lib/format";
 import { PRIMARY, SECONDARY } from "../lib/styles";
 import { usePolling } from "../lib/usePolling";
 import { VideoSettings } from "./settings/VideoSettings";
@@ -123,6 +123,11 @@ function RulesSection({ rules, places }: { rules: RulesReply; places: PlaceAcces
 
   return (
     <Section title="Clean-up & importance rules">
+      <p className="mb-4 text-sm text-muted">
+        {rules.changed_by && rules.changed_at
+          ? `Last changed by ${rules.changed_by} on ${day(rules.changed_at)}`
+          : "Not changed yet: these are ffdrive's defaults."}
+      </p>
       <form onSubmit={save} className="grid max-w-2xl gap-4">
         <div className="flex flex-wrap gap-4">
           <label htmlFor={`${ids}-unchanged`} className="grid gap-1 text-sm">

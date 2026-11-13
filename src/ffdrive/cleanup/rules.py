@@ -8,7 +8,7 @@ important (6.2), which shields them from automatic deletions and downgrades acro
 from __future__ import annotations
 
 import fnmatch
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
@@ -31,6 +31,8 @@ class CleanupRules:
     protected_places: tuple[str, ...] = ()
     important_globs: tuple[str, ...] = ()
     auto_approve_subclips: bool = True
+    changed_by: str | None = None
+    changed_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -46,6 +48,8 @@ def cleanup_rules(catalogue: Catalogue) -> CleanupRules:
     row = catalogue.connection.execute("SELECT value FROM settings WHERE name = 'cleanup_rules'").fetchone()
     raw = row[0] if row else {}
     large = dict(LARGE_BYTES) | {k: int(v) for k, v in (raw.get("large_bytes") or {}).items()}
+    raw_by = raw.get("changed_by")
+    raw_at = raw.get("changed_at")
     return CleanupRules(
         unchanged_days=int(raw.get("unchanged_days", DEFAULT_UNCHANGED_DAYS)),
         leave_alone_from=float(raw.get("leave_alone_from", DEFAULT_LEAVE_ALONE_FROM)),
@@ -53,6 +57,8 @@ def cleanup_rules(catalogue: Catalogue) -> CleanupRules:
         protected_places=tuple(raw.get("protected_places") or ()),
         important_globs=tuple(raw.get("important_globs") or ()),
         auto_approve_subclips=bool(raw.get("auto_approve_subclips", True)),
+        changed_by=str(raw_by) if raw_by is not None else None,
+        changed_at=datetime.fromisoformat(raw_at) if raw_at is not None else None,
     )
 
 
@@ -87,17 +93,23 @@ def set_cleanup_rules(catalogue: Catalogue, *, unchanged_days: int | None = None
                       leave_alone_from: float | None = None, large_bytes: dict[str, int] | None = None,
                       protected_places: list[str] | None = None,
                       important_globs: list[str] | None = None,
-                      auto_approve_subclips: bool | None = None) -> CleanupRules:
+                      auto_approve_subclips: bool | None = None,
+                      changed_by: str | None = None,
+                      changed_at: datetime | None = None) -> CleanupRules:
     current = cleanup_rules(catalogue)
-    updated = validate_rules(
-        unchanged_days=current.unchanged_days if unchanged_days is None else unchanged_days,
-        leave_alone_from=current.leave_alone_from if leave_alone_from is None else leave_alone_from,
-        large_bytes=current.large_bytes if large_bytes is None else (dict(current.large_bytes) | large_bytes),
-        protected_places=current.protected_places if protected_places is None else protected_places,
-        important_globs=current.important_globs if important_globs is None else important_globs,
-        auto_approve_subclips=(
-            current.auto_approve_subclips if auto_approve_subclips is None else auto_approve_subclips
+    updated = replace(
+        validate_rules(
+            unchanged_days=current.unchanged_days if unchanged_days is None else unchanged_days,
+            leave_alone_from=current.leave_alone_from if leave_alone_from is None else leave_alone_from,
+            large_bytes=current.large_bytes if large_bytes is None else (dict(current.large_bytes) | large_bytes),
+            protected_places=current.protected_places if protected_places is None else protected_places,
+            important_globs=current.important_globs if important_globs is None else important_globs,
+            auto_approve_subclips=(
+                current.auto_approve_subclips if auto_approve_subclips is None else auto_approve_subclips
+            ),
         ),
+        changed_by=changed_by,
+        changed_at=changed_at,
     )
     payload = {
         "unchanged_days": updated.unchanged_days,
@@ -106,6 +118,8 @@ def set_cleanup_rules(catalogue: Catalogue, *, unchanged_days: int | None = None
         "protected_places": list(updated.protected_places),
         "important_globs": list(updated.important_globs),
         "auto_approve_subclips": updated.auto_approve_subclips,
+        "changed_by": updated.changed_by,
+        "changed_at": updated.changed_at.isoformat() if updated.changed_at is not None else None,
     }
     catalogue.connection.execute(
         "INSERT INTO settings (name, value) VALUES ('cleanup_rules', %s) "

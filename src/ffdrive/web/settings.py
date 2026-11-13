@@ -14,7 +14,7 @@ from ffdrive.cleanup.propose import refresh_proposals
 from ffdrive.cleanup.rules import CleanupRules, cleanup_rules, preview_rules, set_cleanup_rules, validate_rules
 from ffdrive.core.catalogue import Catalogue
 from ffdrive.storage.inventory import Inventory, UnknownPlaceError
-from ffdrive.web.cleanup import BinDays
+from ffdrive.web.cleanup import BinDays, Me
 
 
 class RulesReply(BaseModel):
@@ -24,6 +24,8 @@ class RulesReply(BaseModel):
     protected_places: list[str]
     important_globs: list[str]
     auto_approve_subclips: bool = True
+    changed_by: str | None = None
+    changed_at: datetime | None = None
 
 
 class RulesRequest(BaseModel):
@@ -74,6 +76,8 @@ def _rules_reply(rules: CleanupRules) -> dict:
         "protected_places": list(rules.protected_places),
         "important_globs": list(rules.important_globs),
         "auto_approve_subclips": rules.auto_approve_subclips,
+        "changed_by": rules.changed_by,
+        "changed_at": rules.changed_at,
     }
 
 
@@ -93,7 +97,8 @@ def settings_router(catalogue: Callable[[], Iterator[Catalogue]]) -> APIRouter:
         }
 
     @router.put("/rules", response_model=RulesReply)
-    def put_rules(request: RulesRequest, cat: Catalogue = Depends(catalogue)):
+    def put_rules(request: RulesRequest, me: Me, cat: Catalogue = Depends(catalogue)):
+        now = datetime.now(UTC)
         try:
             updated = set_cleanup_rules(
                 cat,
@@ -103,10 +108,12 @@ def settings_router(catalogue: Callable[[], Iterator[Catalogue]]) -> APIRouter:
                 protected_places=request.protected_places,
                 important_globs=request.important_globs,
                 auto_approve_subclips=request.auto_approve_subclips,
+                changed_by=me,
+                changed_at=now,
             )
         except ValueError as wrong:
             raise HTTPException(422, str(wrong)) from None
-        refresh_proposals(cat, datetime.now(UTC))
+        refresh_proposals(cat, now)
         return _rules_reply(updated)
 
     @router.post("/rules/preview", response_model=RulesPreviewReply)

@@ -2369,6 +2369,10 @@ export interface components {
              * @default true
              */
             auto_approve_subclips: boolean;
+            /** Changed At */
+            changed_at?: string | null;
+            /** Changed By */
+            changed_by?: string | null;
             /** Important Globs */
             important_globs: string[];
             /** Large Bytes */
