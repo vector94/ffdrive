@@ -28,6 +28,7 @@ from ffdrive.search.pieces import codes_of
 from ffdrive.search.search import SearchFilters, SearchHit, SearchResult, SearchUnavailable, search_pieces, where_of
 
 SUPPORTS_CUTOFF = 0.65  # to tune (Stage 3); measured: clear cases score about 1.0, unrelated ones below 0.01
+SKIP_EXTRA_ABOVE = 0.95  # clear single-hop support skips the second decision round-trip (N4.2)
 MAX_EXTRA_SEARCHES = 2
 TOP_FOR_DECISION = 10
 EXTRA_SLOTS = 3  # places in the top ten kept for each extra search's new passages
@@ -86,7 +87,12 @@ def answer_question(catalogue: Catalogue, index: SearchIndex, embedder: Embedder
     answer = Answer("nothing_found", None, [], hits, trace_id, steps=steps)
     try:
         supports = _supports(decision, question, hits, steps) if hits else 0.0
-        planned = min(EXTRA.get(_another(decision, question, hits, steps), 0), MAX_EXTRA_SEARCHES) if hits else 0
+        if hits and supports >= SKIP_EXTRA_ABOVE:
+            steps.append({"step": "decide", "question": "needs_another_search", "choice": "none",
+                          "skipped": "high support"})
+            planned = 0
+        else:
+            planned = min(EXTRA.get(_another(decision, question, hits, steps), 0), MAX_EXTRA_SEARCHES) if hits else 0
         lists = [hits]
         for n in range(planned):
             if n >= len(hits):  # no passage left to take codes and a title from

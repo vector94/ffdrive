@@ -202,3 +202,38 @@ def test_the_page_lists_the_bin_restores_from_it_and_sets_how_long_it_keeps_file
         assert client.get("/api/cleanup/bin").json()["files"] == []
         again = client.post("/api/cleanup/restore", json={"ids": [copy["id"]]})
         assert (again.status_code, again.json()["detail"]) == (409, f"mark {copy['id']} has nothing in the bin to restore")
+
+
+def test_approve_and_run_and_expedite_carry_out_without_waiting_days(db, folders, tmp_path):
+    team, home = folders
+    with app(tmp_path) as client:
+        scanned(client, folders)
+        marks = {m["path"].rsplit("/", 1)[1]: m for m in client.get("/api/cleanup/marks?status=proposed").json()}
+        copy_id, empty_id = marks["Roadmap (1).pdf"]["id"], marks["empty.txt"]["id"]
+        done = client.post("/api/cleanup/approve-and-run", json={"ids": [copy_id]}).json()
+        assert [m["id"] for m in done] == [copy_id] and done[0]["status"] == "done"
+        assert not (home / "Roadmap (1).pdf").exists()
+
+        # Standard approval waits 7 days; expedite brings it forward so /run carries it out right away.
+        client.post("/api/cleanup/approve", json={"ids": [empty_id]})
+        assert client.post("/api/cleanup/run").json() == []
+        expedited = client.post("/api/cleanup/expedite", json={"ids": [empty_id]}).json()
+        assert expedited[0]["status"] == "approved"
+        ran = client.post("/api/cleanup/run").json()
+        assert [m["id"] for m in ran] == [empty_id] and ran[0]["status"] == "done"
+
+
+def test_owner_notices_group_marks_by_owner_and_let_owner_keep_original(db, folders, tmp_path):
+    with app(tmp_path) as client:
+        scanned(client, folders)
+        notices = client.get("/api/cleanup/notices").json()
+        assert len(notices) == 1
+        notice = notices[0]
+        assert notice["files"] == 2 and "bin" in notice["message"].lower()
+        first_id, second_id = [item["mark_id"] for item in notice["items"]]
+
+        # Keeping a proposed mark declines it; keeping an approved mark cancels it (8.10).
+        client.post("/api/cleanup/approve", json={"ids": [second_id]})
+        kept = client.post("/api/cleanup/keep", json={"ids": [first_id, second_id]}).json()
+        assert [m["status"] for m in kept] == ["declined", "cancelled"]
+        assert client.get("/api/cleanup/notices").json() == []

@@ -19,8 +19,8 @@ def add_parser(commands) -> None:
     cleanup = commands.add_parser("cleanup", help="propose, approve and carry out deletions and downgrades")
     sub = cleanup.add_subparsers(dest="cleanup_command", required=True)
     propose = sub.add_parser("propose", help="find what could go or be made smaller in the scanned places")
-    propose.add_argument("--unchanged-days", type=int, default=365,
-                         help="a file not changed for this many days seems no longer important (default: 365)")
+    propose.add_argument("--unchanged-days", type=int, default=None,
+                         help="a file not changed for this many days seems no longer important (default: saved rule or 365)")
     listing = sub.add_parser("list", help="list the marks, the newest first")
     listing.add_argument("--status", choices=STATUSES, action="append",
                          help="only marks in this state; give it again for more states")
@@ -37,8 +37,24 @@ def add_parser(commands) -> None:
         command = sub.add_parser(name, help=words)
         command.add_argument("ids", type=int, nargs="+", metavar="ID")
         if name == "approve":
-            command.add_argument("--on", type=date.fromisoformat, metavar="YYYY-MM-DD",
-                                 help="the day to carry them out (default: 7 days for a deletion, 30 for a downgrade)")
+            when = command.add_mutually_exclusive_group()
+            when.add_argument("--on", type=date.fromisoformat, metavar="YYYY-MM-DD",
+                              help="the day to carry them out (default: 7 days for a deletion, 30 for a downgrade)")
+            when.add_argument("--now", action="store_true",
+                              help="make them due at once, so `ffdrive cleanup run` carries them out right away")
+    notices = sub.add_parser("notices", help="show pre-clean-up notices grouped by file owner (8.10)")
+    notices.add_argument("--owner", metavar="NAME", help="only notices for this owner")
+    keep = sub.add_parser("keep", help="keep a marked file's original untouched (declines proposed, cancels approved)")
+    keep.add_argument("ids", type=int, nargs="+", metavar="ID")
+    leaver = sub.add_parser("leaver", help="inspect or propose clean-up for a departing person's files (8.4)")
+    leaver.add_argument("--owner", metavar="NAME", help="the departing person's owner name on files")
+    leaver.add_argument("--place", metavar="NAME", help="the departing person's personal drive or folder place")
+    leaver.add_argument("--propose", action="store_true",
+                        help="add delete proposals for copies that safely exist elsewhere; never touches only copies")
+    important = sub.add_parser("important", help="lock a file as important so automatic clean-up leaves it alone (6.2)")
+    important.add_argument("path", type=Path, metavar="PATH")
+    important.add_argument("--clear", action="store_true", help="remove the important lock from the file")
+    important.add_argument("--note", metavar="TEXT", help="optional reason kept with the lock")
     sub.add_parser("stats", help="show the estimated storage freed and how many files clean-up processes")
     sub.add_parser("run", help="carry out every approved mark whose day has come, and purge what the bin has kept "
                               "long enough")
@@ -114,8 +130,39 @@ def main(catalogue, args: argparse.Namespace) -> int:
             mark = Marks(catalogue).get(args.id)
             _print([change_mark(catalogue, args.id, *_chosen(catalogue, args, mark.path), me, now)])
         elif command == "approve":
-            due = datetime.combine(args.on, time(0), UTC) if args.on else None
+            due = now if args.now else (datetime.combine(args.on, time(0), UTC) if args.on else None)
             _print(approve(catalogue, args.ids, me, now, due))
+        elif command == "notices":
+            from ffdrive.cleanup.notices import owner_notices
+
+            found_notices = owner_notices(catalogue, owner=args.owner)
+            if not found_notices:
+                print("no owner notices")
+            for index, notice in enumerate(found_notices):
+                if index:
+                    print()
+                print(notice.message)
+        elif command == "keep":
+            from ffdrive.cleanup.notices import keep_original
+
+            _print([keep_original(catalogue, mark_id, me, now) for mark_id in args.ids])
+        elif command == "leaver":
+            from ffdrive.cleanup.leaver import leaver_report, propose_leaver_cleanup
+
+            if args.propose:
+                report, added_marks = propose_leaver_cleanup(catalogue, owner=args.owner, place=args.place, by_whom=me)
+                _print_leaver(report)
+                print(f"\nProposed {len(added_marks)} clean-up mark(s):")
+                _print(added_marks)
+            else:
+                _print_leaver(leaver_report(catalogue, owner=args.owner, place=args.place))
+        elif command == "important":
+            from ffdrive.cleanup.rules import mark_file_important
+
+            updated = mark_file_important(catalogue, args.path, important=not args.clear, note=args.note,
+                                          by_whom=me, now=now)
+            state = f"important{f' ({updated.important_note})' if updated.important_note else ''}" if updated.important else "normal"
+            print(f"{updated.place_name}: {updated.path} -> {state}")
         elif command == "decline":
             _print(decline(catalogue, args.ids, me))
         elif command == "cancel":
@@ -208,3 +255,25 @@ def _print_stats(stats) -> None:
     print(f"  proposed: {_files(stats.proposed.files)}, {_stage_size(stats.proposed)}")
     print(f"  approved, waiting for their day: {_files(stats.approved.files)}, {_stage_size(stats.approved)}")
     print(f"  carried out: {_files(stats.done.files)}, {_stage_size(stats.done)}")
+
+
+def _print_leaver(report) -> None:
+    from ffdrive.core.readable import size
+
+    who = " / ".join(part for part in (report.owner, report.place) if part)
+    print(f"Leaver files for {who}: {_files(report.total_files)}, {size(report.total_bytes)}")
+    print(f"  safe to remove (copies exist elsewhere): {_files(len(report.safe_to_remove))}, "
+          f"frees {size(report.safe_freed_bytes)}")
+    for item in report.safe_to_remove:
+        marked = " [already marked]" if item.already_marked else ""
+        print(f"    {item.place_name}: {item.path} ({size(item.size_bytes)}) — {item.reason}{marked}")
+    print(f"  only copies — kept untouched for handover (N1.1): {_files(len(report.only_copies))}, "
+          f"{size(report.only_copies_bytes)}")
+    for item in report.only_copies:
+        tags = ", ".join(tag for tag, on in (("important", item.important), ("indexed", item.in_library)) if on)
+        suffix = f" [{tags}]" if tags else ""
+        print(f"    {item.place_name}: {item.path} ({size(item.size_bytes)}){suffix}")
+    if report.unreadable:
+        print(f"  unreadable — needs admin review outside ffdrive (8.8): {_files(len(report.unreadable))}")
+        for item in report.unreadable:
+            print(f"    {item.place_name}: {item.path} ({item.note or 'unreadable'})")

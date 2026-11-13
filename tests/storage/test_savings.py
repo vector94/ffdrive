@@ -232,3 +232,57 @@ def test_package_sizes_are_read_once_not_for_each_file(cat, tmp_path, monkeypatc
     recording_found(cat, tmp_path / "recordings", state="active", package_bytes=1000)
     monkeypatch.setattr(type(cat), "package_of", lambda *a: pytest.fail("a query for each file"))
     assert savings_report(cat, tmp_path / "data").by_cause["smaller versions"] == 4000
+
+
+def test_scenarios_are_monotonic_and_preserve_baseline_after_binning_and_purging(cat, samples, tmp_path):
+    from datetime import UTC, datetime, timedelta
+
+    from ffdrive.cleanup.bin import purge_due
+    from ffdrive.cleanup.carry import approve, run_due
+    from ffdrive.cleanup.marks import Marks
+    from ffdrive.cleanup.propose import refresh_proposals
+
+    now = datetime(2026, 11, 13, 10, 0, tzinfo=UTC)
+    team = place_with(tmp_path / "team", samples.pdf, samples.video)
+    home = place_with(tmp_path / "home", samples.pdf_copy)
+    scan_place(cat, team, name="Team site", kind="shared_site")
+    scan_place(cat, home, name="Personal drive", kind="personal_drive")
+    processed(cat, team / samples.video.name, package_bytes=500)
+
+    before_cleanup = savings_report(cat, tmp_path / "data")
+    assert [s.key for s in before_cleanup.scenarios] == ["duplicates_only", "balanced", "maximum"]
+    s1, s2, s3 = before_cleanup.scenarios
+    assert 0 < s1.saved_bytes <= s2.saved_bytes <= s3.saved_bytes
+    baseline = s1.before_bytes
+
+    refresh_proposals(cat, now)
+    copy_mark = next(m for m in Marks(cat).all(("proposed",)) if m.action == "delete")
+    approve(cat, [copy_mark.id], "anna", now, due_at=now)
+    run_due(cat, tmp_path / "data", now, "anna")
+
+    while_binned = savings_report(cat, tmp_path / "data")
+    assert while_binned.bin_bytes == samples.pdf_copy.stat().st_size
+    assert while_binned.cleaned_in_bin_freed_bytes == samples.pdf_copy.stat().st_size
+    assert while_binned.scenarios[0].before_bytes == baseline
+    assert while_binned.scenarios[0].saved_bytes == s1.saved_bytes
+
+    purge_due(cat, now + timedelta(days=31), "anna")
+    after_purge = savings_report(cat, tmp_path / "data")
+    assert after_purge.bin_bytes == 0 and after_purge.purged_bytes == samples.pdf_copy.stat().st_size
+    assert after_purge.scenarios[0].saved_bytes == s1.saved_bytes
+
+
+def test_compute_cost_tracks_measured_processing_runs_vs_storage_saved(cat, samples, tmp_path):
+    team = place_with(tmp_path / "team", samples.video)
+    scan_place(cat, team, name="Recordings", kind="recording_platform")
+    cid = processed(cat, team / samples.video.name, package_bytes=500)
+    cat.connection.execute(
+        "INSERT INTO process_log (content_id, run_id, at, step, event, message) VALUES "
+        "(%s, 'r1', '2026-11-13T10:00:00Z', 'speech', 'start', 'started'), "
+        "(%s, 'r1', '2026-11-13T10:00:12Z', 'package', 'done', 'finished')",
+        (cid, cid),
+    )
+    r = savings_report(cat, tmp_path / "data")
+    assert r.compute.processed_files == 1
+    assert r.compute.processing_seconds == pytest.approx(12.0)
+    assert r.compute.annual_storage_saved_eur >= 0.0

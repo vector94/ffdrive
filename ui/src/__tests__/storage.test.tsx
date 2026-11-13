@@ -376,3 +376,68 @@ test("space map switches across multiple scanned places and shows an All places 
   expect(within(map).getByRole("img", { name: "Folder size map for Personal drive" })).toBeInTheDocument();
   expect(within(map).getByText("Thesis.pdf")).toBeInTheDocument();
 });
+
+test("savings panel renders three clean-up scenarios, bin status, and processing cost vs storage saved", async () => {
+  serve(storage({
+    "/api/savings": {
+      body: {
+        before_bytes: 1_000_000_000,
+        after_bytes: 250_000_000,
+        saved_bytes: 750_000_000,
+        saved_share: 0.75,
+        by_cause: { duplicates: 300_000_000, "smaller versions": 460_000_000 },
+        own_data_bytes: 10_000_000,
+        bin_bytes: 120_000_000,
+        cleaned_in_bin_freed_bytes: 115_000_000,
+        purged_bytes: 80_000_000,
+        scenarios: [
+          {
+            key: "duplicates_only",
+            name: "Duplicates only",
+            what: "Remove duplicate copies and empty files; keep every original untouched",
+            after_bytes: 820_000_000,
+            saved_bytes: 300_000_000,
+            saved_share: 0.268,
+            estimated: false,
+          },
+          {
+            key: "balanced",
+            name: "Balanced clean-up",
+            what: "Duplicates removed plus low-importance recordings and PDFs replaced with compact versions",
+            after_bytes: 370_000_000,
+            saved_bytes: 750_000_000,
+            saved_share: 0.67,
+            estimated: true,
+          },
+          {
+            key: "maximum",
+            name: "Maximum shrinkage",
+            what: "Duplicates removed and every recording, PDF and oversized picture replaced with its compact version",
+            after_bytes: 220_000_000,
+            saved_bytes: 900_000_000,
+            saved_share: 0.804,
+            estimated: true,
+          },
+        ],
+        compute: {
+          processed_files: 3,
+          processing_seconds: 18.4,
+          estimated_total_seconds: 24.0,
+          compute_cost_eur: 0.0005,
+          annual_storage_saved_eur: 0.1875,
+        },
+      },
+    },
+  }));
+  render(<StorageView />);
+  expect(await screen.findByText("Clean-up & bin status")).toBeInTheDocument();
+  expect(screen.getByText(/120\.0 MB is waiting in the bin/)).toBeInTheDocument();
+  expect(screen.getByText(/80\.0 MB has been permanently freed from disk/)).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Three clean-up scenarios" })).toBeInTheDocument();
+  expect(screen.getByText("Duplicates only")).toBeInTheDocument();
+  expect(screen.getByText("Balanced clean-up")).toBeInTheDocument();
+  expect(screen.getByText("Maximum shrinkage")).toBeInTheDocument();
+  expect(screen.getByText("80.4%")).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Processing cost vs storage saved" })).toBeInTheDocument();
+  expect(screen.getByText(/3 files processed in 18\.4s/)).toBeInTheDocument();
+});

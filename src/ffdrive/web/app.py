@@ -24,6 +24,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from ffdrive.core import db
 from ffdrive.core.catalogue import Catalogue, SourceInUseError
 from ffdrive.search.ask import answer_question, log_search, question_trace
+from ffdrive.search.export import ExportFormat, build_clean_corpus, export_summary, format_clean_export
 from ffdrive.cleanup.propose import refresh_proposals
 from ffdrive.search.vectors import meaning_status
 from ffdrive.engines.answers.interface import AnswersUnavailable
@@ -42,11 +43,13 @@ from ffdrive.storage.tree import folder_files, place_trees
 from ffdrive.processing.versions import diff_versions, related_to, version_order
 from ffdrive.web.cleanup import CleanupRunner, cleanup_router
 from ffdrive.web.jobs import JobQueue, find_files
+from ffdrive.web.settings import settings_router
 from ffdrive.engines import Engines, configured
-from ffdrive.web.schemas import (AddReply, AskReply, AskRequest, DeleteReply, Document, DuplicateGroupReply,
-                                 FileLeafReply, ForgetReply, Health, JobReply, LibraryItem, LogEntry, PlaceTotals,
-                                 PlaceTreeReply, QuestionTrace, RelatedReply, SavingsReply, ScanReply, SearchHitReply,
-                                 SearchReply, SearchRequest, UploadReply, VersionDiffReply)
+from ffdrive.web.schemas import (AddReply, AskReply, AskRequest, DeleteReply, DemoPersonaReply, DemoPersonaRequest,
+                                 Document, DuplicateGroupReply, ExportSummaryReply, FileLeafReply, ForgetReply, Health,
+                                 JobReply, LibraryItem, LogEntry, PersonaOptionReply, PlaceTotals, PlaceTreeReply,
+                                 QuestionTrace, RelatedReply, SavingsReply, ScanReply, SearchHitReply, SearchReply,
+                                 SearchRequest, UploadReply, VersionDiffReply)
 
 UI_BUILD = Path(__file__).parent / "ui_build"  # the React app, built from ui/ and committed
 LOCAL_NAMES = ["127.0.0.1", "localhost"]  # this laptop's own names, the only ones the app answers to
@@ -64,14 +67,29 @@ class ScanRequest(BaseModel):
 
 
 def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None, database_url: str | None = None,
-               principals: frozenset[str] = frozenset({"*"}), cleanup_every_s: float = 60.0) -> FastAPI:
+               principals: frozenset[str] = frozenset({"*"}), cleanup_every_s: float = 60.0,
+               demo_personas: dict[str, frozenset[str]] | None = None,
+               enforce_library_access: bool = False) -> FastAPI:
     """The app, with `engines`, else those ffdrive.toml chooses. A search part given as None is off: with no search
     model (engines.embeddings), processing has no index step; with no answer models (engines.answers), a question gets
     the passages found and why there is no answer; with no search index (engines.search_index), nothing keeps it in
     step and search answers 503. Whoever uses the app searches as `principals`, set when it starts; never from a
-    request. "*" (open to everyone) is always among them. While the app runs, the clean-up marks that are due are
+    request unless opt-in `demo_personas` is configured at startup (where the browser can only pick among pre-named
+    personas). "*" (open to everyone) is always among them. While the app runs, the clean-up marks that are due are
     carried out every `cleanup_every_s` seconds."""
     principals = frozenset(principals) | {"*"}
+    persona_map: dict[str, frozenset[str]] | None = (
+        {name: frozenset(ps) | {"*"} for name, ps in demo_personas.items()} if demo_personas else None
+    )
+    if persona_map:
+        first_name = next(iter(persona_map))
+        active_state = {"name": first_name, "principals": persona_map[first_name]}
+    else:
+        non_wild = sorted(principals - {"*"})
+        active_state = {"name": ", ".join(non_wild) if non_wild else "Everyone", "principals": principals}
+
+    def active_principals() -> frozenset[str]:
+        return active_state["principals"]
     data_dir, out_dir = Path(data_dir).resolve(), Path(out_dir).resolve()
     engines = engines or configured()
     engines.check()  # an engine named in ffdrive.toml that has no folder stops the app at once
@@ -121,6 +139,7 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
             cat.close()
 
     app.include_router(cleanup_router(catalogue, data_dir, engines.shrink))
+    app.include_router(settings_router(catalogue))
 
     @app.exception_handler(db.DatabaseUnavailable)
     def database_unavailable(request: Request, error: db.DatabaseUnavailable) -> JSONResponse:
@@ -148,7 +167,13 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
         meaning_ok, meaning_message = meaning_status(embedder)
         services_part = {"search": "ok" if search_ok else "down", "search_message": search_message,
                          "answers": "ok" if answers_ok else "down", "answers_message": answers_message,
-                         "meaning": "ok" if meaning_ok else "off", "meaning_message": meaning_message}
+                         "meaning": "ok" if meaning_ok else "off", "meaning_message": meaning_message,
+                         "viewing_as": active_state["name"],
+                         "principals": sorted(active_principals()),
+                         "demo_personas": (
+                             [PersonaOptionReply(name=k, principals=sorted(v)) for k, v in persona_map.items()]
+                             if persona_map is not None else None
+                         )}
         try:
             with db.connect(url) as conn:
                 waiting = conn.execute("SELECT count(*) FROM outbox WHERE processed_at IS NULL").fetchone()[0]
@@ -157,6 +182,17 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
         except (psycopg.Error, OSError):
             return Health(postgres="down", message=db.unreachable_message(url), index_waiting=0, **services_part)
         return Health(postgres="ok", message="The database is running.", index_waiting=waiting, **services_part)
+
+    @app.post("/api/demo-persona", response_model=DemoPersonaReply)
+    def switch_demo_persona(request: DemoPersonaRequest):
+        if persona_map is None:
+            raise HTTPException(404, "demo persona switching is not enabled")
+        chosen = persona_map.get(request.name)
+        if chosen is None:
+            raise HTTPException(400, f"unknown demo persona: {request.name}")
+        active_state["name"] = request.name
+        active_state["principals"] = chosen
+        return {"viewing_as": active_state["name"], "principals": sorted(chosen)}
 
     @app.post("/api/add", response_model=AddReply)
     def add(request: AddRequest):
@@ -202,13 +238,29 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
     def job_list():
         return jobs.snapshot()
 
+    def _allowed_contents(cat: Catalogue) -> set[int]:
+        allowed = sorted(set(active_principals()) | {"*"})
+        return {
+            row[0]
+            for row in cat.connection.execute(
+                "SELECT content_id FROM content_access WHERE allowed_principals && %s::text[]",
+                (allowed,),
+            )
+        }
+
     @app.get("/api/items", response_model=list[LibraryItem])
     def library(response: Response, limit: int | None = Query(None, ge=1), offset: int = Query(0, ge=0),
                 cat: Catalogue = Depends(catalogue)):
-        return _page(list_items(cat, out_dir), response, limit, offset)
+        rows = list_items(cat, out_dir)
+        if enforce_library_access:
+            allowed_ids = _allowed_contents(cat)
+            rows = [item for item in rows if item["id"] in allowed_ids]
+        return _page(rows, response, limit, offset)
 
     @app.get("/api/items/{item_id}", response_model=Document)
     def document(item_id: int, cat: Catalogue = Depends(catalogue)):
+        if enforce_library_access and item_id not in _allowed_contents(cat):
+            raise HTTPException(404, "not in the library")
         try:
             kind = cat.source(item_id).kind
         except KeyError:
@@ -217,6 +269,8 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
         return document | {"item": item_row(cat, item_id, out_dir)}  # for the viewer's header
 
     def known_item(cat: Catalogue, item_id: int) -> SourceRecord:
+        if enforce_library_access and item_id not in _allowed_contents(cat):
+            raise HTTPException(404, "not in the library")
         try:
             return cat.source(item_id)
         except KeyError:
@@ -291,15 +345,16 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
             raise HTTPException(400, "type something to search for")
         if index is None:
             raise HTTPException(503, NO_INDEX)
+        who = active_principals()
         filters = SearchFilters(places=request.places, kinds=request.kinds, after=request.after,
                                 before=request.before, include_older_versions=request.include_older_versions)
         started = time.monotonic()
         try:
-            result = search_pieces(cat, index, embedder, request.query, principals=principals,
+            result = search_pieces(cat, index, embedder, request.query, principals=who,
                                    filters=filters, limit=request.limit)
         except SearchUnavailable as e:
             raise HTTPException(503, str(e)) from None
-        trace_id = log_search(cat, request.query, principals, result, started)
+        trace_id = log_search(cat, request.query, who, result, started)
         return SearchReply(hits=[hit_reply(hit) for hit in result.hits], steps=result.steps, trace_id=trace_id)
 
     @app.post("/api/ask", response_model=AskReply)
@@ -310,10 +365,11 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
             raise HTTPException(400, "type a question")
         if index is None:
             raise HTTPException(503, NO_INDEX)
+        who = active_principals()
         filters = SearchFilters(places=request.places, kinds=request.kinds, after=request.after,
                                 before=request.before, include_older_versions=request.include_older_versions)
         try:
-            answer = answer_question(cat, index, embedder, request.question, principals=principals,
+            answer = answer_question(cat, index, embedder, request.question, principals=who,
                                      decision=decision, writer=writer, filters=filters)
         except SearchUnavailable as e:
             raise HTTPException(503, str(e)) from None
@@ -325,10 +381,41 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
     def question_route(trace_id: str, cat: Catalogue = Depends(catalogue)):
         """How a search or an answer was found, step by step; never one that showed a file the caller may not
         open."""
-        trace = question_trace(cat, trace_id, principals=principals)
+        trace = question_trace(cat, trace_id, principals=active_principals())
         if trace is None:
             raise HTTPException(404, "no such question")
         return trace
+
+    @app.get("/api/export/summary", response_model=ExportSummaryReply)
+    def export_summary_route(places: list[str] | None = Query(None),
+                             kinds: list[Literal["recording", "pdf", "pptx", "document", "image"]] | None = Query(None),
+                             include_older_versions: bool = False,
+                             cat: Catalogue = Depends(catalogue)):
+        filters = SearchFilters(places=places, kinds=kinds, include_older_versions=include_older_versions)
+        return asdict(export_summary(cat, principals=active_principals(), filters=filters,
+                                     include_older_versions=include_older_versions))
+
+    @app.get("/api/export")
+    def export_route(format: ExportFormat = "jsonl",
+                     places: list[str] | None = Query(None),
+                     kinds: list[Literal["recording", "pdf", "pptx", "document", "image"]] | None = Query(None),
+                     include_older_versions: bool = False,
+                     cat: Catalogue = Depends(catalogue)):
+        filters = SearchFilters(places=places, kinds=kinds, include_older_versions=include_older_versions)
+        corpus = build_clean_corpus(cat, principals=active_principals(), filters=filters,
+                                    include_older_versions=include_older_versions)
+        body = format_clean_export(corpus, format)
+        ext = {"jsonl": "jsonl", "json": "json", "markdown": "md"}[format]
+        media = {
+            "jsonl": "application/x-ndjson; charset=utf-8",
+            "json": "application/json; charset=utf-8",
+            "markdown": "text/markdown; charset=utf-8",
+        }[format]
+        return Response(
+            content=body,
+            media_type=media,
+            headers={"Content-Disposition": f'attachment; filename="ffdrive-clean-data.{ext}"'},
+        )
 
     @app.get("/api/slides/{slide_id}/image")
     def slide_image(slide_id: int, cat: Catalogue = Depends(catalogue)):

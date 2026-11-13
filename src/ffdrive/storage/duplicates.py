@@ -57,7 +57,8 @@ def _group(rows: list[FileRow]) -> DuplicateGroup:
                           differs_in=differs_in)
 
 
-def _keep_rank(row: FileRow) -> tuple[int, bool, datetime | None, int, int]:
-    """Puts the copy to keep first: by KEEP_ORDER, then the oldest change (an unknown date after every known one),
-    then the shortest path, then the lowest file id."""
-    return (KEEP_ORDER.index(row.place_kind), row.modified_at is None, row.modified_at, len(str(row.path)), row.id)
+def _keep_rank(row: FileRow) -> tuple[bool, int, bool, datetime | None, int, int]:
+    """Puts the copy to keep first: an explicitly marked important file first (6.2), then by KEEP_ORDER, then the
+    oldest change (an unknown date after every known one), then the shortest path, then the lowest file id."""
+    return (not row.important, KEEP_ORDER.index(row.place_kind), row.modified_at is None, row.modified_at,
+            len(str(row.path)), row.id)

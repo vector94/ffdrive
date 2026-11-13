@@ -1,10 +1,11 @@
-import { HardDrive, Library, Search, Shrink } from "lucide-react";
+import { HardDrive, Library, Search, Settings2, Shrink } from "lucide-react";
 
 const VIEWS = [
   { view: "library", label: "Library", Icon: Library },
   { view: "search", label: "Search", Icon: Search },
   { view: "storage", label: "Storage", Icon: HardDrive },
   { view: "cleanup", label: "Clean-up", Icon: Shrink },
+  { view: "settings", label: "Settings", Icon: Settings2 },
 ] as const;
 
 /** The views that work today, and only those. */

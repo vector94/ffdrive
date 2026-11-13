@@ -19,8 +19,11 @@ from ffdrive.web.app import create_app
 def main() -> None:
     with tempfile.TemporaryDirectory() as folder:
         app = create_app(data_dir=Path(folder), out_dir=Path(folder) / "out")
-        json.dump(app.openapi(), sys.stdout, indent=2, sort_keys=True)
-        sys.stdout.write("\n")
+        rendered = json.dumps(app.openapi(), indent=2, sort_keys=True) + "\n"
+        if len(sys.argv) > 1:
+            Path(sys.argv[1]).write_text(rendered, encoding="utf-8")
+        else:
+            sys.stdout.write(rendered)
 
 
 if __name__ == "__main__":

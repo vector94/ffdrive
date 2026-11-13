@@ -15,10 +15,13 @@ from pydantic import BaseModel
 from ffdrive.engines.shrink.interface import Shrinker
 from ffdrive.core.catalogue import Catalogue
 from ffdrive.cleanup.bin import bin_days, held, held_bytes, restore, set_bin_days
-from ffdrive.cleanup.carry import CleanupRefused, approve, cancel, decline, run_due
+from ffdrive.cleanup.carry import CleanupRefused, approve, cancel, decline, expedite, run_due
 from ffdrive.cleanup.groups import proposal_groups
+from ffdrive.cleanup.leaver import LeaverReport, leaver_report, leaver_targets, propose_leaver_cleanup
 from ffdrive.cleanup.marks import Mark, Marks, describe
+from ffdrive.cleanup.notices import keep_original, owner_notices
 from ffdrive.cleanup.propose import MarkRefused, admin_proposal, change_mark, mark_choices, refresh_proposals
+from ffdrive.cleanup.rules import important_files, mark_file_important
 from ffdrive.cleanup.stats import cleanup_stats
 from ffdrive.core.db import DatabaseUnavailable
 
@@ -36,7 +39,7 @@ class MarkReply(BaseModel):
     what: str  # what it does in plain words, such as "shrink to 720p"; people never see the level's name
     keep_path: str | None
     size_bytes: int  # the file's size when it was marked
-    why: Literal["copy", "empty", "large", "unchanged", "admin"]
+    why: Literal["copy", "empty", "large", "unchanged", "admin", "leaver"]
     reason: str
     effects: str
     freed_bytes: int
@@ -101,6 +104,120 @@ class MarkIds(BaseModel):
 
 class ApproveRequest(MarkIds):
     due_on: date | None = None  # left out: a deletion waits 7 days, a downgrade 30
+    now: bool = False  # True: due right now, so clean-up can carry them out at once
+
+
+class NoticeItemReply(BaseModel):
+    mark_id: int
+    path: str
+    place_name: str
+    action: Literal["delete", "downgrade"]
+    what: str
+    effects: str
+    keep_path: str | None
+    freed_bytes: int
+    freed_estimated: bool
+    status: Literal["proposed", "approved"]
+    due_at: datetime | None
+
+
+class OwnerNoticeReply(BaseModel):
+    owner: str
+    files: int
+    downgrades: int
+    deletions: int
+    freed_bytes: int
+    freed_estimated: bool
+    earliest_due_at: datetime | None
+    items: list[NoticeItemReply]
+    message: str
+
+
+class OwnerTargetReply(BaseModel):
+    owner: str
+    files: int
+    bytes: int
+
+
+class PlaceTargetReply(BaseModel):
+    name: str
+    kind: str
+    files: int
+    bytes: int
+
+
+class LeaverTargetsReply(BaseModel):
+    owners: list[OwnerTargetReply]
+    places: list[PlaceTargetReply]
+
+
+class LeaverSafeCopyReply(BaseModel):
+    file_id: int
+    path: str
+    place_name: str
+    size_bytes: int
+    sha256: str | None
+    keep_file_id: int | None
+    keep_path: str | None
+    keep_place: str | None
+    reason: str
+    already_marked: bool
+
+
+class LeaverOnlyCopyReply(BaseModel):
+    file_id: int
+    path: str
+    place_name: str
+    size_bytes: int
+    content_id: int | None
+    in_library: bool
+    important: bool
+
+
+class LeaverUnreadableReply(BaseModel):
+    file_id: int
+    path: str
+    place_name: str
+    size_bytes: int
+    note: str | None
+
+
+class LeaverReportReply(BaseModel):
+    owner: str | None
+    place: str | None
+    total_files: int
+    total_bytes: int
+    safe_to_remove: list[LeaverSafeCopyReply]
+    safe_freed_bytes: int
+    only_copies: list[LeaverOnlyCopyReply]
+    only_copies_bytes: int
+    unreadable: list[LeaverUnreadableReply]
+
+
+class LeaverProposeRequest(BaseModel):
+    owner: str | None = None
+    place: str | None = None
+
+
+class LeaverProposeReply(BaseModel):
+    report: LeaverReportReply
+    added: list[MarkReply]
+
+
+class ImportantRequest(BaseModel):
+    path: str
+    important: bool = True
+    note: str | None = None
+
+
+class ImportantFileReply(BaseModel):
+    file_id: int
+    path: str
+    place_name: str
+    size_bytes: int
+    owner: str | None
+    important: bool
+    important_note: str | None
 
 
 class MarkRequest(BaseModel):
@@ -241,8 +358,99 @@ def cleanup_router(catalogue: Callable[[], Iterator[Catalogue]], data_dir: Path,
 
     @router.post("/approve", response_model=list[MarkReply])
     def approve_marks(request: ApproveRequest, cat: Catalogue = Depends(catalogue)):
-        due = datetime.combine(request.due_on, time(0), UTC) if request.due_on else None
-        return changed(lambda c, ids: approve(c, ids, me, datetime.now(UTC), due), request.ids, cat)
+        now = datetime.now(UTC)
+        due = now if request.now else (datetime.combine(request.due_on, time(0), UTC) if request.due_on else None)
+        return changed(lambda c, ids: approve(c, ids, me, now, due), request.ids, cat)
+
+    @router.post("/approve-and-run", response_model=list[MarkReply])
+    def approve_and_run(request: MarkIds, cat: Catalogue = Depends(catalogue)):
+        now = datetime.now(UTC)
+        changed(lambda c, ids: approve(c, ids, me, now, now), request.ids, cat)
+        try:
+            return [_reply(mark) for mark in run_due(cat, data_dir, now, me, shrink=shrink)]
+        except CleanupRefused as refused:
+            raise HTTPException(409, refused.reason) from None
+
+    @router.post("/expedite", response_model=list[MarkReply])
+    def expedite_marks(request: MarkIds, cat: Catalogue = Depends(catalogue)):
+        return changed(lambda c, ids: expedite(c, ids, me, datetime.now(UTC)), request.ids, cat)
+
+    @router.get("/notices", response_model=list[OwnerNoticeReply])
+    def notices(owner: str | None = Query(None), cat: Catalogue = Depends(catalogue)):
+        return [
+            {
+                "owner": n.owner,
+                "files": n.files,
+                "downgrades": n.downgrades,
+                "deletions": n.deletions,
+                "freed_bytes": n.freed_bytes,
+                "freed_estimated": n.freed_estimated,
+                "earliest_due_at": n.earliest_due_at,
+                "message": n.message,
+                "items": [
+                    {
+                        "mark_id": i.mark_id,
+                        "path": str(i.path),
+                        "place_name": i.place_name,
+                        "action": i.action,
+                        "what": i.what,
+                        "effects": i.effects,
+                        "keep_path": str(i.keep_path) if i.keep_path else None,
+                        "freed_bytes": i.freed_bytes,
+                        "freed_estimated": i.freed_estimated,
+                        "status": i.status,
+                        "due_at": i.due_at,
+                    }
+                    for i in n.items
+                ],
+            }
+            for n in owner_notices(cat, owner=owner)
+        ]
+
+    @router.post("/keep", response_model=list[MarkReply])
+    def keep_marks(request: MarkIds, cat: Catalogue = Depends(catalogue)):
+        now = datetime.now(UTC)
+
+        def _keep_all(c: Catalogue, ids: list[int]) -> list[Mark]:
+            with c.transaction():
+                return [keep_original(c, mark_id, me, now) for mark_id in ids]
+
+        return changed(_keep_all, request.ids, cat)
+
+    @router.get("/leaver/targets", response_model=LeaverTargetsReply)
+    def leaver_targets_(cat: Catalogue = Depends(catalogue)):
+        return asdict(leaver_targets(cat))
+
+    @router.get("/leaver", response_model=LeaverReportReply)
+    def leaver_(owner: str | None = Query(None), place: str | None = Query(None),
+                cat: Catalogue = Depends(catalogue)):
+        try:
+            return _leaver_reply(leaver_report(cat, owner=owner, place=place))
+        except ValueError as wrong:
+            raise HTTPException(400, str(wrong)) from None
+
+    @router.post("/leaver/propose", response_model=LeaverProposeReply)
+    def leaver_propose_(request: LeaverProposeRequest, cat: Catalogue = Depends(catalogue)):
+        try:
+            report, added = propose_leaver_cleanup(cat, owner=request.owner, place=request.place, by_whom=me)
+        except ValueError as wrong:
+            raise HTTPException(400, str(wrong)) from None
+        return {"report": _leaver_reply(report), "added": [_reply(mark) for mark in added]}
+
+    @router.get("/important", response_model=list[ImportantFileReply])
+    def list_important_(cat: Catalogue = Depends(catalogue)):
+        return [_important_reply(row) for row in important_files(cat)]
+
+    @router.post("/important", response_model=ImportantFileReply)
+    def set_important_(request: ImportantRequest, cat: Catalogue = Depends(catalogue)):
+        try:
+            updated = mark_file_important(
+                cat, Path(request.path), important=request.important, note=request.note, by_whom=me,
+                now=datetime.now(UTC),
+            )
+        except MarkRefused as refused:
+            raise HTTPException(409, refused.reason) from None
+        return _important_reply(updated)
 
     @router.post("/decline", response_model=list[MarkReply])
     def decline_marks(request: MarkIds, cat: Catalogue = Depends(catalogue)):
@@ -291,6 +499,66 @@ def _reply(mark: Mark) -> dict:
             "approved_by": mark.approved_by, "approved_at": mark.approved_at, "due_at": mark.due_at,
             "finished_at": mark.finished_at, "outcome": mark.outcome, "changed_by": mark.changed_by,
             "changed_at": mark.changed_at}
+
+
+def _leaver_reply(report: LeaverReport) -> dict:
+    return {
+        "owner": report.owner,
+        "place": report.place,
+        "total_files": report.total_files,
+        "total_bytes": report.total_bytes,
+        "safe_freed_bytes": report.safe_freed_bytes,
+        "only_copies_bytes": report.only_copies_bytes,
+        "safe_to_remove": [
+            {
+                "file_id": s.file_id,
+                "path": str(s.path),
+                "place_name": s.place_name,
+                "size_bytes": s.size_bytes,
+                "sha256": s.sha256,
+                "keep_file_id": s.keep_file_id,
+                "keep_path": str(s.keep_path) if s.keep_path else None,
+                "keep_place": s.keep_place,
+                "reason": s.reason,
+                "already_marked": s.already_marked,
+            }
+            for s in report.safe_to_remove
+        ],
+        "only_copies": [
+            {
+                "file_id": o.file_id,
+                "path": str(o.path),
+                "place_name": o.place_name,
+                "size_bytes": o.size_bytes,
+                "content_id": o.content_id,
+                "in_library": o.in_library,
+                "important": o.important,
+            }
+            for o in report.only_copies
+        ],
+        "unreadable": [
+            {
+                "file_id": u.file_id,
+                "path": str(u.path),
+                "place_name": u.place_name,
+                "size_bytes": u.size_bytes,
+                "note": u.note,
+            }
+            for u in report.unreadable
+        ],
+    }
+
+
+def _important_reply(row) -> dict:
+    return {
+        "file_id": row.id,
+        "path": str(row.path),
+        "place_name": row.place_name,
+        "size_bytes": row.size_bytes,
+        "owner": row.owner,
+        "important": row.important,
+        "important_note": row.important_note,
+    }
 
 
 class CleanupRunner:

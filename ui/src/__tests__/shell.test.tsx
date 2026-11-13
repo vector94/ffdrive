@@ -40,7 +40,7 @@ test("the menu shows only the views that work", () => {
   render(<App />);
   const menu = screen.getByRole("navigation", { name: "Views" });
   expect(within(menu).getAllByRole("link").map((link) => link.textContent))
-    .toEqual(["Library", "Search", "Storage", "Clean-up"]);
+    .toEqual(["Library", "Search", "Storage", "Clean-up", "Settings"]);
 });
 
 test("a stopped database is explained, with the command", async () => {
@@ -154,4 +154,42 @@ test("moving to another view puts the keyboard on its heading", async () => {
     window.dispatchEvent(new HashChangeEvent("hashchange"));
   });
   await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Storage" })).toHaveFocus());
+});
+
+test("when demo personas are enabled, switching Viewing as updates the active persona live", async () => {
+  let viewingAs = "Guest";
+  const personas = [
+    { name: "Guest", principals: [] },
+    { name: "HR Lead", principals: ["hr-lead"] },
+  ];
+  const fetch = serveRoutes((url, init) => {
+    if (url.pathname === "/api/health") {
+      return {
+        body: {
+          postgres: "ok",
+          message: "The database is running.",
+          viewing_as: viewingAs,
+          principals: viewingAs === "HR Lead" ? ["hr-lead"] : [],
+          demo_personas: personas,
+        },
+      };
+    }
+    if (url.pathname === "/api/demo-persona" && init?.method === "POST") {
+      const requested = JSON.parse(String(init.body)).name as string;
+      viewingAs = requested;
+      return { body: { viewing_as: viewingAs, principals: ["hr-lead"] } };
+    }
+    if (url.pathname === "/api/savings") return { body: SAVINGS };
+    if (url.pathname === "/api/jobs") return { body: [] };
+    if (url.pathname === "/api/items") return { body: [] };
+    return undefined;
+  });
+  const user = userEvent.setup();
+  render(<App />);
+  const switcher = await screen.findByRole("combobox", { name: "Viewing as" });
+  expect(switcher).toHaveValue("Guest");
+  await user.selectOptions(switcher, "HR Lead");
+  await waitFor(() => expect(switcher).toHaveValue("HR Lead"));
+  const sent = fetch.mock.calls.find(([input]) => String(input).endsWith("/api/demo-persona"));
+  expect(JSON.parse(String(sent?.[1]?.body))).toEqual({ name: "HR Lead" });
 });

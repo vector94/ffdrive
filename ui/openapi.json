@@ -67,6 +67,11 @@
             },
             "title": "Ids",
             "type": "array"
+          },
+          "now": {
+            "default": false,
+            "title": "Now",
+            "type": "boolean"
           }
         },
         "required": [
@@ -617,6 +622,39 @@
         "title": "CleanupStatsReply",
         "type": "object"
       },
+      "ComputeCostReply": {
+        "properties": {
+          "annual_storage_saved_eur": {
+            "title": "Annual Storage Saved Eur",
+            "type": "number"
+          },
+          "compute_cost_eur": {
+            "title": "Compute Cost Eur",
+            "type": "number"
+          },
+          "estimated_total_seconds": {
+            "title": "Estimated Total Seconds",
+            "type": "number"
+          },
+          "processed_files": {
+            "title": "Processed Files",
+            "type": "integer"
+          },
+          "processing_seconds": {
+            "title": "Processing Seconds",
+            "type": "number"
+          }
+        },
+        "required": [
+          "processed_files",
+          "processing_seconds",
+          "estimated_total_seconds",
+          "compute_cost_eur",
+          "annual_storage_saved_eur"
+        ],
+        "title": "ComputeCostReply",
+        "type": "object"
+      },
       "CopyReply": {
         "description": "Where one copy of a file is.",
         "properties": {
@@ -658,6 +696,40 @@
           "deleted"
         ],
         "title": "DeleteReply",
+        "type": "object"
+      },
+      "DemoPersonaReply": {
+        "properties": {
+          "principals": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Principals",
+            "type": "array"
+          },
+          "viewing_as": {
+            "title": "Viewing As",
+            "type": "string"
+          }
+        },
+        "required": [
+          "viewing_as",
+          "principals"
+        ],
+        "title": "DemoPersonaReply",
+        "type": "object"
+      },
+      "DemoPersonaRequest": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "DemoPersonaRequest",
         "type": "object"
       },
       "DiffCounts": {
@@ -900,12 +972,55 @@
         "title": "DuplicateProposalsReply",
         "type": "object"
       },
+      "ExportSummaryReply": {
+        "properties": {
+          "deduplicated_file_copies": {
+            "title": "Deduplicated File Copies",
+            "type": "integer"
+          },
+          "deduplicated_slide_uses": {
+            "title": "Deduplicated Slide Uses",
+            "type": "integer"
+          },
+          "items": {
+            "title": "Items",
+            "type": "integer"
+          },
+          "passages": {
+            "title": "Passages",
+            "type": "integer"
+          },
+          "superseded_passages_skipped": {
+            "title": "Superseded Passages Skipped",
+            "type": "integer"
+          },
+          "unique_slides": {
+            "title": "Unique Slides",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "passages",
+          "unique_slides",
+          "deduplicated_slide_uses",
+          "deduplicated_file_copies",
+          "superseded_passages_skipped"
+        ],
+        "title": "ExportSummaryReply",
+        "type": "object"
+      },
       "FileLeafReply": {
         "description": "A file in the folder map.",
         "properties": {
           "bytes": {
             "title": "Bytes",
             "type": "integer"
+          },
+          "important": {
+            "default": false,
+            "title": "Important",
+            "type": "boolean"
           },
           "kind": {
             "enum": [
@@ -1152,6 +1267,20 @@
             "title": "Answers Message",
             "type": "string"
           },
+          "demo_personas": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PersonaOptionReply"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Demo Personas"
+          },
           "index_waiting": {
             "title": "Index Waiting",
             "type": "integer"
@@ -1180,6 +1309,16 @@
             "title": "Postgres",
             "type": "string"
           },
+          "principals": {
+            "default": [
+              "*"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "title": "Principals",
+            "type": "array"
+          },
           "search": {
             "enum": [
               "ok",
@@ -1190,6 +1329,11 @@
           },
           "search_message": {
             "title": "Search Message",
+            "type": "string"
+          },
+          "viewing_as": {
+            "default": "Everyone",
+            "title": "Viewing As",
             "type": "string"
           }
         },
@@ -1235,6 +1379,92 @@
           "detail"
         ],
         "title": "HistoryReply",
+        "type": "object"
+      },
+      "ImportantFileReply": {
+        "properties": {
+          "file_id": {
+            "title": "File Id",
+            "type": "integer"
+          },
+          "important": {
+            "title": "Important",
+            "type": "boolean"
+          },
+          "important_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Important Note"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "place_name": {
+            "title": "Place Name",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "file_id",
+          "path",
+          "place_name",
+          "size_bytes",
+          "owner",
+          "important",
+          "important_note"
+        ],
+        "title": "ImportantFileReply",
+        "type": "object"
+      },
+      "ImportantRequest": {
+        "properties": {
+          "important": {
+            "default": true,
+            "title": "Important",
+            "type": "boolean"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "title": "ImportantRequest",
         "type": "object"
       },
       "JobReply": {
@@ -1381,6 +1611,330 @@
           "bytes"
         ],
         "title": "KindTotals",
+        "type": "object"
+      },
+      "LeaverOnlyCopyReply": {
+        "properties": {
+          "content_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Id"
+          },
+          "file_id": {
+            "title": "File Id",
+            "type": "integer"
+          },
+          "important": {
+            "title": "Important",
+            "type": "boolean"
+          },
+          "in_library": {
+            "title": "In Library",
+            "type": "boolean"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "place_name": {
+            "title": "Place Name",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "file_id",
+          "path",
+          "place_name",
+          "size_bytes",
+          "content_id",
+          "in_library",
+          "important"
+        ],
+        "title": "LeaverOnlyCopyReply",
+        "type": "object"
+      },
+      "LeaverProposeReply": {
+        "properties": {
+          "added": {
+            "items": {
+              "$ref": "#/components/schemas/MarkReply"
+            },
+            "title": "Added",
+            "type": "array"
+          },
+          "report": {
+            "$ref": "#/components/schemas/LeaverReportReply"
+          }
+        },
+        "required": [
+          "report",
+          "added"
+        ],
+        "title": "LeaverProposeReply",
+        "type": "object"
+      },
+      "LeaverProposeRequest": {
+        "properties": {
+          "owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner"
+          },
+          "place": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Place"
+          }
+        },
+        "title": "LeaverProposeRequest",
+        "type": "object"
+      },
+      "LeaverReportReply": {
+        "properties": {
+          "only_copies": {
+            "items": {
+              "$ref": "#/components/schemas/LeaverOnlyCopyReply"
+            },
+            "title": "Only Copies",
+            "type": "array"
+          },
+          "only_copies_bytes": {
+            "title": "Only Copies Bytes",
+            "type": "integer"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner"
+          },
+          "place": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Place"
+          },
+          "safe_freed_bytes": {
+            "title": "Safe Freed Bytes",
+            "type": "integer"
+          },
+          "safe_to_remove": {
+            "items": {
+              "$ref": "#/components/schemas/LeaverSafeCopyReply"
+            },
+            "title": "Safe To Remove",
+            "type": "array"
+          },
+          "total_bytes": {
+            "title": "Total Bytes",
+            "type": "integer"
+          },
+          "total_files": {
+            "title": "Total Files",
+            "type": "integer"
+          },
+          "unreadable": {
+            "items": {
+              "$ref": "#/components/schemas/LeaverUnreadableReply"
+            },
+            "title": "Unreadable",
+            "type": "array"
+          }
+        },
+        "required": [
+          "owner",
+          "place",
+          "total_files",
+          "total_bytes",
+          "safe_to_remove",
+          "safe_freed_bytes",
+          "only_copies",
+          "only_copies_bytes",
+          "unreadable"
+        ],
+        "title": "LeaverReportReply",
+        "type": "object"
+      },
+      "LeaverSafeCopyReply": {
+        "properties": {
+          "already_marked": {
+            "title": "Already Marked",
+            "type": "boolean"
+          },
+          "file_id": {
+            "title": "File Id",
+            "type": "integer"
+          },
+          "keep_file_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keep File Id"
+          },
+          "keep_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keep Path"
+          },
+          "keep_place": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keep Place"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "place_name": {
+            "title": "Place Name",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sha256"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "file_id",
+          "path",
+          "place_name",
+          "size_bytes",
+          "sha256",
+          "keep_file_id",
+          "keep_path",
+          "keep_place",
+          "reason",
+          "already_marked"
+        ],
+        "title": "LeaverSafeCopyReply",
+        "type": "object"
+      },
+      "LeaverTargetsReply": {
+        "properties": {
+          "owners": {
+            "items": {
+              "$ref": "#/components/schemas/OwnerTargetReply"
+            },
+            "title": "Owners",
+            "type": "array"
+          },
+          "places": {
+            "items": {
+              "$ref": "#/components/schemas/PlaceTargetReply"
+            },
+            "title": "Places",
+            "type": "array"
+          }
+        },
+        "required": [
+          "owners",
+          "places"
+        ],
+        "title": "LeaverTargetsReply",
+        "type": "object"
+      },
+      "LeaverUnreadableReply": {
+        "properties": {
+          "file_id": {
+            "title": "File Id",
+            "type": "integer"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "place_name": {
+            "title": "Place Name",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "file_id",
+          "path",
+          "place_name",
+          "size_bytes",
+          "note"
+        ],
+        "title": "LeaverUnreadableReply",
         "type": "object"
       },
       "LogEntry": {
@@ -1635,7 +2189,8 @@
               "empty",
               "large",
               "unchanged",
-              "admin"
+              "admin",
+              "leaver"
             ],
             "title": "Why",
             "type": "string"
@@ -1724,6 +2279,179 @@
           "action"
         ],
         "title": "MarkRequest",
+        "type": "object"
+      },
+      "NoticeItemReply": {
+        "properties": {
+          "action": {
+            "enum": [
+              "delete",
+              "downgrade"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "due_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due At"
+          },
+          "effects": {
+            "title": "Effects",
+            "type": "string"
+          },
+          "freed_bytes": {
+            "title": "Freed Bytes",
+            "type": "integer"
+          },
+          "freed_estimated": {
+            "title": "Freed Estimated",
+            "type": "boolean"
+          },
+          "keep_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keep Path"
+          },
+          "mark_id": {
+            "title": "Mark Id",
+            "type": "integer"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "place_name": {
+            "title": "Place Name",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "proposed",
+              "approved"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "what": {
+            "title": "What",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mark_id",
+          "path",
+          "place_name",
+          "action",
+          "what",
+          "effects",
+          "keep_path",
+          "freed_bytes",
+          "freed_estimated",
+          "status",
+          "due_at"
+        ],
+        "title": "NoticeItemReply",
+        "type": "object"
+      },
+      "OwnerNoticeReply": {
+        "properties": {
+          "deletions": {
+            "title": "Deletions",
+            "type": "integer"
+          },
+          "downgrades": {
+            "title": "Downgrades",
+            "type": "integer"
+          },
+          "earliest_due_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Earliest Due At"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "freed_bytes": {
+            "title": "Freed Bytes",
+            "type": "integer"
+          },
+          "freed_estimated": {
+            "title": "Freed Estimated",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/NoticeItemReply"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "owner": {
+            "title": "Owner",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "files",
+          "downgrades",
+          "deletions",
+          "freed_bytes",
+          "freed_estimated",
+          "earliest_due_at",
+          "items",
+          "message"
+        ],
+        "title": "OwnerNoticeReply",
+        "type": "object"
+      },
+      "OwnerTargetReply": {
+        "properties": {
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "owner": {
+            "title": "Owner",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "files",
+          "bytes"
+        ],
+        "title": "OwnerTargetReply",
         "type": "object"
       },
       "PdfDocument": {
@@ -1831,6 +2559,27 @@
         "title": "PdfSource",
         "type": "object"
       },
+      "PersonaOptionReply": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "principals": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Principals",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "principals"
+        ],
+        "title": "PersonaOptionReply",
+        "type": "object"
+      },
       "PictureSource": {
         "properties": {
           "picture": {
@@ -1843,6 +2592,118 @@
           "picture"
         ],
         "title": "PictureSource",
+        "type": "object"
+      },
+      "PlaceAccessReply": {
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "principals": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Principals",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "principals"
+        ],
+        "title": "PlaceAccessReply",
+        "type": "object"
+      },
+      "PlaceAccessRequest": {
+        "properties": {
+          "affected_contents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Affected Contents"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "principals": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Principals",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "principals"
+        ],
+        "title": "PlaceAccessRequest",
+        "type": "object"
+      },
+      "PlaceAccessUpdatedReply": {
+        "properties": {
+          "affected_contents": {
+            "title": "Affected Contents",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "principals": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Principals",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "principals",
+          "affected_contents"
+        ],
+        "title": "PlaceAccessUpdatedReply",
+        "type": "object"
+      },
+      "PlaceTargetReply": {
+        "properties": {
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "files",
+          "bytes"
+        ],
+        "title": "PlaceTargetReply",
         "type": "object"
       },
       "PlaceTotals": {
@@ -2275,6 +3136,146 @@
         "title": "RelatedReply",
         "type": "object"
       },
+      "RulesPreviewReply": {
+        "properties": {
+          "protected_bytes": {
+            "title": "Protected Bytes",
+            "type": "integer"
+          },
+          "protected_files": {
+            "title": "Protected Files",
+            "type": "integer"
+          },
+          "would_propose_bytes": {
+            "title": "Would Propose Bytes",
+            "type": "integer"
+          },
+          "would_propose_files": {
+            "title": "Would Propose Files",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "would_propose_files",
+          "would_propose_bytes",
+          "protected_files",
+          "protected_bytes"
+        ],
+        "title": "RulesPreviewReply",
+        "type": "object"
+      },
+      "RulesReply": {
+        "properties": {
+          "important_globs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Important Globs",
+            "type": "array"
+          },
+          "large_bytes": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Large Bytes",
+            "type": "object"
+          },
+          "leave_alone_from": {
+            "title": "Leave Alone From",
+            "type": "number"
+          },
+          "protected_places": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Protected Places",
+            "type": "array"
+          },
+          "unchanged_days": {
+            "title": "Unchanged Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "unchanged_days",
+          "leave_alone_from",
+          "large_bytes",
+          "protected_places",
+          "important_globs"
+        ],
+        "title": "RulesReply",
+        "type": "object"
+      },
+      "RulesRequest": {
+        "properties": {
+          "important_globs": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Important Globs"
+          },
+          "large_bytes": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Large Bytes"
+          },
+          "leave_alone_from": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leave Alone From"
+          },
+          "protected_places": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Protected Places"
+          },
+          "unchanged_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unchanged Days"
+          }
+        },
+        "title": "RulesRequest",
+        "type": "object"
+      },
       "SavingsReply": {
         "properties": {
           "after_bytes": {
@@ -2285,12 +3286,25 @@
             "title": "Before Bytes",
             "type": "integer"
           },
+          "bin_bytes": {
+            "default": 0,
+            "title": "Bin Bytes",
+            "type": "integer"
+          },
           "by_cause": {
             "additionalProperties": {
               "type": "integer"
             },
             "title": "By Cause",
             "type": "object"
+          },
+          "cleaned_in_bin_freed_bytes": {
+            "default": 0,
+            "title": "Cleaned In Bin Freed Bytes",
+            "type": "integer"
+          },
+          "compute": {
+            "$ref": "#/components/schemas/ComputeCostReply"
           },
           "files": {
             "anyOf": [
@@ -2310,6 +3324,11 @@
             "title": "Own Data Bytes",
             "type": "integer"
           },
+          "purged_bytes": {
+            "default": 0,
+            "title": "Purged Bytes",
+            "type": "integer"
+          },
           "saved_bytes": {
             "title": "Saved Bytes",
             "type": "integer"
@@ -2317,6 +3336,14 @@
           "saved_share": {
             "title": "Saved Share",
             "type": "number"
+          },
+          "scenarios": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ScenarioSavingReply"
+            },
+            "title": "Scenarios",
+            "type": "array"
           }
         },
         "required": [
@@ -2325,7 +3352,8 @@
           "saved_bytes",
           "saved_share",
           "by_cause",
-          "own_data_bytes"
+          "own_data_bytes",
+          "compute"
         ],
         "title": "SavingsReply",
         "type": "object"
@@ -2437,6 +3465,59 @@
           "name"
         ],
         "title": "ScanRequest",
+        "type": "object"
+      },
+      "ScenarioSavingReply": {
+        "properties": {
+          "after_bytes": {
+            "title": "After Bytes",
+            "type": "integer"
+          },
+          "before_bytes": {
+            "title": "Before Bytes",
+            "type": "integer"
+          },
+          "estimated": {
+            "title": "Estimated",
+            "type": "boolean"
+          },
+          "key": {
+            "enum": [
+              "duplicates_only",
+              "balanced",
+              "maximum"
+            ],
+            "title": "Key",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "saved_bytes": {
+            "title": "Saved Bytes",
+            "type": "integer"
+          },
+          "saved_share": {
+            "title": "Saved Share",
+            "type": "number"
+          },
+          "what": {
+            "title": "What",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "what",
+          "before_bytes",
+          "after_bytes",
+          "saved_bytes",
+          "saved_share",
+          "estimated"
+        ],
+        "title": "ScenarioSavingReply",
         "type": "object"
       },
       "SearchHitReply": {
@@ -2807,6 +3888,30 @@
           "speaker"
         ],
         "title": "SentenceReply",
+        "type": "object"
+      },
+      "SettingsReply": {
+        "properties": {
+          "bin_days": {
+            "$ref": "#/components/schemas/BinDays"
+          },
+          "places": {
+            "items": {
+              "$ref": "#/components/schemas/PlaceAccessReply"
+            },
+            "title": "Places",
+            "type": "array"
+          },
+          "rules": {
+            "$ref": "#/components/schemas/RulesReply"
+          }
+        },
+        "required": [
+          "rules",
+          "bin_days",
+          "places"
+        ],
+        "title": "SettingsReply",
         "type": "object"
       },
       "SharedReply": {
@@ -3371,6 +4476,48 @@
         "summary": "Approve Marks"
       }
     },
+    "/api/cleanup/approve-and-run": {
+      "post": {
+        "operationId": "approve_and_run_api_cleanup_approve_and_run_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarkIds"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MarkReply"
+                  },
+                  "title": "Response Approve And Run Api Cleanup Approve And Run Post",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve And Run"
+      }
+    },
     "/api/cleanup/bin": {
       "get": {
         "operationId": "bin__api_cleanup_bin_get",
@@ -3509,6 +4656,266 @@
           }
         },
         "summary": "Decline Marks"
+      }
+    },
+    "/api/cleanup/expedite": {
+      "post": {
+        "operationId": "expedite_marks_api_cleanup_expedite_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarkIds"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MarkReply"
+                  },
+                  "title": "Response Expedite Marks Api Cleanup Expedite Post",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Expedite Marks"
+      }
+    },
+    "/api/cleanup/important": {
+      "get": {
+        "operationId": "list_important__api_cleanup_important_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ImportantFileReply"
+                  },
+                  "title": "Response List Important  Api Cleanup Important Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Important "
+      },
+      "post": {
+        "operationId": "set_important__api_cleanup_important_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportantRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportantFileReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Important "
+      }
+    },
+    "/api/cleanup/keep": {
+      "post": {
+        "operationId": "keep_marks_api_cleanup_keep_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarkIds"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MarkReply"
+                  },
+                  "title": "Response Keep Marks Api Cleanup Keep Post",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Keep Marks"
+      }
+    },
+    "/api/cleanup/leaver": {
+      "get": {
+        "operationId": "leaver__api_cleanup_leaver_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "owner",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Owner"
+            }
+          },
+          {
+            "in": "query",
+            "name": "place",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Place"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeaverReportReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Leaver "
+      }
+    },
+    "/api/cleanup/leaver/propose": {
+      "post": {
+        "operationId": "leaver_propose__api_cleanup_leaver_propose_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeaverProposeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeaverProposeReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Leaver Propose "
+      }
+    },
+    "/api/cleanup/leaver/targets": {
+      "get": {
+        "operationId": "leaver_targets__api_cleanup_leaver_targets_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeaverTargetsReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Leaver Targets "
       }
     },
     "/api/cleanup/marks": {
@@ -3745,6 +5152,56 @@
         "summary": "History"
       }
     },
+    "/api/cleanup/notices": {
+      "get": {
+        "operationId": "notices_api_cleanup_notices_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "owner",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Owner"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/OwnerNoticeReply"
+                  },
+                  "title": "Response Notices Api Cleanup Notices Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Notices"
+      }
+    },
     "/api/cleanup/proposals": {
       "get": {
         "operationId": "proposals_api_cleanup_proposals_get",
@@ -3863,6 +5320,44 @@
         "summary": "Stats"
       }
     },
+    "/api/demo-persona": {
+      "post": {
+        "operationId": "switch_demo_persona_api_demo_persona_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DemoPersonaRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoPersonaReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Switch Demo Persona"
+      }
+    },
     "/api/duplicates": {
       "get": {
         "operationId": "duplicates_api_duplicates_get",
@@ -3923,6 +5418,189 @@
           }
         },
         "summary": "Duplicates"
+      }
+    },
+    "/api/export": {
+      "get": {
+        "operationId": "export_route_api_export_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "jsonl",
+              "enum": [
+                "jsonl",
+                "json",
+                "markdown"
+              ],
+              "title": "Format",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "places",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Places"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kinds",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "enum": [
+                      "recording",
+                      "pdf",
+                      "pptx",
+                      "document",
+                      "image"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kinds"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_older_versions",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Older Versions",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Route"
+      }
+    },
+    "/api/export/summary": {
+      "get": {
+        "operationId": "export_summary_route_api_export_summary_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "places",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Places"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kinds",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "enum": [
+                      "recording",
+                      "pdf",
+                      "pptx",
+                      "document",
+                      "image"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kinds"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_older_versions",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Older Versions",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportSummaryReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Summary Route"
       }
     },
     "/api/health": {
@@ -4525,6 +6203,138 @@
           }
         },
         "summary": "Search Route"
+      }
+    },
+    "/api/settings": {
+      "get": {
+        "operationId": "get_settings_api_settings_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Settings"
+      }
+    },
+    "/api/settings/places-access": {
+      "put": {
+        "operationId": "put_place_access_api_settings_places_access_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaceAccessRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaceAccessUpdatedReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Place Access"
+      }
+    },
+    "/api/settings/rules": {
+      "put": {
+        "operationId": "put_rules_api_settings_rules_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RulesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RulesReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Rules"
+      }
+    },
+    "/api/settings/rules/preview": {
+      "post": {
+        "operationId": "post_preview_api_settings_rules_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RulesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RulesPreviewReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Preview"
       }
     },
     "/api/slides/{slide_id}/image": {

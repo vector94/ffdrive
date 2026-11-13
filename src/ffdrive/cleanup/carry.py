@@ -39,6 +39,18 @@ def cancel(catalogue: Catalogue, ids: list[int], by_whom: str, now: datetime) ->
     return _change(catalogue, ids, "approved", "cancelled", by_whom, lambda mark: {"finished_at": now})
 
 
+def expedite(catalogue: Catalogue, ids: list[int], by_whom: str, now: datetime) -> list[Mark]:
+    """Make approved marks due right now, so the next clean-up run carries them out without waiting."""
+    marks = Marks(catalogue)
+    with catalogue.transaction():
+        for mark_id in ids:
+            mark = marks.get(mark_id)
+            if mark.status != "approved":
+                raise CleanupRefused(f"mark {mark_id} is {mark.status}; only an approved mark can be brought forward")
+            marks.set_status(mark_id, "approved", by_whom, {"due_at": str(now)}, due_at=now)
+    return [marks.get(mark_id) for mark_id in ids]
+
+
 def _change(catalogue: Catalogue, ids: list[int], from_status: str, to_status: str, by_whom: str, fields) -> list[Mark]:
     marks = Marks(catalogue)
     with catalogue.transaction():

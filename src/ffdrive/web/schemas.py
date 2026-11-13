@@ -64,6 +64,7 @@ class FileLeafReply(BaseModel):
     path: str
     bytes: int
     kind: ContentKind
+    important: bool = False
 
 
 class FolderNodeReply(BaseModel):
@@ -117,6 +118,25 @@ class FileSavingReply(BaseModel):
     cause: Literal["duplicate", "smaller version", "kept"]
 
 
+class ScenarioSavingReply(BaseModel):
+    key: Literal["duplicates_only", "balanced", "maximum"]
+    name: str
+    what: str
+    before_bytes: int
+    after_bytes: int
+    saved_bytes: int
+    saved_share: float
+    estimated: bool
+
+
+class ComputeCostReply(BaseModel):
+    processed_files: int
+    processing_seconds: float
+    estimated_total_seconds: float
+    compute_cost_eur: float
+    annual_storage_saved_eur: float
+
+
 class SavingsReply(BaseModel):
     before_bytes: int
     after_bytes: int
@@ -124,6 +144,11 @@ class SavingsReply(BaseModel):
     saved_share: float
     by_cause: dict[str, int]
     own_data_bytes: int
+    bin_bytes: int = 0
+    cleaned_in_bin_freed_bytes: int = 0
+    purged_bytes: int = 0
+    scenarios: list[ScenarioSavingReply] = []
+    compute: ComputeCostReply
     files: list[FileSavingReply] | None = None  # only when asked for, with ?files=1
 
 
@@ -357,6 +382,29 @@ class LogEntry(BaseModel):
     data: dict[str, Any]
 
 
+class PersonaOptionReply(BaseModel):
+    name: str
+    principals: list[str]
+
+
+class DemoPersonaRequest(BaseModel):
+    name: str
+
+
+class DemoPersonaReply(BaseModel):
+    viewing_as: str
+    principals: list[str]
+
+
+class ExportSummaryReply(BaseModel):
+    items: int
+    passages: int
+    unique_slides: int
+    deduplicated_slide_uses: int
+    deduplicated_file_copies: int
+    superseded_passages_skipped: int
+
+
 class Health(BaseModel):
     postgres: Literal["ok", "down"]
     message: str
@@ -367,6 +415,9 @@ class Health(BaseModel):
     index_waiting: int  # changes not yet in the search index
     meaning: Literal["ok", "off"]  # search by meaning: off when the search model is not on this laptop
     meaning_message: str
+    viewing_as: str = "Everyone"
+    principals: list[str] = ["*"]
+    demo_personas: list[PersonaOptionReply] | None = None
 
 
 class SearchRequest(BaseModel):

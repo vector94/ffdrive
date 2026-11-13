@@ -1,7 +1,7 @@
-import { LoaderCircle } from "lucide-react";
-import { getJson, type Health, type JobReply, type SavingsReply } from "../api/client";
+import { LoaderCircle, UserCheck } from "lucide-react";
+import { getJson, sendJson, type DemoPersonaReply, type Health, type JobReply, type SavingsReply } from "../api/client";
 import { barWidths } from "../lib/bars";
-import { useChanges } from "../lib/changes";
+import { announceChange, useChanges } from "../lib/changes";
 import { percent, size } from "../lib/format";
 import { healthState, type HealthState } from "../lib/health";
 import { usePolling, type Polled } from "../lib/usePolling";
@@ -21,11 +21,52 @@ export function TopBar({ health }: { health: Polled<Health> }) {
         </span>
         ffdrive
       </p>
+      <PersonaPill health={health} />
       <SavingsPill />
       <JobsPill />
       <HealthLight health={health} />
     </header>
   );
+}
+
+function PersonaPill({ health }: { health: Polled<Health> }) {
+  const personas = health.data?.demo_personas;
+  const viewingAs = health.data?.viewing_as;
+  if (personas && personas.length > 0) {
+    async function switchPersona(name: string) {
+      await sendJson<DemoPersonaReply>("POST", "/api/demo-persona", { name });
+      health.reload();
+      announceChange();
+    }
+    return (
+      <label className={`${PILL} gap-1.5`}>
+        <UserCheck aria-hidden="true" className="size-4 text-cobalt" />
+        <span className="text-muted">Viewing as:</span>
+        <select
+          aria-label="Viewing as"
+          value={viewingAs ?? personas[0].name}
+          onChange={(e) => void switchPersona(e.target.value)}
+          className="bg-transparent font-medium text-ink outline-none"
+        >
+          {personas.map((p) => (
+            <option key={p.name} value={p.name}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+      </label>
+    );
+  }
+  if (viewingAs && viewingAs !== "Everyone") {
+    return (
+      <span className={PILL}>
+        <UserCheck aria-hidden="true" className="size-4 text-cobalt" />
+        <span className="text-muted">Viewing as:</span>
+        <span className="font-medium">{viewingAs}</span>
+      </span>
+    );
+  }
+  return null;
 }
 
 /** Before and after for the scanned storage, as two bars: the whole, and what is left. */

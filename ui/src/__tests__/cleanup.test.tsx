@@ -255,3 +255,132 @@ test("an empty bin says so", async () => {
   const bin = (await screen.findByRole("heading", { name: "Bin" })).closest("section")!;
   expect(await within(bin).findByText("The bin is empty.")).toBeInTheDocument();
 });
+
+test("approve and carry out now, owner notices keep original, and departing person's files work in plain words", async () => {
+  const fetch = serve((url, init) => {
+    if (url.pathname === "/api/cleanup/stats") return { body: stats() };
+    if (url.pathname === "/api/cleanup/marks") return { body: [] };
+    if (url.pathname === "/api/cleanup/proposals") return { body: proposals({ duplicates: [group("Deck 1.pdf", [mark(1)])] }) };
+    if (url.pathname === "/api/cleanup/approve-and-run") {
+      return { body: [mark(1, { status: "done", outcome: "deleted; /team/Deck 1.pdf stays" })] };
+    }
+    if (url.pathname === "/api/cleanup/notices") {
+      return {
+        body: [
+          {
+            owner: "anna",
+            files: 1,
+            downgrades: 1,
+            deletions: 0,
+            freed_bytes: 500_000_000,
+            freed_estimated: true,
+            earliest_due_at: "2026-11-25T10:00:00Z",
+            message: "Notice for anna",
+            items: [
+              {
+                mark_id: 9,
+                path: "/home/anna/Townhall.mp4",
+                place_name: "Personal drive",
+                action: "downgrade",
+                what: "shrink to 720p",
+                effects: "Scaled to 720p.",
+                keep_path: null,
+                freed_bytes: 500_000_000,
+                freed_estimated: true,
+                status: "approved",
+                due_at: "2026-11-25T10:00:00Z",
+              },
+            ],
+          },
+        ],
+      };
+    }
+    if (url.pathname === "/api/cleanup/keep") return { body: [mark(9, { status: "withdrawn" })] };
+    if (url.pathname === "/api/cleanup/leaver/targets") {
+      return {
+        body: {
+          owners: [{ owner: "erik", files: 2, bytes: 3_000_000 }],
+          places: [{ name: "Erik drive", kind: "personal_drive", files: 2, bytes: 3_000_000 }],
+        },
+      };
+    }
+    if (url.pathname === "/api/cleanup/leaver") {
+      return {
+        body: {
+          owner: "erik",
+          place: null,
+          total_files: 2,
+          total_bytes: 3_000_000,
+          safe_freed_bytes: 1_200_000,
+          only_copies_bytes: 1_800_000,
+          safe_to_remove: [
+            {
+              file_id: 11,
+              path: "/erik/Deck 1 (copy).pdf",
+              place_name: "Erik drive",
+              size_bytes: 1_200_000,
+              sha256: "abc",
+              keep_file_id: 2,
+              keep_path: "/team/Deck 1.pdf",
+              keep_place: "Team site",
+              reason: "exact copy in Team site",
+              already_marked: false,
+            },
+          ],
+          only_copies: [
+            {
+              file_id: 12,
+              path: "/erik/Handover Notes.pdf",
+              place_name: "Erik drive",
+              size_bytes: 1_800_000,
+              content_id: null,
+              in_library: false,
+              important: false,
+            },
+          ],
+          unreadable: [],
+        },
+      };
+    }
+    if (url.pathname === "/api/cleanup/leaver/propose" && init?.method === "POST") {
+      return {
+        body: {
+          report: {
+            owner: "erik",
+            place: null,
+            total_files: 2,
+            total_bytes: 3_000_000,
+            safe_freed_bytes: 1_200_000,
+            only_copies_bytes: 1_800_000,
+            safe_to_remove: [],
+            only_copies: [],
+            unreadable: [],
+          },
+          added: [mark(21, { why: "leaver" })],
+        },
+      };
+    }
+    return undefined;
+  });
+  const user = userEvent.setup();
+  render(<CleanupView />);
+
+  await user.click(await screen.findByRole("button", { name: "Approve & carry out now" }));
+  await waitFor(() => expect(screen.getByText("1 carried out right away.")).toBeInTheDocument());
+  expect(fetch.mock.calls.some(([input]) => String(input).endsWith("/api/cleanup/approve-and-run"))).toBe(true);
+
+  const noticesSection = screen.getByRole("heading", { name: "Owner notices" }).closest("section")!;
+  expect(within(noticesSection).getByText("Owner: anna")).toBeInTheDocument();
+  await user.click(within(noticesSection).getByRole("button", { name: "Keep original Townhall.mp4" }));
+  await waitFor(() => expect(screen.getByText("1 original kept; its clean-up mark was withdrawn.")).toBeInTheDocument());
+
+  const leaverSection = screen.getByRole("heading", { name: "Departing person's files" }).closest("section")!;
+  await user.click(within(leaverSection).getByRole("button", { name: "Check files" }));
+  expect(await within(leaverSection).findByText(/1 file safe to remove \(freeing 1\.2 MB\)/)).toBeInTheDocument();
+  expect(within(leaverSection).getByText("Handover Notes.pdf")).toBeInTheDocument();
+  await user.click(within(leaverSection).getByRole("button", { name: "Propose deleting safe copies" }));
+  await waitFor(() =>
+    expect(within(leaverSection).getByText("1 proposal added for safe copies; unique files stay untouched.")).toBeInTheDocument(),
+  );
+  expect(document.body.textContent).not.toMatch(/level/i);
+});

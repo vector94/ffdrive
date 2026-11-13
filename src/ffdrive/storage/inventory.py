@@ -16,7 +16,7 @@ from ffdrive.core.models import PLACE_KINDS, FileRow, PlaceKind
 # Its columns are FileRow's fields, in order.
 _FILE = ("SELECT f.id, p.name, p.kind, f.path, f.size_bytes, f.owner, f.created_at, f.modified_at, f.state, f.note, "
          "f.content_id, c.sha256, f.author, f.title, f.revision, f.doc_number, f.doc_date, f.date_source, "
-         "c.content_method, c.content_sha256, c.left_out, c.media_info, f.importance "
+         "c.content_method, c.content_sha256, c.left_out, c.media_info, f.importance, f.important, f.important_note "
          "FROM files f JOIN places p ON p.id = f.place_id LEFT JOIN contents c ON c.id = f.content_id")
 
 
@@ -159,6 +159,23 @@ class Inventory:
     def set_importance(self, file_id: int, importance: float | None) -> None:
         """Remember how important a file is, from 0 to 1; None when it is not known yet."""
         self._conn.execute("UPDATE files SET importance = %s WHERE id = %s", (importance, file_id))
+
+    def set_important(self, file_id: int, important: bool, note: str | None = None) -> FileRow:
+        """Mark or unmark a file as important (6.2), keeping an optional note explaining why."""
+        cleaned = (note or "").strip() or None if important else None
+        self._conn.execute("UPDATE files SET important = %s, important_note = %s WHERE id = %s",
+                           (important, cleaned, file_id))
+        found = self.file_by_id(file_id)
+        if found is None:
+            raise KeyError(file_id)
+        return found
+
+    def place_access_list(self) -> list[tuple[str, str, list[str]]]:
+        """Every place (scanned places alphabetically first, then the app's own place) and its acl_principals."""
+        rows = self._conn.execute(
+            "SELECT name, kind, acl_principals FROM places ORDER BY (kind = 'app'), name"
+        ).fetchall()
+        return [(name, kind, list(acl)) for name, kind, acl in rows]
 
     def record_file(self, place_id: int, path: Path, *, size_bytes: int, created_at: datetime | None,
                     modified_at: datetime | None, owner: str | None, state: str, note: str | None = None,

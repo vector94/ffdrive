@@ -23,6 +23,7 @@ class FileLeaf:
     path: str
     bytes: int
     kind: str
+    important: bool = False
 
 
 @dataclass(frozen=True)
@@ -56,12 +57,14 @@ class _Builder:
         self.children: dict[str, _Builder] = {}
         self.direct_files: list[FileLeaf] = []
 
-    def add(self, parts: tuple[str, ...], rel_path: str, size_bytes: int, kind: str) -> None:
+    def add(self, parts: tuple[str, ...], rel_path: str, size_bytes: int, kind: str, important: bool = False) -> None:
         self.bytes += size_bytes
         self.files += 1
         self.by_kind[kind] = self.by_kind.get(kind, 0) + size_bytes
         if len(parts) == 1:
-            self.direct_files.append(FileLeaf(name=parts[0], path=rel_path, bytes=size_bytes, kind=kind))
+            self.direct_files.append(
+                FileLeaf(name=parts[0], path=rel_path, bytes=size_bytes, kind=kind, important=important)
+            )
             return
         head = parts[0]
         child_path = f"{self.path}/{head}" if self.path else head
@@ -69,7 +72,7 @@ class _Builder:
         if child is None:
             child = _Builder(head, child_path)
             self.children[head] = child
-        child.add(parts[1:], rel_path, size_bytes, kind)
+        child.add(parts[1:], rel_path, size_bytes, kind, important)
 
     def freeze(self, max_files: int = MAX_DIRECT_FILES) -> FolderNode:
         folders = sorted(
@@ -112,7 +115,7 @@ def folder_files(catalogue: Catalogue, place: str, path: str, limit: int, offset
     root = Path(roots[place])
     rows, total = inventory.files_in_folder(place, root / path if path else root, PRESENT_STATES, limit, offset)
     return [FileLeaf(name=row.path.name, path=row.path.relative_to(root).as_posix(), bytes=row.size_bytes,
-                     kind=content_kind(row.path)) for row in rows], total
+                     kind=content_kind(row.path), important=row.important) for row in rows], total
 
 
 def build_place_trees(
@@ -140,7 +143,7 @@ def build_place_trees(
             rel = Path(row.path.name)
         if not rel.parts:
             continue
-        builder.add(rel.parts, rel.as_posix(), row.size_bytes, content_kind(row.path))
+        builder.add(rel.parts, rel.as_posix(), row.size_bytes, content_kind(row.path), row.important)
 
     return [
         PlaceTree(name=name, root=str(root_path), kind=kind, tree=builder.freeze(max_files))

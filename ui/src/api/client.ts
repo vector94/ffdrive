@@ -42,6 +42,22 @@ export type DuplicateProposalsReply = Shapes["DuplicateProposalsReply"];
 export type BinReply = Shapes["BinReply"];
 export type BinEntryReply = Shapes["BinEntryReply"];
 export type BinDays = Shapes["BinDays"];
+export type OwnerNoticeReply = Shapes["OwnerNoticeReply"];
+export type NoticeItemReply = Shapes["NoticeItemReply"];
+export type LeaverTargetsReply = Shapes["LeaverTargetsReply"];
+export type LeaverReportReply = Shapes["LeaverReportReply"];
+export type LeaverProposeReply = Shapes["LeaverProposeReply"];
+export type ImportantFileReply = Shapes["ImportantFileReply"];
+export type ScenarioSavingReply = Shapes["ScenarioSavingReply"];
+export type ComputeCostReply = Shapes["ComputeCostReply"];
+export type SettingsReply = Shapes["SettingsReply"];
+export type RulesReply = Shapes["RulesReply"];
+export type RulesPreviewReply = Shapes["RulesPreviewReply"];
+export type PlaceAccessReply = Shapes["PlaceAccessReply"];
+export type PlaceAccessUpdatedReply = Shapes["PlaceAccessUpdatedReply"];
+export type ExportSummaryReply = Shapes["ExportSummaryReply"];
+export type PersonaOptionReply = Shapes["PersonaOptionReply"];
+export type DemoPersonaReply = Shapes["DemoPersonaReply"];
 
 /** A failed call: the HTTP status (0 when the server cannot be reached) and the server's own message. */
 export class ApiError extends Error {
