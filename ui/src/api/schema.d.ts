@@ -1745,6 +1745,42 @@ export interface components {
             /** Forgotten */
             forgotten: string;
         };
+        /**
+         * GingerOptions
+         * @description `[options.video.ginger]`.
+         */
+        GingerOptions: {
+            /**
+             * Merge Builds
+             * @default true
+             */
+            merge_builds: boolean;
+            /**
+             * Min Stretch S
+             * @default 3
+             */
+            min_stretch_s: number;
+            /**
+             * Min Subhold S
+             * @default 2
+             */
+            min_subhold_s: number;
+            /**
+             * Occlusion Bridge S
+             * @default 6
+             */
+            occlusion_bridge_s: number;
+            /**
+             * Timeline Fps
+             * @default 2
+             */
+            timeline_fps: number;
+            /**
+             * Timeline Width
+             * @default 640
+             */
+            timeline_width: number;
+        };
         /** GraphEdgeReply */
         GraphEdgeReply: {
             /** Directed */
@@ -2340,6 +2376,27 @@ export interface components {
             /** Pdf */
             pdf: string;
         };
+        /**
+         * PepperOptions
+         * @description `[options.video.pepper]`; ffdrive.toml calls the address `url`.
+         */
+        PepperOptions: {
+            /**
+             * Llm Model
+             * @default llama3.1:8b
+             */
+            llm_model: string;
+            /**
+             * Ollama Url
+             * @default http://127.0.0.1:11434
+             */
+            ollama_url: string;
+            /**
+             * Use Llm
+             * @default true
+             */
+            use_llm: boolean;
+        };
         /** PersonaOptionReply */
         PersonaOptionReply: {
             /** Name */
@@ -2624,6 +2681,47 @@ export interface components {
             protected_places?: string[] | null;
             /** Unchanged Days */
             unchanged_days?: number | null;
+        };
+        /**
+         * SaffronOptions
+         * @description `[options.video.saffron]`; ffdrive.toml calls the address `url`.
+         */
+        SaffronOptions: {
+            /**
+             * Max Vlm Calls
+             * @default 12
+             */
+            max_vlm_calls: number;
+            /**
+             * Min Stretch S
+             * @default 3
+             */
+            min_stretch_s: number;
+            /**
+             * Ollama Url
+             * @default http://127.0.0.1:11434
+             */
+            ollama_url: string;
+            /**
+             * Read Diagrams
+             * @default true
+             */
+            read_diagrams: boolean;
+            /**
+             * Rescue Spoken Gaps
+             * @default true
+             */
+            rescue_spoken_gaps: boolean;
+            /**
+             * Use Vlm
+             * @default true
+             */
+            use_vlm: boolean;
+            /**
+             * Vlm Model
+             * @default gemma4:e4b-it-qat
+             */
+            vlm_model: string;
         };
         /** SavingsReply */
         SavingsReply: {
@@ -3071,62 +3169,64 @@ export interface components {
             slides: number;
         };
         /**
+         * VideoEngineChoice
+         * @description One row of the engine picker, in tier order.
+         */
+        VideoEngineChoice: {
+            /** Name */
+            name: string;
+            /** Role */
+            role: string;
+        };
+        /**
          * VideoSettingsBody
-         * @description Updated video engine and `[options.video.ginger]` tuning parameters.
+         * @description The engine to use, and every configurable engine's options: all of them are saved.
          */
         VideoSettingsBody: {
             /**
-             * Merge Builds
-             * @default true
+             * @default {
+             *       "merge_builds": true,
+             *       "min_stretch_s": 3,
+             *       "min_subhold_s": 2,
+             *       "occlusion_bridge_s": 6,
+             *       "timeline_fps": 2,
+             *       "timeline_width": 640
+             *     }
              */
-            merge_builds: boolean;
+            ginger: components["schemas"]["GingerOptions"];
             /**
-             * Min Stretch S
-             * @default 3
+             * @default {
+             *       "llm_model": "llama3.1:8b",
+             *       "ollama_url": "http://127.0.0.1:11434",
+             *       "use_llm": true
+             *     }
              */
-            min_stretch_s: number;
+            pepper: components["schemas"]["PepperOptions"];
             /**
-             * Min Subhold S
-             * @default 2
+             * @default {
+             *       "max_vlm_calls": 12,
+             *       "min_stretch_s": 3,
+             *       "ollama_url": "http://127.0.0.1:11434",
+             *       "read_diagrams": true,
+             *       "rescue_spoken_gaps": true,
+             *       "use_vlm": true,
+             *       "vlm_model": "gemma4:e4b-it-qat"
+             *     }
              */
-            min_subhold_s: number;
-            /**
-             * Occlusion Bridge S
-             * @default 6
-             */
-            occlusion_bridge_s: number;
-            /**
-             * Timeline Fps
-             * @default 2
-             */
-            timeline_fps: number;
-            /**
-             * Timeline Width
-             * @default 640
-             */
-            timeline_width: number;
+            saffron: components["schemas"]["SaffronOptions"];
             /** Video Engine */
             video_engine: string;
         };
         /**
          * VideoSettingsReply
-         * @description Current video engine and `[options.video.ginger]` tuning parameters.
+         * @description The chosen video engine, every engine there is, and each configurable engine's options.
          */
         VideoSettingsReply: {
-            /** Available Engines */
-            available_engines: string[];
-            /** Merge Builds */
-            merge_builds: boolean;
-            /** Min Stretch S */
-            min_stretch_s: number;
-            /** Min Subhold S */
-            min_subhold_s: number;
-            /** Occlusion Bridge S */
-            occlusion_bridge_s: number;
-            /** Timeline Fps */
-            timeline_fps: number;
-            /** Timeline Width */
-            timeline_width: number;
+            /** Engines */
+            engines: components["schemas"]["VideoEngineChoice"][];
+            ginger: components["schemas"]["GingerOptions"];
+            pepper: components["schemas"]["PepperOptions"];
+            saffron: components["schemas"]["SaffronOptions"];
             /** Video Engine */
             video_engine: string;
         };

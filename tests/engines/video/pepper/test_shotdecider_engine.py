@@ -82,6 +82,14 @@ def test_the_ollama_address_can_come_from_the_environment(monkeypatch):
     assert create({}).runtime.ollama_url == "http://gpu-box:11434"
 
 
+def test_an_empty_model_or_an_address_that_is_not_http_is_refused():
+    with pytest.raises(ValueError, match="the language model needs a name"):
+        create({"llm_model": "   "})
+    for bad in ("ftp://elsewhere:11434", "elsewhere:11434", ""):
+        with pytest.raises(ValueError, match="Ollama's address must start with http:// or https://"):
+            create({"url": bad})
+
+
 @pytest.mark.slow
 def test_with_ollama_the_planner_is_grounded_by_the_language_model(samples, tmp_path):
     engine = create({"url": "http://127.0.0.1:11434"})  # the real Ollama on this laptop

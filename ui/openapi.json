@@ -1469,6 +1469,43 @@
         "title": "ForgetReply",
         "type": "object"
       },
+      "GingerOptions": {
+        "description": "`[options.video.ginger]`.",
+        "properties": {
+          "merge_builds": {
+            "default": true,
+            "title": "Merge Builds",
+            "type": "boolean"
+          },
+          "min_stretch_s": {
+            "default": 3.0,
+            "title": "Min Stretch S",
+            "type": "number"
+          },
+          "min_subhold_s": {
+            "default": 2.0,
+            "title": "Min Subhold S",
+            "type": "number"
+          },
+          "occlusion_bridge_s": {
+            "default": 6.0,
+            "title": "Occlusion Bridge S",
+            "type": "number"
+          },
+          "timeline_fps": {
+            "default": 2.0,
+            "title": "Timeline Fps",
+            "type": "number"
+          },
+          "timeline_width": {
+            "default": 640,
+            "title": "Timeline Width",
+            "type": "integer"
+          }
+        },
+        "title": "GingerOptions",
+        "type": "object"
+      },
       "GraphEdgeReply": {
         "properties": {
           "directed": {
@@ -3227,6 +3264,28 @@
         "title": "PdfSource",
         "type": "object"
       },
+      "PepperOptions": {
+        "description": "`[options.video.pepper]`; ffdrive.toml calls the address `url`.",
+        "properties": {
+          "llm_model": {
+            "default": "llama3.1:8b",
+            "title": "Llm Model",
+            "type": "string"
+          },
+          "ollama_url": {
+            "default": "http://127.0.0.1:11434",
+            "title": "Ollama Url",
+            "type": "string"
+          },
+          "use_llm": {
+            "default": true,
+            "title": "Use Llm",
+            "type": "boolean"
+          }
+        },
+        "title": "PepperOptions",
+        "type": "object"
+      },
       "PersonaOptionReply": {
         "properties": {
           "name": {
@@ -4041,6 +4100,48 @@
           }
         },
         "title": "RulesRequest",
+        "type": "object"
+      },
+      "SaffronOptions": {
+        "description": "`[options.video.saffron]`; ffdrive.toml calls the address `url`.",
+        "properties": {
+          "max_vlm_calls": {
+            "default": 12,
+            "title": "Max Vlm Calls",
+            "type": "integer"
+          },
+          "min_stretch_s": {
+            "default": 3.0,
+            "title": "Min Stretch S",
+            "type": "number"
+          },
+          "ollama_url": {
+            "default": "http://127.0.0.1:11434",
+            "title": "Ollama Url",
+            "type": "string"
+          },
+          "read_diagrams": {
+            "default": true,
+            "title": "Read Diagrams",
+            "type": "boolean"
+          },
+          "rescue_spoken_gaps": {
+            "default": true,
+            "title": "Rescue Spoken Gaps",
+            "type": "boolean"
+          },
+          "use_vlm": {
+            "default": true,
+            "title": "Use Vlm",
+            "type": "boolean"
+          },
+          "vlm_model": {
+            "default": "gemma4:e4b-it-qat",
+            "title": "Vlm Model",
+            "type": "string"
+          }
+        },
+        "title": "SaffronOptions",
         "type": "object"
       },
       "SavingsReply": {
@@ -5398,38 +5499,58 @@
         "title": "VersionReply",
         "type": "object"
       },
-      "VideoSettingsBody": {
-        "description": "Updated video engine and `[options.video.ginger]` tuning parameters.",
+      "VideoEngineChoice": {
+        "description": "One row of the engine picker, in tier order.",
         "properties": {
-          "merge_builds": {
-            "default": true,
-            "title": "Merge Builds",
-            "type": "boolean"
+          "name": {
+            "title": "Name",
+            "type": "string"
           },
-          "min_stretch_s": {
-            "default": 3.0,
-            "title": "Min Stretch S",
-            "type": "number"
+          "role": {
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "role"
+        ],
+        "title": "VideoEngineChoice",
+        "type": "object"
+      },
+      "VideoSettingsBody": {
+        "description": "The engine to use, and every configurable engine's options: all of them are saved.",
+        "properties": {
+          "ginger": {
+            "$ref": "#/components/schemas/GingerOptions",
+            "default": {
+              "merge_builds": true,
+              "min_stretch_s": 3.0,
+              "min_subhold_s": 2.0,
+              "occlusion_bridge_s": 6.0,
+              "timeline_fps": 2.0,
+              "timeline_width": 640
+            }
           },
-          "min_subhold_s": {
-            "default": 2.0,
-            "title": "Min Subhold S",
-            "type": "number"
+          "pepper": {
+            "$ref": "#/components/schemas/PepperOptions",
+            "default": {
+              "llm_model": "llama3.1:8b",
+              "ollama_url": "http://127.0.0.1:11434",
+              "use_llm": true
+            }
           },
-          "occlusion_bridge_s": {
-            "default": 6.0,
-            "title": "Occlusion Bridge S",
-            "type": "number"
-          },
-          "timeline_fps": {
-            "default": 2.0,
-            "title": "Timeline Fps",
-            "type": "number"
-          },
-          "timeline_width": {
-            "default": 640,
-            "title": "Timeline Width",
-            "type": "integer"
+          "saffron": {
+            "$ref": "#/components/schemas/SaffronOptions",
+            "default": {
+              "max_vlm_calls": 12,
+              "min_stretch_s": 3.0,
+              "ollama_url": "http://127.0.0.1:11434",
+              "read_diagrams": true,
+              "rescue_spoken_gaps": true,
+              "use_vlm": true,
+              "vlm_model": "gemma4:e4b-it-qat"
+            }
           },
           "video_engine": {
             "title": "Video Engine",
@@ -5443,38 +5564,23 @@
         "type": "object"
       },
       "VideoSettingsReply": {
-        "description": "Current video engine and `[options.video.ginger]` tuning parameters.",
+        "description": "The chosen video engine, every engine there is, and each configurable engine's options.",
         "properties": {
-          "available_engines": {
+          "engines": {
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/VideoEngineChoice"
             },
-            "title": "Available Engines",
+            "title": "Engines",
             "type": "array"
           },
-          "merge_builds": {
-            "title": "Merge Builds",
-            "type": "boolean"
+          "ginger": {
+            "$ref": "#/components/schemas/GingerOptions"
           },
-          "min_stretch_s": {
-            "title": "Min Stretch S",
-            "type": "number"
+          "pepper": {
+            "$ref": "#/components/schemas/PepperOptions"
           },
-          "min_subhold_s": {
-            "title": "Min Subhold S",
-            "type": "number"
-          },
-          "occlusion_bridge_s": {
-            "title": "Occlusion Bridge S",
-            "type": "number"
-          },
-          "timeline_fps": {
-            "title": "Timeline Fps",
-            "type": "number"
-          },
-          "timeline_width": {
-            "title": "Timeline Width",
-            "type": "integer"
+          "saffron": {
+            "$ref": "#/components/schemas/SaffronOptions"
           },
           "video_engine": {
             "title": "Video Engine",
@@ -5483,13 +5589,10 @@
         },
         "required": [
           "video_engine",
-          "available_engines",
-          "timeline_fps",
-          "timeline_width",
-          "min_stretch_s",
-          "min_subhold_s",
-          "occlusion_bridge_s",
-          "merge_builds"
+          "engines",
+          "ginger",
+          "pepper",
+          "saffron"
         ],
         "title": "VideoSettingsReply",
         "type": "object"

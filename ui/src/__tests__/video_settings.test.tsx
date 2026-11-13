@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test } from "vitest";
 import App from "../App";
@@ -11,21 +11,45 @@ afterEach(() => {
 
 const INITIAL_VIDEO: VideoSettingsReply = {
   video_engine: "mint",
-  available_engines: ["ginger", "mint"],
-  timeline_fps: 2.0,
-  timeline_width: 640,
-  min_stretch_s: 3.0,
-  min_subhold_s: 2.0,
-  occlusion_bridge_s: 6.0,
-  merge_builds: true,
+  engines: [
+    { name: "mint", role: "Fast, lightweight still-frame baseline" },
+    { name: "ginger", role: "Multi-layout, PiP and overlay-aware CV" },
+    { name: "pepper", role: "Speech + CV + LLM chapter planner and shot filter" },
+    { name: "saffron", role: "Autonomous agentic video curator" },
+  ],
+  ginger: {
+    timeline_fps: 2.0,
+    timeline_width: 640,
+    min_stretch_s: 3.0,
+    min_subhold_s: 2.0,
+    occlusion_bridge_s: 6.0,
+    merge_builds: true,
+  },
+  pepper: {
+    use_llm: true,
+    llm_model: "llama3.1:8b",
+    ollama_url: "http://127.0.0.1:11434",
+  },
+  saffron: {
+    use_vlm: true,
+    vlm_model: "gemma4:e4b-it-qat",
+    ollama_url: "http://127.0.0.1:11434",
+    max_vlm_calls: 12,
+    read_diagrams: true,
+    rescue_spoken_gaps: true,
+    min_stretch_s: 3.0,
+  },
 };
 
-function setupSettingsServer(initial: VideoSettingsReply = INITIAL_VIDEO) {
-  let state = { ...initial };
+function setupSettingsServer(
+  initial: VideoSettingsReply = INITIAL_VIDEO,
+  putError?: { status: number; detail: string },
+) {
+  let state: VideoSettingsReply = structuredClone(initial);
   const puts: VideoSettingsBody[] = [];
 
   serve((url, init) => {
-    if (url.pathname === "/api/me") return { body: { name: "Asif", role: "admin" } }; // Settings is an admin's page
+    if (url.pathname === "/api/me") return { body: { name: "Asif", role: "admin" } };
     if (url.pathname === "/api/health") {
       return { body: { postgres: "ok", message: "The database is running." } };
     }
@@ -46,7 +70,16 @@ function setupSettingsServer(initial: VideoSettingsReply = INITIAL_VIDEO) {
       if (init?.method === "PUT") {
         const parsed = JSON.parse(String(init.body)) as VideoSettingsBody;
         puts.push(parsed);
-        state = { ...state, ...parsed };
+        if (putError) {
+          return { status: putError.status, body: { detail: putError.detail } };
+        }
+        state = {
+          ...state,
+          video_engine: parsed.video_engine,
+          ginger: parsed.ginger ?? state.ginger,
+          pepper: parsed.pepper ?? state.pepper,
+          saffron: parsed.saffron ?? state.saffron,
+        };
       }
       return { body: state };
     }
@@ -56,54 +89,95 @@ function setupSettingsServer(initial: VideoSettingsReply = INITIAL_VIDEO) {
   return { puts };
 }
 
-test("settings view loads video options, switches presets, edits all 6 knobs, and saves", async () => {
+test("engine picker lists the four engines with their roles in order and mint shows no option fields", async () => {
+  setupSettingsServer();
+  window.location.hash = "#/settings";
+  render(<App />);
+
+  const group = await screen.findByRole("group", { name: "Video engine" });
+  const radios = within(group).getAllByRole("radio");
+  expect(radios).toHaveLength(4);
+  expect(radios[0]).toHaveAccessibleName(/mint.*Fast, lightweight still-frame baseline/i);
+  expect(radios[1]).toHaveAccessibleName(/ginger.*Multi-layout, PiP and overlay-aware CV/i);
+  expect(radios[2]).toHaveAccessibleName(/pepper.*Speech \+ CV \+ LLM chapter planner and shot filter/i);
+  expect(radios[3]).toHaveAccessibleName(/saffron.*Autonomous agentic video curator/i);
+  expect(radios[0]).toBeChecked();
+
+  expect(screen.getByText("mint has no options.")).toBeInTheDocument();
+  expect(screen.queryByLabelText("Skim rate (snapshots / sec)")).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("Language model (Ollama)")).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("Vision-language model (Ollama)")).not.toBeInTheDocument();
+});
+
+test("choosing pepper shows its three fields and saves pepper edits while keeping ginger and saffron as loaded", async () => {
   const { puts } = setupSettingsServer();
   window.location.hash = "#/settings";
   const user = userEvent.setup();
   render(<App />);
 
-  expect(await screen.findByRole("heading", { level: 1, name: "Settings" })).toBeInTheDocument();
+  const group = await screen.findByRole("group", { name: "Video engine" });
+  await user.click(within(group).getByRole("radio", { name: /^pepper\b/i }));
 
-  const engineSelect = await screen.findByLabelText("Video engine");
-  expect(engineSelect).toHaveValue("mint");
+  expect(screen.queryByText("mint has no options.")).not.toBeInTheDocument();
+  const useLlm = screen.getByLabelText("Plan the talk with a language model");
+  const modelInput = screen.getByLabelText("Language model (Ollama)");
+  const urlInput = screen.getByLabelText("Ollama address");
 
-  await user.selectOptions(engineSelect, "ginger");
-  await user.selectOptions(screen.getByLabelText("Scan detail preset"), "thorough");
+  expect(useLlm).toBeChecked();
+  expect(modelInput).toHaveValue("llama3.1:8b");
+  expect(urlInput).toHaveValue("http://127.0.0.1:11434");
 
-  expect(screen.getByLabelText("Skim rate (snapshots / sec)")).toHaveValue(6);
-  expect(screen.getByLabelText("Skim width (pixels)")).toHaveValue(960);
-
-  const minHold = screen.getByLabelText("Minimum slide hold (seconds)");
-  await user.clear(minHold);
-  await user.type(minHold, "2.5");
-
-  const subhold = screen.getByLabelText("Fast-click rescue hold (seconds)");
-  await user.clear(subhold);
-  await user.type(subhold, "1.5");
-
-  const bridge = screen.getByLabelText("Interruption bridge (seconds)");
-  await user.clear(bridge);
-  await user.type(bridge, "4");
-
-  await user.click(screen.getByLabelText(/Combine slide build-up clicks/));
-
+  await user.click(useLlm);
+  await user.clear(modelInput);
+  await user.type(modelInput, "gemma4:e4b-it-qat");
   await user.click(screen.getByRole("button", { name: "Save settings" }));
 
   await waitFor(() => expect(puts).toHaveLength(1));
   expect(puts[0]).toEqual({
-    video_engine: "ginger",
-    timeline_fps: 6.0,
-    timeline_width: 960,
-    min_stretch_s: 2.5,
-    min_subhold_s: 1.5,
-    occlusion_bridge_s: 4.0,
-    merge_builds: false,
+    video_engine: "pepper",
+    ginger: INITIAL_VIDEO.ginger,
+    pepper: {
+      use_llm: false,
+      llm_model: "gemma4:e4b-it-qat",
+      ollama_url: "http://127.0.0.1:11434",
+    },
+    saffron: INITIAL_VIDEO.saffron,
   });
   expect(await screen.findByText(/Saved to ffdrive\.toml/)).toBeInTheDocument();
 });
 
-test("settings view shows custom preset when skim rate is non-standard and resets defaults", async () => {
-  setupSettingsServer({ ...INITIAL_VIDEO, video_engine: "ginger", timeline_fps: 3.5, timeline_width: 800, merge_builds: false });
+test("choosing saffron shows its seven fields and refuses negative model calls before calling the server", async () => {
+  const { puts } = setupSettingsServer();
+  window.location.hash = "#/settings";
+  const user = userEvent.setup();
+  render(<App />);
+
+  const group = await screen.findByRole("group", { name: "Video engine" });
+  await user.click(within(group).getByRole("radio", { name: /^saffron\b/i }));
+
+  expect(screen.getByLabelText("Use the vision-language model")).toBeChecked();
+  expect(screen.getByLabelText("Vision-language model (Ollama)")).toHaveValue("gemma4:e4b-it-qat");
+  expect(screen.getByLabelText("Ollama address")).toHaveValue("http://127.0.0.1:11434");
+  const callsInput = screen.getByLabelText("Most model calls per recording");
+  expect(callsInput).toHaveValue(12);
+  expect(screen.getByLabelText("Read diagrams")).toBeChecked();
+  expect(screen.getByLabelText("Rescue spoken cues the picture missed")).toBeChecked();
+  expect(screen.getByLabelText("Seconds a slide must stay still")).toHaveValue(3);
+
+  await user.clear(callsInput);
+  await user.type(callsInput, "-1");
+  await user.click(screen.getByRole("button", { name: "Save settings" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(/0 or more/i);
+  expect(puts).toHaveLength(0);
+});
+
+test("choosing ginger edits its six knobs, switches presets, resets defaults, and refuses out-of-range skim width", async () => {
+  const { puts } = setupSettingsServer({
+    ...INITIAL_VIDEO,
+    video_engine: "ginger",
+    ginger: { ...INITIAL_VIDEO.ginger, timeline_fps: 3.5, timeline_width: 800, merge_builds: false },
+  });
   window.location.hash = "#/settings";
   const user = userEvent.setup();
   render(<App />);
@@ -116,19 +190,34 @@ test("settings view shows custom preset when skim rate is non-standard and reset
   expect(screen.getByLabelText("Skim rate (snapshots / sec)")).toHaveValue(2);
   expect(screen.getByLabelText("Skim width (pixels)")).toHaveValue(640);
   expect(screen.getByLabelText(/Combine slide build-up clicks/)).toBeChecked();
+
+  const widthInput = screen.getByLabelText("Skim width (pixels)");
+  await user.clear(widthInput);
+  await user.type(widthInput, "200");
+  await user.click(screen.getByRole("button", { name: "Save settings" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(/between 320 and 1280/);
+  expect(puts).toHaveLength(0);
+
+  await user.selectOptions(preset, "thorough");
+  await user.click(screen.getByRole("button", { name: "Save settings" }));
+  await waitFor(() => expect(puts).toHaveLength(1));
+  expect(puts[0]?.video_engine).toBe("ginger");
+  expect(puts[0]?.ginger?.timeline_fps).toBe(6.0);
+  expect(puts[0]?.ginger?.timeline_width).toBe(960);
 });
 
-test("settings view rejects out-of-range skim width before calling the server", async () => {
-  const { puts } = setupSettingsServer();
+test("a 422 from the server shows its message next to the save button", async () => {
+  const { puts } = setupSettingsServer(
+    { ...INITIAL_VIDEO, video_engine: "pepper" },
+    { status: 422, detail: "the language model needs a name" },
+  );
   window.location.hash = "#/settings";
   const user = userEvent.setup();
   render(<App />);
 
-  const widthInput = await screen.findByLabelText("Skim width (pixels)");
-  await user.clear(widthInput);
-  await user.type(widthInput, "200");
+  await screen.findByLabelText("Language model (Ollama)");
   await user.click(screen.getByRole("button", { name: "Save settings" }));
 
-  expect(await screen.findByRole("alert")).toHaveTextContent(/between 320 and 1280/);
-  expect(puts).toHaveLength(0);
+  await waitFor(() => expect(puts).toHaveLength(1));
+  expect(await screen.findByRole("alert")).toHaveTextContent(/the language model needs a name/i);
 });

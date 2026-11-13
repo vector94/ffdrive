@@ -806,15 +806,19 @@ def settings_client(db, tmp_path):
         yield signed_in(c)
 
 
-def test_video_settings_get_and_put_persist_to_toml_and_reload_job_queue(samples, settings_client, tmp_path):
+def test_video_settings_get_and_put_persist_to_toml_and_reload_job_queue(samples, settings_client, tmp_path, monkeypatch):
+    import numpy as np
+    import ffdrive.engines.video.saffron as saffron_mod
     from ffdrive.core.settings import load_settings
+    from ffdrive.engines.video.interface import Shown, VideoCapture
 
-    client = settings_client
-    initial = client.get("/api/settings/video")
-    assert initial.status_code == 200
-    assert initial.json() == {
-        "video_engine": "mint",
-        "available_engines": available("video"),
+    expected_engines = [
+        {"name": "mint", "role": "Fast, lightweight still-frame baseline"},
+        {"name": "ginger", "role": "Multi-layout, PiP and overlay-aware CV"},
+        {"name": "pepper", "role": "Speech + CV + LLM chapter planner and shot filter"},
+        {"name": "saffron", "role": "Autonomous agentic video curator"},
+    ]
+    default_ginger = {
         "timeline_fps": 2.0,
         "timeline_width": 640,
         "min_stretch_s": 3.0,
@@ -822,49 +826,137 @@ def test_video_settings_get_and_put_persist_to_toml_and_reload_job_queue(samples
         "occlusion_bridge_s": 6.0,
         "merge_builds": True,
     }
-
-    payload = {
-        "video_engine": "ginger",
-        "timeline_fps": 4.0,
-        "timeline_width": 960,
-        "min_stretch_s": 2.5,
-        "min_subhold_s": 1.5,
-        "occlusion_bridge_s": 5.0,
-        "merge_builds": False,
+    default_pepper = {
+        "use_llm": True,
+        "llm_model": "llama3.1:8b",
+        "ollama_url": "http://127.0.0.1:11434",
     }
-    saved = client.put("/api/settings/video", json=payload)
-    assert saved.status_code == 200
-    assert saved.json() == {**payload, "available_engines": available("video")}
-    assert client.get("/api/settings/video").json() == saved.json()
+    default_saffron = {
+        "use_vlm": True,
+        "vlm_model": "gemma4:e4b-it-qat",
+        "ollama_url": "http://127.0.0.1:11434",
+        "max_vlm_calls": 12,
+        "read_diagrams": True,
+        "rescue_spoken_gaps": True,
+        "min_stretch_s": 3.0,
+    }
+
+    client = settings_client
+    initial = client.get("/api/settings/video")
+    assert initial.status_code == 200
+    assert initial.json() == {
+        "video_engine": "mint",
+        "engines": expected_engines,
+        "ginger": default_ginger,
+        "pepper": default_pepper,
+        "saffron": default_saffron,
+    }
+
+    # Choosing pepper saves video = "pepper" plus all three engines' options tables
+    pepper_put = client.put(
+        "/api/settings/video",
+        json={
+            "video_engine": "pepper",
+            "pepper": {"use_llm": False, "llm_model": "gemma4:e4b-it-qat", "ollama_url": "http://127.0.0.1:11434"},
+        },
+    )
+    assert pepper_put.status_code == 200
+    expected_after_pepper = {
+        "video_engine": "pepper",
+        "engines": expected_engines,
+        "ginger": default_ginger,
+        "pepper": {"use_llm": False, "llm_model": "gemma4:e4b-it-qat", "ollama_url": "http://127.0.0.1:11434"},
+        "saffron": default_saffron,
+    }
+    assert pepper_put.json() == expected_after_pepper
+    assert client.get("/api/settings/video").json() == expected_after_pepper
 
     toml_path = tmp_path / "data" / "ffdrive.toml"
+    toml_text = toml_path.read_text(encoding="utf-8")
+    assert 'video = "pepper"' in toml_text
+    assert "[options.video.ginger]" in toml_text
+    assert "[options.video.pepper]" in toml_text
+    assert "[options.video.saffron]" in toml_text
     on_disk = load_settings(toml_path)
-    assert on_disk.engine("video") == "ginger"
-    assert on_disk.options_for("video", "ginger") == {
-        "timeline_fps": 4.0,
-        "timeline_width": 960,
-        "min_stretch_s": 2.5,
-        "min_subhold_s": 1.5,
-        "occlusion_bridge_s": 5.0,
-        "merge_builds": False,
+    assert on_disk.engine("video") == "pepper"
+    assert on_disk.options_for("video", "pepper") == {
+        "use_llm": False,
+        "llm_model": "gemma4:e4b-it-qat",
+        "url": "http://127.0.0.1:11434",
     }
 
-    for invalid in (
-        {**payload, "video_engine": "nonexistent"},
-        {**payload, "timeline_fps": 25.0},
-        {**payload, "timeline_width": 120},
-        {**payload, "min_stretch_s": 0.0},
-    ):
-        assert client.put("/api/settings/video", json=invalid).status_code == 422
-    assert load_settings(toml_path).options_for("video", "ginger")["timeline_fps"] == 4.0
+    # Invalid settings are refused with 422 and leave ffdrive.toml byte-for-byte untouched
+    before_bytes = toml_path.read_bytes()
+    bad_cases = [
+        ({"video_engine": "pepper", "pepper": {**default_pepper, "llm_model": "   "}}, "the language model needs a name"),
+        ({"video_engine": "saffron", "saffron": {**default_saffron, "vlm_model": ""}}, "the vision-language model needs a name"),
+        ({"video_engine": "pepper", "pepper": {**default_pepper, "ollama_url": "ftp://x"}}, "Ollama's address must start with http:// or https://"),
+        ({"video_engine": "saffron", "saffron": {**default_saffron, "max_vlm_calls": -1}}, "the most model calls must be 0 or more"),
+        ({"video_engine": "ginger", "ginger": {**default_ginger, "timeline_fps": 25.0}}, "timeline_fps"),
+        ({"video_engine": "nonexistent"}, "no video engine called nonexistent"),
+    ]
+    for bad_body, message in bad_cases:
+        refused = client.put("/api/settings/video", json=bad_body)
+        assert refused.status_code == 422
+        assert message in refused.json()["detail"]
+        assert toml_path.read_bytes() == before_bytes
 
-    # Subsequent queued recordings run with the newly selected ginger engine while keeping injected FakeSpeech
-    client.post("/api/add", json={"path": str(folder_with(tmp_path, samples.video, samples.pdf))})
+    # Choosing saffron with max_vlm_calls=0 saves and reloads the job queue so the next recording runs saffron
+    real_saffron_create = saffron_mod.create
+    captured_runs: list[dict] = []
+
+    class FakeSaffron:
+        def __init__(self, opts: dict):
+            self.opts = dict(opts)
+
+        def capture(self, video, *, duration_s, work, ocr, progress, log, speech=()):
+            import cv2
+            captured_runs.append({"video": video.name, "opts": self.opts, "speech": len(speech)})
+            progress(1.0, "done")
+            frame = np.full((240, 640, 3), 255, dtype=np.uint8)
+            cv2.putText(frame, "SAFFRON ENGINE", (40, 140), cv2.FONT_HERSHEY_SIMPLEX, 1.8, (0, 0, 0), 3)
+            return VideoCapture(0.0, iter([Shown(0.0, duration_s, "slide", frame, text="SAFFRON ENGINE")]))
+
+    def fake_create(options: dict):
+        real_saffron_create(options)  # keep real validation
+        return FakeSaffron(options)
+
+    monkeypatch.setattr(saffron_mod, "create", fake_create)
+    saffron_put = client.put(
+        "/api/settings/video",
+        json={"video_engine": "saffron", "saffron": {**default_saffron, "max_vlm_calls": 0}},
+    )
+    assert saffron_put.status_code == 200
+    assert saffron_put.json()["video_engine"] == "saffron"
+    assert saffron_put.json()["saffron"]["max_vlm_calls"] == 0
+
+    client.post("/api/add", json={"path": str(folder_with(tmp_path, samples.video))})
     jobs = wait(client)
     assert all(j["status"] == "done" for j in jobs)
+    assert len(captured_runs) == 1
+    assert captured_runs[0]["opts"]["max_vlm_calls"] == 0
     doc = client.get(f"/api/items/{items(client, 'recording')[0]['id']}").json()
     slides = [s for s in doc["sections"] if s["kind"] == "slide"]
-    assert slides[1]["sentences"][0]["text"] == "The launch moves to the second quarter."
+    assert len(slides) == 1 and "saffron" in slides[0]["slide"]["text"].lower()
+
+
+def test_video_settings_refuses_a_regular_user_and_reads_old_engine_names_from_toml(db, tmp_path):
+    toml_path = tmp_path / "data" / "ffdrive.toml"
+    toml_path.parent.mkdir(parents=True, exist_ok=True)
+    toml_path.write_text('[engines]\nvideo = "sections"\n\n[options.video.sections]\ntimeline_fps = 4.0\n', encoding="utf-8")
+
+    app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "data" / "out", engines=speaking(talk),
+                     settings_path=toml_path)
+    with TestClient(app, base_url=LOCAL) as admin_c:
+        signed_in(admin_c)
+        got = admin_c.get("/api/settings/video")
+        assert got.status_code == 200
+        assert got.json()["video_engine"] == "ginger"
+        assert got.json()["ginger"]["timeline_fps"] == 4.0
+
+        user_c = signed_in(TestClient(app, base_url=LOCAL), name="user", role="user")
+        assert user_c.get("/api/settings/video").status_code == 403
+        assert user_c.put("/api/settings/video", json={"video_engine": "mint"}).status_code == 403
 
 
 def test_the_folder_picker_answers_an_admin_and_refuses_a_user(client, tmp_path):
