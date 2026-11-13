@@ -13,6 +13,8 @@ from collections.abc import Iterable
 from psycopg.types.json import Jsonb
 
 from ffdrive.core.catalogue import Catalogue
+from ffdrive.engines.search_index.interface import SearchIndex, SearchUnavailable
+from ffdrive.search import documents
 
 
 def remember_places(catalogue: Catalogue, content_ids: Iterable[int]) -> None:
@@ -47,17 +49,13 @@ def queue_contents(catalogue: Catalogue, content_ids: Iterable[int]) -> int:
         "ORDER BY id", (ids,)).rowcount
 
 
-def drain_outbox(catalogue: Catalogue, target, *, batch_size: int = 100) -> int:
+def drain_outbox(catalogue: Catalogue, index: SearchIndex, *, batch_size: int = 100) -> int:
     """Apply the waiting rows to the index until none is left, a batch at a time: each piece once per batch,
     indexed as it is now, or removed when it is gone or nobody may open it. A batch is marked done only after the
     index took it. Returns how many rows were applied."""
-    from opensearchpy import helpers
-
-    from ffdrive import opensearch_index
-
     conn, applied = catalogue.connection, 0
     while True:
-        opensearch_index.ensure_index(target)  # deleted meanwhile (`ffdrive reindex`): made again with its mapping
+        index.ensure()  # deleted meanwhile (`ffdrive reindex`): made again with its mapping
         with catalogue.transaction():
             # One drainer at a time, in any process: two that read a piece's state at different moments could
             # otherwise write in the wrong order and leave the index stale for good.
@@ -66,62 +64,40 @@ def drain_outbox(catalogue: Catalogue, target, *, batch_size: int = 100) -> int:
                                 "FOR UPDATE SKIP LOCKED", (batch_size,)).fetchall()
             if not rows:
                 break
-            actions = []
-            for piece_id in sorted({piece_id for _, piece_id in rows}):
-                document = opensearch_index.document_for(catalogue, piece_id)
-                actions.append({"_op_type": "index", "_index": target.index, "_id": f"piece_{piece_id}",
-                                "_source": document} if document is not None
-                               else {"_op_type": "delete", "_index": target.index, "_id": f"piece_{piece_id}"})
-            _, errors = helpers.bulk(target.client, actions, raise_on_error=False, raise_on_exception=True)
-            refused: dict[int, str] = {}  # a document the index will never take must not hold up the others
-            for error in errors:
-                op, item = next(iter(error.items()))
-                if not (op == "delete" and item.get("status") == 404):
-                    reason = item.get("error", {})
-                    refused[int(str(item["_id"]).removeprefix("piece_"))] = (
-                        f"{reason.get('type', 'error')}: {reason.get('reason', '')}" if isinstance(reason, dict)
-                        else str(reason))[:500]
+            refused = index.write({piece_id: documents.document_for(catalogue, piece_id)  # None: removed
+                                   for piece_id in sorted({piece_id for _, piece_id in rows})})
             conn.execute("UPDATE outbox SET processed_at = now() WHERE id = ANY(%s)", ([row_id for row_id, _ in rows],))
             for piece_id, reason in refused.items():  # kept with the row, for `ffdrive reindex` and for whoever looks
                 conn.execute("UPDATE outbox SET payload = payload || %s WHERE id = ANY(%s) AND piece_id = %s",
                              (Jsonb({"error": reason}), [row_id for row_id, _ in rows], piece_id))
             applied += len(rows)
     if applied:
-        target.client.indices.refresh(index=target.index)
+        index.refresh()
     return applied
 
 
-def drain_now(catalogue: Catalogue) -> int | None:
-    """Bring the search index up to date now, as the commands do; None, quietly, when the search engine is not
-    running: the rows wait for the next time."""
-    from opensearchpy.exceptions import TransportError  # not running, starting, refusing: all the same here
-
-    from ffdrive.opensearch_index import IndexTarget, ensure_index, ensure_pipeline
-
-    target = IndexTarget.connect()
+def drain_now(catalogue: Catalogue, index: SearchIndex) -> int | None:
+    """Bring the search index up to date now, as the commands do; None, quietly, when it does not answer: the rows
+    wait for the next time."""
     try:
-        ensure_index(target)
-        ensure_pipeline(target)
-        return drain_outbox(catalogue, target)
-    except TransportError:
+        index.ensure()
+        return drain_outbox(catalogue, index)
+    except SearchUnavailable:  # not running, starting, refusing: all the same here
         return None
 
 
-def reindex_all(catalogue: Catalogue, target) -> int:
+def reindex_all(catalogue: Catalogue, index: SearchIndex) -> int:
     """Build the index again from Postgres alone, vectors included, without running the embedding model. Returns
-    how many pieces it holds."""
-    from ffdrive.opensearch_index import ensure_index, ensure_pipeline
-
+    how many pieces it holds. Raises SearchUnavailable."""
     conn = catalogue.connection
     remember_places(catalogue, [row[0] for row in conn.execute("SELECT id FROM contents")])
-    target.client.indices.delete(index=target.index, ignore=[404])
-    ensure_index(target)
-    ensure_pipeline(target)
+    index.drop()
+    index.ensure()
     with catalogue.transaction():
         conn.execute("UPDATE outbox SET processed_at = now() WHERE processed_at IS NULL")  # the rebuild covers them
         pieces = conn.execute("INSERT INTO outbox (op, piece_id) SELECT 'upsert_piece', id FROM pieces ORDER BY id"
                               ).rowcount
-    drain_outbox(catalogue, target)
+    drain_outbox(catalogue, index)
     return pieces
 
 
@@ -139,8 +115,8 @@ class IndexWorker:
     """Applies the outbox to the index every second while the app runs. When the search engine or the database does
     not answer, it tries again ten seconds later; the rows wait meanwhile."""
 
-    def __init__(self, database_url: str, target):
-        self.database_url, self.target = database_url, target
+    def __init__(self, database_url: str, index: SearchIndex):
+        self.database_url, self.index = database_url, index
         self.last_error: str | None = None
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._loop, name="ffdrive-index", daemon=True)
@@ -153,8 +129,6 @@ class IndexWorker:
         self._thread.join(timeout=5)
 
     def _loop(self) -> None:
-        from ffdrive.opensearch_index import ensure_index, ensure_pipeline
-
         catalogue, ready = None, False
         while not self._stop.is_set():
             wait = 1.0
@@ -162,10 +136,9 @@ class IndexWorker:
                 if catalogue is None:
                     catalogue = Catalogue.connect(self.database_url)
                 if not ready:
-                    ensure_index(self.target)
-                    ensure_pipeline(self.target)
+                    self.index.ensure()
                     ready = True
-                drain_outbox(catalogue, self.target)
+                drain_outbox(catalogue, self.index)
                 self.last_error = None
             except Exception as error:  # either service may be down for a while; never stop the app for it
                 self.last_error, wait, ready = f"{type(error).__name__}: {error}", 10.0, False

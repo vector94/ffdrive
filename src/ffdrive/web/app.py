@@ -20,7 +20,6 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from ffdrive import services
 
 from ffdrive.core import db
 from ffdrive.core.catalogue import Catalogue, SourceInUseError
@@ -29,7 +28,6 @@ from ffdrive.cleanup.propose import refresh_proposals
 from ffdrive.search.vectors import meaning_status
 from ffdrive.engines.answers.interface import AnswersUnavailable
 from ffdrive.search.search import SearchFilters, SearchUnavailable, search_pieces, where_of
-from ffdrive.opensearch_index import IndexTarget
 from ffdrive.search.outbox import IndexWorker
 from ffdrive.storage.duplicates import find_duplicates
 from ffdrive.storage.inventory import Inventory, PlaceRefused, ScanRunningError, UnknownPlaceError
@@ -66,25 +64,25 @@ class ScanRequest(BaseModel):
 
 
 def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None, database_url: str | None = None,
-               index_target: IndexTarget | None = None,
                principals: frozenset[str] = frozenset({"*"}), cleanup_every_s: float = 60.0) -> FastAPI:
-    """The app, with `engines`, else those ffdrive.toml chooses. Each search part is off unless given: with no
-    search model (engines.embeddings is None), processing has no index step; with no answer models (engines.answers
-    is None), a question gets the passages found and why there is no answer; without an `index_target`, nothing
-    keeps the search index in step and search answers 503. Whoever uses the app searches as `principals`, set when
-    it starts; never from a request. "*" (open to everyone) is always among them. While the app runs, the
-    clean-up marks that are due are carried out every `cleanup_every_s` seconds."""
+    """The app, with `engines`, else those ffdrive.toml chooses. A search part given as None is off: with no search
+    model (engines.embeddings), processing has no index step; with no answer models (engines.answers), a question gets
+    the passages found and why there is no answer; with no search index (engines.search_index), nothing keeps it in
+    step and search answers 503. Whoever uses the app searches as `principals`, set when it starts; never from a
+    request. "*" (open to everyone) is always among them. While the app runs, the clean-up marks that are due are
+    carried out every `cleanup_every_s` seconds."""
     principals = frozenset(principals) | {"*"}
     data_dir, out_dir = Path(data_dir).resolve(), Path(out_dir).resolve()
     engines = engines or configured()
     embedder = engines.embeddings
     answers = engines.answers
+    index = engines.search_index
     decision = answers.decision if answers is not None else _NotSetUp()  # questions still get the passages found
     writer = answers.writer if answers is not None else _NotSetUp()
     url = database_url or db.database_url()
     Catalogue.open(url).close()  # create the tables before any request reads them
     jobs = JobQueue(data_dir=data_dir, out_dir=out_dir, engines=engines, database_url=url)
-    worker = IndexWorker(url, index_target) if index_target is not None else None
+    worker = IndexWorker(url, index) if index is not None else None
     runner = CleanupRunner(url, data_dir, cleanup_every_s)  # carries out the clean-up marks that are due
 
     @asynccontextmanager
@@ -144,8 +142,8 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
     def health():
         """Whether the database, search and the answer models answer; 200 either way, so the page can say how to
         start what is not running."""
-        search_ok, search_message = services.opensearch_status()
-        answers_ok, answers_message = (answers or configured().answers).status()  # whether Ollama runs, either way
+        search_ok, search_message = (index or Engines().search_index).status()  # whether it runs, either way
+        answers_ok, answers_message = (answers or Engines().answers).status()  # whether they run, either way
         meaning_ok, meaning_message = meaning_status(embedder)
         services_part = {"search": "ok" if search_ok else "down", "search_message": search_message,
                          "answers": "ok" if answers_ok else "down", "answers_message": answers_message,
@@ -290,13 +288,13 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
         """Passages for anything typed, with where each one is; only from files the app's users may open."""
         if not request.query.strip():
             raise HTTPException(400, "type something to search for")
-        if index_target is None:
-            raise HTTPException(503, f"Search is not running: {services.START_OPENSEARCH}.")
+        if index is None:
+            raise HTTPException(503, NO_INDEX)
         filters = SearchFilters(places=request.places, kinds=request.kinds, after=request.after,
                                 before=request.before, include_older_versions=request.include_older_versions)
         started = time.monotonic()
         try:
-            result = search_pieces(cat, index_target, embedder, request.query, principals=principals,
+            result = search_pieces(cat, index, embedder, request.query, principals=principals,
                                    filters=filters, limit=request.limit)
         except SearchUnavailable as e:
             raise HTTPException(503, str(e)) from None
@@ -309,12 +307,12 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
         passages and how to start them."""
         if not request.question.strip():
             raise HTTPException(400, "type a question")
-        if index_target is None:
-            raise HTTPException(503, f"Search is not running: {services.START_OPENSEARCH}.")
+        if index is None:
+            raise HTTPException(503, NO_INDEX)
         filters = SearchFilters(places=request.places, kinds=request.kinds, after=request.after,
                                 before=request.before, include_older_versions=request.include_older_versions)
         try:
-            answer = answer_question(cat, index_target, embedder, request.question, principals=principals,
+            answer = answer_question(cat, index, embedder, request.question, principals=principals,
                                      decision=decision, writer=writer, filters=filters)
         except SearchUnavailable as e:
             raise HTTPException(503, str(e)) from None
@@ -483,6 +481,9 @@ def _savings_reply(report: SavingsReport, *, with_files: bool) -> dict:
 def hit_reply(hit) -> SearchHitReply:
     """A search hit as the page gets it, with where it is in words."""
     return SearchHitReply(**asdict(hit), where=where_of(hit))
+
+
+NO_INDEX = "Search is not set up in this app: it has no search index."
 
 
 class _NotSetUp:

@@ -130,23 +130,15 @@ def _no_real_search(monkeypatch):
 @pytest.fixture(scope="session")
 def _opensearch():
     """One throwaway search index and pipeline per test run, deleted at the end; never the real ones."""
-    from ffdrive.opensearch_index import IndexTarget, ensure_index, ensure_pipeline
-    from ffdrive.services import START_OPENSEARCH, opensearch_status
+    from ffdrive.engines.search_index.opensearch import START_OPENSEARCH, OpenSearchIndex
 
-    previous = os.environ.get("FFDRIVE_OPENSEARCH_URL")
-    os.environ["FFDRIVE_OPENSEARCH_URL"] = SEARCH_URL
-    try:
-        running = opensearch_status()[0]
-    finally:
-        os.environ.pop("FFDRIVE_OPENSEARCH_URL") if previous is None else os.environ.update(FFDRIVE_OPENSEARCH_URL=previous)
-    if not running:
+    index = OpenSearchIndex.connect(SEARCH_URL, index=f"ffdrive_pieces_test_{os.getpid()}",
+                                    pipeline=f"ffdrive_rrf_test_{os.getpid()}")
+    if not index.status()[0]:
         pytest.skip(f"OpenSearch is not running: {START_OPENSEARCH}")
-    target = IndexTarget.connect(SEARCH_URL, index=f"ffdrive_pieces_test_{os.getpid()}", pipeline=f"ffdrive_rrf_test_{os.getpid()}")
-    ensure_index(target)
-    ensure_pipeline(target)
-    yield target
-    target.client.indices.delete(index=target.index, ignore=[404])
-    target.client.transport.perform_request("DELETE", f"/_search/pipeline/{target.pipeline}")
+    index.ensure()
+    yield index
+    index.drop()  # the index and its pipeline
 
 
 @pytest.fixture

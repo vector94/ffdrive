@@ -17,7 +17,7 @@ from ffdrive.search.ask import answer_question
 from ffdrive.core.catalogue import Catalogue
 from ffdrive.engines.embeddings.interface import Embedder
 from ffdrive.engines.answers.interface import AnswersUnavailable, DecisionModel, Writer
-from ffdrive.opensearch_index import IndexTarget
+from ffdrive.engines.search_index.interface import SearchIndex
 
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 
@@ -38,7 +38,7 @@ class BenchmarkReport:
     overall: CategoryScore
 
 
-def run_benchmark(catalogue: Catalogue, target: IndexTarget, embedder: Embedder | None, questions: Path, *,
+def run_benchmark(catalogue: Catalogue, index: SearchIndex, embedder: Embedder | None, questions: Path, *,
                   decision: DecisionModel, writer: Writer,
                   principals: frozenset[str] = frozenset({"*"})) -> BenchmarkReport:
     rows = [json.loads(line) for line in Path(questions).read_text(encoding="utf-8").splitlines() if line.strip()]
@@ -46,7 +46,7 @@ def run_benchmark(catalogue: Catalogue, target: IndexTarget, embedder: Embedder 
     for row in rows:
         gold = _gold_contents(catalogue, row.get("gold", []))
         started = time.monotonic()
-        answer = answer_question(catalogue, target, embedder, row["question"], principals=principals,
+        answer = answer_question(catalogue, index, embedder, row["question"], principals=principals,
                                  decision=decision, writer=writer, actor="benchmark")
         ms = (time.monotonic() - started) * 1000
         if answer.status == "passages":  # the models are not answering: scores would look valid and mean nothing

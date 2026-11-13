@@ -143,8 +143,8 @@ def test_when_ollama_is_down_passages_still_come_with_how_to_start_it(db, cat, t
     doc(cat, make_deck(tmp_path / "Plan.pdf", PLAN))
     ready(cat, os_target, tmp_path)
     app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "out",
-                     engines=speaking(embeddings=HashEmbedder(), answers=OllamaModels(url=NOWHERE)),
-                     index_target=os_target)
+                     engines=speaking(embeddings=HashEmbedder(), answers=OllamaModels(url=NOWHERE),
+                                      search_index=os_target))
     with TestClient(app, base_url="http://127.0.0.1") as client:
         reply = client.post("/api/ask", json={"question": "What is the budget for quarter one?"})
     assert reply.status_code == 200

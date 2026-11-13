@@ -9,34 +9,16 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime
-
-from opensearchpy.exceptions import ConnectionError as SearchUnreachable
-from opensearchpy.exceptions import TransportError
+from datetime import datetime
 
 from ffdrive.core.catalogue import Catalogue
 from ffdrive.engines.embeddings.interface import Embedder, EmbedderUnavailable
+from ffdrive.engines.search_index.interface import QueryVectors, SearchFilters, SearchIndex, SearchUnavailable
 from ffdrive.processing.library import time_param
-from ffdrive.opensearch_index import IndexTarget
 from ffdrive.search.pieces import codes_of
 from ffdrive.storage.scan import doc_number_from_name_or_meta
-from ffdrive.services import START_OPENSEARCH
 
 TOP_PER_LIST = 50  # to tune (Stage 3)
-CODE_BOOST = 4.0  # to tune
-
-
-class SearchUnavailable(Exception):
-    """The search engine does not answer; the message says how to start it."""
-
-
-@dataclass(frozen=True)
-class SearchFilters:
-    places: list[str] | None = None
-    kinds: list[str] | None = None  # recording, pdf, pptx, document or image
-    after: date | None = None
-    before: date | None = None
-    include_older_versions: bool = False
 
 
 @dataclass(frozen=True)
@@ -66,7 +48,7 @@ class SearchResult:
     steps: list[dict] = field(default_factory=list)
 
 
-def search_pieces(catalogue: Catalogue, target: IndexTarget, embedder: Embedder | None, query: str, *,
+def search_pieces(catalogue: Catalogue, index: SearchIndex, embedder: Embedder | None, query: str, *,
                   principals: frozenset[str], filters: SearchFilters | None = None, limit: int = 10) -> SearchResult:
     filters = filters or SearchFilters()
     allowed = sorted(set(principals) | {"*"})
@@ -77,7 +59,7 @@ def search_pieces(catalogue: Catalogue, target: IndexTarget, embedder: Embedder 
         if not kept:
             return SearchResult([], steps)
         filters = replace(filters, places=kept)
-    ranked = _query_index(target, embedder, query, allowed, filters, steps)
+    ranked = _query_index(index, embedder, query, allowed, filters, steps)
     started = time.monotonic()
     pieces = _pieces(catalogue, [piece_id for piece_id, _ in ranked])
     open_contents = _open_contents(catalogue, {p["superseded_in"] for p in pieces.values() if p["superseded_in"]},
@@ -120,15 +102,11 @@ def where_of(hit: SearchHit) -> str:
 
 # --- the index -------------------------------------------------------------------------------------------------------
 
-def _query_index(target: IndexTarget, embedder: Embedder | None, query: str, allowed: list[str],
+def _query_index(index: SearchIndex, embedder: Embedder | None, query: str, allowed: list[str],
                  filters: SearchFilters, steps: list[dict]) -> list[tuple[int, float]]:
-    permitted = {"bool": {"filter": _filters(allowed, filters)}}
     codes = codes_of(query)
     if number := doc_number_from_name_or_meta("", query):  # "1/155 19-FGC 101 0490" is one code, as on the pieces
         codes.append(number.lower())
-    words = {"bool": {"should": [{"match": {"resolved_text": query}}]
-                      + ([{"terms": {"exact_codes": codes, "boost": CODE_BOOST}}] if codes else []),
-                      "minimum_should_match": 1}}
     vector, note = None, None
     if embedder is not None:
         try:
@@ -138,41 +116,12 @@ def _query_index(target: IndexTarget, embedder: Embedder | None, query: str, all
     else:
         note = "words only"
     started = time.monotonic()
-    try:
-        if vector is not None:
-            knn = [{"knn": {field: {"vector": vector, "k": TOP_PER_LIST, "filter": permitted}}}
-                   for field in ("text_vec", "image_vec")]
-            reply = target.client.search(index=target.index, params={"search_pipeline": target.pipeline}, body={
-                "size": TOP_PER_LIST, "_source": ["piece_id"],
-                "query": {"hybrid": {"filter": permitted, "queries": [words, *knn]}}})
-        else:  # one list: a plain query, without the pipeline that merges lists
-            reply = target.client.search(index=target.index, body={
-                "size": TOP_PER_LIST, "_source": ["piece_id"],
-                "query": {"bool": {"filter": [permitted], "must": [words]}}})
-    except SearchUnreachable:
-        raise SearchUnavailable(f"Search is not running: {START_OPENSEARCH}.") from None
-    except TransportError as error:  # starting up, or its index or pipeline missing
-        raise SearchUnavailable(f"Search could not answer ({error.error}); wait a moment, or {START_OPENSEARCH} and "
-                                "run uv run ffdrive reindex.") from None
-    hits = reply["hits"]["hits"]
+    ranked = index.query(query, QueryVectors(vector, vector) if vector is not None else None, allowed, filters,
+                         TOP_PER_LIST, codes=codes)
     steps.append({"step": "search", "lists": ["words and codes"] + (["text", "pictures"] if vector else []),
-                  "codes": codes, "found": len(hits), "ms": round((time.monotonic() - started) * 1000),
+                  "codes": codes, "found": len(ranked), "ms": round((time.monotonic() - started) * 1000),
                   **({"note": note} if note else {})})
-    return [(int(hit["_source"]["piece_id"]), float(hit["_score"] or 0.0)) for hit in hits]
-
-
-def _filters(allowed: list[str], filters: SearchFilters) -> list[dict]:
-    clauses: list[dict] = [{"terms": {"allowed_principals": allowed}}]
-    if filters.places:
-        clauses.append({"terms": {"place_names": list(filters.places)}})
-    if filters.kinds:
-        clauses.append({"terms": {"content_kind": list(filters.kinds)}})
-    if filters.after or filters.before:
-        span = {"gte": filters.after.isoformat()} if filters.after else {}
-        if filters.before:
-            span["lte"] = filters.before.isoformat()
-        clauses.append({"range": {"source_date": span}})
-    return clauses
+    return ranked
 
 
 # --- the catalogue ---------------------------------------------------------------------------------------------------

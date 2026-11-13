@@ -23,7 +23,7 @@ from psycopg.types.json import Jsonb
 from ffdrive.core.catalogue import Catalogue
 from ffdrive.engines.embeddings.interface import Embedder
 from ffdrive.engines.answers.interface import AnswersUnavailable, DecisionModel, Writer
-from ffdrive.opensearch_index import IndexTarget
+from ffdrive.engines.search_index.interface import SearchIndex
 from ffdrive.search.pieces import codes_of
 from ffdrive.search.search import SearchFilters, SearchHit, SearchResult, SearchUnavailable, search_pieces, where_of
 
@@ -73,12 +73,12 @@ class Answer:
     steps: list[dict] = field(default_factory=list)
 
 
-def answer_question(catalogue: Catalogue, target: IndexTarget, embedder: Embedder | None, question: str, *,
+def answer_question(catalogue: Catalogue, index: SearchIndex, embedder: Embedder | None, question: str, *,
                     principals: frozenset[str], decision: DecisionModel, writer: Writer, actor: str = "user",
                     filters: SearchFilters | None = None) -> Answer:
     started, trace_id, steps = time.monotonic(), uuid.uuid4().hex, []
     try:
-        result = search_pieces(catalogue, target, embedder, question, principals=principals, filters=filters)
+        result = search_pieces(catalogue, index, embedder, question, principals=principals, filters=filters)
     except SearchUnavailable:
         _log(catalogue, trace_id, actor, principals, question, "ask", steps, "failed", None, [], [], started)
         raise
@@ -92,7 +92,7 @@ def answer_question(catalogue: Catalogue, target: IndexTarget, embedder: Embedde
             if n >= len(hits):  # no passage left to take codes and a title from
                 break
             query = _extra_query(question, hits[n:])
-            more = search_pieces(catalogue, target, embedder, query, principals=principals, filters=filters)
+            more = search_pieces(catalogue, index, embedder, query, principals=principals, filters=filters)
             steps.append({"step": "extra search", "query": query, "found": len(more.hits)})
             lists.append(more.hits)
             hits = _composed(lists)

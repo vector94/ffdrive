@@ -7,7 +7,6 @@ from ffdrive.engines.embeddings.hashing import HashEmbedder
 from ffdrive.search.vectors import embed_pending
 from ffdrive.storage.inventory import Inventory
 from ffdrive.processing.library import delete_results
-from ffdrive.opensearch_index import ensure_index
 from ffdrive.search.outbox import drain_outbox, reindex_all
 from ffdrive.processing.pdfs import add_pdf
 from ffdrive.storage.scan import scan_place
@@ -165,14 +164,14 @@ def test_commands_bring_the_index_up_to_date(cat, tmp_path, os_target):
 def test_two_drainers_at_once_leave_the_index_as_the_catalogue_is(cat, db, tmp_path, os_target, monkeypatch):
     import threading
 
-    from ffdrive import opensearch_index
     from ffdrive.core.catalogue import Catalogue
+    from ffdrive.search import documents
 
     _, content = in_hr(cat, tmp_path)
     drain_outbox(cat, os_target)
     Inventory(cat).set_place_access("hr", ["staff"])
     first_read, second_done = threading.Event(), threading.Event()
-    real = opensearch_index.document_for
+    real = documents.document_for
 
     def slow(catalogue, piece_id):  # the first drainer reads a piece, then waits a little before writing
         document = real(catalogue, piece_id)
@@ -181,7 +180,7 @@ def test_two_drainers_at_once_leave_the_index_as_the_catalogue_is(cat, db, tmp_p
             second_done.wait(timeout=3)
         return document
 
-    monkeypatch.setattr(opensearch_index, "document_for", slow)
+    monkeypatch.setattr(documents, "document_for", slow)
 
     def drainer(done=None):
         own = Catalogue.connect(db)
@@ -204,11 +203,12 @@ def test_two_drainers_at_once_leave_the_index_as_the_catalogue_is(cat, db, tmp_p
 
 
 def test_commands_stay_quiet_when_the_search_engine_refuses(cat, tmp_path, os_target, monkeypatch):
+    from ffdrive.engines.search_index.opensearch import OpenSearchIndex
     from ffdrive.search.outbox import drain_now
 
     doc(cat, make_deck(tmp_path / "Radio.pdf", ["Radio 4490", "Power budget"]))
     monkeypatch.setenv("FFDRIVE_OPENSEARCH_INDEX", "Not_A_Valid_Name")  # OpenSearch refuses capital letters
-    assert drain_now(cat) is None
+    assert drain_now(cat, OpenSearchIndex.connect()) is None
     assert cat.connection.execute("SELECT count(*) FROM outbox WHERE processed_at IS NULL").fetchone()[0] > 0
 
 
@@ -237,4 +237,4 @@ def test_a_drain_after_the_index_was_deleted_makes_it_again_properly(cat, tmp_pa
         assert fields["text_vec"]["type"] == "knn_vector"
     finally:  # the index is shared by every test in the run: put it back as it should be, whatever happened
         os_target.client.indices.delete(index=os_target.index, ignore=[404])
-        ensure_index(os_target)
+        os_target.ensure()

@@ -68,7 +68,7 @@ def main(argv: list[str] | None = None) -> int:
             status = _process(catalogue, args)
         from ffdrive.search.outbox import drain_now
 
-        drain_now(catalogue)  # the search index follows at once when it is running; else the changes wait for it
+        drain_now(catalogue, _engines().search_index)  # the index follows at once when it runs; else the changes wait
         return status
     except DatabaseUnavailable as e:
         print(e, file=sys.stderr)
@@ -343,13 +343,13 @@ def _say_if_words_only(steps: list[dict]) -> None:
 
 
 def _search(catalogue: Catalogue, args: argparse.Namespace) -> int:
-    from ffdrive.opensearch_index import IndexTarget
     from ffdrive.search.outbox import drain_now
     from ffdrive.search.search import SearchUnavailable, search_pieces, where_of
 
-    drain_now(catalogue)  # what was added a moment ago is found too
+    engines = _engines(args)
+    drain_now(catalogue, engines.search_index)  # what was added a moment ago is found too
     try:
-        result = search_pieces(catalogue, IndexTarget.connect(), _engines(args).embeddings, " ".join(args.words),
+        result = search_pieces(catalogue, engines.search_index, engines.embeddings, " ".join(args.words),
                                principals=frozenset(args.principal))
     except SearchUnavailable as e:
         print(e, file=sys.stderr)
@@ -366,14 +366,13 @@ def _search(catalogue: Catalogue, args: argparse.Namespace) -> int:
 
 def _ask(catalogue: Catalogue, args: argparse.Namespace) -> int:
     from ffdrive.search.ask import answer_question
-    from ffdrive.opensearch_index import IndexTarget
     from ffdrive.search.outbox import drain_now
     from ffdrive.search.search import SearchUnavailable, where_of
 
     engines = _engines(args)
-    drain_now(catalogue)
+    drain_now(catalogue, engines.search_index)
     try:
-        answer = answer_question(catalogue, IndexTarget.connect(), engines.embeddings, " ".join(args.words),
+        answer = answer_question(catalogue, engines.search_index, engines.embeddings, " ".join(args.words),
                                  principals=frozenset(args.principal), decision=engines.answers.decision,
                                  writer=engines.answers.writer)
     except SearchUnavailable as e:
@@ -392,14 +391,13 @@ def _ask(catalogue: Catalogue, args: argparse.Namespace) -> int:
 def _benchmark(catalogue: Catalogue, args: argparse.Namespace) -> int:
     from ffdrive.search.benchmark import format_report, run_benchmark
     from ffdrive.engines.answers.interface import AnswersUnavailable
-    from ffdrive.opensearch_index import IndexTarget
     from ffdrive.search.outbox import drain_now
     from ffdrive.search.search import SearchUnavailable
 
     engines = _engines(args)
-    drain_now(catalogue)
+    drain_now(catalogue, engines.search_index)
     try:
-        report = run_benchmark(catalogue, IndexTarget.connect(), engines.embeddings, args.path,
+        report = run_benchmark(catalogue, engines.search_index, engines.embeddings, args.path,
                                decision=engines.answers.decision, writer=engines.answers.writer,
                                principals=frozenset(args.principal) | {"*"})
     except (SearchUnavailable, AnswersUnavailable) as e:
@@ -410,20 +408,13 @@ def _benchmark(catalogue: Catalogue, args: argparse.Namespace) -> int:
 
 
 def _reindex(catalogue: Catalogue) -> int:
-    from opensearchpy.exceptions import ConnectionError as SearchUnreachable
-    from opensearchpy.exceptions import TransportError
-
-    from ffdrive.opensearch_index import IndexTarget
+    from ffdrive.engines.search_index.interface import SearchUnavailable
     from ffdrive.search.outbox import reindex_all
-    from ffdrive.services import START_OPENSEARCH
 
     try:
-        pieces = reindex_all(catalogue, IndexTarget.connect())
-    except SearchUnreachable:
-        print(f"Search is not running: {START_OPENSEARCH}.", file=sys.stderr)
-        return 2
-    except TransportError as e:
-        print(f"Search could not rebuild its index ({e.error}); wait a moment and try again.", file=sys.stderr)
+        pieces = reindex_all(catalogue, _engines().search_index)
+    except SearchUnavailable as e:
+        print(e, file=sys.stderr)
         return 2
     print(f"The search index holds {pieces} piece{'' if pieces == 1 else 's'} again.")
     return 0
@@ -473,11 +464,8 @@ def _app(args: argparse.Namespace) -> int:
 
 
     url = f"http://127.0.0.1:{args.port}"
-    from ffdrive.opensearch_index import IndexTarget
-
     web = create_app(data_dir=args.data, out_dir=args.out or args.data / "out", engines=_engines(args),
-                     database_url=args.db, index_target=IndexTarget.connect(),
-                     principals=frozenset(args.principal))
+                     database_url=args.db, principals=frozenset(args.principal))
     if not args.no_browser:
         threading.Timer(1.5, webbrowser.open, (url,)).start()
     print(f"ffdrive is running at {url} (press Ctrl+C to stop)")

@@ -11,7 +11,7 @@ from ffdrive.engines.embeddings.interface import EmbedderUnavailable
 from ffdrive.search.vectors import embed_pending
 from ffdrive.storage.inventory import Inventory
 from ffdrive.processing.library import time_param
-from ffdrive.opensearch_index import IndexTarget
+from ffdrive.engines.search_index.opensearch import OpenSearchIndex
 from ffdrive.search.outbox import drain_outbox
 from ffdrive.processing.pdfs import add_pdf
 from ffdrive.storage.scan import scan_place
@@ -139,8 +139,8 @@ def test_without_the_embedding_model_search_works_by_words(cat, tmp_path, os_tar
 
 
 def test_when_search_is_down_the_reply_says_how_to_start_it(db, tmp_path):
-    app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "out", engines=speaking(),
-                     index_target=IndexTarget.connect(NOWHERE))
+    app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "out",
+                     engines=speaking(search_index=OpenSearchIndex.connect(NOWHERE)))
     with TestClient(app, base_url="http://127.0.0.1") as client:
         reply = client.post("/api/search", json={"query": "launch"})
     assert reply.status_code == 503
@@ -216,7 +216,7 @@ def test_the_permission_filter_sits_inside_every_list_never_after(cat, tmp_path,
     doc(cat, make_deck(tmp_path / "Plan.pdf", PLAN))
     ready(cat, os_target, tmp_path)
     spy = Recording(os_target.client)
-    search_pieces(cat, IndexTarget(spy, os_target.index, os_target.pipeline), HashEmbedder(), "budget",
+    search_pieces(cat, OpenSearchIndex(spy, os_target.index, os_target.pipeline), HashEmbedder(), "budget",
                   principals=GUEST)
     [body] = spy.bodies
     allowed = {"terms": {"allowed_principals": ["*", "guest"]}}
@@ -231,7 +231,7 @@ def test_a_search_engine_that_answers_with_an_error_is_explained(cat, tmp_path, 
     from ffdrive.search.search import SearchUnavailable
 
     doc(cat, make_deck(tmp_path / "Plan.pdf", PLAN))
-    missing = IndexTarget(os_target.client, f"{os_target.index}_missing", os_target.pipeline)
+    missing = OpenSearchIndex(os_target.client, f"{os_target.index}_missing", os_target.pipeline)
     with pytest.raises(SearchUnavailable, match="reindex"):
         search_pieces(cat, missing, HashEmbedder(), "budget", principals=GUEST)
 
