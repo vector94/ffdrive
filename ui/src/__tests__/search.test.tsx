@@ -2,7 +2,8 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test } from "vitest";
 import App from "../App";
-import type { Health } from "../api/client";
+import type { Health, RelationGraphReply } from "../api/client";
+import { layout, RINGS } from "../lib/graphLayout";
 import { SearchView } from "../views/SearchView";
 import { serve } from "./serve";
 
@@ -191,4 +192,142 @@ test("the clean export bar summarises deduplicated passages and offers JSONL and
   expect(within(bar).getByRole("link", { name: "Download JSONL" })).toHaveAttribute("href", "/api/export?format=jsonl");
   expect(within(bar).getByRole("link", { name: "Download Markdown" })).toHaveAttribute("href", "/api/export?format=markdown");
   expect(bar.textContent).not.toMatch(TECHNICAL);
+});
+
+const GRAPH_1: RelationGraphReply = {
+  focus: 10,
+  nodes: [
+    { file_id: 10, name: "Kick off.mp4", place: "Team site", path: "Kick off.mp4", kind: "recording",
+      size_bytes: 5_000_000, modified_at: "2026-01-15T00:00:00Z", depth: 0, via: null, more: 1 },
+    { file_id: 11, name: "Launch Plan.pdf", place: "Team site", path: "Launch Plan.pdf", kind: "pdf",
+      size_bytes: 400_000, modified_at: "2026-01-14T00:00:00Z", depth: 1, via: 10, more: 0 },
+    { file_id: 12, name: "Budget.docx", place: "HR", path: "Budget.docx", kind: "document",
+      size_bytes: 120_000, modified_at: "2026-01-13T00:00:00Z", depth: 2, via: 11, more: 0 },
+  ],
+  edges: [
+    { from_file: 10, to_file: 11, kind: "shares_slides", strength: 0.85, evidence: "4 shared slides", directed: false },
+    { from_file: 11, to_file: 12, kind: "mentions", strength: 0.65, evidence: "mentions Budget.docx", directed: true },
+  ],
+};
+
+const GRAPH_2: RelationGraphReply = {
+  focus: 11,
+  nodes: [
+    { file_id: 11, name: "Launch Plan.pdf", place: "Team site", path: "Launch Plan.pdf", kind: "pdf",
+      size_bytes: 400_000, modified_at: "2026-01-14T00:00:00Z", depth: 0, via: null, more: 0 },
+    { file_id: 10, name: "Kick off.mp4", place: "Team site", path: "Kick off.mp4", kind: "recording",
+      size_bytes: 5_000_000, modified_at: "2026-01-15T00:00:00Z", depth: 1, via: 11, more: 0 },
+    { file_id: 12, name: "Budget.docx", place: "HR", path: "Budget.docx", kind: "document",
+      size_bytes: 120_000, modified_at: "2026-01-13T00:00:00Z", depth: 1, via: 11, more: 0 },
+  ],
+  edges: GRAPH_1.edges,
+};
+
+test("Show on map opens the two-step relation graph with concentric rings and a trail", async () => {
+  const points = layout(GRAPH_1);
+  expect(points.get(10)).toEqual({ x: 0, y: -0 });
+  expect(Math.hypot(points.get(11)!.x, points.get(11)!.y)).toBeCloseTo(RINGS[1]);
+  expect(Math.hypot(points.get(12)!.x, points.get(12)!.y)).toBeCloseTo(RINGS[2]);
+
+  const fetch = serve((url, init) => {
+    if (url.pathname === "/api/places") return { body: [] };
+    if (url.pathname === "/api/search" && init?.method === "POST") {
+      return { body: searched([hit(1, { file_id: 10 })]) };
+    }
+    if (url.pathname === "/api/relations/files") {
+      return {
+        body: {
+          query: url.searchParams.get("q") ?? "",
+          hits: [{ file_id: 10, name: "Kick off.mp4", place: "Team site", path: "Kick off.mp4", kind: "recording",
+            size_bytes: 5_000_000, modified_at: "2026-01-15T00:00:00Z", matched_in: "name", snippet: null }],
+        },
+      };
+    }
+    if (url.pathname === "/api/relations/graph") {
+      return { body: url.searchParams.get("file") === "11" ? GRAPH_2 : GRAPH_1 };
+    }
+    return undefined;
+  });
+
+  const user = userEvent.setup();
+  window.location.hash = "#/search?q=launch";
+  render(<SearchView q="launch" health={HEALTHY} />);
+  await screen.findByRole("region", { name: "Passages" });
+
+  await user.click(screen.getByRole("button", { name: "Show on map" }));
+  expect(await screen.findByRole("group", { name: "Files related to Kick off.mp4, up to two steps away" }))
+    .toBeInTheDocument();
+  expect(screen.getByText("+1")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Launch Plan.pdf, PDF in Team site" }));
+  expect(await screen.findByRole("group", { name: "Files related to Launch Plan.pdf, up to two steps away" }))
+    .toBeInTheDocument();
+  const lookedAt = screen.getByRole("navigation", { name: "Files looked at" });
+  expect(within(lookedAt).getByRole("button", { name: "Kick off.mp4" })).toBeInTheDocument();
+
+  const graphUrls = fetch.mock.calls
+    .map(([u]) => new URL(String(u), window.location.origin))
+    .filter((u) => u.pathname === "/api/relations/graph");
+  expect(graphUrls.map((u) => u.searchParams.get("file"))).toEqual(["10", "11"]);
+});
+
+test("the Map tab finds a file by its name", async () => {
+  const fetch = serve((url) => {
+    if (url.pathname === "/api/places") return { body: [] };
+    if (url.pathname === "/api/relations/files") {
+      const q = url.searchParams.get("q") ?? "";
+      return {
+        body: {
+          query: q,
+          hits: q.toLowerCase().includes("launch")
+            ? [{ file_id: 11, name: "Launch Plan.pdf", place: "Team site", path: "Launch Plan.pdf", kind: "pdf",
+              size_bytes: 400_000, modified_at: "2026-01-14T00:00:00Z", matched_in: "name", snippet: null }]
+            : [],
+        },
+      };
+    }
+    if (url.pathname === "/api/relations/graph") return { body: GRAPH_2 };
+    return undefined;
+  });
+
+  const user = userEvent.setup();
+  render(<SearchView q={null} health={HEALTHY} />);
+  await user.click(screen.getByRole("tab", { name: "Map" }));
+  const findBox = await screen.findByLabelText("Find a file");
+  await user.type(findBox, "Launch");
+  await user.click(screen.getByRole("button", { name: "Find" }));
+
+  await waitFor(() => {
+    const fileUrls = fetch.mock.calls
+      .map(([u]) => new URL(String(u), window.location.origin))
+      .filter((u) => u.pathname === "/api/relations/files");
+    expect(fileUrls.some((u) => u.searchParams.get("q") === "Launch")).toBe(true);
+  });
+
+  const hitBtn = await screen.findByRole("button", { name: /Launch Plan\.pdf/ });
+  await user.click(hitBtn);
+  expect(await screen.findByRole("group", { name: "Files related to Launch Plan.pdf, up to two steps away" }))
+    .toBeInTheDocument();
+});
+
+test("only an admin sees Work out relations again", async () => {
+  serve((url, init) => {
+    if (url.pathname === "/api/places") return { body: [] };
+    if (url.pathname === "/api/relations/files") return { body: { query: "", hits: [] } };
+    if (url.pathname === "/api/relations/run" && init?.method === "POST") {
+      return { body: { added: 3, updated: 1, removed: 2 } };
+    }
+    return undefined;
+  });
+
+  const user = userEvent.setup();
+  const { unmount } = render(<SearchView q={null} health={HEALTHY} admin={false} />);
+  await user.click(screen.getByRole("tab", { name: "Map" }));
+  await screen.findByLabelText("Find a file");
+  expect(screen.queryByRole("button", { name: "Work out relations again" })).toBeNull();
+  unmount();
+
+  render(<SearchView q={null} health={HEALTHY} admin={true} />);
+  await user.click(screen.getByRole("tab", { name: "Map" }));
+  await user.click(await screen.findByRole("button", { name: "Work out relations again" }));
+  expect(await screen.findByText("3 links added, 1 changed, 2 removed.")).toBeInTheDocument();
 });

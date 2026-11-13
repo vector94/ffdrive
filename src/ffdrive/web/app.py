@@ -36,6 +36,8 @@ from ffdrive.storage.browse import BrowseRefused, browse_path, inspect_path
 from ffdrive.storage.duplicates import find_duplicates
 from ffdrive.storage.importance import record_opening
 from ffdrive.storage.near_duplicates import NearDuplicatePair, find_near_duplicates
+from ffdrive.storage.relation_map import NotVisible, find_files as find_map_files, neighbourhood
+from ffdrive.storage.relations import run_relations
 from ffdrive.processing.subclips import SubclipRecord, list_subclips, refresh_subclips
 from ffdrive.storage.inventory import Inventory, PlaceRefused, ScanRunningError, UnknownPlaceError
 from ffdrive.core.kinds import PAGED_KINDS, content_kind, kind_of
@@ -55,11 +57,12 @@ from ffdrive.web.settings import settings_router
 from ffdrive.web.video_settings import video_settings_router
 from ffdrive.engines import Engines, configured
 from ffdrive.web.schemas import (AddReply, AskReply, AskRequest, BrowseReply, DeleteReply, DemoPersonaReply,
-                                 DemoPersonaRequest, Document, DuplicateGroupReply, ExportSummaryReply, FileLeafReply,
-                                 ForgetReply, Health, JobReply, LibraryItem, LogEntry, NearDuplicateReply,
-                                 PathInspectReply, PersonaOptionReply, PlaceTotals, PlaceTreeReply, QuestionTrace,
-                                 RelatedReply, SavingsReply, ScanReply, SearchHitReply, SearchReply, SearchRequest,
-                                 SubclipReply, UploadReply, VersionDiffReply)
+                                 DemoPersonaRequest, Document, DuplicateGroupReply, ExportSummaryReply, FileHitsReply,
+                                 FileLeafReply, ForgetReply, Health, JobReply, LibraryItem, LogEntry,
+                                 NearDuplicateReply, PathInspectReply, PersonaOptionReply, PlaceTotals, PlaceTreeReply,
+                                 QuestionTrace, RelatedReply, RelationGraphReply, RelationsRunReply, SavingsReply,
+                                 ScanReply, SearchHitReply, SearchReply, SearchRequest, SubclipReply, UploadReply,
+                                 VersionDiffReply)
 
 UI_BUILD = Path(__file__).parent / "ui_build"  # the React app, built from ui/ and committed
 LOCAL_NAMES = ["127.0.0.1", "localhost"]  # this laptop's own names, the only ones the app answers to
@@ -444,6 +447,35 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
             raise HTTPException(404, "no such question")
         return trace
 
+    @app.get("/api/relations/files", response_model=FileHitsReply)
+    def relation_files_route(q: str = "", limit: int = Query(50, ge=1, le=200),
+                             cat: Catalogue = Depends(catalogue)):
+        hits = find_map_files(cat, q, active_principals(), limit=limit)
+        return {"query": q.strip(), "hits": [asdict(hit) for hit in hits]}
+
+    @app.get("/api/relations/graph", response_model=RelationGraphReply)
+    def relation_graph_route(file: int, keep: list[str] = Query([]), cat: Catalogue = Depends(catalogue)):
+        kept: list[int] = []
+        for raw in keep:
+            if raw.strip():
+                try:
+                    kept.extend(int(part) for part in raw.split(","))
+                except ValueError:
+                    raise HTTPException(422, "keep must be comma-separated file ids") from None
+        try:
+            graph = neighbourhood(cat, file, active_principals(), keep=kept)
+        except NotVisible:
+            raise HTTPException(404, "no such file you may open") from None
+        return {
+            "focus": graph.focus,
+            "nodes": [asdict(node) for node in graph.nodes],
+            "edges": [asdict(edge) for edge in graph.edges],
+        }
+
+    @app.post("/api/relations/run", response_model=RelationsRunReply)
+    def relation_run_route(cat: Catalogue = Depends(catalogue)):
+        return asdict(run_relations(cat, datetime.now(UTC)))
+
     @app.get("/api/export/summary", response_model=ExportSummaryReply)
     def export_summary_route(places: list[str] | None = Query(None),
                              kinds: list[Literal["recording", "pdf", "pptx", "document", "image"]] | None = Query(None),
@@ -515,7 +547,9 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
         except OSError as e:  # no such folder, or one that cannot be opened
             raise HTTPException(400, why_not_scanned(e)) from None
         refresh_subclips(cat)
-        refresh_proposals(cat, datetime.now(UTC))
+        now = datetime.now(UTC)
+        refresh_proposals(cat, now)
+        run_relations(cat, now)
         return _scan_reply(report) | {"root": Inventory(cat).place_roots()[report.place_name]}
 
     @app.get("/api/places", response_model=list[PlaceTotals])
@@ -551,7 +585,9 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
             raise HTTPException(404, str(e)) from None
         except ScanRunningError as e:
             raise HTTPException(409, str(e)) from None
-        refresh_proposals(cat, datetime.now(UTC))
+        now = datetime.now(UTC)
+        refresh_proposals(cat, now)
+        run_relations(cat, now)
         return {"forgotten": name, "files": removed}
 
     @app.get("/api/duplicates", response_model=list[DuplicateGroupReply])

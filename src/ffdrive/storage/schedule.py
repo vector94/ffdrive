@@ -12,6 +12,7 @@ from ffdrive.core.catalogue import Catalogue
 from ffdrive.core.readable import size
 from ffdrive.processing.subclips import refresh_subclips
 from ffdrive.storage.inventory import Inventory, PlaceRefused, ScanRunningError, UnknownPlaceError
+from ffdrive.storage.relations import run_relations
 from ffdrive.storage.scan import _walk, scan_place, why_not_scanned
 
 FULL_GAP = timedelta(hours=1)
@@ -132,6 +133,7 @@ def scan_due_places(catalogue: Catalogue, now: datetime) -> list[tuple[str, str]
             inventory.note_measure(schedule.name, measured, now)
 
     noted: list[tuple[str, str]] = []
+    scanned = False
     for schedule in place_schedules(catalogue):
         because = due_because(schedule, now, fullness(schedule))
         if because is None:
@@ -144,6 +146,7 @@ def scan_due_places(catalogue: Catalogue, now: datetime) -> list[tuple[str, str]
         except (PlaceRefused, OSError) as error:
             note = f"{when}: tried to scan because {because}, but {why_not_scanned(error)}"
         else:
+            scanned = True
             refresh_subclips(catalogue)
             refresh_proposals(catalogue, now, unattended=True)
             inventory.note_measure(schedule.name, inventory.place_bytes(schedule.name), now)
@@ -153,6 +156,8 @@ def scan_due_places(catalogue: Catalogue, now: datetime) -> list[tuple[str, str]
             )
         inventory.note_auto_scan(schedule.name, note)
         noted.append((schedule.name, note))
+    if scanned:
+        run_relations(catalogue, now)
     return noted
 
 

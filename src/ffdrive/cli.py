@@ -305,6 +305,7 @@ def _scan(catalogue: Catalogue, args: argparse.Namespace) -> int:
 
     from ffdrive.cleanup.propose import refresh_proposals
     from ffdrive.storage.inventory import Inventory, PlaceRefused
+    from ffdrive.storage.relations import run_relations
     from ffdrive.storage.scan import scan_place, why_not_scanned
 
     try:
@@ -312,7 +313,9 @@ def _scan(catalogue: Catalogue, args: argparse.Namespace) -> int:
     except (PlaceRefused, OSError) as e:  # a refused place, or no such folder, or one that cannot be opened
         print(why_not_scanned(e), file=sys.stderr)
         return 2
-    refresh_proposals(catalogue, datetime.now(UTC))  # what the scan found may change what clean-up proposes
+    now = datetime.now(UTC)
+    refresh_proposals(catalogue, now)  # what the scan found may change what clean-up proposes
+    run_relations(catalogue, now)
     print(f"{report.place_name}: {_files(report.files)} ({report.new} new, {report.changed} changed, "
           f"{report.removed} removed), {report.empty} empty, {report.unreadable} unreadable")
     for folder, reason in report.unopened_folders:
@@ -330,13 +333,16 @@ def _forget(catalogue: Catalogue, name: str) -> int:
 
     from ffdrive.cleanup.propose import refresh_proposals
     from ffdrive.storage.inventory import Inventory, ScanRunningError, UnknownPlaceError
+    from ffdrive.storage.relations import run_relations
 
     try:
         removed = Inventory(catalogue).forget_place(name)
     except (UnknownPlaceError, ScanRunningError) as e:
         print(e, file=sys.stderr)
         return 2
-    refresh_proposals(catalogue, datetime.now(UTC))  # proposals for the place's files are withdrawn
+    now = datetime.now(UTC)
+    refresh_proposals(catalogue, now)  # proposals for the place's files are withdrawn
+    run_relations(catalogue, now)
     print(f"Forgot the place '{name}' and its {_files(removed)}. The files on disk are untouched.")
     return 0
 

@@ -48,6 +48,8 @@ OPEN_TO_USERS = frozenset({
     ("GET", "/api/slides/{slide_id}/image"),
     ("GET", "/api/thumbnails/{name}"),
     ("GET", "/api/places"),  # the places, for Search's place filter; scanning and forgetting one stay an admin's
+    ("GET", "/api/relations/files"),
+    ("GET", "/api/relations/graph"),
 })
 
 

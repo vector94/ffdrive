@@ -265,3 +265,28 @@ def test_the_search_page_may_ask_for_documents_and_pictures(db, tmp_path):
     with signed_in(TestClient(app, base_url="http://127.0.0.1")) as client:
         reply = client.post("/api/search", json={"query": "launch", "kinds": ["pdf", "pptx", "document", "image"]})
     assert reply.status_code == 503  # understood; search is off in this app, as no index was given
+
+
+def test_a_hit_names_the_scanned_file_it_came_from_when_the_viewer_may_open_it(cat, tmp_path):
+    from ffdrive.core.models import PRESENT_STATES
+    from ffdrive.search.search import first_visible_files
+
+    open_pdf = make_deck(tmp_path / "Open.pdf", ["Open slide"])
+    app_only_pdf = make_deck(tmp_path / "AppOnly.pdf", ["Added only in the app"])
+    hr_pdf = make_deck(tmp_path / "Secret.pdf", ["HR slide"])
+
+    open_cid = doc(cat, open_pdf)
+    app_cid = doc(cat, app_only_pdf)
+    hr_cid = doc(cat, hr_pdf)
+
+    scanned(cat, tmp_path, "Team", open_pdf)
+    scanned(cat, tmp_path, "HR", hr_pdf, principals=["hr"])
+
+    files = {row.path.name: row.id for row in Inventory(cat).files(PRESENT_STATES)}
+    all_cids = {open_cid, app_cid, hr_cid}
+
+    assert first_visible_files(cat, all_cids, ["*"]) == {open_cid: files["Open.pdf"]}
+    assert first_visible_files(cat, all_cids, ["*", "hr"]) == {
+        open_cid: files["Open.pdf"],
+        hr_cid: files["Secret.pdf"],
+    }

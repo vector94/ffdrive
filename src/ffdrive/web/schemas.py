@@ -512,6 +512,7 @@ class SearchHitReply(BaseModel):
     score: float
     link: str  # where the viewer opens it: the moment of a recording, or the page of a document
     where: str  # the same in words: "00:00:14, slide 2", "page 3"
+    file_id: int | None = None
 
 
 class SearchReply(BaseModel):
@@ -559,3 +560,54 @@ class QuestionTrace(BaseModel):
     shown_piece_ids: list[int]
     cited_piece_ids: list[int]
     duration_ms: int
+
+
+class GraphNodeReply(BaseModel):
+    file_id: int
+    name: str
+    place: str
+    path: str
+    kind: ContentKind
+    size_bytes: int
+    modified_at: datetime | None
+    depth: int | None
+    via: int | None
+    more: int
+
+
+class GraphEdgeReply(BaseModel):
+    from_file: int
+    to_file: int
+    kind: str
+    strength: float
+    evidence: str
+    directed: bool
+
+
+class RelationGraphReply(BaseModel):
+    focus: int
+    nodes: list[GraphNodeReply]
+    edges: list[GraphEdgeReply]
+
+
+class FileHitReply(BaseModel):
+    file_id: int
+    name: str
+    place: str
+    path: str
+    kind: ContentKind
+    size_bytes: int
+    modified_at: datetime | None
+    matched_in: Literal["name", "title", "text"]
+    snippet: str | None
+
+
+class FileHitsReply(BaseModel):
+    query: str
+    hits: list[FileHitReply]
+
+
+class RelationsRunReply(BaseModel):
+    added: int
+    updated: int
+    removed: int

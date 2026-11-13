@@ -6,6 +6,7 @@ import queue
 import threading
 import time
 from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 import psycopg
@@ -23,6 +24,7 @@ from ffdrive.processing.shrink_pdf import shrink_pdf
 from ffdrive.core.probe import UnreadableMediaError
 from ffdrive.core.settings import Settings
 from ffdrive.engines import Engines
+from ffdrive.storage.relations import run_relations
 
 
 # What a failed job says, in plain words; the technical reason goes into its detail, for those who want it.
@@ -178,6 +180,11 @@ class JobQueue:
             except Exception as error:  # the file is processed and searchable by its words: say what went wrong
                 note = f"search vectors could not be made ({type(error).__name__}: {error}); searchable by words"
                 done["message"] = f"{done['message']}; {note}" if done.get("message") else note
+        try:
+            run_relations(catalogue, datetime.now(UTC))
+        except Exception as error:
+            note = f"relations could not be worked out ({type(error).__name__}: {error})"
+            done["message"] = f"{done['message']}; {note}" if done.get("message") else note
         self._set(job, status="done", **done)
         self._set(job, fraction=1.0, detail="", finished=time.time())
 

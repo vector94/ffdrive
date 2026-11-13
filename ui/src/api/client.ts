@@ -73,6 +73,12 @@ export type ScheduleReply = Shapes["ScheduleReply"];
 export type ExportSummaryReply = Shapes["ExportSummaryReply"];
 export type PersonaOptionReply = Shapes["PersonaOptionReply"];
 export type DemoPersonaReply = Shapes["DemoPersonaReply"];
+export type GraphNodeReply = Shapes["GraphNodeReply"];
+export type GraphEdgeReply = Shapes["GraphEdgeReply"];
+export type RelationGraphReply = Shapes["RelationGraphReply"];
+export type FileHitReply = Shapes["FileHitReply"];
+export type FileHitsReply = Shapes["FileHitsReply"];
+export type RelationsRunReply = Shapes["RelationsRunReply"];
 
 /** A failed call: the HTTP status (0 when the server cannot be reached) and the server's own message. */
 export class ApiError extends Error {

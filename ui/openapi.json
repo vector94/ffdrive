@@ -1171,6 +1171,108 @@
         "title": "ExportSummaryReply",
         "type": "object"
       },
+      "FileHitReply": {
+        "properties": {
+          "file_id": {
+            "title": "File Id",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "recording",
+              "pdf",
+              "pptx",
+              "document",
+              "image",
+              "other"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "matched_in": {
+            "enum": [
+              "name",
+              "title",
+              "text"
+            ],
+            "title": "Matched In",
+            "type": "string"
+          },
+          "modified_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modified At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "place": {
+            "title": "Place",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "snippet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snippet"
+          }
+        },
+        "required": [
+          "file_id",
+          "name",
+          "place",
+          "path",
+          "kind",
+          "size_bytes",
+          "modified_at",
+          "matched_in",
+          "snippet"
+        ],
+        "title": "FileHitReply",
+        "type": "object"
+      },
+      "FileHitsReply": {
+        "properties": {
+          "hits": {
+            "items": {
+              "$ref": "#/components/schemas/FileHitReply"
+            },
+            "title": "Hits",
+            "type": "array"
+          },
+          "query": {
+            "title": "Query",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query",
+          "hits"
+        ],
+        "title": "FileHitsReply",
+        "type": "object"
+      },
       "FileLeafReply": {
         "description": "A file in the folder map.",
         "properties": {
@@ -1365,6 +1467,132 @@
           "files"
         ],
         "title": "ForgetReply",
+        "type": "object"
+      },
+      "GraphEdgeReply": {
+        "properties": {
+          "directed": {
+            "title": "Directed",
+            "type": "boolean"
+          },
+          "evidence": {
+            "title": "Evidence",
+            "type": "string"
+          },
+          "from_file": {
+            "title": "From File",
+            "type": "integer"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "strength": {
+            "title": "Strength",
+            "type": "number"
+          },
+          "to_file": {
+            "title": "To File",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "from_file",
+          "to_file",
+          "kind",
+          "strength",
+          "evidence",
+          "directed"
+        ],
+        "title": "GraphEdgeReply",
+        "type": "object"
+      },
+      "GraphNodeReply": {
+        "properties": {
+          "depth": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Depth"
+          },
+          "file_id": {
+            "title": "File Id",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "recording",
+              "pdf",
+              "pptx",
+              "document",
+              "image",
+              "other"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "modified_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modified At"
+          },
+          "more": {
+            "title": "More",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "place": {
+            "title": "Place",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "via": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Via"
+          }
+        },
+        "required": [
+          "file_id",
+          "name",
+          "place",
+          "path",
+          "kind",
+          "size_bytes",
+          "modified_at",
+          "depth",
+          "via",
+          "more"
+        ],
+        "title": "GraphNodeReply",
         "type": "object"
       },
       "GroupCopy": {
@@ -3584,6 +3812,58 @@
         "title": "RelatedReply",
         "type": "object"
       },
+      "RelationGraphReply": {
+        "properties": {
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/GraphEdgeReply"
+            },
+            "title": "Edges",
+            "type": "array"
+          },
+          "focus": {
+            "title": "Focus",
+            "type": "integer"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/GraphNodeReply"
+            },
+            "title": "Nodes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "focus",
+          "nodes",
+          "edges"
+        ],
+        "title": "RelationGraphReply",
+        "type": "object"
+      },
+      "RelationsRunReply": {
+        "properties": {
+          "added": {
+            "title": "Added",
+            "type": "integer"
+          },
+          "removed": {
+            "title": "Removed",
+            "type": "integer"
+          },
+          "updated": {
+            "title": "Updated",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "added",
+          "updated",
+          "removed"
+        ],
+        "title": "RelationsRunReply",
+        "type": "object"
+      },
       "RulesPreviewReply": {
         "properties": {
           "protected_bytes": {
@@ -4198,6 +4478,17 @@
               }
             ],
             "title": "End S"
+          },
+          "file_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Id"
           },
           "link": {
             "title": "Link",
@@ -7180,6 +7471,128 @@
           }
         },
         "summary": "Question Route"
+      }
+    },
+    "/api/relations/files": {
+      "get": {
+        "operationId": "relation_files_route_api_relations_files_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileHitsReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Relation Files Route"
+      }
+    },
+    "/api/relations/graph": {
+      "get": {
+        "operationId": "relation_graph_route_api_relations_graph_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "file",
+            "required": true,
+            "schema": {
+              "title": "File",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "keep",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Keep",
+              "type": "array"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelationGraphReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Relation Graph Route"
+      }
+    },
+    "/api/relations/run": {
+      "post": {
+        "operationId": "relation_run_route_api_relations_run_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelationsRunReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Relation Run Route"
       }
     },
     "/api/savings": {

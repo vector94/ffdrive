@@ -33,12 +33,13 @@ PLAN_OPEN_TO_USERS = {("GET", "/api/items"), ("GET", "/api/items/{item_id}"), ("
                       ("GET", "/api/items/{item_id}/related"), ("GET", "/api/items/{item_id}/diff/{other_id}"),
                       ("POST", "/api/search"), ("POST", "/api/ask"), ("GET", "/api/questions/{trace_id}"),
                       ("GET", "/api/slides/{slide_id}/image"), ("GET", "/api/thumbnails/{name}"),
-                      ("GET", "/api/places")}
+                      ("GET", "/api/places"), ("GET", "/api/relations/files"), ("GET", "/api/relations/graph")}
 PLAN_ADMIN_ONLY = ["POST /api/add", "POST /api/upload", "GET /api/jobs", "DELETE /api/items/{item_id}",
                    "GET /api/items/{item_id}/log", "POST /api/scan", "* /api/places*", "* /api/tree*",
                    "GET /api/duplicates", "GET /api/savings", "* /api/cleanup/*", "* /api/users*", "* /api/settings*",
                    "GET /api/subclips", "GET /api/near-duplicates",  # the Storage page's
                    "GET /api/fs/*",  # the admin's folder picker
+                   "POST /api/relations/run",
                    "GET /api/export*", "POST /api/demo-persona"]  # taking everything out; the persona demo tool
 
 

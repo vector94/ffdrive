@@ -803,6 +803,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/relations/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Relation Files Route */
+        get: operations["relation_files_route_api_relations_files_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/relations/graph": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Relation Graph Route */
+        get: operations["relation_graph_route_api_relations_graph_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/relations/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Relation Run Route */
+        post: operations["relation_run_route_api_relations_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/savings": {
         parameters: {
             query?: never;
@@ -1574,6 +1625,40 @@ export interface components {
             /** Unique Slides */
             unique_slides: number;
         };
+        /** FileHitReply */
+        FileHitReply: {
+            /** File Id */
+            file_id: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "recording" | "pdf" | "pptx" | "document" | "image" | "other";
+            /**
+             * Matched In
+             * @enum {string}
+             */
+            matched_in: "name" | "title" | "text";
+            /** Modified At */
+            modified_at: string | null;
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+            /** Place */
+            place: string;
+            /** Size Bytes */
+            size_bytes: number;
+            /** Snippet */
+            snippet: string | null;
+        };
+        /** FileHitsReply */
+        FileHitsReply: {
+            /** Hits */
+            hits: components["schemas"]["FileHitReply"][];
+            /** Query */
+            query: string;
+        };
         /**
          * FileLeafReply
          * @description A file in the folder map.
@@ -1659,6 +1744,47 @@ export interface components {
             files: number;
             /** Forgotten */
             forgotten: string;
+        };
+        /** GraphEdgeReply */
+        GraphEdgeReply: {
+            /** Directed */
+            directed: boolean;
+            /** Evidence */
+            evidence: string;
+            /** From File */
+            from_file: number;
+            /** Kind */
+            kind: string;
+            /** Strength */
+            strength: number;
+            /** To File */
+            to_file: number;
+        };
+        /** GraphNodeReply */
+        GraphNodeReply: {
+            /** Depth */
+            depth: number | null;
+            /** File Id */
+            file_id: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "recording" | "pdf" | "pptx" | "document" | "image" | "other";
+            /** Modified At */
+            modified_at: string | null;
+            /** More */
+            more: number;
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+            /** Place */
+            place: string;
+            /** Size Bytes */
+            size_bytes: number;
+            /** Via */
+            via: number | null;
         };
         /** GroupCopy */
         GroupCopy: {
@@ -2429,6 +2555,24 @@ export interface components {
             /** Shared Slides */
             shared_slides: components["schemas"]["SharedReply"][];
         };
+        /** RelationGraphReply */
+        RelationGraphReply: {
+            /** Edges */
+            edges: components["schemas"]["GraphEdgeReply"][];
+            /** Focus */
+            focus: number;
+            /** Nodes */
+            nodes: components["schemas"]["GraphNodeReply"][];
+        };
+        /** RelationsRunReply */
+        RelationsRunReply: {
+            /** Added */
+            added: number;
+            /** Removed */
+            removed: number;
+            /** Updated */
+            updated: number;
+        };
         /** RulesPreviewReply */
         RulesPreviewReply: {
             /** Protected Bytes */
@@ -2625,6 +2769,8 @@ export interface components {
             date_source: string;
             /** End S */
             end_s: number | null;
+            /** File Id */
+            file_id?: number | null;
             /** Link */
             link: string;
             /** Name */
@@ -4399,6 +4545,90 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    relation_files_route_api_relations_files_get: {
+        parameters: {
+            query?: {
+                q?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileHitsReply"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    relation_graph_route_api_relations_graph_get: {
+        parameters: {
+            query: {
+                file: number;
+                keep?: string[];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelationGraphReply"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    relation_run_route_api_relations_run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelationsRunReply"];
                 };
             };
         };

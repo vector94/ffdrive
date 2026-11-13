@@ -974,3 +974,55 @@ def test_scan_settings_list_each_place_and_save_its_schedule(client, samples, tm
     user_client = signed_in(TestClient(client.app, base_url=LOCAL), name="user", role="user")
     assert user_client.get("/api/settings/scans").status_code == 403
     assert user_client.put("/api/settings/scans/Team site", json={"scan_every_hours": 24}).status_code == 403
+
+
+def test_the_map_is_open_to_users_and_shows_only_what_the_active_principals_allow(db, cat, samples, tmp_path):
+    eng = place_with(tmp_path / "eng", samples.pdf)
+    hr = tmp_path / "hr"
+    hr.mkdir()
+    (hr / "Roadmap copy.pdf").write_bytes(samples.pdf.read_bytes())
+
+    app = create_app(
+        data_dir=tmp_path / "data",
+        out_dir=tmp_path / "out",
+        engines=speaking(),
+        database_url=db,
+        principals=frozenset({"eng"}),
+    )
+    with signed_in(TestClient(app, base_url=LOCAL)) as admin_client:
+        assert admin_client.post("/api/scan", json={"path": str(eng), "name": "Eng", "kind": "shared_site"}).status_code == 200
+        assert admin_client.post("/api/scan", json={"path": str(hr), "name": "HR", "kind": "shared_site"}).status_code == 200
+        assert admin_client.put("/api/settings/places-access", json={"name": "Eng", "principals": ["eng"]}).status_code == 200
+        assert admin_client.put("/api/settings/places-access", json={"name": "HR", "principals": ["hr"]}).status_code == 200
+
+        user_client = signed_in(TestClient(app, base_url=LOCAL), name="user", role="user")
+        files_reply = user_client.get("/api/relations/files")
+        assert files_reply.status_code == 200
+        assert [(h["name"], h["place"]) for h in files_reply.json()["hits"]] == [("Roadmap.pdf", "Eng")]
+
+        eng_file_id = files_reply.json()["hits"][0]["file_id"]
+        hr_file_id = cat.connection.execute(
+            "SELECT f.id FROM files f JOIN places p ON p.id = f.place_id WHERE p.name = 'HR'"
+        ).fetchone()[0]
+
+        graph_reply = user_client.get("/api/relations/graph", params={"file": eng_file_id})
+        assert graph_reply.status_code == 200
+        assert [n["place"] for n in graph_reply.json()["nodes"]] == ["Eng"]
+        assert graph_reply.json()["edges"] == []
+
+        hidden = user_client.get("/api/relations/graph", params={"file": hr_file_id})
+        assert (hidden.status_code, hidden.json()) == (404, {"detail": "no such file you may open"})
+        assert user_client.get("/api/relations/graph", params={"file": eng_file_id, "keep": "bad"}).status_code == 422
+
+
+def test_working_out_relations_again_is_for_admins(client, samples, tmp_path):
+    team = place_with(tmp_path / "team", samples.pdf)
+    archive = place_with(tmp_path / "archive", samples.pdf)
+    assert client.post("/api/scan", json={"path": str(team), "name": "Team"}).status_code == 200
+    assert client.post("/api/scan", json={"path": str(archive), "name": "Archive"}).status_code == 200
+
+    again = client.post("/api/relations/run")
+    assert (again.status_code, again.json()) == (200, {"added": 0, "updated": 0, "removed": 0})
+
+    user_client = signed_in(TestClient(client.app, base_url=LOCAL), name="user", role="user")
+    assert user_client.post("/api/relations/run").status_code == 403

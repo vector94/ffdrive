@@ -40,6 +40,7 @@ class SearchHit:
     older_version: str | None
     score: float
     link: str
+    file_id: int | None = None
 
 
 @dataclass
@@ -88,7 +89,12 @@ def search_pieces(catalogue: Catalogue, index: SearchIndex, embedder: Embedder |
     steps.append({"step": "check", "detail": "versions and permissions checked again in the catalogue",
                   "dropped": dropped, "ms": round((time.monotonic() - started) * 1000)})
     pieces |= _pieces(catalogue, [pid for pid, _, _ in chosen if pid not in pieces])
-    return SearchResult([_hit(catalogue, pieces[pid], score, label, places) for pid, score, label in chosen], steps)
+    file_ids = first_visible_files(catalogue, {pieces[pid]["content_id"] for pid, _, _ in chosen}, allowed)
+    return SearchResult(
+        [_hit(catalogue, pieces[pid], score, label, places, file_ids.get(pieces[pid]["content_id"]))
+         for pid, score, label in chosen],
+        steps,
+    )
 
 
 def where_of(hit: SearchHit) -> str:
@@ -137,6 +143,21 @@ def _pieces(catalogue: Catalogue, piece_ids: list[int]) -> dict[int, dict]:
     if not piece_ids:
         return {}
     return {row[0]: dict(zip(_FIELDS, row)) for row in catalogue.connection.execute(_PIECE, (list(piece_ids),))}
+
+
+def first_visible_files(catalogue: Catalogue, content_ids: set[int], allowed: list[str]) -> dict[int, int]:
+    """Each content's lowest-id active file in a scanned place open to `allowed`."""
+    if not content_ids:
+        return {}
+    rows = catalogue.connection.execute(
+        "SELECT DISTINCT ON (f.content_id) f.content_id, f.id "
+        "FROM files f JOIN places p ON p.id = f.place_id "
+        "WHERE p.kind <> 'app' AND f.state = 'active' AND p.acl_principals && %s::text[] "
+        "AND f.content_id = ANY(%s) "
+        "ORDER BY f.content_id, f.id",
+        (allowed, sorted(content_ids)),
+    ).fetchall()
+    return {int(cid): int(fid) for cid, fid in rows}
 
 
 def _open_contents(catalogue: Catalogue, content_ids: set[int], allowed: list[str]) -> set[int]:
@@ -189,7 +210,8 @@ def _older_label(catalogue: Catalogue, piece: dict) -> str:
     return f"Older version: Rev {revision}" if revision else "Older version"
 
 
-def _hit(catalogue: Catalogue, piece: dict, score: float, older_version: str | None, open_places: set[str]) -> SearchHit:
+def _hit(catalogue: Catalogue, piece: dict, score: float, older_version: str | None, open_places: set[str],
+         file_id: int | None = None) -> SearchHit:
     content_id = piece["content_id"]
     revision, _, _ = catalogue.document_dates(content_id).get(content_id, (None, None, "unknown"))
     recording = piece["kind"] == "recording"
@@ -202,4 +224,4 @@ def _hit(catalogue: Catalogue, piece: dict, score: float, older_version: str | N
         page_number=piece["page_number"], start_s=piece["start_s"], end_s=piece["end_s"], slide_id=piece["slide_id"],
         slide_text=piece["slide_text"], spoken_text=piece["spoken_text"], revision=revision,
         source_date=piece["source_date"], date_source=piece["date_source"], older_version=older_version,
-        score=score, link=link)
+        score=score, link=link, file_id=file_id)
