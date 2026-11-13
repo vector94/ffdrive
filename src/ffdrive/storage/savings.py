@@ -59,6 +59,7 @@ def savings_report(catalogue: Catalogue, data_dir: Path) -> SavingsReport:
     scenarios = _scenarios(rows, not_kept, packages, levels, before, duplicates, smaller, in_bin_freed + purged)
     best_saved = scenarios[-1].saved_bytes if scenarios else max(0, before - after)
     compute = _compute_cost(catalogue, rows, scanned, packages, best_saved)
+    would_free, estimated, open_proposals = _open_proposals(catalogue)
     return SavingsReport(before_bytes=before, after_bytes=after, saved_bytes=before - after,
                          saved_share=(before - after) / before if before else 0.0,
                          by_cause={"duplicates": duplicates,
@@ -66,7 +67,8 @@ def savings_report(catalogue: Catalogue, data_dir: Path) -> SavingsReport:
                                    "repeated slides": repeated},  # kept once; not a part of saved_bytes
                          own_data_bytes=own_data, files=files,
                          bin_bytes=bin_held, cleaned_in_bin_freed_bytes=in_bin_freed, purged_bytes=purged,
-                         scenarios=scenarios, compute=compute)
+                         scenarios=scenarios, compute=compute, freed_bytes=in_bin_freed + purged,
+                         would_free_bytes=would_free, would_free_estimated=estimated, open_proposals=open_proposals)
 
 
 def _saving(row: FileRow, not_kept: set[int], packages: dict[int, int]) -> FileSaving:
@@ -91,6 +93,15 @@ def _package_levels(catalogue: Catalogue) -> dict[int, str | None]:
         "SELECT id, package_level FROM contents WHERE package_bytes IS NOT NULL"
     ).fetchall()
     return {cid: level for cid, level in rows}
+
+
+def _open_proposals(catalogue: Catalogue) -> tuple[int, bool, int]:
+    """What clean-up's open proposals would free: those proposed or approved and not yet carried out. Also whether
+    some of it is an estimate, such as a recording not processed yet, and how many proposals there are."""
+    row = catalogue.connection.execute(
+        "SELECT COALESCE(SUM(freed_bytes), 0)::bigint, COALESCE(BOOL_OR(freed_estimated), FALSE), COUNT(*) "
+        "FROM cleanup_marks WHERE status IN ('proposed', 'approved')").fetchone()
+    return int(row[0]), bool(row[1]), int(row[2])
 
 
 def _cleanup_realized(catalogue: Catalogue) -> tuple[int, int]:

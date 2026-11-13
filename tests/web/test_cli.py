@@ -246,11 +246,15 @@ def test_savings_prints_the_size_before_and_after_and_what_saves_it(db, cat, sam
     size, own = samples.pdf.stat().st_size, cat.own_table_bytes()  # the PDF is a few KB
     before, after = 2 * size, size + own
     assert capsys.readouterr().out.splitlines() == [
-        f"Before: {readable(before)}. After: {readable(after)}. Saved: {(before - after) / before:.1%}.",
+        f"Scanned places: {readable(before)}.",
+        "Freed so far: nothing.",
+        f"1 open proposal could free {readable(size)}, 50.0% of the space.",
+        "If every duplicate were removed and every file with a smaller version replaced by it: "
+        f"{readable(before)} -> {readable(after)}, with ffdrive's own data.",
         f"  duplicates: {readable(size)}",
         "  smaller versions: 0.0 B",
-        "Repeated slides stored once: 0.0 B, in ffdrive's own data; not part of \"saved\".",
-        f"ffdrive's own data: {readable(own)}, counted in \"after\"."]
+        "Repeated slides stored once: 0.0 B, in ffdrive's own data; not counted as freed.",
+        f"ffdrive's own data: {readable(own)}."]
 
 
 def test_the_catalogue_from_before_postgres_gets_a_notice_and_stays_where_it_is(db, tmp_path, capsys):

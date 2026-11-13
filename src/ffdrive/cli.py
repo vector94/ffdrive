@@ -371,19 +371,25 @@ def _savings(catalogue: Catalogue, data_dir: Path, *, scenarios: bool = False) -
     from ffdrive.storage.savings import savings_report
 
     report = savings_report(catalogue, data_dir)
-    print(f"Before: {_size(report.before_bytes)}. After: {_size(report.after_bytes)}. "
-          f"Saved: {report.saved_share:.1%}.")
+    print(f"Scanned places: {_size(report.before_bytes)}.")
+    print(f"Freed so far: {_freed_words(report)}.")
+    if report.open_proposals:
+        plural = "" if report.open_proposals == 1 else "s"
+        about = "about " if report.would_free_estimated else ""
+        share = report.would_free_bytes / report.before_bytes if report.before_bytes else 0.0
+        print(f"{report.open_proposals} open proposal{plural} could free {about}{_size(report.would_free_bytes)}, "
+              f"{share:.1%} of the space.")
+    else:
+        print("No proposals are open.")
+    print("If every duplicate were removed and every file with a smaller version replaced by it: "
+          f"{_size(report.before_bytes)} -> {_size(report.after_bytes)}, with ffdrive's own data.")
     causes = dict(report.by_cause)
-    repeated = causes.pop("repeated slides", 0)  # kept once in ffdrive's own data: not a part of "saved"
-    for cause, saved in causes.items():
-        print(f"  {cause}: {_size(saved)}")
-    print(f"Repeated slides stored once: {_size(repeated)}, in ffdrive's own data; not part of \"saved\".")
-    print(f"ffdrive's own data: {_size(report.own_data_bytes)}, counted in \"after\".")
+    repeated = causes.pop("repeated slides", 0)  # kept once in ffdrive's own data: never counted as freed
+    for cause, bytes_ in causes.items():
+        print(f"  {cause}: {_size(bytes_)}")
+    print(f"Repeated slides stored once: {_size(repeated)}, in ffdrive's own data; not counted as freed.")
+    print(f"ffdrive's own data: {_size(report.own_data_bytes)}.")
     if scenarios:
-        if report.bin_bytes or report.purged_bytes:
-            print(f"Bin status: {_size(report.bin_bytes)} waiting in bin "
-                  f"(frees {_size(report.cleaned_in_bin_freed_bytes)} when purged); "
-                  f"{_size(report.purged_bytes)} permanently freed.")
         for scenario in report.scenarios:
             est = " (estimated)" if scenario.estimated else ""
             print(f"Scenario — {scenario.name}: frees {_size(scenario.saved_bytes)} "
@@ -391,8 +397,18 @@ def _savings(catalogue: Catalogue, data_dir: Path, *, scenarios: bool = False) -
         c = report.compute
         print(f"Processing vs storage (N5.1): {c.processed_files} processed ({c.processing_seconds:.1f}s measured, "
               f"{c.estimated_total_seconds:.1f}s est. total, ~EUR {c.compute_cost_eur:.4f} one-time) vs "
-              f"~EUR {c.annual_storage_saved_eur:.4f}/year saved.")
+              f"~EUR {c.annual_storage_saved_eur:.4f}/year it could save.")
     return 0
+
+
+def _freed_words(report) -> str:
+    """What clean-up has freed from the scanned places, and how much of it the bin still holds."""
+    if not report.freed_bytes:
+        return "nothing"
+    if report.cleaned_in_bin_freed_bytes:
+        return (f"{_size(report.freed_bytes)}, {_size(report.cleaned_in_bin_freed_bytes)} of it in the bin, "
+                "where it can still be restored")
+    return f"{_size(report.freed_bytes)}, for good"
 
 
 def _say_if_words_only(steps: list[dict]) -> None:

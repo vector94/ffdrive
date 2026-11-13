@@ -192,6 +192,10 @@ class SavingsReply(BaseModel):
     scenarios: list[ScenarioSavingReply] = []
     compute: ComputeCostReply
     files: list[FileSavingReply] | None = None  # only when asked for, with ?files=1
+    freed_bytes: int = 0  # what clean-up has freed from the places, in the bin or for good
+    would_free_bytes: int = 0  # what the open proposals would free
+    would_free_estimated: bool = False
+    open_proposals: int = 0
 
 
 class JobReply(BaseModel):

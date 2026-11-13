@@ -141,36 +141,40 @@ test("a group shows its size and extra space, and the kept copy first", async ()
   expect(screen.getByText("1 group")).toBeInTheDocument(); // all shown: no "1 of 1"
 });
 
-test("the two scenarios use the report's numbers", async () => {
+test("the panel says nothing is freed yet and what clean-up's open proposals could free", async () => {
   serve(storage({
     "/api/savings": {
       body: {
         before_bytes: 1000, after_bytes: 220, saved_bytes: 780, saved_share: 0.78,
         by_cause: { duplicates: 300, "smaller versions": 500 }, own_data_bytes: 20,
+        freed_bytes: 0, would_free_bytes: 780, would_free_estimated: false, open_proposals: 3,
       },
     },
   }));
   render(<StorageView />);
-  expect(await screen.findByText(exactly("Only remove duplicates: frees 300.0 B (30.0%)"))).toBeInTheDocument();
-  expect(screen.getByText(exactly("Also replace recordings and PDFs with their smaller versions: frees 800.0 B (80.0%)")))
-    .toBeInTheDocument(); // more clean-up never frees less
-  expect(screen.getByText(/includes ffdrive's own data/)).toHaveTextContent("20.0 B");
+  expect(await screen.findByText(exactly("Nothing freed yet: clean-up has not carried anything out.")))
+    .toBeInTheDocument();
+  expect(screen.getByText(exactly("3 open proposals could free 780.0 B, 78.0% of the space."))).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Review them on the Clean-up page" })).toHaveAttribute("href", "#/cleanup");
+  expect(screen.getByText(/ffdrive's own data/)).toHaveTextContent("20.0 B");
+  expect(screen.queryByText(/Duplicates removed|replaced by smaller versions|saved,/)).toBeNull(); // nothing claimed
 });
 
-test("when ffdrive's own data outweighs what clean-up frees, nothing is called saved", async () => {
+test("space freed by clean-up says how much still waits in the bin and how much is gone for good", async () => {
   serve(storage({
     "/api/savings": {
       body: {
-        before_bytes: 1_504_078, after_bytes: 1_755_391, saved_bytes: -251_313, saved_share: -0.167,
-        by_cause: { duplicates: 2_639, "smaller versions": 0 }, own_data_bytes: 253_952,
+        before_bytes: 700, after_bytes: 700, saved_bytes: 0, saved_share: 0,
+        by_cause: { duplicates: 0, "smaller versions": 0 }, own_data_bytes: 20,
+        bin_bytes: 130, cleaned_in_bin_freed_bytes: 120, purged_bytes: 180,
+        freed_bytes: 300, would_free_bytes: 0, would_free_estimated: false, open_proposals: 0,
       },
     },
   }));
   render(<StorageView />);
-  expect(await screen.findByText(exactly("No space saved yet: 251.3 KB more than before"))).toBeInTheDocument();
-  expect(screen.getByText(exactly("Only remove duplicates: frees 2.6 KB (0.2%)"))).toBeInTheDocument();
-  expect(screen.getByText(exactly("Also replace recordings and PDFs with their smaller versions: frees 2.6 KB (0.2%). "
-    + "No recording or PDF in these places has a smaller version yet."))).toBeInTheDocument(); // not a copy of the line above
+  expect(await screen.findByText(exactly("Clean-up has freed 300.0 B from the scanned places: 120.0 B of it waits in "
+    + "the bin, where it can still be restored, and 180.0 B is gone for good."))).toBeInTheDocument();
+  expect(screen.getByText(exactly("No proposals are open."))).toBeInTheDocument();
 });
 
 test("the places table says which folder each place is", async () => {
@@ -206,21 +210,19 @@ test("a scan's callouts can show every file", async () => {
   expect(within(result).getByText("empty 25.txt")).toBeInTheDocument();
 });
 
-test("repeated slides show on a line of their own, kept once and not part of the total saved", async () => {
+test("repeated slides are kept once in ffdrive's own data, and that is not counted as freed", async () => {
   serve(storage({
     "/api/savings": {
       body: {
         before_bytes: 1000, after_bytes: 220, saved_bytes: 780, saved_share: 0.78,
         by_cause: { duplicates: 300, "smaller versions": 500, "repeated slides": 2000 }, own_data_bytes: 20,
+        freed_bytes: 0, would_free_bytes: 0, would_free_estimated: false, open_proposals: 0,
       },
     },
   }));
   render(<StorageView />);
-  const term = await screen.findByText("Repeated slides stored once");
-  expect(term.nextElementSibling).toHaveTextContent("2.0 KB");
-  expect(screen.getByText("Recordings and PDFs replaced by smaller versions").nextElementSibling)
-    .toHaveTextContent("500.0 B");
-  expect(screen.getByText(/kept once in ffdrive's own data/)).toHaveTextContent("not part of the space saved");
+  expect(await screen.findByText(exactly("A slide shown in more than one file is kept once in ffdrive's own data, "
+    + "which keeps 2.0 KB from being stored again. That is not counted as freed."))).toBeInTheDocument();
 });
 
 const SAMPLE_TREES = [
@@ -379,7 +381,7 @@ test("space map switches across multiple scanned places and shows an All places 
   expect(within(map).getByText("Thesis.pdf")).toBeInTheDocument();
 });
 
-test("savings panel renders three clean-up scenarios, bin status, and processing cost vs storage saved", async () => {
+test("savings panel renders what was freed, three what-if scenarios, and processing cost vs what it could save", async () => {
   serve(storage({
     "/api/savings": {
       body: {
@@ -392,6 +394,10 @@ test("savings panel renders three clean-up scenarios, bin status, and processing
         bin_bytes: 120_000_000,
         cleaned_in_bin_freed_bytes: 115_000_000,
         purged_bytes: 80_000_000,
+        freed_bytes: 195_000_000,
+        would_free_bytes: 0,
+        would_free_estimated: false,
+        open_proposals: 0,
         scenarios: [
           {
             key: "duplicates_only",
@@ -432,15 +438,14 @@ test("savings panel renders three clean-up scenarios, bin status, and processing
     },
   }));
   render(<StorageView />);
-  expect(await screen.findByText("Clean-up & bin status")).toBeInTheDocument();
-  expect(screen.getByText(/120\.0 MB is waiting in the bin/)).toBeInTheDocument();
-  expect(screen.getByText(/80\.0 MB has been permanently freed from disk/)).toBeInTheDocument();
-  expect(screen.getByRole("heading", { name: "Three clean-up scenarios" })).toBeInTheDocument();
+  expect(await screen.findByText(exactly("Clean-up has freed 195.0 MB from the scanned places: 115.0 MB of it waits in "
+    + "the bin, where it can still be restored, and 80.0 MB is gone for good."))).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "What if: three clean-up scenarios" })).toBeInTheDocument();
   expect(screen.getByText("Duplicates only")).toBeInTheDocument();
   expect(screen.getByText("Balanced clean-up")).toBeInTheDocument();
   expect(screen.getByText("Maximum shrinkage")).toBeInTheDocument();
   expect(screen.getByText("80.4%")).toBeInTheDocument();
-  expect(screen.getByRole("heading", { name: "Processing cost vs storage saved" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Processing cost vs the storage it could save" })).toBeInTheDocument();
   expect(screen.getByText(/3 files processed in 18\.4s/)).toBeInTheDocument();
 });
 

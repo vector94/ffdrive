@@ -2751,6 +2751,16 @@ export interface components {
             compute: components["schemas"]["ComputeCostReply"];
             /** Files */
             files?: components["schemas"]["FileSavingReply"][] | null;
+            /**
+             * Freed Bytes
+             * @default 0
+             */
+            freed_bytes: number;
+            /**
+             * Open Proposals
+             * @default 0
+             */
+            open_proposals: number;
             /** Own Data Bytes */
             own_data_bytes: number;
             /**
@@ -2767,6 +2777,16 @@ export interface components {
              * @default []
              */
             scenarios: components["schemas"]["ScenarioSavingReply"][];
+            /**
+             * Would Free Bytes
+             * @default 0
+             */
+            would_free_bytes: number;
+            /**
+             * Would Free Estimated
+             * @default false
+             */
+            would_free_estimated: boolean;
         };
         /** ScanReply */
         ScanReply: {

@@ -3,7 +3,11 @@ from pathlib import Path
 import pikepdf
 import pytest
 
+from cleanup_helpers import NOW
 from conftest import place_with
+from ffdrive.cleanup.carry import approve, run_due
+from ffdrive.cleanup.marks import Marks, Proposal
+from ffdrive.cleanup.propose import refresh_proposals
 from ffdrive.processing.documents import process_document
 from ffdrive.storage.inventory import Inventory
 from ffdrive.core.models import FileSaving, ScreenKind, SlideSpan
@@ -286,3 +290,32 @@ def test_compute_cost_tracks_measured_processing_runs_vs_storage_saved(cat, samp
     assert r.compute.processed_files == 1
     assert r.compute.processing_seconds == pytest.approx(12.0)
     assert r.compute.annual_storage_saved_eur >= 0.0
+
+
+# --- what has really been freed, and what clean-up's open proposals could free --------------------------------------
+
+def test_nothing_is_freed_until_clean_up_carries_out_a_proposal(cat, samples, tmp_path):
+    team = place_with(tmp_path / "team", samples.pdf)
+    home = place_with(tmp_path / "home", samples.pdf_copy)
+    scan_place(cat, team, name="Team site", kind="shared_site")
+    scan_place(cat, home, name="Personal drive", kind="personal_drive")
+    refresh_proposals(cat, NOW)
+    copy = samples.pdf_copy.stat().st_size
+    report = savings_report(cat, tmp_path / "data")
+    assert (report.freed_bytes, report.would_free_bytes, report.would_free_estimated, report.open_proposals) == (
+        0, copy, False, 1)
+    [mark] = Marks(cat).all(("proposed",))
+    approve(cat, [mark.id], "anna", NOW, due_at=NOW)
+    assert savings_report(cat, tmp_path / "data").open_proposals == 1  # approved, not yet carried out: still open
+    run_due(cat, tmp_path / "data", NOW, "anna")
+    report = savings_report(cat, tmp_path / "data")
+    assert (report.freed_bytes, report.would_free_bytes, report.open_proposals) == (copy, 0, 0)
+
+
+def test_an_estimate_among_the_open_proposals_is_said(cat, samples, tmp_path):
+    scan_place(cat, place_with(tmp_path / "team", samples.pdf), name="Team site", kind="shared_site")
+    [row] = Inventory(cat).files(("active",))
+    Marks(cat).add(Proposal(row.id, row.path, row.place_name, row.sha256, row.size_bytes, "downgrade", "C", None,
+                            None, None, "large", "large and seldom used", "a smaller copy", 1000, True), "ffdrive")
+    report = savings_report(cat, tmp_path / "data")
+    assert (report.would_free_bytes, report.would_free_estimated, report.open_proposals) == (1000, True, 1)

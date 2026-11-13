@@ -220,7 +220,7 @@ test("a user's app asks only for what a user may read, and its top bar has no sa
   const { asked } = server(USER, { "GET /api/items": { body: [recording(1)], total: 1 } });
   render(<App />);
   expect(await screen.findByRole("link", { name: "Open Talk 1.mp4" })).toBeInTheDocument();
-  expect(screen.queryByRole("link", { name: /saved/ })).toBeNull();
+  expect(screen.queryByRole("link", { name: /Scanned places/ })).toBeNull();
   act(() => announceChange());
   await waitFor(() => expect(asked().filter((call) => call === "GET /api/items")).toHaveLength(2));
   expect(forAdmins(asked())).toEqual([]);

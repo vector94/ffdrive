@@ -20,6 +20,7 @@ function serve(replies: Replies) {
 const SAVINGS = {
   before_bytes: 1_044_000_000, after_bytes: 34_000_000, saved_bytes: 1_010_000_000, saved_share: 0.967,
   by_cause: { duplicate: 1_010_000_000 }, own_data_bytes: 0,
+  freed_bytes: 0, would_free_bytes: 1_010_000_000, would_free_estimated: true, open_proposals: 12,
 };
 const job = (id: number, status: string) => ({
   id, name: `Talk ${id}.mp4`, path: `/talks/Talk ${id}.mp4`, kind: "recording", status, step: null, message: "",
@@ -67,13 +68,16 @@ test("a stopped server is explained, with the command", async () => {
   expect(await screen.findByText("uv run ffdrive app")).toBeInTheDocument();
 });
 
-test("the savings pill shows before, after and the share", async () => {
+test("the savings pill shows the scanned places, that nothing is freed yet, and what clean-up could free", async () => {
   serve(RUNNING);
   render(<App />);
-  const pill = await screen.findByRole("link", { name: /saved/ });
+  const pill = await screen.findByRole("link", { name: /Scanned places/ });
   expect(pill).toHaveTextContent("1.0 GB");
-  expect(pill).toHaveTextContent("34.0 MB");
-  expect(pill).toHaveTextContent("96.7% saved");
+  expect(pill).toHaveTextContent("nothing freed yet");
+  expect(pill).toHaveTextContent("could free ~1.0 GB (96.7%)");
+  expect(pill).not.toHaveTextContent("saved");
+  expect(pill).toHaveAttribute("aria-label",
+    "Scanned places: 1.0 GB. Nothing freed yet. 12 open proposals could free about 1.0 GB, 96.7% of the space.");
   expect(pill).toHaveAttribute("href", "#/storage");
 });
 
@@ -87,7 +91,7 @@ test("every menu link is reachable with the Tab key", async () => {
   serve(RUNNING);
   const user = userEvent.setup();
   render(<App />);
-  await screen.findByRole("link", { name: /saved/ });
+  await screen.findByRole("link", { name: /Scanned places/ });
   const reached: string[] = [];
   for (let press = 0; press < 8; press++) {
     await user.tab();
@@ -96,13 +100,15 @@ test("every menu link is reachable with the Tab key", async () => {
   expect(reached).toEqual(expect.arrayContaining(["Library", "Storage"]));
 });
 
-test("the savings pill never calls a loss a saving", async () => {
-  serve({ ...RUNNING, "/api/savings": { body: { ...SAVINGS, after_bytes: 1_200_000_000, saved_share: -0.149 } } });
+test("once clean-up has carried something out, the pill says what it freed", async () => {
+  serve({ ...RUNNING, "/api/savings": { body: { ...SAVINGS, before_bytes: 744_000_000, freed_bytes: 300_000_000,
+    would_free_bytes: 0, would_free_estimated: false, open_proposals: 0 } } });
   render(<App />);
-  const pill = await screen.findByRole("link", { name: /nothing saved yet/ });
-  expect(pill).toHaveTextContent("1.0 GB");
-  expect(pill).toHaveTextContent("1.2 GB");
-  expect(pill).not.toHaveTextContent("%");
+  const pill = await screen.findByRole("link", { name: /Scanned places/ });
+  expect(pill).toHaveTextContent("744.0 MB");
+  expect(pill).toHaveTextContent("freed 300.0 MB");
+  expect(pill).not.toHaveTextContent("could free");
+  expect(pill).toHaveAttribute("aria-label", "Scanned places: 744.0 MB. Clean-up has freed 300.0 MB. No open proposals.");
 });
 
 test("parts that could not load in an outage load again once the database is back", async () => {
@@ -146,7 +152,7 @@ test("the savings pill updates as soon as storage changes", async () => {
   });
   vi.stubGlobal("fetch", fetch);
   render(<App />);
-  await screen.findByRole("link", { name: /saved/ });
+  await screen.findByRole("link", { name: /Scanned places/ });
   const asked = () => fetch.mock.calls.filter(([input]) => String(input) === "/api/savings").length;
   const before = asked();
   act(() => announceChange());

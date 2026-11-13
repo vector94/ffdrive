@@ -519,8 +519,11 @@ def test_savings_leave_out_the_files_unless_asked(client, samples, tmp_path):
     assert set(report) == {
         "before_bytes", "after_bytes", "saved_bytes", "saved_share", "by_cause", "own_data_bytes",
         "bin_bytes", "cleaned_in_bin_freed_bytes", "purged_bytes", "scenarios", "compute",
+        "freed_bytes", "would_free_bytes", "would_free_estimated", "open_proposals",
     }
     size = samples.pdf.stat().st_size
+    assert (report["freed_bytes"], report["would_free_bytes"], report["would_free_estimated"],
+            report["open_proposals"]) == (0, size, False, 1)  # the copy is proposed, not yet removed
     assert client.get("/api/savings?files=1").json()["files"] == [
         {"path": str((home / "Roadmap (1).pdf").resolve()), "place_name": "Personal drive", "before_bytes": size,
          "after_bytes": 0, "cause": "duplicate"},

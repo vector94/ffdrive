@@ -240,12 +240,20 @@ class ComputeCost:
 
 @dataclass(frozen=True)
 class SavingsReport:
-    """How much space the scanned places take before and after (9.1, 9.2, 9.4).
+    """How much space the scanned places take, what clean-up has freed and could free (9.1, 9.2, 9.4).
 
-    `before_bytes` counts every file present: active, empty and unreadable. `after_bytes` includes ffdrive's own
-    data, `own_data_bytes`. `saved_share` is (before - after) / before, or 0 when before is 0 (N5.2); it is negative
-    when ffdrive's own data is more than it saves. `by_cause` gives the space saved by "duplicates", then by
-    "smaller versions". `files` holds one FileSaving per file counted in "before".
+    `before_bytes` counts every file present now: active, empty and unreadable.
+
+    What is real:
+    - `freed_bytes`: what clean-up has freed from the places by carrying out marks. Of that, `cleaned_in_bin_freed_bytes`
+      still waits in the bin, where it can be restored, and `purged_bytes` is gone for good.
+    - `would_free_bytes`: what clean-up's open proposals (proposed or approved, not yet carried out) would free;
+      `would_free_estimated` says whether some of it is an estimate, and `open_proposals` how many there are.
+
+    A projection, never shown as saved: `after_bytes` is what the places would take if every copy not kept were removed
+    and every file with a smaller version were replaced by it, with ffdrive's own data, `own_data_bytes`. `saved_share`
+    is (before - after) / before, or 0 when before is 0 (N5.2); it is negative when ffdrive's own data is more than that.
+    `by_cause` splits it into "duplicates" and "smaller versions". `files` holds one FileSaving per file in "before".
     """
 
     before_bytes: int
@@ -260,3 +268,7 @@ class SavingsReport:
     purged_bytes: int = 0
     scenarios: list[ScenarioSaving] = field(default_factory=list)
     compute: ComputeCost = field(default_factory=lambda: ComputeCost(0, 0.0, 0.0, 0.0, 0.0))
+    freed_bytes: int = 0
+    would_free_bytes: int = 0
+    would_free_estimated: bool = False
+    open_proposals: int = 0

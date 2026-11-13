@@ -2,9 +2,10 @@ import type { SavingsReply } from "../../api/client";
 import { Failure } from "../../components/Failure";
 import { Section } from "../../components/Section";
 import { barWidths } from "../../lib/bars";
-import { percent, size } from "../../lib/format";
+import { count, percent, size } from "../../lib/format";
 
-/** What clean-up would save across the scanned places: before and after, by cause, and two ways to clean up. */
+/** The scanned places now, what clean-up has really freed from them, what its open proposals could free, ffdrive's
+ * own data, and three what-if scenarios. Only space clean-up has carried out is ever called freed. */
 export function SavingsPanel({ savings, error }: { savings: SavingsReply | undefined; error: unknown }) {
   return (
     <Section title="Savings">
@@ -22,72 +23,47 @@ export function SavingsPanel({ savings, error }: { savings: SavingsReply | undef
 }
 
 function Report({ savings }: { savings: SavingsReply }) {
-  const { before_bytes: before, after_bytes: after, saved_bytes: saved } = savings;
-  const [beforeWidth, afterWidth] = barWidths(before, after);
-  const duplicates = savings.by_cause.duplicates ?? 0;
-  const smaller = savings.by_cause["smaller versions"] ?? 0;
-  const repeated = savings.by_cause["repeated slides"] ?? 0; // kept once in ffdrive's own data; not part of saved
-  const binBytes = savings.bin_bytes ?? 0;
-  const inBinFreed = savings.cleaned_in_bin_freed_bytes ?? 0;
-  const purgedBytes = savings.purged_bytes ?? 0;
+  const places = savings.before_bytes;
+  const freed = savings.freed_bytes ?? 0;
+  const inBin = savings.cleaned_in_bin_freed_bytes ?? 0;
+  const purged = savings.purged_bytes ?? 0;
+  const could = savings.would_free_bytes ?? 0;
+  const open = savings.open_proposals ?? 0;
+  const estimated = savings.would_free_estimated ?? false;
+  const left = Math.max(0, places - could);
+  const [nowWidth, leftWidth] = barWidths(places, left);
+  const repeated = savings.by_cause["repeated slides"] ?? 0; // kept once in ffdrive's own data; never counted as freed
   const scenarios = savings.scenarios ?? [];
   const compute = savings.compute;
   return (
     <div className="grid gap-6">
       <div className="grid max-w-2xl gap-2">
-        <Bar label="Before" bytes={before} width={beforeWidth} tone="bg-muted/45" />
-        <Bar label="After" bytes={after} width={afterWidth} tone="bg-cobalt" />
-        <p className="mt-2 text-lg font-semibold tabular-nums">
-          {saved >= 0
-            ? `${size(saved)} saved, ${percent(savings.saved_share)} of the space`
-            : `No space saved yet: ${size(-saved)} more than before`}
-        </p>
-      </div>
-      {(binBytes > 0 || purgedBytes > 0) && (
-        <div className="max-w-2xl rounded-md border border-line bg-paper px-4 py-3 text-sm tabular-nums">
-          <p className="font-medium">Clean-up &amp; bin status</p>
-          <p className="mt-1 text-muted">
-            {binBytes > 0
-              ? `${size(binBytes)} is waiting in the bin (restorable; frees ${size(inBinFreed)} once the bin's retention period ends). `
-              : "Nothing is waiting in the bin. "}
-            {purgedBytes > 0 && `${size(purgedBytes)} has been permanently freed from disk.`}
+        <Bar label="Now" bytes={places} width={nowWidth} tone="bg-muted/45" />
+        <Bar label="After the proposals" bytes={left} width={leftWidth} tone="bg-cobalt" />
+        <p className="mt-2 text-lg font-semibold tabular-nums">{freedSentence(freed, inBin, purged)}</p>
+        <p className="text-sm tabular-nums">{proposalsSentence(open, could, places, estimated)}</p>
+        {open > 0 && (
+          <p className="text-sm">
+            <a href="#/cleanup" className="font-medium text-cobalt hover:underline">Review them on the Clean-up page</a>
           </p>
-        </div>
-      )}
-      <dl className="grid max-w-md grid-cols-[minmax(0,1fr)_auto] gap-x-6 gap-y-1 text-sm">
-        <dt>Duplicates removed</dt>
-        <dd className="text-right tabular-nums">{size(duplicates)}</dd>
-        <dt>Recordings and PDFs replaced by smaller versions</dt>
-        <dd className="text-right tabular-nums">{size(smaller)}</dd>
-        <dt>Repeated slides stored once</dt>
-        <dd className="text-right tabular-nums">{size(repeated)}</dd>
-      </dl>
-      <p className="-mt-4 max-w-2xl text-sm text-muted">
-        A slide shown in more than one file is kept once in ffdrive's own data. That is not part of the space saved.
-      </p>
-      <p className="max-w-2xl text-sm">
-        “After” includes ffdrive's own data: <strong className="tabular-nums">{size(savings.own_data_bytes)}</strong>{" "}
-        for its slide pictures, thumbnails, page pictures and tables.
-      </p>
-      <div>
-        <h3 className="font-medium">Two ways to clean up</h3>
-        <p className="mt-0.5 text-sm text-muted">The space each frees in the scanned places, before ffdrive's own data.</p>
-        <ul className="mt-2 grid gap-1.5 text-sm tabular-nums">
-          <li>
-            <span className="font-medium">Only remove duplicates:</span> {frees(duplicates, before)}
-          </li>
-          <li className={smaller ? undefined : "text-muted"}>
-            <span className="font-medium">Also replace recordings and PDFs with their smaller versions:</span>{" "}
-            {frees(duplicates + smaller, before)}
-            {!smaller && ". No recording or PDF in these places has a smaller version yet."}
-          </li>
-        </ul>
+        )}
       </div>
+      <p className="max-w-2xl text-sm">
+        ffdrive's own data: <strong className="tabular-nums">{size(savings.own_data_bytes)}</strong>{" "}
+        for its slide pictures, thumbnails, page pictures and tables, kept apart from the scanned places.
+      </p>
+      {repeated > 0 && (
+        <p className="-mt-4 max-w-2xl text-sm text-muted">
+          {`A slide shown in more than one file is kept once in ffdrive's own data, which keeps ${size(repeated)} `
+            + "from being stored again. That is not counted as freed."}
+        </p>
+      )}
       {scenarios.length > 0 && (
         <div className="max-w-3xl">
-          <h3 className="font-medium">Three clean-up scenarios</h3>
+          <h3 className="font-medium">What if: three clean-up scenarios</h3>
           <p className="mt-0.5 text-sm text-muted">
-            Compare projected reduction across all scanned places (including files waiting in the bin).
+            Projections across the scanned places, counting what clean-up has already freed. Nothing in this table is
+            freed until clean-up carries it out.
           </p>
           <div className="mt-2 overflow-x-auto rounded-md border border-line bg-surface">
             <table className="w-full text-left text-sm">
@@ -95,8 +71,8 @@ function Report({ savings }: { savings: SavingsReply }) {
                 <tr>
                   <th className="px-3 py-2 font-medium">Scenario</th>
                   <th className="px-3 py-2 font-medium">What changes</th>
-                  <th className="px-3 py-2 text-right font-medium">Space freed</th>
-                  <th className="px-3 py-2 text-right font-medium">Share saved</th>
+                  <th className="px-3 py-2 text-right font-medium">Space it would free</th>
+                  <th className="px-3 py-2 text-right font-medium">Share</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line tabular-nums">
@@ -117,11 +93,11 @@ function Report({ savings }: { savings: SavingsReply }) {
       )}
       {compute && (
         <div className="max-w-2xl rounded-md border border-line bg-surface px-4 py-3 text-sm tabular-nums">
-          <h3 className="font-medium">Processing cost vs storage saved</h3>
+          <h3 className="font-medium">Processing cost vs the storage it could save</h3>
           <p className="mt-1 text-muted">
             {`${compute.processed_files} ${compute.processed_files === 1 ? "file" : "files"} processed in `
               + `${compute.processing_seconds.toFixed(1)}s (${compute.estimated_total_seconds.toFixed(1)}s estimated across all recordings) · `
-              + `one-time compute ~EUR ${compute.compute_cost_eur.toFixed(4)} vs ~EUR ${compute.annual_storage_saved_eur.toFixed(4)}/year in enterprise cloud storage saved.`}
+              + `one-time compute ~EUR ${compute.compute_cost_eur.toFixed(4)} vs ~EUR ${compute.annual_storage_saved_eur.toFixed(4)}/year in enterprise cloud storage it could save.`}
           </p>
         </div>
       )}
@@ -130,14 +106,29 @@ function Report({ savings }: { savings: SavingsReply }) {
   );
 }
 
-/** What a way to clean up frees, with its share of before. More clean-up never frees less. */
-function frees(bytes: number, before: number): string {
-  return `frees ${size(bytes)} (${percent(bytes / before)})`;
+/** What clean-up has really freed: only marks it carried out count, with what the bin still holds. */
+function freedSentence(freed: number, inBin: number, purged: number): string {
+  if (freed <= 0) return "Nothing freed yet: clean-up has not carried anything out.";
+  if (inBin > 0 && purged > 0) {
+    return `Clean-up has freed ${size(freed)} from the scanned places: ${size(inBin)} of it waits in the bin, `
+      + `where it can still be restored, and ${size(purged)} is gone for good.`;
+  }
+  if (inBin > 0) {
+    return `Clean-up has freed ${size(freed)} from the scanned places. It waits in the bin, where it can still be restored.`;
+  }
+  return `Clean-up has freed ${size(freed)} from the scanned places, for good.`;
+}
+
+/** What the open proposals (proposed or approved, not yet carried out) would free, and its share of the places. */
+function proposalsSentence(open: number, could: number, places: number, estimated: boolean): string {
+  if (open <= 0) return "No proposals are open.";
+  return `${count(open)} open ${open === 1 ? "proposal" : "proposals"} could free ${estimated ? "about " : ""}`
+    + `${size(could)}, ${percent(places > 0 ? could / places : 0)} of the space.`;
 }
 
 function Bar({ label, bytes, width, tone }: { label: string; bytes: number; width: number; tone: string }) {
   return (
-    <div className="grid grid-cols-[4rem_minmax(0,1fr)_6rem] items-center gap-3 text-sm">
+    <div className="grid grid-cols-[9.5rem_minmax(0,1fr)_6rem] items-center gap-3 text-sm">
       <span className="text-muted">{label}</span>
       <span aria-hidden="true" className="h-3 rounded-full bg-line/60">
         <span className={`block h-3 rounded-full ${tone}`} style={{ width: `${width}%` }} />

@@ -4193,6 +4193,16 @@
             ],
             "title": "Files"
           },
+          "freed_bytes": {
+            "default": 0,
+            "title": "Freed Bytes",
+            "type": "integer"
+          },
+          "open_proposals": {
+            "default": 0,
+            "title": "Open Proposals",
+            "type": "integer"
+          },
           "own_data_bytes": {
             "title": "Own Data Bytes",
             "type": "integer"
@@ -4217,6 +4227,16 @@
             },
             "title": "Scenarios",
             "type": "array"
+          },
+          "would_free_bytes": {
+            "default": 0,
+            "title": "Would Free Bytes",
+            "type": "integer"
+          },
+          "would_free_estimated": {
+            "default": false,
+            "title": "Would Free Estimated",
+            "type": "boolean"
           }
         },
         "required": [
