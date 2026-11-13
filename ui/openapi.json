@@ -767,6 +767,35 @@
         "title": "CopyReply",
         "type": "object"
       },
+      "DeclineRequest": {
+        "properties": {
+          "ask_again_days": {
+            "anyOf": [
+              {
+                "maximum": 3650.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ask Again Days"
+          },
+          "ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "title": "DeclineRequest",
+        "type": "object"
+      },
       "DeleteReply": {
         "properties": {
           "deleted": {
@@ -2127,6 +2156,18 @@
               }
             ],
             "title": "Approved By"
+          },
+          "ask_again_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ask Again At"
           },
           "changed_at": {
             "anyOf": [
@@ -5247,7 +5288,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/MarkIds"
+                "$ref": "#/components/schemas/DeclineRequest"
               }
             }
           },

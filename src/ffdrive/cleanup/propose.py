@@ -124,11 +124,12 @@ def refresh_proposals(catalogue: Catalogue, now: datetime, unchanged_days: int |
     added = updated = withdrawn = 0
     with catalogue.transaction():
         open_marks = marks.open_marks()
+        later = marks.asked_later(now)
         wanted: set[int] = set()
         for proposal in proposals:
             kept = open_marks.get(proposal.keep_file_id)
-            if marks.declined(proposal) or (kept is not None and kept.action == "delete"):
-                continue  # declined before, or the copy to keep is itself marked for deletion: not proposed
+            if proposal.path in later or marks.declined(proposal) or (kept is not None and kept.action == "delete"):
+                continue  # asked again later, declined before, or the copy to keep is itself marked for deletion
             wanted.add(proposal.file_id)
             existing = open_marks.get(proposal.file_id)
             if existing is not None and (existing.status != "proposed" or existing.proposed_by != FFDRIVE

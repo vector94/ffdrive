@@ -177,6 +177,47 @@ def test_proposing_again_keeps_marks_withdraws_what_no_longer_applies_and_never_
     assert [m.status for m in Marks(cat).all()] == ["declined", "withdrawn"]
 
 
+def test_asking_again_later_holds_back_every_proposal_for_the_file_until_the_day(cat, samples, tmp_path):
+    team = place_with(tmp_path / "team", samples.pdf)
+    home = place_with(tmp_path / "home")
+    (home / "empty.txt").touch()
+    scan_place(cat, team, name="Team site", kind="shared_site")
+    scan_place(cat, home, name="Personal drive", kind="personal_drive")
+    assert refresh_proposals(cat, NOW) == (1, 0, 0)
+    [empty_mark] = Marks(cat).all(("proposed",))
+
+    later_day = NOW + timedelta(days=30)
+    [declined_mark] = decline(cat, [empty_mark.id], "anna", ask_again_at=later_day)
+    assert declined_mark.ask_again_at == later_day
+
+    (home / "empty.txt").write_bytes(b"temporary")
+    shutil.copy2(samples.pdf, home / "empty.txt")
+    scan_place(cat, home, name="Personal drive")
+
+    assert refresh_proposals(cat, NOW + timedelta(days=29)) == (0, 0, 0)
+    assert Marks(cat).all(("proposed",)) == []
+
+    assert refresh_proposals(cat, NOW + timedelta(days=31)).added == 1
+
+
+def test_a_decline_without_ask_again_still_holds_back_only_the_same_thing_for_the_same_content(cat, samples, tmp_path):
+    team = place_with(tmp_path / "team", samples.pdf)
+    home = place_with(tmp_path / "home")
+    (home / "empty.txt").touch()
+    scan_place(cat, team, name="Team site", kind="shared_site")
+    scan_place(cat, home, name="Personal drive", kind="personal_drive")
+    assert refresh_proposals(cat, NOW) == (1, 0, 0)
+    [empty_mark] = Marks(cat).all(("proposed",))
+
+    [declined_mark] = decline(cat, [empty_mark.id], "anna")
+    assert declined_mark.ask_again_at is None
+    assert refresh_proposals(cat, NOW + timedelta(days=365)) == (0, 0, 0)
+
+    shutil.copy2(samples.pdf, home / "empty.txt")
+    scan_place(cat, home, name="Personal drive")
+    assert refresh_proposals(cat, NOW).added == 1
+
+
 # --- the admin's own marks ----------------------------------------------------------------------------
 
 def test_the_only_copy_is_never_proposed_and_can_never_be_marked_for_deletion(cat, samples, tmp_path):  # N1.1

@@ -407,3 +407,43 @@ test("verified video sub-clips show their parent time window in proposals and wa
   expect(await screen.findByRole("heading", { name: "Video sub-clips" })).toBeInTheDocument();
   expect(screen.getByText("Parent window: 10:00–40:00 in Master_60m.mp4")).toBeInTheDocument();
 });
+
+test("declining with ask again sends the number of days", async () => {
+  const fetch = serve((url) => {
+    if (url.pathname === "/api/cleanup/stats") return { body: stats() };
+    if (url.pathname === "/api/cleanup/marks") {
+      return { body: [mark(9, { status: "declined", ask_again_at: "2026-12-13T10:00:00Z" })] };
+    }
+    if (url.pathname === "/api/cleanup/proposals") return { body: proposals({ duplicates: [group("Deck 1.pdf", [mark(1)])] }) };
+    if (url.pathname === "/api/cleanup/decline") {
+      return { body: [mark(1, { status: "declined", ask_again_at: "2026-12-13T10:00:00Z" })] };
+    }
+    return undefined;
+  });
+  const user = userEvent.setup();
+  render(<CleanupView />);
+  const select = await screen.findByLabelText("When declined, ask again");
+  await user.selectOptions(select, "30");
+  await user.click(screen.getByRole("button", { name: "Decline selected" }));
+  await waitFor(() => expect(screen.getByText("1 mark declined.")).toBeInTheDocument());
+  const sent = fetch.mock.calls.find(([input]) => String(input).endsWith("/api/cleanup/decline"));
+  expect(JSON.parse(String(sent?.[1]?.body))).toEqual({ ids: [1], ask_again_days: 30 });
+  expect(screen.getByText(/Declined, asks again on 13 Dec 2026/)).toBeInTheDocument();
+});
+
+test("declining as before sends only the ids", async () => {
+  const fetch = serve((url) => {
+    if (url.pathname === "/api/cleanup/stats") return { body: stats() };
+    if (url.pathname === "/api/cleanup/marks") return { body: [] };
+    if (url.pathname === "/api/cleanup/proposals") return { body: proposals({ duplicates: [group("Deck 1.pdf", [mark(1)])] }) };
+    if (url.pathname === "/api/cleanup/decline") return { body: [mark(1, { status: "declined" })] };
+    return undefined;
+  });
+  const user = userEvent.setup();
+  render(<CleanupView />);
+  await screen.findByLabelText("When declined, ask again");
+  await user.click(screen.getByRole("button", { name: "Decline selected" }));
+  await waitFor(() => expect(screen.getByText("1 mark declined.")).toBeInTheDocument());
+  const sent = fetch.mock.calls.find(([input]) => String(input).endsWith("/api/cleanup/decline"));
+  expect(JSON.parse(String(sent?.[1]?.body))).toEqual({ ids: [1] });
+});

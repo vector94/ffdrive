@@ -264,3 +264,24 @@ def test_owner_notices_group_marks_by_owner_and_let_owner_keep_original(db, fold
         kept = client.post("/api/cleanup/keep", json={"ids": [first_id, second_id]}).json()
         assert [m["status"] for m in kept] == ["declined", "cancelled"]
         assert client.get("/api/cleanup/notices").json() == []
+
+
+def test_declining_with_ask_again_days_answers_the_day_it_asks_again(db, folders, tmp_path):
+    with app(tmp_path) as client:
+        scanned(client, folders)
+        first_id = client.get("/api/cleanup/marks?status=proposed").json()[0]["id"]
+        reply = client.post("/api/cleanup/decline", json={"ids": [first_id], "ask_again_days": 30})
+        assert reply.status_code == 200
+        [declined_mark] = reply.json()
+        assert declined_mark["status"] == "declined"
+        ask_again = datetime.fromisoformat(declined_mark["ask_again_at"])
+        expected = datetime.now(UTC) + timedelta(days=30)
+        assert abs((ask_again - expected).total_seconds()) < 60
+
+
+def test_ask_again_days_go_from_1_to_3650(db, folders, tmp_path):
+    with app(tmp_path) as client:
+        scanned(client, folders)
+        first_id = client.get("/api/cleanup/marks?status=proposed").json()[0]["id"]
+        assert client.post("/api/cleanup/decline", json={"ids": [first_id], "ask_again_days": 0}).status_code == 422
+        assert client.post("/api/cleanup/decline", json={"ids": [first_id], "ask_again_days": 3651}).status_code == 422

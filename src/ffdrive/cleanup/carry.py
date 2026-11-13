@@ -29,9 +29,12 @@ def approve(catalogue: Catalogue, ids: list[int], by_whom: str, now: datetime,
         "approved_by": by_whom, "approved_at": now, "due_at": due_at or now + DEFAULT_WAIT[mark.action]})
 
 
-def decline(catalogue: Catalogue, ids: list[int], by_whom: str) -> list[Mark]:
-    """Decline these proposals: the same thing is never proposed again for the same content."""
-    return _change(catalogue, ids, "proposed", "declined", by_whom, lambda mark: {})
+def decline(catalogue: Catalogue, ids: list[int], by_whom: str, *,
+            ask_again_at: datetime | None = None) -> list[Mark]:
+    """Decline these proposals: the same thing is never proposed again for the same content, or nothing is proposed
+    for the file until `ask_again_at`."""
+    extra = {"ask_again_at": ask_again_at} if ask_again_at is not None else {}
+    return _change(catalogue, ids, "proposed", "declined", by_whom, lambda mark: dict(extra))
 
 
 def cancel(catalogue: Catalogue, ids: list[int], by_whom: str, now: datetime) -> list[Mark]:
@@ -62,8 +65,13 @@ def _change(catalogue: Catalogue, ids: list[int], from_status: str, to_status: s
                 raise CleanupRefused(f"mark {mark_id} would delete the only copy of {mark.path.name}: ffdrive never "
                                      "deletes the only copy")
             changes = fields(mark)
-            marks.set_status(mark_id, to_status, by_whom,
-                             {key: str(value) for key, value in changes.items() if key == "due_at"}, **changes)
+            marks.set_status(
+                mark_id,
+                to_status,
+                by_whom,
+                {key: str(value) for key, value in changes.items() if key in ("due_at", "ask_again_at")},
+                **changes,
+            )
     return [marks.get(mark_id) for mark_id in ids]
 
 

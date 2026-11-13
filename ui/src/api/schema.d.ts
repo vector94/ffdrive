@@ -1380,6 +1380,13 @@ export interface components {
             /** Place Name */
             place_name: string;
         };
+        /** DeclineRequest */
+        DeclineRequest: {
+            /** Ask Again Days */
+            ask_again_days?: number | null;
+            /** Ids */
+            ids: number[];
+        };
         /** DeleteReply */
         DeleteReply: {
             /** Deleted */
@@ -1880,6 +1887,8 @@ export interface components {
             approved_at: string | null;
             /** Approved By */
             approved_by: string | null;
+            /** Ask Again At */
+            ask_again_at?: string | null;
             /** Changed At */
             changed_at: string | null;
             /** Changed By */
@@ -3120,7 +3129,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["MarkIds"];
+                "application/json": components["schemas"]["DeclineRequest"];
             };
         };
         responses: {

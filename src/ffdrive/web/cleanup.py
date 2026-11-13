@@ -4,13 +4,13 @@ import getpass
 import threading
 from collections.abc import Callable, Iterator
 from dataclasses import asdict
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ffdrive.engines.shrink.interface import Shrinker
 from ffdrive.core.catalogue import Catalogue
@@ -59,6 +59,7 @@ class MarkReply(BaseModel):
     outcome: str | None
     changed_by: str | None  # the admin who changed this proposal, if one did
     changed_at: datetime | None
+    ask_again_at: datetime | None = None
 
 
 class ChoiceReply(BaseModel):
@@ -111,6 +112,10 @@ class MarkIds(BaseModel):
 class ApproveRequest(MarkIds):
     due_on: date | None = None  # left out: a deletion waits 7 days, a downgrade 30
     now: bool = False  # True: due right now, so clean-up can carry them out at once
+
+
+class DeclineRequest(MarkIds):
+    ask_again_days: int | None = Field(None, ge=1, le=3650)
 
 
 class NoticeItemReply(BaseModel):
@@ -461,8 +466,9 @@ def cleanup_router(catalogue: Callable[[], Iterator[Catalogue]], data_dir: Path,
         return _important_reply(updated)
 
     @router.post("/decline", response_model=list[MarkReply])
-    def decline_marks(request: MarkIds, me: Me, cat: Catalogue = Depends(catalogue)):
-        return changed(lambda c, ids: decline(c, ids, me), request.ids, cat)
+    def decline_marks(request: DeclineRequest, me: Me, cat: Catalogue = Depends(catalogue)):
+        later = datetime.now(UTC) + timedelta(days=request.ask_again_days) if request.ask_again_days else None
+        return changed(lambda c, ids: decline(c, ids, me, ask_again_at=later), request.ids, cat)
 
     @router.post("/cancel", response_model=list[MarkReply])
     def cancel_marks(request: MarkIds, me: Me, cat: Catalogue = Depends(catalogue)):
@@ -508,7 +514,7 @@ def _reply(mark: Mark) -> dict:
             "status": mark.status, "proposed_by": mark.proposed_by, "proposed_at": mark.proposed_at,
             "approved_by": mark.approved_by, "approved_at": mark.approved_at, "due_at": mark.due_at,
             "finished_at": mark.finished_at, "outcome": mark.outcome, "changed_by": mark.changed_by,
-            "changed_at": mark.changed_at}
+            "changed_at": mark.changed_at, "ask_again_at": mark.ask_again_at}
 
 
 def _leaver_reply(report: LeaverReport) -> dict:

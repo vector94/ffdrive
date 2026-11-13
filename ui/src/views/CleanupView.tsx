@@ -10,7 +10,7 @@ import { Message, Notice } from "../components/Notice";
 import { Section } from "../components/Section";
 import { barWidths } from "../lib/bars";
 import { announceChange, useChanges } from "../lib/changes";
-import { count, percent, size } from "../lib/format";
+import { count, day, percent, size } from "../lib/format";
 import { PRIMARY, SECONDARY } from "../lib/styles";
 import { usePolling } from "../lib/usePolling";
 
@@ -31,6 +31,7 @@ export function CleanupView() {
     (signal) => getJson<LeaverTargetsReply>("/api/cleanup/leaver/targets", { signal }).then((r) => r.data), 15_000,
   );
   const [unticked, setUnticked] = useState<Set<number>>(new Set());
+  const [askAgainDays, setAskAgainDays] = useState("");
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<Said>(null);
   useChanges(() => {
@@ -72,8 +73,8 @@ export function CleanupView() {
     const reply = await sendJson<RefreshReply>("POST", "/api/cleanup/propose");
     return `${count(reply.added)} new, ${count(reply.updated)} still standing, ${count(reply.withdrawn)} withdrawn.`;
   });
-  const send = (path: string, ids: number[], word: string) => act(async () => {
-    const reply = await sendJson<MarkReply[]>("POST", path, { ids });
+  const send = (path: string, ids: number[], word: string, extra: Record<string, unknown> = {}) => act(async () => {
+    const reply = await sendJson<MarkReply[]>("POST", path, { ids, ...extra });
     return `${count(reply.length)} ${reply.length === 1 ? "mark" : "marks"} ${word}.`;
   });
   const approveAndRun = (ids: number[]) => act(async () => {
@@ -193,8 +194,26 @@ export function CleanupView() {
                 onClick={() => approveAndRun(selected.map((m) => m.id))}>
                 Approve &amp; carry out now
               </button>
+              <select
+                aria-label="When declined, ask again"
+                disabled={busy || !selected.length}
+                value={askAgainDays}
+                onChange={(e) => setAskAgainDays(e.target.value)}
+                className="rounded-md border border-line bg-surface px-3 py-2 text-sm"
+              >
+                <option value="">Never</option>
+                <option value="7">In a week</option>
+                <option value="30">In a month</option>
+                <option value="90">In 3 months</option>
+                <option value="365">In a year</option>
+              </select>
               <button type="button" disabled={busy || !selected.length} className={SECONDARY}
-                onClick={() => send("/api/cleanup/decline", selected.map((m) => m.id), "declined")}>
+                onClick={() => send(
+                  "/api/cleanup/decline",
+                  selected.map((m) => m.id),
+                  "declined",
+                  askAgainDays ? { ask_again_days: Number(askAgainDays) } : {},
+                )}>
                 Decline selected
               </button>
               <p className="text-sm text-muted tabular-nums">
@@ -482,8 +501,13 @@ function Mark({ mark, heading: Heading = "h3", changeable = false, onMarkImporta
             {`${capital(mark.what)}, frees ${mark.freed_estimated ? "about " : ""}${size(mark.freed_bytes)}`}
           </p>
         </div>
-        <p className="text-sm text-muted">{`${mark.place_name} · ${size(mark.size_bytes)} · ${mark.status === "approved" && mark.due_at
-          ? `on ${day(mark.due_at)}` : STATES[mark.status]}${mark.changed_by ? ` · changed by ${mark.changed_by}` : ""}`}</p>
+        <p className="text-sm text-muted">{`${mark.place_name} · ${size(mark.size_bytes)} · ${
+          mark.status === "approved" && mark.due_at
+            ? `on ${day(mark.due_at)}`
+            : mark.status === "declined" && mark.ask_again_at
+              ? `Declined, asks again on ${day(mark.ask_again_at)}`
+              : STATES[mark.status]
+        }${mark.changed_by ? ` · changed by ${mark.changed_by}` : ""}`}</p>
         <p className="mt-1 text-sm">{`Why: ${mark.reason}.`}</p>
         {mark.why === "subclip" && mark.keep_offset_s != null && mark.keep_end_s != null && (
           <p className="text-sm font-medium text-cobalt tabular-nums">
@@ -779,7 +803,6 @@ function ChangeForm({ mark, onClose }: { mark: MarkReply; onClose: () => void })
 const base = (path: string) => path.split(/[\\/]/).pop() || path;
 const name = (mark: MarkReply) => base(mark.path);
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
-const day = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 const files = (n: number) => `${count(n)} ${n === 1 ? "file" : "files"}`;
 const bytesOf = (marks: MarkReply[]) => marks.reduce((sum, mark) => sum + mark.freed_bytes, 0);
 

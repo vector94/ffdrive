@@ -19,7 +19,8 @@ REPLACING = tuple(KEPT)  # the levels that replace a recording with its smaller 
 
 _COLUMNS = ("id, file_id, path, place_name, sha256, size_bytes, action, level, target, keep_file_id, keep_path, why, "
             "reason, effects, freed_bytes, freed_estimated, status, proposed_by, proposed_at, approved_by, "
-            "approved_at, due_at, finished_at, outcome, changed_by, changed_at, keep_offset_s, keep_end_s")
+            "approved_at, due_at, finished_at, outcome, changed_by, changed_at, keep_offset_s, keep_end_s, "
+            "ask_again_at")
 
 
 class CleanupRefused(Exception):
@@ -84,6 +85,7 @@ class Mark:
     changed_at: datetime | None
     keep_offset_s: float | None = None
     keep_end_s: float | None = None
+    ask_again_at: datetime | None = None
 
     @property
     def what(self) -> str:
@@ -190,9 +192,18 @@ class Marks:
     def declined(self, proposal: Proposal) -> bool:
         """Whether the admin already declined the same thing for the same content; if so, it is not proposed again."""
         return self._conn.execute(
-            "SELECT 1 FROM cleanup_marks WHERE status = 'declined' AND path = %s AND sha256 IS NOT DISTINCT FROM %s "
-            "AND action = %s AND level IS NOT DISTINCT FROM %s AND target IS NOT DISTINCT FROM %s LIMIT 1",
+            "SELECT 1 FROM cleanup_marks WHERE status = 'declined' AND ask_again_at IS NULL AND path = %s "
+            "AND sha256 IS NOT DISTINCT FROM %s AND action = %s AND level IS NOT DISTINCT FROM %s "
+            "AND target IS NOT DISTINCT FROM %s LIMIT 1",
             (str(proposal.path), proposal.sha256, proposal.action, proposal.level, proposal.target)).fetchone() is not None
+
+    def asked_later(self, now: datetime) -> set[Path]:
+        """The paths of declined marks whose ask-again day has not come yet."""
+        rows = self._conn.execute(
+            "SELECT DISTINCT path FROM cleanup_marks WHERE status = 'declined' AND ask_again_at > %s",
+            (now,),
+        ).fetchall()
+        return {Path(row[0]) for row in rows}
 
     def due(self, now: datetime) -> list[Mark]:
         """Approved marks whose day has come, the earliest first."""
