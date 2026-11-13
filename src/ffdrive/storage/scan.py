@@ -11,7 +11,7 @@ import stat
 import zipfile
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree
@@ -25,6 +25,7 @@ from ffdrive.storage.inventory import Inventory, PlaceRefused
 from ffdrive.core.kinds import LOCKED_OR_OLD_DECK, NOT_A_DECK, OLD_OFFICE, content_kind
 from ffdrive.core.msg import read_msg
 from ffdrive.storage.large import MEDIA_INFO_VERSION, inspect_media
+from ffdrive.storage.properties import pdf_date
 from ffdrive.core.models import PRESENT_STATES, FileRow, PlaceKind, ScanReport
 from ffdrive.processing.package import SUFFIX as PACKAGE_SUFFIX
 from ffdrive.core.probe import sha256_of
@@ -51,7 +52,6 @@ _FOOTER_REVISION = re.compile(
 _OOXML_ESCAPE = re.compile(r"_x[0-9a-fA-F]{4}_")
 _CODE = re.compile(r"[A-Z]{2,5}-\d{3,6}")  # such as "ERS-4490": counts only as a whole property field
 _NAME_DATE = re.compile(r"(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)")  # 2026-01-20
-_PDF_DATE = re.compile(r"(?:D:)?(\d{4})(\d{2})?(\d{2})?(\d{2})?(\d{2})?(\d{2})?(?:(Z)|([+-])(\d{2})'?(\d{2})?)?")
 _PPTX_PROPERTIES = "docProps/core.xml"
 _MAX_PROPERTIES_BYTES = 1 << 20  # a deck's properties are a few hundred bytes; more is not read
 _XML = {"dc": "http://purl.org/dc/elements/1.1/", "dcterms": "http://purl.org/dc/terms/"}
@@ -79,24 +79,6 @@ def revision_from_fields(fields: tuple[str, ...]) -> str | None:
         if match := _FOOTER_REVISION.search(cleaned):
             return match.group(1).upper()
     return None
-
-
-def pdf_date(raw: str | None) -> datetime | None:
-    """A date as a PDF writes it, such as "D:20260315110000+01'00'", in UTC; None when blank or not a real date. A date
-    without its time zone is taken as UTC."""
-    match = _PDF_DATE.match((raw or "").strip())
-    if match is None:
-        return None
-    year, month, day, hour, minute, second, zulu, sign, tz_hours, tz_minutes = match.groups()
-    try:
-        moment = datetime(int(year), int(month or 1), int(day or 1), int(hour or 0), int(minute or 0),
-                          int(second or 0), tzinfo=UTC)
-    except ValueError:  # such as month 13
-        return None
-    if sign and not zulu:
-        offset = timedelta(hours=int(tz_hours), minutes=int(tz_minutes or 0))
-        moment -= offset if sign == "+" else -offset
-    return moment
 
 
 def resolve_doc_date(meta_date: datetime | None, name: str, mtime: datetime | None) -> tuple[datetime | None, str]:

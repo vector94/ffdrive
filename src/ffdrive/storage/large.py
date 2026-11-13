@@ -15,8 +15,9 @@ import pymupdf
 from PIL import Image, UnidentifiedImageError
 
 from ffdrive.core.kinds import IMAGE_TYPES, RECORDING_TYPES
+from ffdrive.storage.properties import file_properties, recording_properties
 
-MEDIA_INFO_VERSION = 1
+MEDIA_INFO_VERSION = 2  # 2: with `properties`, what the file says about itself; a scan reads older ones again
 
 # Minimum size (in decimal bytes) for each content kind to count as a large file.
 LARGE_BYTES: dict[str, int] = {
@@ -41,20 +42,28 @@ def inspect_media(path: Path, kind: str) -> dict[str, Any]:
     """Read structural details of a file once per unique content during scanning.
 
     Never raises on damaged or unsupported files: unreadable media returns
-    `{"v": 1, "unreadable": reason}` so scanning records the file without failing.
+    `{"v": MEDIA_INFO_VERSION, "unreadable": reason}` so scanning records the file without failing. `properties`, when
+    the file carries any, holds what it says about itself (storage/properties.py).
     """
     try:
         if kind == "recording":
             return _inspect_recording(path)
         if kind == "image":
-            return _inspect_image(path)
-        if kind == "pdf":
-            return _inspect_pdf(path)
-        if kind == "document":
-            return _inspect_document(path)
+            info = _inspect_image(path)
+        elif kind == "pdf":
+            info = _inspect_pdf(path)
+        elif kind == "document":
+            info = _inspect_document(path)
+        else:
+            info = {"v": MEDIA_INFO_VERSION}
     except OSError as error:
         return {"v": MEDIA_INFO_VERSION, "unreadable": error.strerror or str(error)}
-    return {"v": MEDIA_INFO_VERSION}
+    return _with_properties(info, file_properties(path, kind) if "unreadable" not in info else {})
+
+
+def _with_properties(info: dict[str, Any], properties: dict[str, Any]) -> dict[str, Any]:
+    """The media details with `properties`, what the file says about itself, when it says anything."""
+    return info | {"properties": properties} if properties else info
 
 
 def _inspect_recording(path: Path) -> dict[str, Any]:
@@ -81,26 +90,26 @@ def _inspect_recording(path: Path) -> dict[str, Any]:
     except (TypeError, ValueError):
         duration_s = None
     if not videos:
-        return {
+        return _with_properties({
             "v": MEDIA_INFO_VERSION,
             "has_video": False,
             "width": None,
             "height": None,
             "duration_s": duration_s,
             "audio_streams": audio_streams,
-        }
+        }, recording_properties(found))
     try:
         width, height = int(videos[0]["width"]), int(videos[0]["height"])
     except (KeyError, TypeError, ValueError):
         return {"v": MEDIA_INFO_VERSION, "unreadable": "ffprobe found a video stream with no dimensions"}
-    return {
+    return _with_properties({
         "v": MEDIA_INFO_VERSION,
         "has_video": True,
         "width": width,
         "height": height,
         "duration_s": duration_s,
         "audio_streams": audio_streams,
-    }
+    }, recording_properties(found))
 
 
 def _inspect_image(path: Path) -> dict[str, Any]:
