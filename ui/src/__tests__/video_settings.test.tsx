@@ -10,8 +10,8 @@ afterEach(() => {
 });
 
 const INITIAL_VIDEO: VideoSettingsReply = {
-  video_engine: "stretches",
-  available_engines: ["sections", "stretches"],
+  video_engine: "mint",
+  available_engines: ["ginger", "mint"],
   timeline_fps: 2.0,
   timeline_width: 640,
   min_stretch_s: 3.0,
@@ -65,9 +65,9 @@ test("settings view loads video options, switches presets, edits all 6 knobs, an
   expect(await screen.findByRole("heading", { level: 1, name: "Settings" })).toBeInTheDocument();
 
   const engineSelect = await screen.findByLabelText("Video engine");
-  expect(engineSelect).toHaveValue("stretches");
+  expect(engineSelect).toHaveValue("mint");
 
-  await user.selectOptions(engineSelect, "sections");
+  await user.selectOptions(engineSelect, "ginger");
   await user.selectOptions(screen.getByLabelText("Scan detail preset"), "thorough");
 
   expect(screen.getByLabelText("Skim rate (snapshots / sec)")).toHaveValue(6);
@@ -91,7 +91,7 @@ test("settings view loads video options, switches presets, edits all 6 knobs, an
 
   await waitFor(() => expect(puts).toHaveLength(1));
   expect(puts[0]).toEqual({
-    video_engine: "sections",
+    video_engine: "ginger",
     timeline_fps: 6.0,
     timeline_width: 960,
     min_stretch_s: 2.5,
@@ -103,7 +103,7 @@ test("settings view loads video options, switches presets, edits all 6 knobs, an
 });
 
 test("settings view shows custom preset when skim rate is non-standard and resets defaults", async () => {
-  setupSettingsServer({ ...INITIAL_VIDEO, video_engine: "sections", timeline_fps: 3.5, timeline_width: 800, merge_builds: false });
+  setupSettingsServer({ ...INITIAL_VIDEO, video_engine: "ginger", timeline_fps: 3.5, timeline_width: 800, merge_builds: false });
   window.location.hash = "#/settings";
   const user = userEvent.setup();
   render(<App />);

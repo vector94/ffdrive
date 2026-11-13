@@ -167,14 +167,14 @@ def test_a_name_with_a_colon_or_a_leading_dash_can_be_processed(cat, samples, tm
 def test_slides_are_matched_while_the_pictures_are_still_being_taken(cat, samples, tmp_path, monkeypatch):
     # so memory holds a few pictures, not one per stretch of a long recording
     import ffdrive.processing.recordings as pipeline
-    import ffdrive.engines.video.stretches.stretches as stretches
-    from ffdrive.engines.video.sections.stretches import FrameStash
+    import ffdrive.engines.video.mint.stretches as stretches
+    from ffdrive.engines.video.ginger.stretches import FrameStash
     taken, first_match = [], []
     real_take, real_find = stretches._picture_at, pipeline.find_or_add_slide
     monkeypatch.setattr(stretches, "_picture_at", lambda *a: taken.append(1) or real_take(*a))
     monkeypatch.setattr(pipeline, "find_or_add_slide", lambda *a, **kw: first_match.append(len(taken)) or real_find(*a, **kw))
     run(cat, samples, tmp_path, samples.video,
-        engines=Engines(Settings({**DEFAULT_ENGINES, "video": "stretches"}, {}), speech=FakeSpeech(fake_transcriber)))
+        engines=Engines(Settings({**DEFAULT_ENGINES, "video": "mint"}, {}), speech=FakeSpeech(fake_transcriber)))
     assert len(taken) == 7 and first_match[0] < 7
 
     # sections likewise streams full-size pictures one at a time from its stash while matching runs
@@ -188,7 +188,7 @@ def test_slides_are_matched_while_the_pictures_are_still_being_taken(cat, sample
         catalogue=cat,
         data_dir=tmp_path / "d2",
         out_dir=tmp_path / "o2",
-        engines=Engines(Settings({**DEFAULT_ENGINES, "video": "sections"}, {}), speech=FakeSpeech(fake_transcriber)),
+        engines=Engines(Settings({**DEFAULT_ENGINES, "video": "ginger"}, {}), speech=FakeSpeech(fake_transcriber)),
     )
     assert len(loaded) >= 4 and first_sec_match[0] == 1
 

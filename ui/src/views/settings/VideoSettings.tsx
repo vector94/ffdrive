@@ -34,8 +34,8 @@ const PRESETS: { key: Exclude<PresetKey, "custom">; label: string; fps: number; 
 ];
 
 const ENGINE_LABELS: Record<string, string> = {
-  sections: "Sections — multi-layout slide detector, overlay masking & pan capture",
-  stretches: "Stretches — classic single slide-box detector",
+  mint: "mint — fast, lightweight still-frame baseline",
+  ginger: "ginger — multi-layout, PiP and overlay-aware CV",
 };
 
 function presetFor(fps: number, width: number): PresetKey {
@@ -67,7 +67,7 @@ function toDraft(reply: VideoSettingsReply): DraftState {
   };
 }
 
-/** Video slide-capture settings backed by `ffdrive.toml` (`[engines]` + `[options.video.sections]`). */
+/** Video slide-capture settings backed by `ffdrive.toml` (`[engines]` + `[options.video.ginger]`). */
 export function VideoSettings() {
   const remote = usePolling(
     (signal) => getJson<VideoSettingsReply>("/api/settings/video", { signal }).then((r) => r.data),
@@ -120,7 +120,7 @@ export function VideoSettings() {
 
   const available = remote.data?.available_engines?.length
     ? remote.data.available_engines
-    : ["sections", "stretches"];
+    : ["ginger", "mint"];
   const engineOptions = available.includes(draft.video_engine)
     ? available
     : [draft.video_engine, ...available];
@@ -257,11 +257,11 @@ export function VideoSettings() {
           </Field>
         </div>
 
-        {draft.video_engine !== "sections" && (
+        {draft.video_engine !== "ginger" && (
           <p className="text-sm text-muted">
-            The tuning controls below configure the <code className="font-mono text-[13px]">sections</code> engine
-            (<code className="font-mono text-[13px]">[options.video.sections]</code>) and take effect whenever{" "}
-            <code className="font-mono text-[13px]">sections</code> is selected.
+            The tuning controls below configure the <code className="font-mono text-[13px]">ginger</code> engine
+            (<code className="font-mono text-[13px]">[options.video.ginger]</code>) and take effect whenever{" "}
+            <code className="font-mono text-[13px]">ginger</code> is selected.
           </p>
         )}
 

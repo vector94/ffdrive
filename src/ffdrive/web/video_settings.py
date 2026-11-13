@@ -12,7 +12,7 @@ from ffdrive.core.settings import Settings, load_settings, save_settings
 from ffdrive.engines import Engines, UnknownEngine, available, load
 from ffdrive.web.jobs import JobQueue
 
-DEFAULT_SECTIONS_OPTIONS: dict[str, object] = {
+DEFAULT_GINGER_OPTIONS: dict[str, object] = {
     "timeline_fps": 2.0,
     "timeline_width": 640,
     "min_stretch_s": 3.0,
@@ -23,7 +23,7 @@ DEFAULT_SECTIONS_OPTIONS: dict[str, object] = {
 
 
 class VideoSettingsReply(BaseModel):
-    """Current video engine and `[options.video.sections]` tuning parameters."""
+    """Current video engine and `[options.video.ginger]` tuning parameters."""
 
     video_engine: str
     available_engines: list[str]
@@ -36,7 +36,7 @@ class VideoSettingsReply(BaseModel):
 
 
 class VideoSettingsBody(BaseModel):
-    """Updated video engine and `[options.video.sections]` tuning parameters."""
+    """Updated video engine and `[options.video.ginger]` tuning parameters."""
 
     video_engine: str
     timeline_fps: float = 2.0
@@ -54,7 +54,7 @@ def _current_settings(jobs: JobQueue, settings_path: Path) -> Settings:
 
 
 def _to_reply(settings: Settings) -> VideoSettingsReply:
-    raw = {**DEFAULT_SECTIONS_OPTIONS, **settings.options_for("video", "sections")}
+    raw = {**DEFAULT_GINGER_OPTIONS, **settings.options_for("video", "ginger")}
     return VideoSettingsReply(
         video_engine=settings.engine("video"),
         available_engines=available("video"),
@@ -76,15 +76,15 @@ def video_settings_router(jobs: JobQueue, settings_path: Path) -> APIRouter:
     def get_video_settings() -> VideoSettingsReply:
         try:
             settings = _current_settings(jobs, settings_path)
-            if "sections" in available("video"):
-                load("video", settings.with_engine("video", "sections"))
+            if "ginger" in available("video"):
+                load("video", settings.with_engine("video", "ginger"))
             return _to_reply(settings)
         except (ValueError, TypeError) as err:
             raise HTTPException(422, str(err)) from None
 
     @router.put("/video", response_model=VideoSettingsReply)
     def put_video_settings(body: VideoSettingsBody) -> VideoSettingsReply:
-        sections_opts = {
+        ginger_opts = {
             "timeline_fps": float(body.timeline_fps),
             "timeline_width": int(body.timeline_width),
             "min_stretch_s": float(body.min_stretch_s),
@@ -97,12 +97,12 @@ def video_settings_router(jobs: JobQueue, settings_path: Path) -> APIRouter:
                 base = _current_settings(jobs, settings_path)
                 updated = (
                     base.with_engine("video", body.video_engine.strip())
-                    .with_engine_options("video", "sections", sections_opts)
+                    .with_engine_options("video", "ginger", ginger_opts)
                 )
                 Engines(updated).check()
                 load("video", updated)
-                if "sections" in available("video") and updated.engine("video") != "sections":
-                    load("video", updated.with_engine("video", "sections"))
+                if "ginger" in available("video") and updated.engine("video") != "ginger":
+                    load("video", updated.with_engine("video", "ginger"))
                 save_settings(updated, settings_path)
             except (UnknownEngine, ValueError, TypeError) as err:
                 raise HTTPException(422, str(err)) from None
@@ -111,7 +111,7 @@ def video_settings_router(jobs: JobQueue, settings_path: Path) -> APIRouter:
 
             runtime = (
                 jobs.engines.settings.with_engine("video", updated.engine("video"))
-                .with_engine_options("video", "sections", sections_opts)
+                .with_engine_options("video", "ginger", ginger_opts)
             )
             jobs.set_settings(runtime, reload_families=("video",))
             return _to_reply(updated)

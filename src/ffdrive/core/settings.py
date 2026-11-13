@@ -4,10 +4,13 @@ The file is the one FFDRIVE_SETTINGS names, else ffdrive.toml in the folder ffdr
 without a line for a family, the family uses today's engine. The file looks like this:
 
     [engines]
-    video = "sections"
+    video = "ginger"
 
-    [options.video.sections]
+    [options.video.ginger]
     min_stretch_s = 3.0
+
+An engine's old name (such as video = "sections") still works: it is read as the engine's codename, and saving writes
+only the codename.
 """
 
 from __future__ import annotations
@@ -21,10 +24,32 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 # Today's engine of each family. A name is a folder under src/ffdrive/engines/<family>/.
-DEFAULT_ENGINES = {"speech": "faster_whisper", "video": "stretches", "ocr": "tesseract", "converter": "libreoffice",
+DEFAULT_ENGINES = {"speech": "faster_whisper", "video": "mint", "ocr": "tesseract", "converter": "libreoffice",
                    "embeddings": "embeddinggemma", "answers": "ollama", "search_index": "opensearch",
                    "shrink": "standard"}
 SETTINGS_FILE = "ffdrive.toml"
+# Engines' old names, which a file saved before they were renamed may still use: family -> old name -> codename.
+ENGINE_ALIASES = {"video": {"stretches": "mint", "sections": "ginger", "shotdecider": "pepper", "agentic": "saffron"}}
+
+
+def _codename(family: str, name: str) -> str:
+    return ENGINE_ALIASES.get(family, {}).get(name, name)
+
+
+def _under_codenames(engines: dict[str, str], options: dict[str, dict[str, dict]]) -> tuple[dict, dict]:
+    """`engines` and `options` with every old engine name replaced by its codename. When an engine's options are there
+    under both names, the codename's table wins."""
+    chosen = {family: _codename(family, name) for family, name in engines.items()}
+    renamed: dict[str, dict[str, dict]] = {}
+    for family, by_name in options.items():
+        tables: dict[str, dict] = {}
+        for name, table in by_name.items():
+            if _codename(family, name) == name:
+                tables[name] = dict(table)
+        for name, table in by_name.items():
+            tables.setdefault(_codename(family, name), dict(table))
+        renamed[family] = tables
+    return chosen, renamed
 
 
 @dataclass(frozen=True)
@@ -74,8 +99,8 @@ def load_settings(path: Path | None = None) -> Settings:
     for family in (*chosen, *options):
         if family not in DEFAULT_ENGINES:
             raise ValueError(f"no engine family called {family}; there are: {', '.join(sorted(DEFAULT_ENGINES))}")
-    return Settings(DEFAULT_ENGINES | chosen,
-                    {family: {name: dict(table) for name, table in by_name.items()} for family, by_name in options.items()})
+    chosen, options = _under_codenames(chosen, options)
+    return Settings(DEFAULT_ENGINES | chosen, options)
 
 
 def _toml_key(key: str) -> str:
@@ -105,7 +130,8 @@ def save_settings(settings: Settings, path: Path | None = None) -> Path:
         if family not in DEFAULT_ENGINES:
             raise ValueError(f"no engine family called {family}; there are: {', '.join(sorted(DEFAULT_ENGINES))}")
 
-    merged_engines = DEFAULT_ENGINES | settings.engines
+    engines, options = _under_codenames(settings.engines, settings.options)
+    merged_engines = DEFAULT_ENGINES | engines
     lines = [
         "# Which engine each family uses: the name of a folder under src/ffdrive/engines/<family>/.",
         "[engines]",
@@ -113,9 +139,9 @@ def save_settings(settings: Settings, path: Path | None = None) -> Path:
     for family in DEFAULT_ENGINES:
         lines.append(f"{_toml_key(family)} = {_toml_value(merged_engines[family])}")
 
-    ordered_families = [f for f in DEFAULT_ENGINES if f in settings.options]
+    ordered_families = [f for f in DEFAULT_ENGINES if f in options]
     for family in ordered_families:
-        by_name = settings.options[family]
+        by_name = options[family]
         for name in sorted(by_name):
             table = by_name[name]
             if not table:

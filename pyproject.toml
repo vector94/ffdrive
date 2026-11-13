@@ -34,7 +34,7 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/ffdrive"]
-artifacts = ["src/ffdrive/engines/video/sections/models/*.onnx"]
+artifacts = ["src/ffdrive/engines/video/ginger/models/*.onnx"]
 
 [dependency-groups]
 dev = [

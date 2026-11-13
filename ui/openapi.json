@@ -5399,7 +5399,7 @@
         "type": "object"
       },
       "VideoSettingsBody": {
-        "description": "Updated video engine and `[options.video.sections]` tuning parameters.",
+        "description": "Updated video engine and `[options.video.ginger]` tuning parameters.",
         "properties": {
           "merge_builds": {
             "default": true,
@@ -5443,7 +5443,7 @@
         "type": "object"
       },
       "VideoSettingsReply": {
-        "description": "Current video engine and `[options.video.sections]` tuning parameters.",
+        "description": "Current video engine and `[options.video.ginger]` tuning parameters.",
         "properties": {
           "available_engines": {
             "items": {

@@ -6,8 +6,8 @@ from PIL import Image
 from ffdrive.processing.fingerprint import phash_of
 from ffdrive.processing.match import MatchResult, find_or_add_slide
 from ffdrive.processing.pdfs import add_pdf
-from ffdrive.engines.video.stretches.screen import classify
-from ffdrive.engines.video.stretches.stretches import Stretch, capture
+from ffdrive.engines.video.mint.screen import classify
+from ffdrive.engines.video.mint.stretches import Stretch, capture
 from ffdrive.engines.ocr.tesseract.reading import ocr_text
 from ffdrive.core.words import same_words, words_in_common
 from drawings import picture

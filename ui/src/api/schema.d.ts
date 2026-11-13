@@ -3072,7 +3072,7 @@ export interface components {
         };
         /**
          * VideoSettingsBody
-         * @description Updated video engine and `[options.video.sections]` tuning parameters.
+         * @description Updated video engine and `[options.video.ginger]` tuning parameters.
          */
         VideoSettingsBody: {
             /**
@@ -3110,7 +3110,7 @@ export interface components {
         };
         /**
          * VideoSettingsReply
-         * @description Current video engine and `[options.video.sections]` tuning parameters.
+         * @description Current video engine and `[options.video.ginger]` tuning parameters.
          */
         VideoSettingsReply: {
             /** Available Engines */

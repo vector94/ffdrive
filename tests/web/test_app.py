@@ -813,7 +813,7 @@ def test_video_settings_get_and_put_persist_to_toml_and_reload_job_queue(samples
     initial = client.get("/api/settings/video")
     assert initial.status_code == 200
     assert initial.json() == {
-        "video_engine": "stretches",
+        "video_engine": "mint",
         "available_engines": available("video"),
         "timeline_fps": 2.0,
         "timeline_width": 640,
@@ -824,7 +824,7 @@ def test_video_settings_get_and_put_persist_to_toml_and_reload_job_queue(samples
     }
 
     payload = {
-        "video_engine": "sections",
+        "video_engine": "ginger",
         "timeline_fps": 4.0,
         "timeline_width": 960,
         "min_stretch_s": 2.5,
@@ -839,8 +839,8 @@ def test_video_settings_get_and_put_persist_to_toml_and_reload_job_queue(samples
 
     toml_path = tmp_path / "data" / "ffdrive.toml"
     on_disk = load_settings(toml_path)
-    assert on_disk.engine("video") == "sections"
-    assert on_disk.options_for("video", "sections") == {
+    assert on_disk.engine("video") == "ginger"
+    assert on_disk.options_for("video", "ginger") == {
         "timeline_fps": 4.0,
         "timeline_width": 960,
         "min_stretch_s": 2.5,
@@ -856,9 +856,9 @@ def test_video_settings_get_and_put_persist_to_toml_and_reload_job_queue(samples
         {**payload, "min_stretch_s": 0.0},
     ):
         assert client.put("/api/settings/video", json=invalid).status_code == 422
-    assert load_settings(toml_path).options_for("video", "sections")["timeline_fps"] == 4.0
+    assert load_settings(toml_path).options_for("video", "ginger")["timeline_fps"] == 4.0
 
-    # Subsequent queued recordings run with the newly selected sections engine while keeping injected FakeSpeech
+    # Subsequent queued recordings run with the newly selected ginger engine while keeping injected FakeSpeech
     client.post("/api/add", json={"path": str(folder_with(tmp_path, samples.video, samples.pdf))})
     jobs = wait(client)
     assert all(j["status"] == "done" for j in jobs)

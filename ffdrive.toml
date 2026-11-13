@@ -2,7 +2,7 @@
 # today's engine.
 [engines]
 speech = "faster_whisper"
-video = "stretches"
+video = "mint"
 ocr = "tesseract"
 converter = "libreoffice"
 embeddings = "embeddinggemma"
@@ -14,9 +14,13 @@ shrink = "standard"
 # [options.speech.faster_whisper]
 # model = "large-v3-turbo"
 #
-# The video engines are stretches (today's), sections and shotdecider; an admin chooses between them on the Settings
-# page in the app, which writes this file. Their options, with their defaults:
-# [options.video.sections]
+# The video engines, from the lightest to the most thorough. An admin chooses one on the Settings page in the app, which
+# writes this file; mint is the default. An engine's old name (stretches, sections, shotdecider, agentic) still works.
+#
+# mint: fast, lightweight still-frame baseline. It has no options.
+#
+# ginger: multi-layout, PiP and overlay-aware CV. Its options, with their defaults:
+# [options.video.ginger]
 # timeline_fps = 2.0         # snapshots a second while skimming: 2.0 fast, 4.0 balanced, 6.0 thorough
 # timeline_width = 640       # skim width in pixels: 640 low memory, 960 catches small edits
 # min_stretch_s = 3.0        # seconds a slide must stay still to be captured
@@ -24,16 +28,18 @@ shrink = "standard"
 # occlusion_bridge_s = 6.0   # longest blank or glitch to bridge across
 # merge_builds = true        # true: fold bullet build-up steps into the finished slide
 #
-# [options.video.shotdecider]
+# pepper: speech + CV + LLM chapter planner and shot filter. Its options, with their defaults:
+# [options.video.pepper]
 # use_llm = true                   # plan the talk with Ollama's language model, when Ollama has it
 # llm_model = "llama3.1:8b"
 # url = "http://127.0.0.1:11434"   # else FFDRIVE_OLLAMA_URL, else this laptop's Ollama
 #
-# [options.video.agentic]
+# saffron: autonomous agentic video curator. Its options, with their defaults:
+# [options.video.saffron]
 # use_vlm = true                   # ask Ollama's vision-language model on ambiguous moments, when Ollama has it
 # vlm_model = "gemma4:e4b-it-qat"  # local multimodal model in Ollama
 # url = "http://127.0.0.1:11434"   # else FFDRIVE_OLLAMA_URL, else this laptop's Ollama
-# max_vlm_calls = 12               # compute budget per recording (0 = deterministic vision rules only)
+# max_vlm_calls = 12               # most model calls per recording (0: deterministic vision rules only)
 # read_diagrams = true             # read diagrams, charts and low-OCR frames with the vision model
 # rescue_spoken_gaps = true        # zoom into spoken visual pointers ("as shown in this chart") missed by stillness
 # min_stretch_s = 3.0              # seconds a screen stays still to be captured deterministically

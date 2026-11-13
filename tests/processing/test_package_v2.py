@@ -13,7 +13,7 @@ from ffdrive.processing.pdfs import add_pdf
 from ffdrive.processing.recordings import process_recording
 from ffdrive.core.probe import sha256_of
 from ffdrive.storage.scan import scan_place
-from ffdrive.engines.video.stretches.stretches import motion_share
+from ffdrive.engines.video.mint.stretches import motion_share
 
 
 def talk(audio, progress):
