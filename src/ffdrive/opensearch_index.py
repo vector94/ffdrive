@@ -13,7 +13,7 @@ from opensearchpy import OpenSearch
 
 from ffdrive import services
 from ffdrive.core.catalogue import Catalogue
-from ffdrive.embed import DIMENSIONS
+from ffdrive.engines.embeddings.interface import DIMENSIONS
 
 INDEX = "ffdrive_pieces"
 PIPELINE = "ffdrive_rrf"

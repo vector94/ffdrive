@@ -15,7 +15,7 @@ from opensearchpy.exceptions import ConnectionError as SearchUnreachable
 from opensearchpy.exceptions import TransportError
 
 from ffdrive.core.catalogue import Catalogue
-from ffdrive.embed import Embedder, EmbedderUnavailable
+from ffdrive.engines.embeddings.interface import Embedder, EmbedderUnavailable
 from ffdrive.processing.library import time_param
 from ffdrive.opensearch_index import IndexTarget
 from ffdrive.search.pieces import codes_of

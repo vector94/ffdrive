@@ -26,7 +26,7 @@ from ffdrive.core import db
 from ffdrive.core.catalogue import Catalogue, SourceInUseError
 from ffdrive.search.ask import answer_question, log_search, question_trace
 from ffdrive.cleanup.propose import refresh_proposals
-from ffdrive.embed import Embedder, meaning_status
+from ffdrive.search.vectors import meaning_status
 from ffdrive.ollama_client import AnswersUnavailable, DecisionModel, Writer
 from ffdrive.search.search import SearchFilters, SearchUnavailable, search_pieces, where_of
 from ffdrive.opensearch_index import IndexTarget
@@ -66,22 +66,23 @@ class ScanRequest(BaseModel):
 
 
 def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None, database_url: str | None = None,
-               embedder: Embedder | None = None, index_target: IndexTarget | None = None,
+               index_target: IndexTarget | None = None,
                principals: frozenset[str] = frozenset({"*"}), decision: DecisionModel | None = None,
                writer: Writer | None = None, cleanup_every_s: float = 60.0) -> FastAPI:
-    """The app. Each search part is off unless given: without an `embedder`, processing has no index step; without
-    an `index_target`, nothing keeps the search index in step and search answers 503. Whoever uses the app searches
-    as `principals`, set when it starts; never from a request. "*" (open to everyone) is always among them. While the
-    app runs, the clean-up marks that are due are carried out every `cleanup_every_s` seconds. Processing uses
-    `engines`; without them, those ffdrive.toml chooses."""
+    """The app, with `engines`, else those ffdrive.toml chooses. Each search part is off unless given: with no
+    search model (engines.embeddings is None), processing has no index step; without an `index_target`, nothing
+    keeps the search index in step and search answers 503. Whoever uses the app searches as `principals`, set when
+    it starts; never from a request. "*" (open to everyone) is always among them. While the app runs, the
+    clean-up marks that are due are carried out every `cleanup_every_s` seconds."""
     principals = frozenset(principals) | {"*"}
     decision = decision or _NotSetUp()  # without the models, questions get the passages found, and why no answer
     writer = writer or _NotSetUp()
     data_dir, out_dir = Path(data_dir).resolve(), Path(out_dir).resolve()
+    engines = engines or configured()
+    embedder = engines.embeddings
     url = database_url or db.database_url()
     Catalogue.open(url).close()  # create the tables before any request reads them
-    jobs = JobQueue(data_dir=data_dir, out_dir=out_dir, engines=engines or configured(), database_url=url,
-                    embedder=embedder)
+    jobs = JobQueue(data_dir=data_dir, out_dir=out_dir, engines=engines, database_url=url)
     worker = IndexWorker(url, index_target) if index_target is not None else None
     runner = CleanupRunner(url, data_dir, cleanup_every_s)  # carries out the clean-up marks that are due
 

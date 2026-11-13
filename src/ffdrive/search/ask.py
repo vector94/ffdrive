@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from psycopg.types.json import Jsonb
 
 from ffdrive.core.catalogue import Catalogue
-from ffdrive.embed import Embedder
+from ffdrive.engines.embeddings.interface import Embedder
 from ffdrive.ollama_client import AnswersUnavailable, DecisionModel, Writer
 from ffdrive.opensearch_index import IndexTarget
 from ffdrive.search.pieces import codes_of

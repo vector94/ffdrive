@@ -235,10 +235,10 @@ def _pptx_add(catalogue: Catalogue, paths: list[Path], data_dir: Path) -> int:
     return status
 
 
-def _engines(args: argparse.Namespace) -> Engines:
+def _engines(args: argparse.Namespace | None = None) -> Engines:
     """The engines ffdrive.toml chooses, with the speech model the command line names, if it names one."""
     settings = load_settings()
-    if args.model:
+    if getattr(args, "model", None):
         settings = settings.with_option("speech", settings.engine("speech"), "model", args.model)
     return Engines(settings)
 
@@ -336,21 +336,20 @@ def _savings(catalogue: Catalogue, data_dir: Path) -> int:
 
 
 def _say_if_words_only(steps: list[dict]) -> None:
-    from ffdrive.embed import MISSING
+    from ffdrive.engines.embeddings.interface import MISSING
 
     if any(step.get("note") == "words only" for step in steps):
         print(f"Searched by words only: {MISSING}.", file=sys.stderr)
 
 
 def _search(catalogue: Catalogue, args: argparse.Namespace) -> int:
-    from ffdrive import embed
     from ffdrive.opensearch_index import IndexTarget
     from ffdrive.search.outbox import drain_now
     from ffdrive.search.search import SearchUnavailable, search_pieces, where_of
 
     drain_now(catalogue)  # what was added a moment ago is found too
     try:
-        result = search_pieces(catalogue, IndexTarget.connect(), embed.default_embedder(), " ".join(args.words),
+        result = search_pieces(catalogue, IndexTarget.connect(), _engines(args).embeddings, " ".join(args.words),
                                principals=frozenset(args.principal))
     except SearchUnavailable as e:
         print(e, file=sys.stderr)
@@ -366,7 +365,6 @@ def _search(catalogue: Catalogue, args: argparse.Namespace) -> int:
 
 
 def _ask(catalogue: Catalogue, args: argparse.Namespace) -> int:
-    from ffdrive import embed
     from ffdrive.search.ask import answer_question
     from ffdrive.ollama_client import OllamaDecision, OllamaWriter
     from ffdrive.opensearch_index import IndexTarget
@@ -375,7 +373,7 @@ def _ask(catalogue: Catalogue, args: argparse.Namespace) -> int:
 
     drain_now(catalogue)
     try:
-        answer = answer_question(catalogue, IndexTarget.connect(), embed.default_embedder(), " ".join(args.words),
+        answer = answer_question(catalogue, IndexTarget.connect(), _engines(args).embeddings, " ".join(args.words),
                                  principals=frozenset(args.principal), decision=OllamaDecision(),
                                  writer=OllamaWriter())
     except SearchUnavailable as e:
@@ -392,7 +390,6 @@ def _ask(catalogue: Catalogue, args: argparse.Namespace) -> int:
 
 
 def _benchmark(catalogue: Catalogue, args: argparse.Namespace) -> int:
-    from ffdrive import embed
     from ffdrive.search.benchmark import format_report, run_benchmark
     from ffdrive.ollama_client import AnswersUnavailable, OllamaDecision, OllamaWriter
     from ffdrive.opensearch_index import IndexTarget
@@ -401,7 +398,7 @@ def _benchmark(catalogue: Catalogue, args: argparse.Namespace) -> int:
 
     drain_now(catalogue)
     try:
-        report = run_benchmark(catalogue, IndexTarget.connect(), embed.default_embedder(), args.path,
+        report = run_benchmark(catalogue, IndexTarget.connect(), _engines(args).embeddings, args.path,
                                decision=OllamaDecision(), writer=OllamaWriter(),
                                principals=frozenset(args.principal) | {"*"})
     except (SearchUnavailable, AnswersUnavailable) as e:
@@ -445,8 +442,9 @@ def _place_access(catalogue: Catalogue, name: str, principals: list[str]) -> int
 
 
 def _index(catalogue: Catalogue, data_dir: Path) -> int:
-    from ffdrive import embed
+    from ffdrive.engines.embeddings.interface import EmbedderUnavailable, downloads_allowed
     from ffdrive.search.pieces import rebuild_pieces
+    from ffdrive.search.vectors import embed_pending
 
     built = 0
     for source in catalogue.sources():
@@ -455,9 +453,9 @@ def _index(catalogue: Catalogue, data_dir: Path) -> int:
             built += 1
     print(f"{built} file{'' if built == 1 else 's'} given {'its' if built == 1 else 'their'} pieces")
     try:
-        with embed.downloads_allowed():  # the one command that may fetch the search model
-            embedded = embed.embed_pending(catalogue, embed.default_embedder(), data_dir)
-    except embed.EmbedderUnavailable as e:
+        with downloads_allowed():  # the one command that may fetch the search model
+            embedded = embed_pending(catalogue, _engines().embeddings, data_dir)
+    except EmbedderUnavailable as e:
         print(f"No search vectors: {e}. Search still works by words.", file=sys.stderr)
         return 1
     print(f"{embedded} piece{'' if embedded == 1 else 's'} embedded")
@@ -472,14 +470,13 @@ def _app(args: argparse.Namespace) -> int:
 
     from ffdrive.web.app import create_app
 
-    from ffdrive import embed
 
     url = f"http://127.0.0.1:{args.port}"
     from ffdrive.ollama_client import OllamaDecision, OllamaWriter
     from ffdrive.opensearch_index import IndexTarget
 
     web = create_app(data_dir=args.data, out_dir=args.out or args.data / "out", engines=_engines(args),
-                     database_url=args.db, embedder=embed.default_embedder(), index_target=IndexTarget.connect(),
+                     database_url=args.db, index_target=IndexTarget.connect(),
                      principals=frozenset(args.principal), decision=OllamaDecision(), writer=OllamaWriter())
     if not args.no_browser:
         threading.Timer(1.5, webbrowser.open, (url,)).start()

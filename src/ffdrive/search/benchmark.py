@@ -15,7 +15,7 @@ from pathlib import Path
 
 from ffdrive.search.ask import answer_question
 from ffdrive.core.catalogue import Catalogue
-from ffdrive.embed import Embedder
+from ffdrive.engines.embeddings.interface import Embedder
 from ffdrive.ollama_client import AnswersUnavailable, DecisionModel, Writer
 from ffdrive.opensearch_index import IndexTarget
 

@@ -4,10 +4,11 @@ from fastapi.testclient import TestClient
 
 from conftest import NOWHERE, place_with
 from decks import REV_A, REV_B, REV_C, make_deck, make_pdf_with_meta
-from fakes import speaking
-from ffdrive import embed
+from fakes import speaking, use_engines
 from ffdrive.cli import main
-from ffdrive.embed import EmbedderUnavailable, HashEmbedder, embed_pending
+from ffdrive.engines.embeddings.hashing import HashEmbedder
+from ffdrive.engines.embeddings.interface import EmbedderUnavailable
+from ffdrive.search.vectors import embed_pending
 from ffdrive.storage.inventory import Inventory
 from ffdrive.processing.library import time_param
 from ffdrive.opensearch_index import IndexTarget
@@ -147,7 +148,7 @@ def test_when_search_is_down_the_reply_says_how_to_start_it(db, tmp_path):
 
 
 def test_ffdrive_search_finds_a_pdf_added_from_the_command_line(cat, tmp_path, os_target, monkeypatch, capsys):
-    monkeypatch.setattr(embed, "default_embedder", HashEmbedder)
+    use_engines(monkeypatch, embeddings=HashEmbedder)
     data = str(tmp_path / "data")
     assert main(["--data", data, "pdf", "add", str(make_deck(tmp_path / "Plan.pdf", PLAN))]) == 0
     capsys.readouterr()
@@ -236,7 +237,7 @@ def test_a_search_engine_that_answers_with_an_error_is_explained(cat, tmp_path, 
 
 
 def test_ffdrive_search_says_when_it_searched_by_words_only(cat, tmp_path, os_target, monkeypatch, capsys):
-    monkeypatch.setattr(embed, "default_embedder", Unavailable)
+    use_engines(monkeypatch, embeddings=Unavailable)
     data = str(tmp_path / "data")
     assert main(["--data", data, "pdf", "add", str(make_deck(tmp_path / "Plan.pdf", PLAN))]) == 0
     capsys.readouterr()

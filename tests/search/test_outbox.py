@@ -1,9 +1,10 @@
 """The outbox worker and the OpenSearch index: what is searchable, and who may see it."""
 from conftest import place_with
 from decks import make_deck
-from ffdrive import embed
+from fakes import use_engines
 from ffdrive.cli import main
-from ffdrive.embed import HashEmbedder, embed_pending
+from ffdrive.engines.embeddings.hashing import HashEmbedder
+from ffdrive.search.vectors import embed_pending
 from ffdrive.storage.inventory import Inventory
 from ffdrive.processing.library import delete_results
 from ffdrive.opensearch_index import ensure_index
@@ -125,7 +126,7 @@ def test_reindex_rebuilds_from_postgres_without_the_embedder(cat, tmp_path, os_t
     def no_model():
         raise AssertionError("a rebuild must not run the embedding model")
 
-    monkeypatch.setattr(embed, "default_embedder", no_model)
+    use_engines(monkeypatch, embeddings=no_model)
     os_target.client.delete_by_query(index=os_target.index, body={"query": {"match_all": {}}}, refresh=True)
     assert reindex_all(cat, os_target) == 2
     docs = indexed(os_target)

@@ -49,7 +49,8 @@ def _must_exist(family: str, name: str) -> None:
 
 class Engines:
     """The engine of each family, built on first use and kept. Engines given by hand, such as fakes in tests, are
-    used as they are. The command line and the app make one at start and pass it down."""
+    used as they are; a family given as None is off, as search by meaning is in an app without a search model. The
+    command line and the app make one at start and pass it down."""
 
     def __init__(self, settings: Settings | None = None, **made: object):
         for family in made:

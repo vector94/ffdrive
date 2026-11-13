@@ -13,7 +13,8 @@ import psycopg
 from ffdrive.core.catalogue import Catalogue
 from ffdrive.core.db import DatabaseUnavailable, unreachable_message
 from ffdrive.processing.documents import UnreadableDocumentError, process_document
-from ffdrive.embed import Embedder, EmbedderUnavailable, embed_pending
+from ffdrive.engines.embeddings.interface import EmbedderUnavailable
+from ffdrive.search.vectors import embed_pending
 from ffdrive.core.kinds import kind_of
 from ffdrive.processing.pdfs import UnreadablePdfError, add_pdf
 from ffdrive.processing.recordings import process_recording
@@ -58,10 +59,9 @@ class Job:
 
 
 class JobQueue:
-    def __init__(self, *, data_dir: Path, out_dir: Path, engines: Engines,
-                 database_url: str, embedder: Embedder | None = None):
+    def __init__(self, *, data_dir: Path, out_dir: Path, engines: Engines, database_url: str):
         self.database_url = database_url
-        self.embedder = embedder  # None: no index step
+        self.embedder = engines.embeddings  # None: no index step
         self.data_dir, self.out_dir = data_dir, out_dir
         self.engines = engines
         self._jobs: list[Job] = []
