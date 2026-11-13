@@ -20,28 +20,30 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from ffdrive import db, services
-from ffdrive.catalogue import Catalogue, SourceInUseError
-from ffdrive.ask import answer_question, log_search, question_trace
+from ffdrive import services
+
+from ffdrive.core import db
+from ffdrive.core.catalogue import Catalogue, SourceInUseError
+from ffdrive.search.ask import answer_question, log_search, question_trace
 from ffdrive.cleanup.propose import refresh_proposals
 from ffdrive.embed import Embedder, meaning_status
 from ffdrive.ollama_client import AnswersUnavailable, DecisionModel, Writer
-from ffdrive.search import SearchFilters, SearchUnavailable, search_pieces, where_of
+from ffdrive.search.search import SearchFilters, SearchUnavailable, search_pieces, where_of
 from ffdrive.opensearch_index import IndexTarget
-from ffdrive.outbox import IndexWorker
-from ffdrive.duplicates import find_duplicates
-from ffdrive.inventory import Inventory, PlaceRefused, ScanRunningError, UnknownPlaceError
-from ffdrive.kinds import PAGED_KINDS, content_kind, kind_of
-from ffdrive.library import (deck_document, delete_results, diff_reply, item_row, list_items, slide_picture,
+from ffdrive.search.outbox import IndexWorker
+from ffdrive.storage.duplicates import find_duplicates
+from ffdrive.storage.inventory import Inventory, PlaceRefused, ScanRunningError, UnknownPlaceError
+from ffdrive.core.kinds import PAGED_KINDS, content_kind, kind_of
+from ffdrive.processing.library import (deck_document, delete_results, diff_reply, item_row, list_items, slide_picture,
                              recording_document, version_info)
-from ffdrive.models import PRESENT_STATES, DuplicateGroup, FileRow, PlaceKind, SavingsReport, ScanReport, SourceRecord
-from ffdrive.package import AUDIO, find_package
-from ffdrive.pipeline import Transcriber
-from ffdrive.savings import savings_report
-from ffdrive.scan import scan_place, why_not_scanned
+from ffdrive.core.models import PRESENT_STATES, DuplicateGroup, FileRow, PlaceKind, SavingsReport, ScanReport, SourceRecord
+from ffdrive.processing.package import AUDIO, find_package
+from ffdrive.processing.recordings import Transcriber
+from ffdrive.storage.savings import savings_report
+from ffdrive.storage.scan import scan_place, why_not_scanned
 from ffdrive.transcribe import DEFAULT_MODEL, transcribe_isolated
-from ffdrive.tree import folder_files, place_trees
-from ffdrive.versions import diff_versions, related_to, version_order
+from ffdrive.storage.tree import folder_files, place_trees
+from ffdrive.processing.versions import diff_versions, related_to, version_order
 from ffdrive.web.cleanup import CleanupRunner, cleanup_router
 from ffdrive.web.jobs import JobQueue, find_files
 from ffdrive.web.schemas import (AddReply, AskReply, AskRequest, DeleteReply, Document, DuplicateGroupReply,

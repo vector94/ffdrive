@@ -20,9 +20,9 @@ from pathlib import Path
 
 from psycopg.types.json import Jsonb
 
-from ffdrive.catalogue import Catalogue
+from ffdrive.core.catalogue import Catalogue
 from ffdrive.cleanup.marks import REPLACING, CleanupRefused, Mark, Marks
-from ffdrive.probe import sha256_of
+from ffdrive.core.probe import sha256_of
 
 BIN_DAYS = {"copies": 30, "replaced": 90}  # how long the bin keeps a file of each kind, until the admin says otherwise
 MAX_DAYS = 3650
@@ -171,7 +171,7 @@ def restore(catalogue: Catalogue, ids: list[int], by_whom: str, now: datetime) -
     """Put these marks' files back where they were, from the bin, and take away what clean-up left in their place:
     the pointer, or the smaller version. Each is checked before any is touched: a mark with nothing in the bin, or a
     file whose place another file took meanwhile, is refused with CleanupRefused. Who may find it in search follows."""
-    from ffdrive.outbox import queue_contents  # here: outbox uses the modules this one uses
+    from ffdrive.search.outbox import queue_contents  # here: outbox uses the modules this one uses
 
     marks = Marks(catalogue)
     entries = [(_held_entry(catalogue, mark_id), marks.get(mark_id)) for mark_id in ids]
@@ -210,7 +210,7 @@ def _check_place_free(entry: BinEntry, mark: Mark) -> None:
 
 def _take_away_what_stood_in(entry: BinEntry, mark: Mark) -> None:
     """Remove what clean-up left in the file's place, only when it is still what clean-up left there."""
-    from ffdrive.package import package_sha256  # here: the package module is heavy
+    from ffdrive.processing.package import package_sha256  # here: the package module is heavy
 
     if entry.pointer_path is not None:
         entry.pointer_path.unlink(missing_ok=True)

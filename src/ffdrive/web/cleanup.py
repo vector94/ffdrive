@@ -12,14 +12,14 @@ import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
-from ffdrive.catalogue import Catalogue
+from ffdrive.core.catalogue import Catalogue
 from ffdrive.cleanup.bin import bin_days, held, held_bytes, restore, set_bin_days
 from ffdrive.cleanup.carry import CleanupRefused, approve, cancel, decline, run_due
 from ffdrive.cleanup.groups import proposal_groups
 from ffdrive.cleanup.marks import Mark, Marks, describe
 from ffdrive.cleanup.propose import MarkRefused, admin_proposal, change_mark, mark_choices, refresh_proposals
 from ffdrive.cleanup.stats import cleanup_stats
-from ffdrive.db import DatabaseUnavailable
+from ffdrive.core.db import DatabaseUnavailable
 
 Status = Literal["proposed", "approved", "done", "failed", "cancelled", "declined", "withdrawn", "restored"]
 

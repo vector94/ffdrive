@@ -8,10 +8,10 @@ import pymupdf
 import pytest
 
 from samples import DOCUMENTS_VERSION, VERSION, XPS_FONT, DocumentSet, SampleSet, make_documents, make_samples
-from ffdrive.catalogue import Catalogue
+from ffdrive.core.catalogue import Catalogue
 from psycopg.conninfo import conninfo_to_dict
 
-from ffdrive.db import DatabaseUnavailable, connect, database_url, migrate
+from ffdrive.core.db import DatabaseUnavailable, connect, database_url, migrate
 
 
 @pytest.fixture(scope="session")
@@ -26,7 +26,7 @@ def samples(request) -> SampleSet:
 def documents(request, samples) -> DocumentSet:
     """A sample of each kind of document and picture, cached between test runs in pytest's cache folder. Made with
     LibreOffice; the MOBI sample also needs Calibre, and is left out without it."""
-    from ffdrive.pptx import find_soffice
+    from ffdrive.processing.decks import find_soffice
 
     if find_soffice() is None:
         pytest.skip("the document samples need LibreOffice")

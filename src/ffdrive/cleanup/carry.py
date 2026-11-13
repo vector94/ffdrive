@@ -5,16 +5,16 @@ import shutil
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from ffdrive.catalogue import Catalogue
+from ffdrive.core.catalogue import Catalogue
 from ffdrive.cleanup.bin import bin_days, bin_file, move, purge_due, record, write_pointer
 from ffdrive.cleanup.marks import REPLACING, CleanupRefused, Mark, Marks
 from ffdrive.cleanup.media import CannotDowngrade, place_package, smaller_pdf, smaller_picture, smaller_video
 from ffdrive.cleanup.propose import ONLY_COPY, checked_package, deletes_only_copy
-from ffdrive.content import content_fingerprint
-from ffdrive.inventory import Inventory
-from ffdrive.kinds import content_kind
-from ffdrive.probe import sha256_of
-from ffdrive.readable import size
+from ffdrive.storage.content import content_fingerprint
+from ffdrive.storage.inventory import Inventory
+from ffdrive.core.kinds import content_kind
+from ffdrive.core.probe import sha256_of
+from ffdrive.core.readable import size
 
 # How long an approved mark waits before it is carried out, unless the admin gives a day
 DEFAULT_WAIT = {"delete": timedelta(days=7), "downgrade": timedelta(days=30)}
@@ -143,7 +143,7 @@ def _is_the_file_marked(path: Path, mark: Mark) -> bool:
 
 def _placed_before(mark: Mark) -> Path | None:
     """The smaller version a run that stopped had already placed next to the file, if there is one."""
-    from ffdrive.package import SUFFIX, package_sha256
+    from ffdrive.processing.package import SUFFIX, package_sha256
 
     folder = mark.path.parent / f"{mark.path.stem}{SUFFIX}"
     return folder if package_sha256(folder) == mark.sha256 else None
@@ -153,7 +153,7 @@ def _binned(catalogue: Catalogue, mark: Mark, kind: str, binned: Path, now: date
             placed: Path | None = None, placed_sha256: str | None = None) -> None:
     """Record the file in the bin. When nothing of it is left in its place, its row in the catalogue says it is in the
     bin, and who may find its content in search is worked out again (Stage 2)."""
-    from ffdrive.outbox import queue_contents  # here: outbox uses the modules this one uses
+    from ffdrive.search.outbox import queue_contents  # here: outbox uses the modules this one uses
 
     with catalogue.transaction():
         record(catalogue, mark, kind, binned, now, pointer=pointer, placed=placed, placed_sha256=placed_sha256)

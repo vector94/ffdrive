@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from opensearchpy import OpenSearch
 
 from ffdrive import services
-from ffdrive.catalogue import Catalogue
+from ffdrive.core.catalogue import Catalogue
 from ffdrive.embed import DIMENSIONS
 
 INDEX = "ffdrive_pieces"

@@ -10,16 +10,16 @@ from pathlib import Path
 
 import psycopg
 
-from ffdrive.catalogue import Catalogue
-from ffdrive.db import DatabaseUnavailable, unreachable_message
-from ffdrive.documents import UnreadableDocumentError, process_document
+from ffdrive.core.catalogue import Catalogue
+from ffdrive.core.db import DatabaseUnavailable, unreachable_message
+from ffdrive.processing.documents import UnreadableDocumentError, process_document
 from ffdrive.embed import Embedder, EmbedderUnavailable, embed_pending
-from ffdrive.kinds import kind_of
-from ffdrive.pdfs import UnreadablePdfError, add_pdf
-from ffdrive.pipeline import Transcriber, process_recording
-from ffdrive.pptx import UnreadableDeckError, add_pptx
-from ffdrive.shrink_pdf import shrink_pdf
-from ffdrive.probe import UnreadableMediaError
+from ffdrive.core.kinds import kind_of
+from ffdrive.processing.pdfs import UnreadablePdfError, add_pdf
+from ffdrive.processing.recordings import Transcriber, process_recording
+from ffdrive.processing.decks import UnreadableDeckError, add_pptx
+from ffdrive.processing.shrink_pdf import shrink_pdf
+from ffdrive.core.probe import UnreadableMediaError
 
 
 # What a failed job says, in plain words; the technical reason goes into its detail, for those who want it.

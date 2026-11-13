@@ -83,7 +83,7 @@ def main(catalogue, args: argparse.Namespace) -> int:
     from ffdrive.cleanup.marks import Marks, describe
     from ffdrive.cleanup.propose import MarkRefused, admin_proposal, change_mark, mark_choices, refresh_proposals
     from ffdrive.cleanup.stats import cleanup_stats
-    from ffdrive.readable import size
+    from ffdrive.core.readable import size
 
     now = datetime.now(UTC)
     me = getpass.getuser()
@@ -147,7 +147,7 @@ def main(catalogue, args: argparse.Namespace) -> int:
 
 
 def _print(marks) -> None:
-    from ffdrive.readable import size
+    from ffdrive.core.readable import size
 
     if not marks:
         print("no marks")
@@ -170,7 +170,7 @@ def _keeps(days: dict[str, int], who: str = "The bin") -> str:
 def _print_bin(catalogue) -> None:
     """What waits in the bin, the first put there first: each with its mark, its place, its size and when it goes."""
     from ffdrive.cleanup.bin import bin_days, held, held_bytes
-    from ffdrive.readable import size
+    from ffdrive.core.readable import size
 
     entries = held(catalogue)
     print(f"The bin holds {size(held_bytes(catalogue))} in {_files(len(entries))}. {_keeps(bin_days(catalogue), 'It')}")
@@ -184,13 +184,13 @@ def _files(n: int) -> str:
 
 
 def _stage_size(stage) -> str:
-    from ffdrive.readable import size
+    from ffdrive.core.readable import size
 
     return f"{'about ' if stage.freed_estimated and stage.freed_bytes else ''}{size(stage.freed_bytes)}"
 
 
 def _print_headline(stats) -> None:
-    from ffdrive.readable import size
+    from ffdrive.core.readable import size
 
     freed = f"{'about ' if stats.freed_estimated and stats.freed_bytes else ''}{size(stats.freed_bytes)}"
     after = f"{'about ' if stats.freed_estimated and stats.freed_bytes else ''}{size(stats.after_bytes)}"

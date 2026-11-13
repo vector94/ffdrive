@@ -160,7 +160,7 @@ def place_package(package: Path, original: Path) -> Path:
     """Copy a package, a recording's smaller version, into the original file's folder, named after the file, such
     as Kick off.ffdrive next to Kick off.mp4; when something else has that name already, a number is added after
     the name. It is copied as a hidden folder first, and gets its real name once every file's size is checked."""
-    from ffdrive.package import SUFFIX
+    from ffdrive.processing.package import SUFFIX
 
     destination = original.parent / f"{original.stem}{SUFFIX}"
     number = 2

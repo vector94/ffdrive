@@ -8,17 +8,17 @@ from typing import NamedTuple
 
 import pymupdf
 
-from ffdrive.catalogue import Catalogue
+from ffdrive.core.catalogue import Catalogue
 from ffdrive.cleanup.marks import KEPT, REPLACING, Mark, Marks, Proposal, describe
 from ffdrive.cleanup.media import (STEPS, VIDEO_ENCODERS, CannotDowngrade, pdf_pictures, picture_size, step_below,
                                      video_size)
-from ffdrive.duplicates import find_duplicates
-from ffdrive.inventory import Inventory
-from ffdrive.kinds import content_kind
-from ffdrive.large import LARGE_BYTES, MEDIA_INFO_VERSION, is_large
-from ffdrive.models import DuplicateGroup, FileRow
-from ffdrive.package import SUFFIX, package_level, package_sha256
-from ffdrive.readable import size
+from ffdrive.storage.duplicates import find_duplicates
+from ffdrive.storage.inventory import Inventory
+from ffdrive.core.kinds import content_kind
+from ffdrive.storage.large import LARGE_BYTES, MEDIA_INFO_VERSION, is_large
+from ffdrive.core.models import DuplicateGroup, FileRow
+from ffdrive.processing.package import SUFFIX, package_level, package_sha256
+from ffdrive.core.readable import size
 
 FFDRIVE = "ffdrive"  # what proposed_by says for a mark ffdrive proposed itself
 UNCHANGED_DAYS = 365  # a file not changed for this long looks no longer important

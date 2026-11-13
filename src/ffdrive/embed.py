@@ -16,7 +16,7 @@ from typing import Protocol
 import numpy as np
 from huggingface_hub import try_to_load_from_cache
 
-from ffdrive.catalogue import Catalogue
+from ffdrive.core.catalogue import Catalogue
 from ffdrive.text import words_of
 
 DIMENSIONS = 768
@@ -185,7 +185,7 @@ def embed_pending(catalogue: Catalogue, embedder: Embedder, data_dir: Path, *, c
     """Give every piece without vectors (of one content, or all) its text vector and its slide picture's vector,
     and queue each for the index. Returns how many pieces were embedded. Raises EmbedderUnavailable when the model
     cannot run; the pieces embedded until then keep their vectors."""
-    from ffdrive.library import slide_picture  # here: library uses the modules that use this one
+    from ffdrive.processing.library import slide_picture  # here: library uses the modules that use this one
 
     conn = catalogue.connection
     rows = conn.execute(

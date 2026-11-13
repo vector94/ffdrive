@@ -3,7 +3,7 @@ import numpy as np
 import pytesseract
 from PIL import Image
 
-from ffdrive.models import ScreenKind
+from ffdrive.core.models import ScreenKind
 from ffdrive.screen import classify, is_blank, remove_black_borders, save_thumbnail
 from ffdrive.stretches import Stretch, capture
 from ffdrive.text import ocr_text, words_of

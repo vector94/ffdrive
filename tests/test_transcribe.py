@@ -7,8 +7,8 @@ from concurrent.futures.process import BrokenProcessPool
 import numpy as np
 import pytest
 
-from ffdrive.models import Sentence
-from ffdrive.probe import extract_audio
+from ffdrive.core.models import Sentence
+from ffdrive.core.probe import extract_audio
 from ffdrive.transcribe import (Word, load_transcript, read_progress, remove_repeats, run_isolated, to_sentences,
                                   transcribe, transcribe_isolated)
 

@@ -9,7 +9,7 @@ import numpy as np
 from PIL import Image
 
 from ffdrive.faces import haar_faces
-from ffdrive.models import ScreenKind
+from ffdrive.core.models import ScreenKind
 from ffdrive.text import ocr_text, words_of
 
 # A blank screen has at least this share of pixels within BLANK_TOLERANCE of its median. A title slide

@@ -14,12 +14,12 @@ from pathlib import Path
 
 import psycopg
 
-from ffdrive import db
-from ffdrive.catalogue import Catalogue
+from ffdrive.core import db
+from ffdrive.core.catalogue import Catalogue
 from ffdrive.cleanup import cli as cleanup_cli
-from ffdrive.readable import size as _size
-from ffdrive.db import DatabaseUnavailable
-from ffdrive.models import PLACE_KINDS
+from ffdrive.core.readable import size as _size
+from ffdrive.core.db import DatabaseUnavailable
+from ffdrive.core.models import PLACE_KINDS
 from ffdrive.transcribe import DEFAULT_MODEL
 
 
@@ -63,7 +63,7 @@ def main(argv: list[str] | None = None) -> int:
             status = cleanup_cli.main(catalogue, args)
         else:
             status = _process(catalogue, args)
-        from ffdrive.outbox import drain_now
+        from ffdrive.search.outbox import drain_now
 
         drain_now(catalogue)  # the search index follows at once when it is running; else the changes wait for it
         return status
@@ -150,7 +150,7 @@ def _parser() -> argparse.ArgumentParser:
 def _add(catalogue: Catalogue, args: argparse.Namespace) -> int:
     """Add files read page by page, each by kind: PDFs as `pdf add` does, decks as `pptx add` does, documents and
     pictures with their package. A file of any other kind is refused."""
-    from ffdrive.kinds import kind_of
+    from ffdrive.core.kinds import kind_of
 
     by_kind: dict[str, list[Path]] = {}
     for path in args.paths:
@@ -171,8 +171,8 @@ def _add(catalogue: Catalogue, args: argparse.Namespace) -> int:
 
 
 def _documents_add(catalogue: Catalogue, paths: list[Path], data_dir: Path, out_dir: Path) -> int:
-    from ffdrive.documents import UnreadableDocumentError, process_document
-    from ffdrive.probe import sha256_of
+    from ffdrive.processing.documents import UnreadableDocumentError, process_document
+    from ffdrive.core.probe import sha256_of
 
     status = 0
     for path in paths:
@@ -189,8 +189,8 @@ def _documents_add(catalogue: Catalogue, paths: list[Path], data_dir: Path, out_
 
 
 def _pdf_add(catalogue: Catalogue, paths: list[Path], out_dir: Path) -> int:
-    from ffdrive.pdfs import UnreadablePdfError, add_pdf
-    from ffdrive.shrink_pdf import shrink_pdf
+    from ffdrive.processing.pdfs import UnreadablePdfError, add_pdf
+    from ffdrive.processing.shrink_pdf import shrink_pdf
 
     status = 0
     for path in paths:
@@ -214,8 +214,8 @@ def _pdf_add(catalogue: Catalogue, paths: list[Path], out_dir: Path) -> int:
 
 
 def _pptx_add(catalogue: Catalogue, paths: list[Path], data_dir: Path) -> int:
-    from ffdrive.pptx import UnreadableDeckError, add_pptx, find_soffice
-    from ffdrive.probe import sha256_of
+    from ffdrive.processing.decks import UnreadableDeckError, add_pptx, find_soffice
+    from ffdrive.core.probe import sha256_of
 
     if find_soffice() is None:
         print("LibreOffice is not installed: each slide's picture is drawn from its text", file=sys.stderr)
@@ -233,8 +233,8 @@ def _pptx_add(catalogue: Catalogue, paths: list[Path], data_dir: Path) -> int:
 
 
 def _process(catalogue: Catalogue, args: argparse.Namespace) -> int:
-    from ffdrive.pipeline import process_recording
-    from ffdrive.probe import UnreadableMediaError
+    from ffdrive.processing.recordings import process_recording
+    from ffdrive.core.probe import UnreadableMediaError
 
     try:
         report = process_recording(args.path, catalogue=catalogue, data_dir=args.data,
@@ -253,8 +253,8 @@ def _scan(catalogue: Catalogue, args: argparse.Namespace) -> int:
     from datetime import UTC, datetime
 
     from ffdrive.cleanup.propose import refresh_proposals
-    from ffdrive.inventory import Inventory, PlaceRefused
-    from ffdrive.scan import scan_place, why_not_scanned
+    from ffdrive.storage.inventory import Inventory, PlaceRefused
+    from ffdrive.storage.scan import scan_place, why_not_scanned
 
     try:
         report = scan_place(catalogue, args.path, name=args.name, kind=args.kind)
@@ -278,7 +278,7 @@ def _forget(catalogue: Catalogue, name: str) -> int:
     from datetime import UTC, datetime
 
     from ffdrive.cleanup.propose import refresh_proposals
-    from ffdrive.inventory import Inventory, ScanRunningError, UnknownPlaceError
+    from ffdrive.storage.inventory import Inventory, ScanRunningError, UnknownPlaceError
 
     try:
         removed = Inventory(catalogue).forget_place(name)
@@ -296,7 +296,7 @@ def _files(n: int) -> str:
 
 
 def _duplicates(catalogue: Catalogue) -> int:
-    from ffdrive.duplicates import find_duplicates
+    from ffdrive.storage.duplicates import find_duplicates
 
     groups = find_duplicates(catalogue)
     if not groups:
@@ -310,7 +310,7 @@ def _duplicates(catalogue: Catalogue) -> int:
 
 
 def _savings(catalogue: Catalogue, data_dir: Path) -> int:
-    from ffdrive.savings import savings_report
+    from ffdrive.storage.savings import savings_report
 
     report = savings_report(catalogue, data_dir)
     print(f"Before: {_size(report.before_bytes)}. After: {_size(report.after_bytes)}. "
@@ -334,8 +334,8 @@ def _say_if_words_only(steps: list[dict]) -> None:
 def _search(catalogue: Catalogue, args: argparse.Namespace) -> int:
     from ffdrive import embed
     from ffdrive.opensearch_index import IndexTarget
-    from ffdrive.outbox import drain_now
-    from ffdrive.search import SearchUnavailable, search_pieces, where_of
+    from ffdrive.search.outbox import drain_now
+    from ffdrive.search.search import SearchUnavailable, search_pieces, where_of
 
     drain_now(catalogue)  # what was added a moment ago is found too
     try:
@@ -356,11 +356,11 @@ def _search(catalogue: Catalogue, args: argparse.Namespace) -> int:
 
 def _ask(catalogue: Catalogue, args: argparse.Namespace) -> int:
     from ffdrive import embed
-    from ffdrive.ask import answer_question
+    from ffdrive.search.ask import answer_question
     from ffdrive.ollama_client import OllamaDecision, OllamaWriter
     from ffdrive.opensearch_index import IndexTarget
-    from ffdrive.outbox import drain_now
-    from ffdrive.search import SearchUnavailable, where_of
+    from ffdrive.search.outbox import drain_now
+    from ffdrive.search.search import SearchUnavailable, where_of
 
     drain_now(catalogue)
     try:
@@ -382,11 +382,11 @@ def _ask(catalogue: Catalogue, args: argparse.Namespace) -> int:
 
 def _benchmark(catalogue: Catalogue, args: argparse.Namespace) -> int:
     from ffdrive import embed
-    from ffdrive.benchmark import format_report, run_benchmark
+    from ffdrive.search.benchmark import format_report, run_benchmark
     from ffdrive.ollama_client import AnswersUnavailable, OllamaDecision, OllamaWriter
     from ffdrive.opensearch_index import IndexTarget
-    from ffdrive.outbox import drain_now
-    from ffdrive.search import SearchUnavailable
+    from ffdrive.search.outbox import drain_now
+    from ffdrive.search.search import SearchUnavailable
 
     drain_now(catalogue)
     try:
@@ -405,7 +405,7 @@ def _reindex(catalogue: Catalogue) -> int:
     from opensearchpy.exceptions import TransportError
 
     from ffdrive.opensearch_index import IndexTarget
-    from ffdrive.outbox import reindex_all
+    from ffdrive.search.outbox import reindex_all
     from ffdrive.services import START_OPENSEARCH
 
     try:
@@ -421,7 +421,7 @@ def _reindex(catalogue: Catalogue) -> int:
 
 
 def _place_access(catalogue: Catalogue, name: str, principals: list[str]) -> int:
-    from ffdrive.inventory import Inventory, UnknownPlaceError
+    from ffdrive.storage.inventory import Inventory, UnknownPlaceError
 
     try:
         touched = Inventory(catalogue).set_place_access(name, principals)
@@ -435,7 +435,7 @@ def _place_access(catalogue: Catalogue, name: str, principals: list[str]) -> int
 
 def _index(catalogue: Catalogue, data_dir: Path) -> int:
     from ffdrive import embed
-    from ffdrive.pieces import rebuild_pieces
+    from ffdrive.search.pieces import rebuild_pieces
 
     built = 0
     for source in catalogue.sources():

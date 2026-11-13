@@ -8,7 +8,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field
 
-from ffdrive.models import PlaceKind
+from ffdrive.core.models import PlaceKind
 
 PagedKind = Literal["pdf", "pptx", "document", "image"]  # the kinds of file read page by page
 ContentKind = Literal["recording", "pdf", "pptx", "document", "image", "other"]  # what a file in storage holds

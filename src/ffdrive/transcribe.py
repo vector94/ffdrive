@@ -18,8 +18,8 @@ from pathlib import Path
 
 import numpy as np
 
-from ffdrive.models import Sentence
-from ffdrive.probe import SAMPLE_RATE
+from ffdrive.core.models import Sentence
+from ffdrive.core.probe import SAMPLE_RATE
 
 DEFAULT_MODEL = "large-v3-turbo"
 TURBO_FALLBACK = "mobiuslabsgmbh/faster-whisper-large-v3-turbo"  # if faster-whisper does not know the name

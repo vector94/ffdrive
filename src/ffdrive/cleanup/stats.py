@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ffdrive.catalogue import Catalogue
+from ffdrive.core.catalogue import Catalogue
 from ffdrive.cleanup.marks import REPLACING, Mark, Marks
-from ffdrive.inventory import Inventory
-from ffdrive.models import PRESENT_STATES
+from ffdrive.storage.inventory import Inventory
+from ffdrive.core.models import PRESENT_STATES
 
 
 @dataclass(frozen=True)
