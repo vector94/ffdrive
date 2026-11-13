@@ -1,11 +1,9 @@
 import { CircleUserRound, LoaderCircle, LogOut, UserCheck } from "lucide-react";
 import { useState } from "react";
 import {
-  getJson, messageOf, sendJson, type DemoPersonaReply, type Health, type JobReply, type MeReply, type SavingsReply,
+  getJson, messageOf, sendJson, type DemoPersonaReply, type Health, type JobReply, type MeReply,
 } from "../api/client";
-import { barWidths } from "../lib/bars";
-import { announceChange, useChanges } from "../lib/changes";
-import { count, percent, size } from "../lib/format";
+import { announceChange } from "../lib/changes";
 import { healthState, type HealthState } from "../lib/health";
 import { SECONDARY } from "../lib/styles";
 import { usePolling, type Polled } from "../lib/usePolling";
@@ -32,7 +30,6 @@ export function TopBar({ health, me, onSignOut }: {
         ffdrive
       </p>
       {admin && <PersonaPill health={health} />}
-      {admin && <SavingsPill />}
       {admin && <JobsPill />}
       <HealthLight health={health} />
       {me && <SignedIn me={me} onSignOut={onSignOut} />}
@@ -119,44 +116,6 @@ function PersonaPill({ health }: { health: Polled<Health> }) {
     );
   }
   return null;
-}
-
-/** The scanned places as they are now, what clean-up has really freed from them, and what its open proposals could
- * free. Only space clean-up has carried out counts as freed: a proposal is never shown as saved. The two bars are the
- * places now, and what the open proposals would leave. */
-function SavingsPill() {
-  const { data, reload } = usePolling(
-    (signal) => getJson<SavingsReply>("/api/savings", { signal }).then((r) => r.data), 10_000);
-  useChanges(reload); // a scan, a delete or a finished file shows here at once
-  if (!data) return null;
-  if (data.before_bytes === 0) return <a href="#/storage" className={PILL}>Nothing scanned yet</a>;
-  const places = data.before_bytes;
-  const freed = data.freed_bytes ?? 0;
-  const could = data.would_free_bytes ?? 0;
-  const open = data.open_proposals ?? 0;
-  const estimated = data.would_free_estimated ?? false;
-  const [now, later] = barWidths(places, Math.max(0, places - could), 6);
-  const freedText = freed > 0 ? `freed ${size(freed)}` : "nothing freed yet";
-  const share = percent(could / places);
-  const label = `Scanned places: ${size(places)}. `
-    + (freed > 0 ? `Clean-up has freed ${size(freed)}.` : "Nothing freed yet.")
-    + (open > 0 && could > 0
-      ? ` ${count(open)} open ${open === 1 ? "proposal" : "proposals"} could free ${estimated ? "about " : ""}`
-        + `${size(could)}, ${share} of the space.`
-      : " No open proposals.");
-  return (
-    <a href="#/storage" aria-label={label} title={label} className={`${PILL} gap-2.5`}>
-      <span aria-hidden="true" className="flex w-8 flex-col gap-[3px]">
-        <span className="h-1 rounded-full bg-muted/40" style={{ width: `${now}%` }} />
-        <span className="h-1 rounded-full bg-cobalt" style={{ width: `${later}%` }} />
-      </span>
-      <span className="tabular-nums">{size(places)}</span>
-      <span className={freed > 0 ? "font-semibold text-cobalt tabular-nums" : "text-muted"}>{freedText}</span>
-      {open > 0 && could > 0 && (
-        <span className="tabular-nums text-cobalt">{`could free ${estimated ? "~" : ""}${size(could)} (${share})`}</span>
-      )}
-    </a>
-  );
 }
 
 function JobsPill() {

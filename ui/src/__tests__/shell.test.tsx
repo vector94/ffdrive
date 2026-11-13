@@ -2,7 +2,6 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import App from "../App";
-import { announceChange } from "../lib/changes";
 import { serve as serveRoutes } from "./serve";
 
 type Replies = Record<string, { status?: number; body: unknown }>;
@@ -68,17 +67,18 @@ test("a stopped server is explained, with the command", async () => {
   expect(await screen.findByText("uv run ffdrive app")).toBeInTheDocument();
 });
 
-test("the savings pill shows the scanned places, that nothing is freed yet, and what clean-up could free", async () => {
-  serve(RUNNING);
+test("the top bar shows no savings, and does not ask the server for them", async () => {
+  const fetch = vi.fn(async (input: RequestInfo | URL) => {
+    const path = new URL(String(input), "http://127.0.0.1").pathname;
+    const body = (RUNNING as Record<string, { body: unknown }>)[path]?.body ?? [];
+    return new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
+  });
+  vi.stubGlobal("fetch", fetch);
   render(<App />);
-  const pill = await screen.findByRole("link", { name: /Scanned places/ });
-  expect(pill).toHaveTextContent("1.0 GB");
-  expect(pill).toHaveTextContent("nothing freed yet");
-  expect(pill).toHaveTextContent("could free ~1.0 GB (96.7%)");
-  expect(pill).not.toHaveTextContent("saved");
-  expect(pill).toHaveAttribute("aria-label",
-    "Scanned places: 1.0 GB. Nothing freed yet. 12 open proposals could free about 1.0 GB, 96.7% of the space.");
-  expect(pill).toHaveAttribute("href", "#/storage");
+  await screen.findByRole("heading", { level: 1, name: "Library" });
+  expect(await screen.findByText("Database running")).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: /Scanned places|saved|freed/ })).toBeNull();
+  expect(fetch.mock.calls.filter(([input]) => String(input).startsWith("/api/savings"))).toHaveLength(0);
 });
 
 test("files in progress are counted, and lead to the Library", async () => {
@@ -91,24 +91,13 @@ test("every menu link is reachable with the Tab key", async () => {
   serve(RUNNING);
   const user = userEvent.setup();
   render(<App />);
-  await screen.findByRole("link", { name: /Scanned places/ });
+  await screen.findByRole("heading", { level: 1, name: "Library" });
   const reached: string[] = [];
   for (let press = 0; press < 8; press++) {
     await user.tab();
     reached.push(document.activeElement?.textContent ?? "");
   }
   expect(reached).toEqual(expect.arrayContaining(["Library", "Storage"]));
-});
-
-test("once clean-up has carried something out, the pill says what it freed", async () => {
-  serve({ ...RUNNING, "/api/savings": { body: { ...SAVINGS, before_bytes: 744_000_000, freed_bytes: 300_000_000,
-    would_free_bytes: 0, would_free_estimated: false, open_proposals: 0 } } });
-  render(<App />);
-  const pill = await screen.findByRole("link", { name: /Scanned places/ });
-  expect(pill).toHaveTextContent("744.0 MB");
-  expect(pill).toHaveTextContent("freed 300.0 MB");
-  expect(pill).not.toHaveTextContent("could free");
-  expect(pill).toHaveAttribute("aria-label", "Scanned places: 744.0 MB. Clean-up has freed 300.0 MB. No open proposals.");
 });
 
 test("parts that could not load in an outage load again once the database is back", async () => {
@@ -142,21 +131,6 @@ test("parts that could not load in an outage load again once the database is bac
     await vi.advanceTimersByTimeAsync(5_000); // the health light's next look
   });
   expect(await screen.findByRole("rowheader", { name: /^Team site/ })).toBeInTheDocument();
-});
-
-test("the savings pill updates as soon as storage changes", async () => {
-  const fetch = vi.fn(async (input: RequestInfo | URL) => {
-    const path = new URL(String(input), "http://127.0.0.1").pathname;
-    const body = (RUNNING as Record<string, { body: unknown }>)[path]?.body ?? [];
-    return new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
-  });
-  vi.stubGlobal("fetch", fetch);
-  render(<App />);
-  await screen.findByRole("link", { name: /Scanned places/ });
-  const asked = () => fetch.mock.calls.filter(([input]) => String(input) === "/api/savings").length;
-  const before = asked();
-  act(() => announceChange());
-  await waitFor(() => expect(asked()).toBeGreaterThan(before));
 });
 
 test("moving to another view puts the keyboard on its heading", async () => {
