@@ -25,6 +25,7 @@ const GINGER_DEFAULTS: GingerOptions = {
   min_subhold_s: 2.0,
   occlusion_bridge_s: 6.0,
   merge_builds: true,
+  use_attention: true,
 };
 
 type PresetKey = "fast" | "balanced" | "thorough" | "custom";
@@ -49,6 +50,7 @@ interface GingerDraft {
   min_subhold_s: string;
   occlusion_bridge_s: string;
   merge_builds: boolean;
+  use_attention: boolean;
 }
 
 interface PepperDraft {
@@ -84,6 +86,7 @@ function toDraft(reply: VideoSettingsReply): DraftState {
       min_subhold_s: String(reply.ginger.min_subhold_s),
       occlusion_bridge_s: String(reply.ginger.occlusion_bridge_s),
       merge_builds: reply.ginger.merge_builds,
+      use_attention: reply.ginger.use_attention,
     },
     pepper: {
       use_llm: reply.pepper.use_llm,
@@ -118,6 +121,7 @@ export function VideoSettings() {
     preset: useId(),
     minStretch: useId(),
     mergeBuilds: useId(),
+    useAttention: useId(),
     fps: useId(),
     width: useId(),
     subhold: useId(),
@@ -201,6 +205,7 @@ export function VideoSettings() {
               min_subhold_s: String(GINGER_DEFAULTS.min_subhold_s),
               occlusion_bridge_s: String(GINGER_DEFAULTS.occlusion_bridge_s),
               merge_builds: Boolean(GINGER_DEFAULTS.merge_builds),
+              use_attention: Boolean(GINGER_DEFAULTS.use_attention),
             },
           }
         : prev,
@@ -260,6 +265,7 @@ export function VideoSettings() {
           min_subhold_s: minSubhold,
           occlusion_bridge_s: bridge,
           merge_builds: draft.ginger.merge_builds,
+          use_attention: draft.ginger.use_attention,
         },
         pepper: {
           use_llm: draft.pepper.use_llm,
@@ -395,6 +401,28 @@ export function VideoSettings() {
                     Combine slide build-up clicks
                     <span className="mt-1 block text-xs font-normal text-muted">
                       Fold bullet-by-bullet reveals and live-ink additions into the completed slide.
+                    </span>
+                  </span>
+                </label>
+              </div>
+
+              <div className="flex flex-col justify-center gap-1.5 md:col-span-2">
+                <label htmlFor={ids.useAttention} className="flex cursor-pointer items-start gap-2.5 text-sm font-medium">
+                  <input
+                    id={ids.useAttention}
+                    type="checkbox"
+                    className="mt-1 size-4 accent-cobalt"
+                    checked={draft.ginger.use_attention}
+                    onChange={(e) => {
+                      setSaid(null);
+                      setDraft({ ...draft, ginger: { ...draft.ginger, use_attention: e.target.checked } });
+                    }}
+                  />
+                  <span>
+                    Match what was said to the screen
+                    <span className="mt-1 block text-xs font-normal text-muted">
+                      Catch slow fades, keep brief slides the speaker talks about, and carry finished build-ups across
+                      cutaways. Off: ginger goes by stillness alone, as before.
                     </span>
                   </span>
                 </label>

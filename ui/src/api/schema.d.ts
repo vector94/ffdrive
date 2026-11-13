@@ -1780,6 +1780,11 @@ export interface components {
              * @default 640
              */
             timeline_width: number;
+            /**
+             * Use Attention
+             * @default true
+             */
+            use_attention: boolean;
         };
         /** GraphEdgeReply */
         GraphEdgeReply: {
@@ -3190,7 +3195,8 @@ export interface components {
              *       "min_subhold_s": 2,
              *       "occlusion_bridge_s": 6,
              *       "timeline_fps": 2,
-             *       "timeline_width": 640
+             *       "timeline_width": 640,
+             *       "use_attention": true
              *     }
              */
             ginger: components["schemas"]["GingerOptions"];

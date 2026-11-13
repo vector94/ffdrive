@@ -39,6 +39,7 @@ class GingerOptions(BaseModel):
     min_subhold_s: float = 2.0
     occlusion_bridge_s: float = 6.0
     merge_builds: StrictBool = True
+    use_attention: StrictBool = True  # match what was said to the screen; off: stillness alone
 
 
 class PepperOptions(BaseModel):
@@ -131,6 +132,7 @@ def _toml_tables(body: VideoSettingsBody) -> dict[str, dict]:
         "min_subhold_s": float(body.ginger.min_subhold_s),
         "occlusion_bridge_s": float(body.ginger.occlusion_bridge_s),
         "merge_builds": bool(body.ginger.merge_builds),
+        "use_attention": bool(body.ginger.use_attention),
     }
     pepper = {
         "use_llm": bool(body.pepper.use_llm),
@@ -147,6 +149,14 @@ def _toml_tables(body: VideoSettingsBody) -> dict[str, dict]:
         "min_stretch_s": float(body.saffron.min_stretch_s),
     }
     return {"ginger": ginger, "pepper": pepper, "saffron": saffron}
+
+
+def _with_page_options(settings: Settings, tables: dict[str, dict]) -> Settings:
+    """These settings with each engine's options from the page. An option the page does not show, written in
+    ffdrive.toml by hand, is kept: saving the page never quietly resets it."""
+    for name, table in tables.items():
+        settings = settings.with_engine_options("video", name, {**settings.options_for("video", name), **table})
+    return settings
 
 
 def _check_all_video_engines(settings: Settings) -> None:
@@ -177,9 +187,7 @@ def video_settings_router(jobs: JobQueue, settings_path: Path) -> APIRouter:
                 _refuse_plain_mistakes(body)
                 tables = _toml_tables(body)
                 base = _current_settings(jobs, settings_path)
-                updated = base.with_engine("video", body.video_engine.strip())
-                for name, table in tables.items():
-                    updated = updated.with_engine_options("video", name, table)
+                updated = _with_page_options(base.with_engine("video", body.video_engine.strip()), tables)
                 Engines(updated).check()
                 _check_all_video_engines(updated)
                 save_settings(updated, settings_path)
@@ -188,9 +196,7 @@ def video_settings_router(jobs: JobQueue, settings_path: Path) -> APIRouter:
             except OSError as err:
                 raise HTTPException(500, f"could not write {settings_path.name}: {err.strerror or err}") from None
 
-            runtime = jobs.engines.settings.with_engine("video", updated.engine("video"))
-            for name, table in tables.items():
-                runtime = runtime.with_engine_options("video", name, table)
+            runtime = _with_page_options(jobs.engines.settings.with_engine("video", updated.engine("video")), tables)
             jobs.set_settings(runtime, reload_families=("video",))
             return _to_reply(updated)
 

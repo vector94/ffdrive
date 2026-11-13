@@ -27,6 +27,7 @@ shrink = "standard"
 # min_subhold_s = 2.0        # seconds that rescue quicker clicks inside a run of slides
 # occlusion_bridge_s = 6.0   # longest blank or glitch to bridge across
 # merge_builds = true        # true: fold bullet build-up steps into the finished slide
+# use_attention = true       # true: match what was said to the screen; false: go by stillness alone, as before
 #
 # pepper: speech + CV + LLM chapter planner and shot filter. Its options, with their defaults:
 # [options.video.pepper]

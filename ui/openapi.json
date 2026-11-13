@@ -1501,6 +1501,11 @@
             "default": 640,
             "title": "Timeline Width",
             "type": "integer"
+          },
+          "use_attention": {
+            "default": true,
+            "title": "Use Attention",
+            "type": "boolean"
           }
         },
         "title": "GingerOptions",
@@ -5529,7 +5534,8 @@
               "min_subhold_s": 2.0,
               "occlusion_bridge_s": 6.0,
               "timeline_fps": 2.0,
-              "timeline_width": 640
+              "timeline_width": 640,
+              "use_attention": true
             }
           },
           "pepper": {

@@ -24,6 +24,7 @@ const INITIAL_VIDEO: VideoSettingsReply = {
     min_subhold_s: 2.0,
     occlusion_bridge_s: 6.0,
     merge_builds: true,
+    use_attention: true,
   },
   pepper: {
     use_llm: true,
@@ -176,7 +177,7 @@ test("choosing ginger edits its six knobs, switches presets, resets defaults, an
   const { puts } = setupSettingsServer({
     ...INITIAL_VIDEO,
     video_engine: "ginger",
-    ginger: { ...INITIAL_VIDEO.ginger, timeline_fps: 3.5, timeline_width: 800, merge_builds: false },
+    ginger: { ...INITIAL_VIDEO.ginger, timeline_fps: 3.5, timeline_width: 800, merge_builds: false, use_attention: false },
   });
   window.location.hash = "#/settings";
   const user = userEvent.setup();
@@ -190,6 +191,7 @@ test("choosing ginger edits its six knobs, switches presets, resets defaults, an
   expect(screen.getByLabelText("Skim rate (snapshots / sec)")).toHaveValue(2);
   expect(screen.getByLabelText("Skim width (pixels)")).toHaveValue(640);
   expect(screen.getByLabelText(/Combine slide build-up clicks/)).toBeChecked();
+  expect(screen.getByLabelText(/Match what was said to the screen/)).toBeChecked();
 
   const widthInput = screen.getByLabelText("Skim width (pixels)");
   await user.clear(widthInput);
@@ -204,6 +206,21 @@ test("choosing ginger edits its six knobs, switches presets, resets defaults, an
   expect(puts[0]?.video_engine).toBe("ginger");
   expect(puts[0]?.ginger?.timeline_fps).toBe(6.0);
   expect(puts[0]?.ginger?.timeline_width).toBe(960);
+});
+
+test("ginger's attention shows as loaded, can be turned off, and is saved with the other knobs", async () => {
+  const { puts } = setupSettingsServer({ ...INITIAL_VIDEO, video_engine: "ginger" });
+  window.location.hash = "#/settings";
+  const user = userEvent.setup();
+  render(<App />);
+
+  const attention = await screen.findByLabelText(/Match what was said to the screen/);
+  expect(attention).toBeChecked();
+  await user.click(attention);
+  await user.click(screen.getByRole("button", { name: "Save settings" }));
+  await waitFor(() => expect(puts).toHaveLength(1));
+  expect(puts[0]?.ginger?.use_attention).toBe(false);
+  expect(puts[0]?.ginger?.merge_builds).toBe(true);
 });
 
 test("a 422 from the server shows its message next to the save button", async () => {

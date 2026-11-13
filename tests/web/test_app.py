@@ -825,6 +825,7 @@ def test_video_settings_get_and_put_persist_to_toml_and_reload_job_queue(samples
         "min_subhold_s": 2.0,
         "occlusion_bridge_s": 6.0,
         "merge_builds": True,
+        "use_attention": True,
     }
     default_pepper = {
         "use_llm": True,
