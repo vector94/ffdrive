@@ -115,7 +115,7 @@ def find_proposals(catalogue: Catalogue, now: datetime, unchanged_days: int | No
 
 
 def refresh_proposals(catalogue: Catalogue, now: datetime, unchanged_days: int | None = None,
-                      large_bytes: dict[str, int] | None = None) -> RefreshReport:
+                      large_bytes: dict[str, int] | None = None, *, unattended: bool = False) -> RefreshReport:
     """Bring ffdrive's proposals up to date: add the new ones, give those that still hold the latest numbers, and
     withdraw those that no longer hold. The admin's own marks, approved marks and things declined before are left
     alone."""
@@ -140,7 +140,7 @@ def refresh_proposals(catalogue: Catalogue, now: datetime, unchanged_days: int |
             if existing is not None and (existing.action, existing.level, existing.target, existing.why) == (
                     proposal.action, proposal.level, proposal.target, proposal.why):
                 marks.refresh(existing.id, proposal)
-                if proposal.why == "subclip" and active_rules.auto_approve_subclips:
+                if proposal.why == "subclip" and active_rules.auto_approve_subclips and not unattended:
                     marks.set_status(
                         existing.id, "approved", FFDRIVE,
                         {"policy": "auto_approve_subclips", "due_at": str(now)},
@@ -152,7 +152,7 @@ def refresh_proposals(catalogue: Catalogue, now: datetime, unchanged_days: int |
                 marks.set_status(existing.id, "withdrawn", FFDRIVE, {"replaced by": proposal.reason})
                 withdrawn += 1
             created = marks.add(proposal, FFDRIVE)
-            if proposal.why == "subclip" and active_rules.auto_approve_subclips:
+            if proposal.why == "subclip" and active_rules.auto_approve_subclips and not unattended:
                 marks.set_status(
                     created.id, "approved", FFDRIVE,
                     {"policy": "auto_approve_subclips", "due_at": str(now)},

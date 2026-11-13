@@ -89,7 +89,7 @@ Search by meaning uses EmbeddingGemma 2, which runs inside ffdrive. It is downlo
 
 Two things to know before using search with files that are not open to everyone:
 
-- **Who sees what.** `uv run ffdrive app --principal hr` makes the app filter the Library, Viewer, Search, Answers, and Clean Export to places open to `hr` (as well as those open to everyone, `*`). For live demonstrations of permission boundaries, pass `--demo-personas "Everyone:*;Engineer:eng;HR Lead:hr"` to show a live **Viewing as** switcher in the top bar. `uv run ffdrive place-access "HR folder" hr` (or the **Settings** page in the app) sets who may open each place.
+- **Who sees what.** `uv run ffdrive app --principal hr` makes the app filter the Library, Viewer, Search, Answers, and Clean Export to places open to `hr` (as well as those open to everyone, `*`). For live demonstrations of permission boundaries, pass `--demo-personas "Everyone:*;Engineer:eng;HR Lead:hr"` to show a live **Viewing as** switcher in the top bar. `uv run ffdrive place-access "HR folder" hr` (or the **Settings** page in the app) sets who may open each place. Under **Automatic scans**, a place can be scanned every few hours, or when it nears its storage limit; such scans only propose, and nothing is approved without an admin.
 - **The search engine has no password.** OpenSearch listens only on this laptop (127.0.0.1:9200), but anything running on the laptop can read it, and in principle so could a malicious web page open in a browser on the same laptop. Fine for a demo on your own laptop; a real deployment needs OpenSearch's security plugin turned on.
 
 ### Start it

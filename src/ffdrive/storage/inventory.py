@@ -11,7 +11,7 @@ from psycopg.types.json import Jsonb
 
 from ffdrive.core.catalogue import APP_PLACE, Catalogue
 from ffdrive.storage.content import ContentFingerprint
-from ffdrive.core.models import PLACE_KINDS, FileRow, PlaceKind
+from ffdrive.core.models import PLACE_KINDS, PRESENT_STATES, FileRow, PlaceKind
 
 # Its columns are FileRow's fields, in order.
 _FILE = ("SELECT f.id, p.name, p.kind, f.path, f.size_bytes, f.owner, f.created_at, f.modified_at, f.state, f.note, "
@@ -260,6 +260,46 @@ class Inventory:
     def place_roots(self) -> dict[str, str]:
         """Each scanned place's folder, by name; never the app's place, which has none."""
         return dict(self._conn.execute("SELECT name, root FROM places WHERE kind <> 'app'").fetchall())
+
+    def schedules(self) -> list[tuple]:
+        """Each scanned place's automatic-scan settings, measurements and latest note, by name."""
+        return self._conn.execute(
+            "SELECT name, root, scan_every_hours, size_limit_bytes, scan_when_full_percent, scanned_at, "
+            "measured_bytes, measured_at, last_auto_scan FROM places WHERE kind <> 'app' ORDER BY name"
+        ).fetchall()
+
+    def set_schedule(
+        self,
+        name: str,
+        *,
+        every_hours: int | None,
+        size_limit_bytes: int | None,
+        full_percent: int | None,
+    ) -> bool:
+        return (
+            self._conn.execute(
+                "UPDATE places SET scan_every_hours = %s, size_limit_bytes = %s, scan_when_full_percent = %s "
+                "WHERE name = %s AND kind <> 'app'",
+                (every_hours, size_limit_bytes, full_percent, name),
+            ).rowcount
+            == 1
+        )
+
+    def note_measure(self, name: str, measured_bytes: int, at: datetime) -> None:
+        self._conn.execute(
+            "UPDATE places SET measured_bytes = %s, measured_at = %s WHERE name = %s AND kind <> 'app'",
+            (measured_bytes, at, name),
+        )
+
+    def note_auto_scan(self, name: str, note: str) -> None:
+        self._conn.execute("UPDATE places SET last_auto_scan = %s WHERE name = %s AND kind <> 'app'", (note, name))
+
+    def place_bytes(self, name: str) -> int:
+        return self._conn.execute(
+            "SELECT COALESCE(sum(f.size_bytes), 0)::bigint FROM files f JOIN places p ON p.id = f.place_id "
+            "WHERE p.name = %s AND p.kind <> 'app' AND f.state = ANY(%s)",
+            (name, list(PRESENT_STATES)),
+        ).fetchone()[0]
 
     def copies_of(self, content_id: int) -> list[FileRow]:
         """The files in the scanned places that hold this content, by place and path."""

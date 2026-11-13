@@ -38,7 +38,7 @@ def test_documents_and_pictures_become_kinds_and_a_deck_stays_a_deck(test_databa
             "007_documents.sql", "008_content_fingerprint.sql", "009_cleanup.sql", "010_media_info.sql",
             "011_importance.sql", "012_changed_marks.sql", "013_bin.sql", "014_accounts.sql",
             "014_leaver_and_governance.sql", "015_subclips_and_near_duplicates.sql", "016_ask_again.sql",
-            "017_file_openings.sql",
+            "017_file_openings.sql", "018_automatic_scans.sql",
         ]
         assert conn.execute("SELECT kind FROM contents").fetchall() == [("pptx",)]
         for n, kind in enumerate(("pdf", "pptx", "document", "image", "recording", "other")):
@@ -53,7 +53,7 @@ def test_contents_from_before_the_fingerprint_have_none_until_the_next_scan(test
         assert migrate(conn) == ["008_content_fingerprint.sql", "009_cleanup.sql", "010_media_info.sql",
                                  "011_importance.sql", "012_changed_marks.sql", "013_bin.sql", "014_accounts.sql",
                                  "014_leaver_and_governance.sql", "015_subclips_and_near_duplicates.sql",
-                                 "016_ask_again.sql", "017_file_openings.sql"]
+                                 "016_ask_again.sql", "017_file_openings.sql", "018_automatic_scans.sql"]
         assert conn.execute(
             "SELECT content_sha256, content_method, left_out, content_note, media_info FROM contents"
         ).fetchall() == [(None, None, {}, None, None)]
@@ -83,7 +83,7 @@ def test_files_from_before_the_importance_level_have_none_and_a_level_stays_betw
         conn.execute("INSERT INTO files (place_id, path, size_bytes) VALUES (%s, '/t/a.pdf', 1)", (place,))
         assert migrate(conn) == ["011_importance.sql", "012_changed_marks.sql", "013_bin.sql", "014_accounts.sql",
                                  "014_leaver_and_governance.sql", "015_subclips_and_near_duplicates.sql",
-                                 "016_ask_again.sql", "017_file_openings.sql"]
+                                 "016_ask_again.sql", "017_file_openings.sql", "018_automatic_scans.sql"]
         assert conn.execute("SELECT importance FROM files").fetchall() == [(None,)]
         conn.execute("UPDATE files SET importance = 0.25")
         assert conn.execute("SELECT importance FROM files").fetchall() == [(0.25,)]
@@ -99,6 +99,7 @@ def test_marks_from_before_changes_were_possible_have_not_been_changed(test_data
         assert migrate(conn) == [
             "012_changed_marks.sql", "013_bin.sql", "014_accounts.sql", "014_leaver_and_governance.sql",
             "015_subclips_and_near_duplicates.sql", "016_ask_again.sql", "017_file_openings.sql",
+            "018_automatic_scans.sql",
         ]
         assert conn.execute("SELECT changed_by, changed_at FROM cleanup_marks").fetchall() == [(None, None)]
 
@@ -119,7 +120,7 @@ def test_a_mark_can_be_restored_and_the_bin_and_the_settings_have_tables_of_thei
             conn.execute(restored)
         assert migrate(conn) == [
             "013_bin.sql", "014_accounts.sql", "014_leaver_and_governance.sql", "015_subclips_and_near_duplicates.sql",
-            "016_ask_again.sql", "017_file_openings.sql",
+            "016_ask_again.sql", "017_file_openings.sql", "018_automatic_scans.sql",
         ]
         conn.execute(restored)
         assert [conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0] for table in ("cleanup_bin", "settings")] == [
@@ -130,7 +131,7 @@ def test_an_account_is_an_admin_or_a_user_with_a_name_of_its_own_and_its_session
     with catalogue_before("014") as url, connect(url) as conn:
         assert migrate(conn) == [
             "014_accounts.sql", "014_leaver_and_governance.sql", "015_subclips_and_near_duplicates.sql",
-            "016_ask_again.sql", "017_file_openings.sql",
+            "016_ask_again.sql", "017_file_openings.sql", "018_automatic_scans.sql",
         ]
         add = "INSERT INTO users (name, password_hash, role) VALUES (%s, 'scrypt$16384$8$1$00$00', %s) RETURNING id"
         ada = conn.execute(add, ("Ada", "admin")).fetchone()[0]
@@ -154,7 +155,7 @@ def test_leaver_why_and_important_note_migrate_cleanly(test_database):
             conn.execute(leaver)
         assert migrate(conn) == [
             "014_accounts.sql", "014_leaver_and_governance.sql", "015_subclips_and_near_duplicates.sql",
-            "016_ask_again.sql", "017_file_openings.sql",
+            "016_ask_again.sql", "017_file_openings.sql", "018_automatic_scans.sql",
         ]
         conn.execute(leaver)
         place = conn.execute("INSERT INTO places (name, kind, root) VALUES ('Team', 'shared_site', '/t') RETURNING id").fetchone()[0]
@@ -170,7 +171,10 @@ def test_subclips_tables_and_why_migrate_cleanly(test_database):
                    "'delete', 'subclip', 'contained in full recording', 'nothing', 10, false, 'proposed', 'ffdrive')")
         with pytest.raises(psycopg.errors.CheckViolation):
             conn.execute(subclip)
-        assert migrate(conn) == ["015_subclips_and_near_duplicates.sql", "016_ask_again.sql", "017_file_openings.sql"]
+        assert migrate(conn) == [
+            "015_subclips_and_near_duplicates.sql", "016_ask_again.sql", "017_file_openings.sql",
+            "018_automatic_scans.sql",
+        ]
         conn.execute(subclip)
         assert conn.execute(
             "SELECT keep_offset_s, keep_end_s FROM cleanup_marks WHERE why = 'subclip'"
@@ -186,11 +190,21 @@ def test_a_declined_mark_can_ask_again_later_and_older_declines_stay_for_good(te
             "freed_bytes, freed_estimated, status, proposed_by) VALUES ('/t/clip.mp4', 'Personal', 10, "
             "'delete', 'subclip', 'contained in full recording', 'nothing', 10, false, 'declined', 'ffdrive')"
         )
-        assert migrate(conn) == ["016_ask_again.sql", "017_file_openings.sql"]
+        assert migrate(conn) == ["016_ask_again.sql", "017_file_openings.sql", "018_automatic_scans.sql"]
         assert conn.execute("SELECT ask_again_at FROM cleanup_marks").fetchall() == [(None,)]
 
 
 def test_files_can_be_counted_as_opened(test_database):
     with catalogue_before("017") as url, connect(url) as conn:
-        assert migrate(conn) == ["017_file_openings.sql"]
+        assert migrate(conn) == ["017_file_openings.sql", "018_automatic_scans.sql"]
         assert conn.execute("SELECT count(*) FROM file_openings").fetchone()[0] == 0
+
+
+def test_places_can_be_scanned_by_themselves(test_database):
+    with catalogue_before("018") as url, connect(url) as conn:
+        conn.execute("INSERT INTO places (name, kind, root) VALUES ('Team site', 'folder', '/t')")
+        assert migrate(conn) == ["018_automatic_scans.sql"]
+        assert conn.execute(
+            "SELECT scan_every_hours, size_limit_bytes, scan_when_full_percent, measured_bytes, measured_at, "
+            "last_auto_scan FROM places"
+        ).fetchall() == [(None, None, None, None, None, None)]

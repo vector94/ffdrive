@@ -50,6 +50,7 @@ from ffdrive.processing.versions import diff_versions, related_to, version_order
 from ffdrive.web.accounts import accounts_router, guard, public_page, unreadable_request
 from ffdrive.web.cleanup import CleanupRunner, cleanup_router
 from ffdrive.web.jobs import JobQueue, find_files
+from ffdrive.web.scans import AutoScanRunner, scans_router
 from ffdrive.web.settings import settings_router
 from ffdrive.web.video_settings import video_settings_router
 from ffdrive.engines import Engines, configured
@@ -77,6 +78,7 @@ class ScanRequest(BaseModel):
 
 def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None, database_url: str | None = None,
                principals: frozenset[str] = frozenset({"*"}), cleanup_every_s: float = 60.0,
+               auto_scan_every_s: float = 60.0,
                settings_path: Path | None = None,
                demo_personas: dict[str, frozenset[str]] | None = None,
                enforce_library_access: bool = False) -> FastAPI:
@@ -122,15 +124,18 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
     jobs = JobQueue(data_dir=data_dir, out_dir=out_dir, engines=engines, database_url=url)
     worker = IndexWorker(url, index) if index is not None else None
     runner = CleanupRunner(url, data_dir, cleanup_every_s, engines.shrink)  # carries out the marks that are due
+    auto_scanner = AutoScanRunner(url, auto_scan_every_s, may_scan=lambda: not jobs.busy())
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         if worker is not None:
             worker.start()
         runner.start()
+        auto_scanner.start()
         try:
             yield
         finally:
+            auto_scanner.stop()
             runner.stop()
             if worker is not None:
                 worker.stop()
@@ -165,6 +170,7 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
     app.include_router(cleanup_router(catalogue, data_dir, engines.shrink))
     app.include_router(accounts_router())
     app.include_router(settings_router(catalogue))
+    app.include_router(scans_router(catalogue))
     app.include_router(video_settings_router(jobs, resolved_settings_path))  # admin-only: not open to users
     app.add_exception_handler(RequestValidationError, unreadable_request)  # never echoes what was sent
 

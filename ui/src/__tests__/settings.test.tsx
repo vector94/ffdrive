@@ -73,6 +73,7 @@ test("settings previews rule impact, saves rules, unlocks important files, and u
       const payload = JSON.parse(String(init.body));
       return { body: { name: payload.name, principals: payload.principals, affected_contents: 4 } };
     }
+    if (url.pathname === "/api/settings/scans") return { body: [] };
     return undefined;
   });
 
@@ -125,6 +126,7 @@ test("the rules say who changed them last", async () => {
       };
     }
     if (url.pathname === "/api/cleanup/important") return { body: [] };
+    if (url.pathname === "/api/settings/scans") return { body: [] };
     return undefined;
   });
 
@@ -152,6 +154,7 @@ test("the access log section imports a file and says what it recorded", async ()
         },
       };
     }
+    if (url.pathname === "/api/settings/scans") return { body: [] };
     return undefined;
   });
 
@@ -165,4 +168,87 @@ test("the access log section imports a file and says what it recorded", async ()
       "Read 3 lines: 2 openings recorded, 0 already known, 1 for files not scanned, such as /elsewhere/x.pdf.",
     ),
   ).toBeInTheDocument();
+});
+
+test("automatic scans save a place's schedule", async () => {
+  const fetch = serve((url, init) => {
+    if (url.pathname === "/api/settings" && (!init?.method || init.method === "GET")) return { body: SETTINGS };
+    if (url.pathname === "/api/cleanup/important") return { body: [] };
+    if (url.pathname === "/api/settings/scans" && (!init?.method || init.method === "GET")) {
+      return {
+        body: [
+          {
+            name: "Team site",
+            root: "/shares/team",
+            scan_every_hours: null,
+            size_limit_bytes: null,
+            scan_when_full_percent: null,
+            scanned_at: "2026-11-12T10:00:00Z",
+            measured_bytes: null,
+            measured_at: null,
+            last_auto_scan: null,
+            full_percent: null,
+            fullness: null,
+          },
+        ],
+      };
+    }
+    if (url.pathname === "/api/settings/scans/Team%20site" && init?.method === "PUT") {
+      const payload = JSON.parse(String(init.body));
+      return {
+        body: {
+          name: "Team site",
+          root: "/shares/team",
+          scan_every_hours: payload.scan_every_hours,
+          size_limit_bytes: payload.size_limit_bytes,
+          scan_when_full_percent: payload.scan_when_full_percent,
+          scanned_at: "2026-11-12T10:00:00Z",
+          measured_bytes: payload.size_limit_bytes ? 0 : null,
+          measured_at: payload.size_limit_bytes ? "2026-11-13T10:00:00Z" : null,
+          last_auto_scan: null,
+          full_percent: payload.size_limit_bytes ? 0 : null,
+          fullness: payload.size_limit_bytes ? "0% of its 2.0 GB limit" : null,
+        },
+      };
+    }
+    return undefined;
+  });
+
+  const user = userEvent.setup();
+  render(<SettingsView />);
+  const group = await screen.findByRole("group", { name: "Team site" });
+  expect(within(group).getByText("No automatic scan yet.")).toBeInTheDocument();
+  expect(within(group).getByText("Not measured yet.")).toBeInTheDocument();
+
+  const hours = within(group).getByLabelText("Scan every (hours)");
+  const limit = within(group).getByLabelText("Storage limit (GB)");
+  const full = within(group).getByLabelText("Scan when this full (%)");
+
+  await user.type(hours, "24");
+  await user.type(limit, "2");
+  await user.type(full, "90");
+  await user.click(within(group).getByRole("button", { name: "Save" }));
+
+  await waitFor(() => {
+    const put = fetch.mock.calls.find(([input, init]) => String(input).includes("/api/settings/scans/") && init?.method === "PUT");
+    expect(JSON.parse(String(put?.[1]?.body))).toEqual({
+      scan_every_hours: 24,
+      size_limit_bytes: 2_000_000_000,
+      scan_when_full_percent: 90,
+    });
+  });
+
+  await user.clear(hours);
+  await user.clear(limit);
+  await user.clear(full);
+  await user.click(within(group).getByRole("button", { name: "Save" }));
+
+  await waitFor(() => {
+    const puts = fetch.mock.calls.filter(([input, init]) => String(input).includes("/api/settings/scans/") && init?.method === "PUT");
+    expect(JSON.parse(String(puts.at(-1)?.[1]?.body))).toEqual({
+      scan_every_hours: null,
+      size_limit_bytes: null,
+      scan_when_full_percent: null,
+    });
+  });
 });

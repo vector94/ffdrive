@@ -944,3 +944,33 @@ def test_the_access_log_import_answers_its_counts_and_refuses_a_bad_log(client, 
 
     user_client = signed_in(TestClient(client.app, base_url=LOCAL), name="user", role="user")
     assert user_client.post("/api/settings/access-log", files={"log": ("audit.csv", csv_body, "text/csv")}).status_code == 403
+
+
+def test_scan_settings_list_each_place_and_save_its_schedule(client, samples, tmp_path):
+    team = place_with(tmp_path / "team", samples.pdf)
+    assert client.post("/api/scan", json={"path": str(team), "name": "Team site", "kind": "shared_site"}).status_code == 200
+
+    listed = client.get("/api/settings/scans")
+    assert listed.status_code == 200
+    assert [row["name"] for row in listed.json()] == ["Team site"]
+
+    saved = client.put(
+        "/api/settings/scans/Team site",
+        json={"scan_every_hours": 24, "size_limit_bytes": 2_000_000_000, "scan_when_full_percent": 90},
+    )
+    assert saved.status_code == 200
+    body = saved.json()
+    assert (body["scan_every_hours"], body["size_limit_bytes"], body["scan_when_full_percent"]) == (
+        24,
+        2_000_000_000,
+        90,
+    )
+    assert body["measured_bytes"] == samples.pdf.stat().st_size
+    assert body["fullness"] == "0% of its 2.0 GB limit"
+
+    assert client.put("/api/settings/scans/Team site", json={"scan_every_hours": 0}).status_code == 422
+    assert client.put("/api/settings/scans/Missing place", json={"scan_every_hours": 24}).status_code == 404
+
+    user_client = signed_in(TestClient(client.app, base_url=LOCAL), name="user", role="user")
+    assert user_client.get("/api/settings/scans").status_code == 403
+    assert user_client.put("/api/settings/scans/Team site", json={"scan_every_hours": 24}).status_code == 403

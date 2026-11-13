@@ -244,6 +244,42 @@ def test_a_large_old_pdf_nobody_opens_is_proposed_for_shrinking_until_people_ope
     assert Marks(cat).get(mark.id).status == "withdrawn"
 
 
+def test_an_unattended_refresh_proposes_a_sub_clip_but_never_approves_it(cat, samples, tmp_path, monkeypatch):
+    team = place_with(tmp_path / "team", samples.pdf, samples.pdf_copy)
+    scan_place(cat, team, name="Team site", kind="shared_site")
+    files = Inventory(cat).files(("active",))
+    keep_row = next(r for r in files if r.path.name == "Roadmap.pdf")
+    copy_row = next(r for r in files if r.path.name == "Roadmap (1).pdf")
+    fake_subclip = Proposal(
+        copy_row.id,
+        copy_row.path,
+        copy_row.place_name,
+        copy_row.sha256,
+        copy_row.size_bytes,
+        "delete",
+        None,
+        None,
+        keep_row.id,
+        keep_row.path,
+        "subclip",
+        "verified sub-clip contained in parent",
+        f"Nothing is lost: {keep_row.path} stays.",
+        copy_row.size_bytes,
+        False,
+    )
+    monkeypatch.setattr("ffdrive.cleanup.propose.find_proposals", lambda *args, **kwargs: [fake_subclip])
+
+    refresh_proposals(cat, NOW, unattended=True)
+    [mark] = Marks(cat).all()
+    assert mark.status == "proposed"
+    assert mark.approved_by is None
+
+    refresh_proposals(cat, NOW)
+    [mark] = Marks(cat).all()
+    assert mark.status == "approved"
+    assert mark.approved_by == "ffdrive"
+
+
 # --- the admin's own marks ----------------------------------------------------------------------------
 
 def test_the_only_copy_is_never_proposed_and_can_never_be_marked_for_deletion(cat, samples, tmp_path):  # N1.1

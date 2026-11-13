@@ -942,6 +942,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/scans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Scans */
+        get: operations["get_scans_api_settings_scans_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/scans/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Scan */
+        put: operations["put_scan_api_settings_scans__name__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/settings/video": {
         parameters: {
             query?: never;
@@ -2546,6 +2580,40 @@ export interface components {
             saved_share: number;
             /** What */
             what: string;
+        };
+        /** ScheduleBody */
+        ScheduleBody: {
+            /** Scan Every Hours */
+            scan_every_hours?: number | null;
+            /** Scan When Full Percent */
+            scan_when_full_percent?: number | null;
+            /** Size Limit Bytes */
+            size_limit_bytes?: number | null;
+        };
+        /** ScheduleReply */
+        ScheduleReply: {
+            /** Full Percent */
+            full_percent: number | null;
+            /** Fullness */
+            fullness: string | null;
+            /** Last Auto Scan */
+            last_auto_scan: string | null;
+            /** Measured At */
+            measured_at: string | null;
+            /** Measured Bytes */
+            measured_bytes: number | null;
+            /** Name */
+            name: string;
+            /** Root */
+            root: string;
+            /** Scan Every Hours */
+            scan_every_hours: number | null;
+            /** Scan When Full Percent */
+            scan_when_full_percent: number | null;
+            /** Scanned At */
+            scanned_at: string | null;
+            /** Size Limit Bytes */
+            size_limit_bytes: number | null;
         };
         /** SearchHitReply */
         SearchHitReply: {
@@ -4571,6 +4639,61 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RulesPreviewReply"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_scans_api_settings_scans_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleReply"][];
+                };
+            };
+        };
+    };
+    put_scan_api_settings_scans__name__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScheduleBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleReply"];
                 };
             };
             /** @description Validation Error */
