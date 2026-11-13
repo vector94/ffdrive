@@ -23,8 +23,8 @@ _COLUMNS = ("id, file_id, path, place_name, sha256, size_bytes, action, level, t
 
 
 class CleanupRefused(Exception):
-    """A mark cannot be approved, declined, cancelled or restored now, or another process is cleaning up. `reason`
-    says why, for people."""
+    """A mark cannot be approved, declined or cancelled now, or another process is cleaning up. `reason` says why,
+    for people."""
 
     def __init__(self, reason: str):
         super().__init__(reason)

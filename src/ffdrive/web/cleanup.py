@@ -14,7 +14,6 @@ from pydantic import BaseModel
 
 from ffdrive.engines.shrink.interface import Shrinker
 from ffdrive.core.catalogue import Catalogue
-from ffdrive.cleanup.bin import bin_days, held, held_bytes, restore, set_bin_days
 from ffdrive.cleanup.carry import CleanupRefused, approve, cancel, decline, run_due
 from ffdrive.cleanup.groups import proposal_groups
 from ffdrive.cleanup.marks import Mark, Marks, describe
@@ -22,7 +21,7 @@ from ffdrive.cleanup.propose import MarkRefused, admin_proposal, change_mark, ma
 from ffdrive.cleanup.stats import cleanup_stats
 from ffdrive.core.db import DatabaseUnavailable
 
-Status = Literal["proposed", "approved", "done", "failed", "cancelled", "declined", "withdrawn", "restored"]
+Status = Literal["proposed", "approved", "done", "failed", "cancelled", "declined", "withdrawn"]
 
 
 class MarkReply(BaseModel):
@@ -108,36 +107,6 @@ class MarkRequest(BaseModel):
     action: Literal["delete", "downgrade"]
     level: Literal["A", "B", "C"] | None = None
     target: Literal[1440, 1080, 720, 480, 360] | None = None
-
-
-class BinEntryReply(BaseModel):
-    """A file waiting in the bin, where it can be restored until `keep_until`, when it is purged."""
-    mark_id: int  # the mark that put it there
-    kind: Literal["copy", "replaced"]  # a copy or an empty file, or an original replaced by a smaller version
-    path: str  # where it was
-    place_name: str
-    size_bytes: int
-    binned_at: datetime
-    keep_until: datetime
-    pointer_path: str | None  # the pointer to the copy kept, left in its place
-    placed_path: str | None  # the smaller version put in its place
-
-
-class BinDays(BaseModel):
-    """How many days the bin keeps copies and empty files, and originals replaced by a smaller version."""
-    copies: int
-    replaced: int
-
-
-class BinDaysRequest(BaseModel):
-    copies: int | None = None  # left out: unchanged
-    replaced: int | None = None
-
-
-class BinReply(BaseModel):
-    held_bytes: int  # the space the bin holds: none of it is free until its files are purged
-    files: list[BinEntryReply]
-    days: BinDays
 
 
 class HistoryReply(BaseModel):
@@ -251,25 +220,6 @@ def cleanup_router(catalogue: Callable[[], Iterator[Catalogue]], data_dir: Path,
     @router.post("/cancel", response_model=list[MarkReply])
     def cancel_marks(request: MarkIds, cat: Catalogue = Depends(catalogue)):
         return changed(lambda c, ids: cancel(c, ids, me, datetime.now(UTC)), request.ids, cat)
-
-    @router.get("/bin", response_model=BinReply)
-    def bin_(cat: Catalogue = Depends(catalogue)):
-        return {"held_bytes": held_bytes(cat), "days": bin_days(cat),
-                "files": [{"mark_id": e.mark_id, "kind": e.kind, "path": str(e.path), "place_name": e.place_name,
-                           "size_bytes": e.size_bytes, "binned_at": e.binned_at, "keep_until": e.keep_until,
-                           "pointer_path": str(e.pointer_path) if e.pointer_path else None,
-                           "placed_path": str(e.placed_path) if e.placed_path else None} for e in held(cat)]}
-
-    @router.put("/bin/days", response_model=BinDays)
-    def bin_days_(request: BinDaysRequest, cat: Catalogue = Depends(catalogue)):
-        try:
-            return set_bin_days(cat, copies=request.copies, replaced=request.replaced)
-        except ValueError as wrong:
-            raise HTTPException(422, str(wrong)) from None
-
-    @router.post("/restore", response_model=list[MarkReply])
-    def restore_marks(request: MarkIds, cat: Catalogue = Depends(catalogue)):
-        return changed(lambda c, ids: restore(c, ids, me, datetime.now(UTC)), request.ids, cat)
 
     @router.post("/run", response_model=list[MarkReply])
     def run(cat: Catalogue = Depends(catalogue)):

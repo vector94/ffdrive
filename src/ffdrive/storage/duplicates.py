@@ -26,8 +26,8 @@ def find_duplicates(catalogue: Catalogue) -> list[DuplicateGroup]:
     Files are grouped by their content fingerprint; one with none (not made yet, or its content cannot be read) by the
     SHA-256 of its bytes. Files with the same bytes share one content, so they are always in one group. A group's
     copies are in keep order, so the first one is kept. Groups with the
-    same extra size come by the kept copy's content id. Empty files, files that could not be read, and binned or
-    removed files are never copies.
+    same extra size come by the kept copy's content id. Empty files, files that could not be read, and removed
+    files are never copies.
     """
     by_content: dict[tuple[str, str], list[FileRow]] = defaultdict(list)
     for row in Inventory(catalogue).files(("active",)):

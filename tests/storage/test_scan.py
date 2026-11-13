@@ -469,9 +469,8 @@ def test_a_fingerprint_missing_or_made_by_an_older_method_is_made_at_the_next_sc
     assert fingerprints(cat) == expected
 
 
-def test_clean_ups_pointers_and_placed_smaller_versions_are_not_files_of_the_place(cat, tmp_path):
+def test_clean_ups_placed_smaller_versions_are_not_files_of_the_place(cat, tmp_path):
     team = place_with(tmp_path / "team", notes="minutes")
-    (team / "Roadmap (1).pdf.ffdrive.html").write_text("<p>a pointer</p>")
     package = team / "Kick off.ffdrive"
     (package / "slides").mkdir(parents=True)
     (package / "manifest.json").write_text('{"source": {"sha256": "' + "a" * 64 + '"}}')

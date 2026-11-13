@@ -1,7 +1,7 @@
 """Making a file smaller in place, for clean-up's level C: what every way of shrinking does.
 
 Shared, whichever engine runs: what is proposed and at which size (cleanup/propose.py), the checks before anything
-changes, the bin, and putting the smaller file in the original's place (cleanup/carry.py).
+changes, and putting the smaller file in the original's place (cleanup/carry.py).
 """
 
 from __future__ import annotations

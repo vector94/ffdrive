@@ -50,7 +50,7 @@ def test_the_app_place_is_kept_for_the_app(cat, tmp_path):
 
 def test_files_never_lists_those_added_in_the_app(cat):
     cat.add_source("pdf", Path("/t/x.pdf"), 10, "ab" * 32)
-    assert Inventory(cat).files(("active", "binned", "removed", "empty", "unreadable")) == []
+    assert Inventory(cat).files(("active", "removed", "empty", "unreadable")) == []
 
 
 def test_places_are_the_scanned_ones_by_name_never_the_apps(cat, tmp_path):

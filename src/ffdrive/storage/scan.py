@@ -19,7 +19,6 @@ from xml.etree import ElementTree
 import pymupdf
 
 from ffdrive.core.catalogue import Catalogue
-from ffdrive.cleanup.bin import POINTER_SUFFIX
 from ffdrive.storage.content import CURRENT_METHODS, content_fingerprint
 from ffdrive.storage.inventory import Inventory, PlaceRefused
 from ffdrive.core.kinds import LOCKED_OR_OLD_DECK, NOT_A_DECK, OLD_OFFICE, content_kind
@@ -155,7 +154,7 @@ def scan_place(catalogue: Catalogue, root: Path, *, name: str, kind: PlaceKind |
                 files.append((row.path, row, details))
         seen = {path for path, _, _ in files}
         gone = {row[0] for row in catalogue.connection.execute(  # the contents whose copy here is about to go
-            "SELECT content_id FROM files WHERE place_id = %s AND state NOT IN ('removed', 'binned') "
+            "SELECT content_id FROM files WHERE place_id = %s AND state <> 'removed' "
             "AND content_id IS NOT NULL "
             "AND path <> ALL(%s::text[])", (place_id, [str(path) for path in seen]))}
         removed = inventory.mark_missing(place_id, seen)
@@ -216,7 +215,7 @@ def _entries(folder: Path, names: list[str]) -> list[tuple[Path, os.stat_result]
     """The details of each entry of a listed folder, hidden ones left out. Raises OSError if one cannot be looked at."""
     entries = []
     for name in sorted(names):
-        if name.startswith(".") or name.endswith(POINTER_SUFFIX):  # a pointer clean-up left is ffdrive's, not the place's
+        if name.startswith("."):
             continue
         try:
             entries.append((folder / name, (folder / name).lstat()))

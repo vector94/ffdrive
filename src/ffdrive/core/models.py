@@ -128,7 +128,7 @@ class FileRow:
     owner: str | None
     created_at: datetime | None
     modified_at: datetime | None
-    state: str  # active, binned, removed, empty or unreadable
+    state: str  # active, removed, empty or unreadable
     note: str | None  # why it is unreadable, such as "password-protected"
     content_id: int | None
     sha256: str | None

@@ -154,12 +154,11 @@ def test_an_empty_file_is_listed_and_takes_nothing(cat, tmp_path):
         ("empty.txt", 0, 0, "kept"), ("notes.txt", 7, 7, "kept")]
 
 
-def test_removed_and_binned_files_do_not_count(cat, tmp_path):
+def test_removed_files_do_not_count(cat, tmp_path):
     inventory = Inventory(cat)
     place = inventory.ensure_place("Team site", "shared_site", tmp_path)
-    for name, state in (("old.txt", "removed"), ("bin.txt", "binned")):
-        inventory.record_file(place, tmp_path / name, size_bytes=5, created_at=None, modified_at=None, owner="anna",
-                              state=state)
+    inventory.record_file(place, tmp_path / "old.txt", size_bytes=5, created_at=None, modified_at=None, owner="anna",
+                          state="removed")
     r = savings_report(cat, tmp_path / "data")
     assert (r.before_bytes, r.files) == (0, [])
 

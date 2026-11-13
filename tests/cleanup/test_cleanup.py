@@ -12,13 +12,13 @@ from PIL import Image, ImageDraw
 from conftest import place_with
 from fakes import speaking
 from ffdrive.core.catalogue import Catalogue
-from ffdrive.cleanup.carry import CleanupRefused, approve, cancel, decline, run_due
+from ffdrive.cleanup.carry import CleanupRefused, approve, cancel, decline, place_package, run_due
 from ffdrive.cleanup.groups import proposal_groups
 from ffdrive.cleanup.marks import Marks, Proposal
 from ffdrive.core.probe import video_size
 from ffdrive.cleanup.propose import (MarkRefused, admin_proposal, change_mark, find_proposals, mark_choices,
                                        refresh_proposals, replacement_level)
-from ffdrive.cleanup.stats import StageStats, cleanup_stats
+from ffdrive.cleanup.stats import StageStats, cleanup_stats, placed_bytes
 from ffdrive.cli import main
 from ffdrive.processing.documents import process_document
 from ffdrive.storage.inventory import Inventory
@@ -373,11 +373,11 @@ def test_nothing_is_carried_out_before_its_day(cat, proposed, tmp_path):
 def test_a_copy_is_deleted_on_its_day_and_the_kept_one_stays(cat, proposed, samples, tmp_path):
     approve(cat, [proposed["delete"].id], "anna", NOW)
     [mark] = run_due(cat, tmp_path / "data", NOW + timedelta(days=7), "anna")
-    assert (mark.status, mark.outcome) == ("done", "moved to the bin; Roadmap (1).pdf.ffdrive.html points to "
-                                                   f"{(tmp_path / 'team' / 'Roadmap.pdf').resolve()}")
+    assert (mark.status, mark.outcome) == ("done", f"deleted; {(tmp_path / 'team' / 'Roadmap.pdf').resolve()} stays")
     assert not (tmp_path / "home" / "Roadmap (1).pdf").exists() and (tmp_path / "team" / "Roadmap.pdf").exists()
-    [row] = [r for r in Inventory(cat).files(("binned",))]
-    assert (row.path.name, row.note) == ("Roadmap (1).pdf", "moved to the bin in clean-up")
+    assert not list((tmp_path / "home").glob("Roadmap*"))  # nothing is left in its place
+    [row] = [r for r in Inventory(cat).files(("removed",))]
+    assert (row.path.name, row.note) == ("Roadmap (1).pdf", "deleted in clean-up")
     history = Marks(cat).history(mark.id)
     assert [e.event for e in history] == ["proposed", "approved", "started", "done"]
     assert history[-1].detail["freed_bytes"] == samples.pdf.stat().st_size and history[-1].by_whom == "anna"
@@ -439,24 +439,32 @@ def test_an_empty_file_is_deleted(cat, tmp_path):
     scan_place(cat, team, name="Team site", kind="shared_site")
     refresh_proposals(cat, NOW)
     approve(cat, [Marks(cat).all()[0].id], "anna", NOW)
-    assert run_due(cat, tmp_path / "data", NOW + timedelta(days=7), "anna")[0].outcome == "moved to the bin"
+    assert run_due(cat, tmp_path / "data", NOW + timedelta(days=7), "anna")[0].outcome == "deleted"
     assert not (team / "empty.txt").exists()
 
 
-def test_keeping_only_the_text_puts_the_package_in_the_files_place_and_deletes_the_file(cat, samples, tmp_path):
+@pytest.mark.parametrize("stopped_before", [False, True])  # True: a run placed the package, then stopped
+def test_keeping_only_the_text_puts_the_package_in_the_files_place_and_deletes_the_file(cat, samples, tmp_path,
+                                                                                        stopped_before):
     team = place_with(tmp_path / "team", samples.video_no_audio)
     aged(team / "no audio.mp4")
     scan_place(cat, team, name="Team site", kind="shared_site")
     data, out = tmp_path / "data", tmp_path / "out"
-    process_recording(team / "no audio.mp4", catalogue=cat, data_dir=data, out_dir=out)
+    report = process_recording(team / "no audio.mp4", catalogue=cat, data_dir=data, out_dir=out)
     refresh_proposals(cat, NOW)
     [mark] = Marks(cat).all(("proposed",))
     change_mark(cat, mark.id, "downgrade", "A", None, "anna", NOW)  # proposed shrinking; the admin keeps only the text
     approve(cat, [mark.id], "anna", NOW)
+    if stopped_before:
+        place_package(report.package_dir, team / "no audio.mp4")
     [done] = run_due(cat, data, NOW + timedelta(days=30), "anna")
-    assert done.outcome == "replaced by no audio.ffdrive; the recording is in the bin"
+    assert done.outcome == "replaced by no audio.ffdrive"
     assert sorted(p.name for p in team.iterdir() if not p.name.startswith(".")) == ["no audio.ffdrive"]
     assert {"figures", "manifest.json", "slides", "thumbnails"} <= {p.name for p in (team / "no audio.ffdrive").iterdir()}
+    assert not (data / "bin").exists()  # the recording is gone, not kept anywhere
+    assert scan_place(cat, team, name="Team site").files == 0  # the smaller version is ffdrive's own, not the place's
+    # and counts as ffdrive's own data in the savings
+    assert placed_bytes(cat) == sum(f.stat().st_size for f in (team / "no audio.ffdrive").rglob("*") if f.is_file())
 
 
 def test_a_recording_whose_smaller_version_keeps_its_sound_is_replaced_at_level_b(cat, samples, tmp_path):

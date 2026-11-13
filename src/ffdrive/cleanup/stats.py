@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
 from ffdrive.core.catalogue import Catalogue
 from ffdrive.cleanup.marks import REPLACING, Mark, Marks
@@ -52,8 +53,7 @@ def cleanup_stats(catalogue: Catalogue) -> CleanupStats:
             if row.sha256 == mark.sha256:  # shrunk, not scanned since: counted at its new size
                 before_bytes -= min(row.size_bytes, max(0, mark.freed_bytes))
                 adjusted_b.add(mark.file_id)
-        elif mark.level in REPLACING and mark.outcome and mark.outcome.startswith("replaced by "):
-            placed = mark.path.parent / mark.outcome.removeprefix("replaced by ")
+        elif (placed := placed_package(mark)) is not None:
             prefix = f"{placed}/"
             if not any(str(row.path).startswith(prefix) for row in present) and placed.is_dir():
                 before_bytes += max(0, mark.size_bytes - mark.freed_bytes)
@@ -71,6 +71,21 @@ def cleanup_stats(catalogue: Catalogue) -> CleanupStats:
     return CleanupStats(scanned_files=scanned_files, before_bytes=before_bytes, after_bytes=after_bytes,
                         files=files, freed_bytes=freed_bytes, freed_estimated=freed_estimated,
                         saved_share=saved_share, proposed=proposed, approved=approved, done=done)
+
+
+def placed_package(mark: Mark) -> Path | None:
+    """Where clean-up put a recording's smaller version when it carried out this mark, next to where the recording
+    was; None for a mark that replaced no recording."""
+    if mark.status == "done" and mark.level in REPLACING and mark.outcome and mark.outcome.startswith("replaced by "):
+        return mark.path.parent / mark.outcome.removeprefix("replaced by ")
+    return None
+
+
+def placed_bytes(catalogue: Catalogue) -> int:
+    """The space the smaller versions clean-up put in storage take, in the places of the recordings it replaced:
+    ffdrive's own data, which the scanner leaves out of the places' files."""
+    placed = {package for mark in Marks(catalogue).all(("done",)) if (package := placed_package(mark)) is not None}
+    return sum(file.stat().st_size for package in placed for file in package.rglob("*") if file.is_file())
 
 
 def _stage(marks: list[Mark]) -> StageStats:

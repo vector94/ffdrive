@@ -31,13 +31,18 @@ def catalogue_before(version: str):
         admin.close()
 
 
+def migrations_from(version: str) -> list[str]:
+    """The names of the migration numbered `version` and of every later one, in order."""
+    return sorted(file.name for file in resources.files("ffdrive.core").joinpath("migrations").iterdir()
+                  if file.name.endswith(".sql") and file.name >= version)
+
+
 def test_documents_and_pictures_become_kinds_and_a_deck_stays_a_deck(test_database):
     with catalogue_before("007") as url, connect(url) as conn:
         conn.execute("INSERT INTO contents (sha256, kind, size_bytes) VALUES (%s, 'pptx', 9)", ("a" * 64,))
-        assert migrate(conn) == [
-            "007_documents.sql", "008_content_fingerprint.sql", "009_cleanup.sql", "010_media_info.sql",
-            "011_importance.sql", "012_changed_marks.sql", "013_bin.sql"
-        ]
+        applied = migrate(conn)
+        assert applied[:3] == ["007_documents.sql", "008_content_fingerprint.sql", "009_cleanup.sql"]
+        assert applied == migrations_from("007")
         assert conn.execute("SELECT kind FROM contents").fetchall() == [("pptx",)]
         for n, kind in enumerate(("pdf", "pptx", "document", "image", "recording", "other")):
             conn.execute("INSERT INTO contents (sha256, kind, size_bytes) VALUES (%s, %s, 1)", (str(n) * 64, kind))
@@ -48,8 +53,7 @@ def test_documents_and_pictures_become_kinds_and_a_deck_stays_a_deck(test_databa
 def test_contents_from_before_the_fingerprint_have_none_until_the_next_scan(test_database):
     with catalogue_before("008") as url, connect(url) as conn:
         conn.execute("INSERT INTO contents (sha256, kind, size_bytes) VALUES (%s, 'pdf', 9)", ("a" * 64,))
-        assert migrate(conn) == ["008_content_fingerprint.sql", "009_cleanup.sql", "010_media_info.sql",
-                                 "011_importance.sql", "012_changed_marks.sql", "013_bin.sql"]
+        assert migrate(conn) == migrations_from("008")
         assert conn.execute(
             "SELECT content_sha256, content_method, left_out, content_note, media_info FROM contents"
         ).fetchall() == [(None, None, {}, None, None)]
@@ -77,7 +81,7 @@ def test_files_from_before_the_importance_level_have_none_and_a_level_stays_betw
         place = conn.execute("INSERT INTO places (name, kind, root) VALUES ('Team site', 'folder', '/t') "
                              "RETURNING id").fetchone()[0]
         conn.execute("INSERT INTO files (place_id, path, size_bytes) VALUES (%s, '/t/a.pdf', 1)", (place,))
-        assert migrate(conn) == ["011_importance.sql", "012_changed_marks.sql", "013_bin.sql"]
+        assert migrate(conn) == migrations_from("011")
         assert conn.execute("SELECT importance FROM files").fetchall() == [(None,)]
         conn.execute("UPDATE files SET importance = 0.25")
         assert conn.execute("SELECT importance FROM files").fetchall() == [(0.25,)]
@@ -90,7 +94,7 @@ def test_marks_from_before_changes_were_possible_have_not_been_changed(test_data
         conn.execute("INSERT INTO cleanup_marks (path, place_name, size_bytes, action, why, reason, effects, "
                      "freed_bytes, freed_estimated, status, proposed_by) VALUES ('/t/a.pdf', 'Team site', 1, 'delete', "
                      "'empty', 'an empty file', 'nothing', 0, false, 'proposed', 'ffdrive')")
-        assert migrate(conn) == ["012_changed_marks.sql", "013_bin.sql"]
+        assert migrate(conn) == migrations_from("012")
         assert conn.execute("SELECT changed_by, changed_at FROM cleanup_marks").fetchall() == [(None, None)]
 
 
@@ -101,14 +105,24 @@ def test_figures_have_a_table_of_their_own(test_database):
     assert columns == ["id", "content_id", "page_number", "image_path", "width", "height", "bbox"]
 
 
-def test_a_mark_can_be_restored_and_the_bin_and_the_settings_have_tables_of_their_own(test_database):
-    with catalogue_before("013") as url, connect(url) as conn:
-        restored = ("INSERT INTO cleanup_marks (path, place_name, size_bytes, action, why, reason, effects, "
-                    "freed_bytes, freed_estimated, status, proposed_by) VALUES ('/t/a.pdf', 'Team site', 1, 'delete', "
-                    "'copy', 'a copy', 'nothing', 1, false, 'restored', 'ffdrive')")
-        with pytest.raises(psycopg.errors.CheckViolation):  # each statement commits on its own
-            conn.execute(restored)
-        assert migrate(conn) == ["013_bin.sql"]
-        conn.execute(restored)
-        assert [conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0] for table in ("cleanup_bin", "settings")] == [
-            0, 0]
+def test_without_the_bin_a_binned_file_is_removed_a_restored_mark_cancelled_and_the_settings_table_stays(test_database):
+    with catalogue_before("014") as url, connect(url) as conn:
+        place = conn.execute("INSERT INTO places (name, kind, root) VALUES ('Team site', 'folder', '/t') "
+                             "RETURNING id").fetchone()[0]
+        conn.execute("INSERT INTO files (place_id, path, size_bytes, state, note) VALUES (%s, '/t/a.pdf', 1, 'binned', "
+                     "'moved to the bin in clean-up')", (place,))
+        mark = ("INSERT INTO cleanup_marks (path, place_name, size_bytes, action, level, why, reason, effects, "
+                "freed_bytes, freed_estimated, status, proposed_by, outcome) VALUES (%s, 'Team site', 1, %s, %s, 'copy', "
+                "'a copy', 'nothing', 1, false, %s, 'ffdrive', %s)")
+        conn.execute(mark, ("/t/a.pdf", "delete", None, "restored", None))
+        conn.execute(mark, ("/t/Kick off.mp4", "downgrade", "A", "done",
+                            "replaced by Kick off.ffdrive; the recording is in the bin"))
+        conn.execute("INSERT INTO settings (name, value) VALUES ('bin_days', '{\"copies\": 60, \"replaced\": 90}')")
+        assert migrate(conn)[0] == "014_no_bin.sql"
+        assert conn.execute("SELECT state, note FROM files").fetchall() == [("removed", "moved to the bin in clean-up")]
+        assert conn.execute("SELECT status, outcome FROM cleanup_marks ORDER BY id").fetchall() == [
+            ("cancelled", "put back from the bin"), ("done", "replaced by Kick off.ffdrive")]
+        assert conn.execute("SELECT to_regclass('cleanup_bin')::text, (SELECT count(*) FROM settings)").fetchone() == (
+            None, 0)
+        with pytest.raises(psycopg.errors.CheckViolation):
+            conn.execute(mark, ("/t/b.pdf", "delete", None, "restored", None))

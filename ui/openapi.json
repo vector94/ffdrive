@@ -215,152 +215,6 @@
         "title": "AskRequest",
         "type": "object"
       },
-      "BinDays": {
-        "description": "How many days the bin keeps copies and empty files, and originals replaced by a smaller version.",
-        "properties": {
-          "copies": {
-            "title": "Copies",
-            "type": "integer"
-          },
-          "replaced": {
-            "title": "Replaced",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "copies",
-          "replaced"
-        ],
-        "title": "BinDays",
-        "type": "object"
-      },
-      "BinDaysRequest": {
-        "properties": {
-          "copies": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Copies"
-          },
-          "replaced": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Replaced"
-          }
-        },
-        "title": "BinDaysRequest",
-        "type": "object"
-      },
-      "BinEntryReply": {
-        "description": "A file waiting in the bin, where it can be restored until `keep_until`, when it is purged.",
-        "properties": {
-          "binned_at": {
-            "format": "date-time",
-            "title": "Binned At",
-            "type": "string"
-          },
-          "keep_until": {
-            "format": "date-time",
-            "title": "Keep Until",
-            "type": "string"
-          },
-          "kind": {
-            "enum": [
-              "copy",
-              "replaced"
-            ],
-            "title": "Kind",
-            "type": "string"
-          },
-          "mark_id": {
-            "title": "Mark Id",
-            "type": "integer"
-          },
-          "path": {
-            "title": "Path",
-            "type": "string"
-          },
-          "place_name": {
-            "title": "Place Name",
-            "type": "string"
-          },
-          "placed_path": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Placed Path"
-          },
-          "pointer_path": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Pointer Path"
-          },
-          "size_bytes": {
-            "title": "Size Bytes",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "mark_id",
-          "kind",
-          "path",
-          "place_name",
-          "size_bytes",
-          "binned_at",
-          "keep_until",
-          "pointer_path",
-          "placed_path"
-        ],
-        "title": "BinEntryReply",
-        "type": "object"
-      },
-      "BinReply": {
-        "properties": {
-          "days": {
-            "$ref": "#/components/schemas/BinDays"
-          },
-          "files": {
-            "items": {
-              "$ref": "#/components/schemas/BinEntryReply"
-            },
-            "title": "Files",
-            "type": "array"
-          },
-          "held_bytes": {
-            "title": "Held Bytes",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "held_bytes",
-          "files",
-          "days"
-        ],
-        "title": "BinReply",
-        "type": "object"
-      },
       "Body_upload_api_upload_post": {
         "properties": {
           "files": {
@@ -1608,8 +1462,7 @@
               "failed",
               "cancelled",
               "declined",
-              "withdrawn",
-              "restored"
+              "withdrawn"
             ],
             "title": "Status",
             "type": "string"
@@ -3371,62 +3224,6 @@
         "summary": "Approve Marks"
       }
     },
-    "/api/cleanup/bin": {
-      "get": {
-        "operationId": "bin__api_cleanup_bin_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BinReply"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Bin "
-      }
-    },
-    "/api/cleanup/bin/days": {
-      "put": {
-        "operationId": "bin_days__api_cleanup_bin_days_put",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/BinDaysRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BinDays"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Bin Days "
-      }
-    },
     "/api/cleanup/cancel": {
       "post": {
         "operationId": "cancel_marks_api_cleanup_cancel_post",
@@ -3530,8 +3327,7 @@
                       "failed",
                       "cancelled",
                       "declined",
-                      "withdrawn",
-                      "restored"
+                      "withdrawn"
                     ],
                     "type": "string"
                   },
@@ -3779,48 +3575,6 @@
           }
         },
         "summary": "Propose"
-      }
-    },
-    "/api/cleanup/restore": {
-      "post": {
-        "operationId": "restore_marks_api_cleanup_restore_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/MarkIds"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/MarkReply"
-                  },
-                  "title": "Response Restore Marks Api Cleanup Restore Post",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Restore Marks"
       }
     },
     "/api/cleanup/run": {
