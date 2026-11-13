@@ -1,17 +1,25 @@
-import { LoaderCircle } from "lucide-react";
-import { getJson, type Health, type JobReply, type SavingsReply } from "../api/client";
+import { CircleUserRound, LoaderCircle, LogOut } from "lucide-react";
+import { useState } from "react";
+import { getJson, messageOf, type Health, type JobReply, type MeReply, type SavingsReply } from "../api/client";
 import { barWidths } from "../lib/bars";
 import { useChanges } from "../lib/changes";
 import { percent, size } from "../lib/format";
 import { healthState, type HealthState } from "../lib/health";
+import { SECONDARY } from "../lib/styles";
 import { usePolling, type Polled } from "../lib/usePolling";
 import { Message, Notice } from "./Notice";
 
 const PILL =
   "inline-flex items-center gap-2 rounded-full border border-line bg-surface px-3 py-1 text-sm hover:border-cobalt/60";
 
-/** The name, the space saved, the files in progress and whether the database runs. */
-export function TopBar({ health }: { health: Polled<Health> }) {
+/** The name; for an admin, the space saved and the files in progress; whether the database runs; and who is signed
+ * in, with Sign out. */
+export function TopBar({ health, me, onSignOut }: {
+  health: Polled<Health>;
+  me: MeReply | null; // no one signed in, or not known yet
+  onSignOut: () => Promise<void>;
+}) {
+  const admin = me?.role === "admin";
   return (
     <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-surface px-4 py-2.5 md:px-6">
       <p className="mr-auto flex items-center gap-2.5 text-[17px] font-semibold tracking-tight">
@@ -21,10 +29,52 @@ export function TopBar({ health }: { health: Polled<Health> }) {
         </span>
         ffdrive
       </p>
-      <SavingsPill />
-      <JobsPill />
+      {admin && <SavingsPill />}
+      {admin && <JobsPill />}
       <HealthLight health={health} />
+      {me && <SignedIn me={me} onSignOut={onSignOut} />}
     </header>
+  );
+}
+
+/** Who is signed in, as what, and Sign out. A sign-out the server cannot hear leaves the session as it was: the bar
+ * says so rather than pretend. */
+function SignedIn({ me, onSignOut }: { me: MeReply; onSignOut: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
+
+  async function signOut() {
+    setBusy(true);
+    setRefused(null);
+    try {
+      await onSignOut();
+    } catch (failure) {
+      setRefused(messageOf(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <p className="inline-flex items-center gap-2 border-l border-line pl-3 text-sm">
+        <CircleUserRound aria-hidden="true" className="size-[18px] text-muted" />
+        <span>
+          <span className="sr-only">Signed in as </span>
+          <span className="font-medium">{me.name}</span>
+          <span className="text-muted">, {me.role}</span>
+        </span>
+      </p>
+      <button type="button" onClick={() => void signOut()} disabled={busy} className={SECONDARY}>
+        <LogOut aria-hidden="true" className="size-4" />
+        Sign out
+      </button>
+      {refused && (
+        <p role="alert" className="basis-full text-sm text-bad md:text-right">
+          Still signed in. <Message text={refused} />
+        </p>
+      )}
+    </>
   );
 }
 

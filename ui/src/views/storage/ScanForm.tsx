@@ -7,7 +7,7 @@ import { Message } from "../../components/Notice";
 import { Path } from "../../components/Path";
 import { Section } from "../../components/Section";
 import { count, size, within } from "../../lib/format";
-import { PRIMARY } from "../../lib/styles";
+import { INPUT, PRIMARY } from "../../lib/styles";
 
 const KINDS: { value: PlaceKind | ""; label: string }[] = [
   { value: "", label: "Same as before, or Folder" },
@@ -16,8 +16,6 @@ const KINDS: { value: PlaceKind | ""; label: string }[] = [
   { value: "recording_platform", label: "Recording platform" },
   { value: "folder", label: "Folder" },
 ];
-
-const INPUT = "w-full rounded-md border border-line bg-surface px-3 py-2 text-[15px] placeholder:text-muted";
 
 /** Scans a folder as a place. The server reads and counts what it holds, and changes nothing in it. */
 export function ScanForm({ onScanned }: { onScanned: (reply: ScanReply) => void }) {

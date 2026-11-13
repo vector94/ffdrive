@@ -47,7 +47,7 @@ test("Watch mode plays audio, changes speed, and advances slides as time moves",
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
   serve(talk());
   const user = userEvent.setup();
-  render(<ViewerView id={7} t={null} />);
+  render(<ViewerView admin id={7} t={null} />);
   const bar = await screen.findByRole("region", { name: "Watch with sound" });
   const audio = player(bar);
   expect(audio).toHaveAttribute("src", "/api/items/7/audio");
@@ -66,7 +66,7 @@ test("Watch mode plays audio, changes speed, and advances slides as time moves",
 test("choosing a slide or a sentence moves the sound there; following can be turned off", async () => {
   serve(talk());
   const user = userEvent.setup();
-  render(<ViewerView id={7} t={null} />);
+  render(<ViewerView admin id={7} t={null} />);
   const audio = player(await screen.findByRole("region", { name: "Watch with sound" }));
   await user.click(within(await filmstrip()).getAllByRole("button")[2]);
   expect(audio.currentTime).toBe(120);
@@ -84,7 +84,7 @@ test("a sentence that starts just before its slide keeps its slide on screen whi
   serve((url) => (url.pathname === "/api/items/7" ? { body: doc } : url.pathname === "/api/items/7/log" ? { body: [] }
     : undefined));
   const user = userEvent.setup();
-  render(<ViewerView id={7} t={null} />);
+  render(<ViewerView admin id={7} t={null} />);
   const audio = player(await screen.findByRole("region", { name: "Watch with sound" }));
   await user.click(screen.getByRole("button", { name: /The launch moves to the second quarter/ }));
   expect(audio.currentTime).toBe(58); // the whole sentence is heard
@@ -100,7 +100,7 @@ test("a sentence that starts just before its slide keeps its slide on screen whi
 
 test("a recording without sound shows no player", async () => {
   serve(talk({ has_audio: false, package_level: "A" }));
-  render(<ViewerView id={7} t={null} />);
+  render(<ViewerView admin id={7} t={null} />);
   await filmstrip();
   expect(screen.queryByRole("region", { name: "Watch with sound" })).toBeNull();
 });
@@ -150,7 +150,7 @@ function deck(item: object = {}, pages = PAGES): Route {
 test("Related tab lists copies, newer revisions, and jumps to the moment a recording shows a deck", async () => {
   serve(deck());
   const user = userEvent.setup();
-  render(<ViewerView id={3} t={null} />);
+  render(<ViewerView admin id={3} t={null} />);
   await user.click(await screen.findByRole("tab", { name: "Related" }));
   const panel = screen.getByRole("tabpanel", { name: "Related" });
   expect(await within(panel).findByText("/team/Architecture Rev B.pdf")).toBeInTheDocument();
@@ -166,7 +166,7 @@ test("Related tab lists copies, newer revisions, and jumps to the moment a recor
 test("Compare versions highlights changed numbers in words and marks added/removed slides", async () => {
   serve(deck());
   const user = userEvent.setup();
-  render(<ViewerView id={3} t={null} compare={4} />);
+  render(<ViewerView admin id={3} t={null} compare={4} />);
   const panel = await screen.findByRole("tabpanel", { name: "Compare versions" });
   expect(await within(panel).findByText("Rev B → Rev C")).toBeInTheDocument();
   const rows = within(panel).getAllByRole("article");
@@ -184,7 +184,7 @@ test("Compare versions highlights changed numbers in words and marks added/remov
 
 test("Speaker notes appear in a plain fold-out when present", async () => {
   serve(deck({ kind: "pptx", name: "Radio review.pptx" }));
-  render(<ViewerView id={3} t={null} />);
+  render(<ViewerView admin id={3} t={null} />);
   const slides = await screen.findAllByRole("article");
   expect(within(slides[0]).getByText("Speaker notes").closest("details")).toHaveTextContent("Check thermal margin");
   expect(within(slides[1]).queryByText("Speaker notes")).toBeNull();
@@ -192,13 +192,13 @@ test("Speaker notes appear in a plain fold-out when present", async () => {
 
 test("a recording's slide shows its speaker notes too", async () => {
   serve(talk());
-  render(<ViewerView id={7} t={70} />);
+  render(<ViewerView admin id={7} t={70} />);
   expect((await screen.findByText("Speaker notes")).closest("details")).toHaveTextContent("Mention the second quarter");
 });
 
 test("a document's header gives its revision and where its date came from", async () => {
   serve(deck());
-  render(<ViewerView id={3} t={null} />);
+  render(<ViewerView admin id={3} t={null} />);
   const header = (await screen.findByRole("heading", { level: 1, name: "Architecture Rev B.pdf" })).closest("header")!;
   expect(header).toHaveTextContent("Rev B");
   expect(header).toHaveTextContent("Dated 15 Mar 2026, from inside the file");
@@ -206,7 +206,7 @@ test("a document's header gives its revision and where its date came from", asyn
 
 test("a date taken from a file's modified time says so", async () => {
   serve(deck({ doc_date: "2026-01-01T00:00:00Z", date_source: "file_mtime", revision: null }));
-  render(<ViewerView id={3} t={null} />);
+  render(<ViewerView admin id={3} t={null} />);
   const header = (await screen.findByRole("heading", { level: 1 })).closest("header")!;
   expect(header).toHaveTextContent("Dated 1 Jan 2026, from when the file was last changed");
   expect(within(header).queryByText(/^Rev [A-Z]/)).toBeNull(); // no revision is known
@@ -214,7 +214,7 @@ test("a date taken from a file's modified time says so", async () => {
 
 test("?page= marks that page", async () => {
   serve(deck());
-  render(<ViewerView id={3} t={null} page={2} />);
+  render(<ViewerView admin id={3} t={null} page={2} />);
   const slides = await screen.findAllByRole("article");
   expect(slides[1]).toHaveAttribute("aria-current", "true");
   expect(slides[0]).not.toHaveAttribute("aria-current");
@@ -222,13 +222,13 @@ test("?page= marks that page", async () => {
 
 test("a recording with continuous motion warns in its header", async () => {
   serve(talk({ motion_warning: true }));
-  render(<ViewerView id={7} t={null} />);
+  render(<ViewerView admin id={7} t={null} />);
   expect(await screen.findByText(/continuous motion/)).toHaveTextContent("the slides kept may miss what moved");
 });
 
 test("when the sound cannot be loaded the player says so and stops offering to play", async () => {
   serve(talk());
-  render(<ViewerView id={7} t={null} />);
+  render(<ViewerView admin id={7} t={null} />);
   const bar = await screen.findByRole("region", { name: "Watch with sound" });
   fireEvent.error(bar.querySelector("audio")!);
   expect(await within(bar).findByRole("alert")).toHaveTextContent("The sound could not be played");
@@ -237,7 +237,7 @@ test("when the sound cannot be loaded the player says so and stops offering to p
 
 test("a deck whose pictures were drawn from its text says so", async () => {
   serve(deck({ kind: "pptx", name: "Radio review.pptx", drawn_from_text: true }));
-  render(<ViewerView id={3} t={null} />);
+  render(<ViewerView admin id={3} t={null} />);
   expect(await screen.findByText(/drawn from their text/)).toHaveTextContent("LibreOffice");
 });
 
@@ -245,7 +245,7 @@ test("a play interrupted by a pause is no failure", async () => {
   vi.spyOn(HTMLMediaElement.prototype, "play").mockRejectedValue(new DOMException("interrupted by pause()", "AbortError"));
   serve(talk());
   const user = userEvent.setup();
-  render(<ViewerView id={7} t={null} />);
+  render(<ViewerView admin id={7} t={null} />);
   const bar = await screen.findByRole("region", { name: "Watch with sound" });
   await user.click(within(bar).getByRole("button", { name: "Play" }));
   expect(within(bar).queryByRole("alert")).toBeNull();

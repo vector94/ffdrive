@@ -53,14 +53,14 @@ const filmstrip = () => screen.findByRole("list", { name: "Sections" });
 
 test("?t=1000 opens the section that contains 16:40", async () => {
   serve(lecture());
-  render(<ViewerView id={7} t={1000} />);
+  render(<ViewerView admin id={7} t={1000} />);
   expect(within(await filmstrip()).getByRole("button", { current: true })).toHaveTextContent("16:00–18:20");
 });
 
 test("clicking a sentence selects its slide", async () => {
   serve(lecture());
   const user = userEvent.setup();
-  render(<ViewerView id={7} t={null} />);
+  render(<ViewerView admin id={7} t={null} />);
   await user.click(await screen.findByRole("button", { name: /Ethernet was drafted on a napkin/ }));
   expect(within(await filmstrip()).getByRole("button", { current: true })).toHaveTextContent("10:00–16:00");
   expect(screen.getByRole("img", { name: "Slide: Ethernet IEEE 802.3" })).toBeInTheDocument();
@@ -68,7 +68,7 @@ test("clicking a sentence selects its slide", async () => {
 
 test("a slide shown twice appears twice in the filmstrip", async () => {
   serve(lecture());
-  render(<ViewerView id={7} t={null} />);
+  render(<ViewerView admin id={7} t={null} />);
   const strip = await filmstrip();
   expect(within(strip).getAllByText("PDF: Roadmap.pdf, page 2")).toHaveLength(2);
   expect(within(strip).getByText("New picture")).toBeInTheDocument();
@@ -78,7 +78,7 @@ test("a slide shown twice appears twice in the filmstrip", async () => {
 test("the Check panel shows the log and highlights the selected section", async () => {
   serve(lecture());
   const user = userEvent.setup();
-  render(<ViewerView id={7} t={700} />);
+  render(<ViewerView admin id={7} t={700} />);
   await user.click(await screen.findByRole("tab", { name: "Check" }));
   const panel = screen.getByRole("tabpanel", { name: "Check" });
   expect(await within(panel).findByText(/slide area 224, 78 to 733, 461: a framed rectangle/)).toBeInTheDocument();
@@ -91,7 +91,7 @@ test("the Check panel shows the log and highlights the selected section", async 
 test("an empty log says the file came before the log, and how to get one", async () => {
   serve(lecture([]));
   const user = userEvent.setup();
-  render(<ViewerView id={7} t={null} />);
+  render(<ViewerView admin id={7} t={null} />);
   await user.click(await screen.findByRole("tab", { name: "Check" }));
   expect(await screen.findByText(
     "This file was processed before ffdrive kept a log. Delete it and add it again to see the log.")).toBeInTheDocument();
@@ -99,7 +99,7 @@ test("an empty log says the file came before the log, and how to get one", async
 
 test("an unsure sentence says 'unsure' in words, not only by its style", async () => {
   serve(lecture());
-  render(<ViewerView id={7} t={null} />);
+  render(<ViewerView admin id={7} t={null} />);
   expect(await screen.findByRole("button", { name: /Ethernet was drafted on a napkin/ })).toHaveTextContent("unsure");
   expect(screen.getByRole("button", { name: /Welcome to the course/ })).not.toHaveTextContent("unsure");
 });
@@ -107,7 +107,7 @@ test("an unsure sentence says 'unsure' in words, not only by its style", async (
 test("the arrow keys move between sections", async () => {
   serve(lecture());
   const user = userEvent.setup();
-  render(<ViewerView id={7} t={0} />);
+  render(<ViewerView admin id={7} t={0} />);
   const strip = await filmstrip();
   await user.keyboard("{ArrowRight}");
   expect(within(strip).getByRole("button", { current: true })).toHaveTextContent("01:35–10:00");
@@ -117,7 +117,7 @@ test("the arrow keys move between sections", async () => {
 
 test("the header says where the recording came from, its length and its sizes", async () => {
   serve(lecture());
-  render(<ViewerView id={7} t={null} />);
+  render(<ViewerView admin id={7} t={null} />);
   const header = (await screen.findByRole("heading", { level: 1, name: "Lecture.mp4" })).closest("header")!;
   expect(header).toHaveTextContent("Team site");
   expect(header).toHaveTextContent("20:15");
@@ -134,7 +134,7 @@ test("a PDF shows its pages in order with their text", async () => {
       size_after: null },
   };
   serve((url) => (url.pathname === "/api/items/3" ? { body: doc } : undefined));
-  render(<ViewerView id={3} t={null} />);
+  render(<ViewerView admin id={3} t={null} />);
   const pages = await screen.findAllByRole("article");
   expect(pages.map((page) => within(page).getByRole("heading").textContent)).toEqual(["Page 1", "Page 2"]);
   expect(pages[1]).toHaveTextContent("Launch plan");
@@ -150,7 +150,7 @@ test("a picture reads page by page like a PDF", async () => {
       size_after: null },
   };
   serve((url) => (url.pathname === "/api/items/4" ? { body: doc } : undefined));
-  render(<ViewerView id={4} t={null} />);
+  render(<ViewerView admin id={4} t={null} />);
   const pages = await screen.findAllByRole("article");
   expect(pages.map((page) => within(page).getByRole("heading").textContent)).toEqual(["Page 1", "Page 2"]);
   expect(pages[1]).toHaveTextContent("No text was read from this page.");
@@ -169,7 +169,7 @@ test("a quick upload's header says so plainly", async () => {
   serve((url) => url.pathname === "/api/items/7"
     ? { body: { ...LECTURE, item: { ...LECTURE.item, places: ["Added in the app"] } } }
     : url.pathname === "/api/items/7/log" ? { body: LOG } : undefined);
-  render(<ViewerView id={7} t={null} />);
+  render(<ViewerView admin id={7} t={null} />);
   const header = (await screen.findByRole("heading", { level: 1, name: "Lecture.mp4" })).closest("header")!;
   expect(header).toHaveTextContent("Quick upload");
   expect(header).not.toHaveTextContent("From");
@@ -179,7 +179,7 @@ test("a recording where nothing was found still shows its Check panel", async ()
   serve((url) => url.pathname === "/api/items/7" ? { body: { ...LECTURE, sections: [] } }
     : url.pathname === "/api/items/7/log" ? { body: LOG } : undefined);
   const user = userEvent.setup();
-  render(<ViewerView id={7} t={null} />);
+  render(<ViewerView admin id={7} t={null} />);
   expect(await screen.findByText("Nothing was found in this recording.")).toBeInTheDocument();
   await user.click(screen.getByRole("tab", { name: "Check" }));
   expect(await screen.findByText(/slide area 224, 78 to 733, 461/)).toBeInTheDocument(); // why, when it matters most
@@ -187,21 +187,21 @@ test("a recording where nothing was found still shows its Check panel", async ()
 
 test("a section where nothing was said says so", async () => {
   serve(lecture());
-  render(<ViewerView id={7} t={0} />);
+  render(<ViewerView admin id={7} t={0} />);
   expect(await screen.findByText("Nothing was said while this was on screen.")).toBeInTheDocument();
 });
 
 test("a new time in the address moves the open recording there", async () => {
   serve(lecture());
-  const { rerender } = render(<ViewerView id={7} t={0} />);
+  const { rerender } = render(<ViewerView admin id={7} t={0} />);
   const strip = await filmstrip();
-  rerender(<ViewerView id={7} t={1000} />);
+  rerender(<ViewerView admin id={7} t={1000} />);
   expect(within(strip).getByRole("button", { current: true })).toHaveTextContent("16:00–18:20");
 });
 
 test("each tab names a panel that is there", async () => {
   serve(lecture());
-  render(<ViewerView id={7} t={null} />);
+  render(<ViewerView admin id={7} t={null} />);
   for (const tab of await screen.findAllByRole("tab")) {
     expect(document.getElementById(tab.getAttribute("aria-controls")!)).not.toBeNull();
   }
@@ -210,7 +210,7 @@ test("each tab names a panel that is there", async () => {
 test("clicking a sentence does not scroll the transcript away from it", async () => {
   serve(lecture());
   const user = userEvent.setup();
-  render(<ViewerView id={7} t={null} />);
+  render(<ViewerView admin id={7} t={null} />);
   const sentence = await screen.findByRole("button", { name: /Back to the launch plan/ });
   vi.mocked(scrollIntoContainer).mockClear();
   await user.click(sentence);
@@ -225,7 +225,7 @@ test("a slide only partly read says so, under the picture and in the filmstrip",
   };
   serve((url) => url.pathname === "/api/items/7" ? { body: flowchart }
     : url.pathname === "/api/items/7/log" ? { body: LOG } : undefined);
-  render(<ViewerView id={7} t={0} />);
+  render(<ViewerView admin id={7} t={0} />);
   expect(await screen.findByText(
     "Parts of this slide are not in its text: a diagram, a picture, or text too small or unclear to read.",
   )).toBeInTheDocument();
@@ -244,7 +244,7 @@ test("a PowerPoint deck shows its slides in order, and its header counts slides"
       places: [], pages: 2, size_after: null },
   };
   serve((url) => (url.pathname === "/api/items/4" ? { body: doc } : undefined));
-  render(<ViewerView id={4} t={null} />);
+  render(<ViewerView admin id={4} t={null} />);
   const slides = await screen.findAllByRole("article");
   expect(slides.map((one) => within(one).getByRole("heading").textContent)).toEqual(["Slide 1", "Slide 2"]);
   expect(within(slides[0]).getByRole("img", { name: "Slide 1" })).toBeInTheDocument();
@@ -258,7 +258,7 @@ test("a slide a recording shows from a deck names the deck and the slide", async
   const doc = { ...LECTURE, sections: [section(0, 60, "slide", fromDeck)] };
   serve((url) => (url.pathname === "/api/items/7" ? { body: doc } : url.pathname === "/api/items/7/log" ? { body: [] }
     : undefined));
-  render(<ViewerView id={7} t={null} />);
+  render(<ViewerView admin id={7} t={null} />);
   expect(within(await filmstrip()).getByText("PowerPoint: Radio review.pptx, slide 3")).toBeInTheDocument();
 });
 
@@ -269,7 +269,16 @@ test("a PDF's header gives its size before and after when it has a smaller copy"
       pages: 1, size_after: 29_000 },
   };
   serve((url) => (url.pathname === "/api/items/3" ? { body: doc } : undefined));
-  render(<ViewerView id={3} t={null} />);
+  render(<ViewerView admin id={3} t={null} />);
   const header = (await screen.findByRole("heading", { level: 1, name: "Bloated.pdf" })).closest("header")!;
   expect(header).toHaveTextContent("1.1 MB → 29.0 KB");
+});
+
+test("a user's recording has no Check tab, and its log is never asked for", async () => {
+  const fetch = serve(lecture());
+  render(<ViewerView id={7} t={null} admin={false} />);
+  const tabs = await screen.findByRole("tablist");
+  expect(within(tabs).getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Transcript", "Related"]);
+  expect(screen.queryByRole("tabpanel", { name: "Check", hidden: true })).toBeNull();
+  expect(fetch.mock.calls.some(([url]) => String(url).endsWith("/log"))).toBe(false);
 });

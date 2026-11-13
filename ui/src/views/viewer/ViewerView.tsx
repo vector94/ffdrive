@@ -18,12 +18,14 @@ import { SlideStage } from "./SlideStage";
 import { Transcript } from "./Transcript";
 
 /** One file, read in order: a recording as its sections in time, a PDF, a document or a picture as its pages, or a
- * deck as its slides; with what else it is related to and, for a document, its other versions to compare it with. */
-export function ViewerView({ id, t, page = null, compare = null }: {
+ * deck as its slides; with what else it is related to and, for a document, its other versions to compare it with.
+ * For an admin, a recording also shows why processing decided what it did (Check). */
+export function ViewerView({ id, t, page = null, compare = null, admin }: {
   id: number;
   t: number | null;
   page?: number | null; // a document's page to mark
   compare?: number | null; // another version of a document to compare it with
+  admin: boolean;
 }) {
   const doc = usePolling((signal) => getJson<Document>(`/api/items/${id}`, { signal }).then((r) => r.data), 0, false);
   if (doc.error) {
@@ -41,7 +43,7 @@ export function ViewerView({ id, t, page = null, compare = null }: {
     <div>
       <Header doc={doc.data} />
       {doc.data.kind === "recording"
-        ? <RecordingViewer doc={doc.data} t={t} />
+        ? <RecordingViewer doc={doc.data} t={t} admin={admin} />
         : <DocumentViewer doc={doc.data} page={page} compare={compare} />}
     </div>
   );
@@ -106,14 +108,16 @@ function Header({ doc }: { doc: Document }) {
 
 const RECORDING_TABS = [["transcript", "Transcript"], ["related", "Related"], ["check", "Check"]] as const;
 type RecordingTab = (typeof RECORDING_TABS)[number][0];
+const READING_TABS = RECORDING_TABS.filter(([key]) => key !== "check"); // a user's: the processing log is an admin's
 
-function RecordingViewer({ doc, t }: { doc: RecordingDocument; t: number | null }) {
+function RecordingViewer({ doc, t, admin }: { doc: RecordingDocument; t: number | null; admin: boolean }) {
   const sections = doc.sections;
   const [selected, setSelected] = useState(() => sectionAt(sections, t));
   const [tab, setTab] = useState<RecordingTab>("transcript");
   const [follow, setFollow] = useState(true); // the slide on screen follows the sound
-  const log = usePolling(
-    (signal) => getJson<LogEntry[]>(`/api/items/${doc.id}/log`, { signal }).then((r) => r.data), 0, false);
+  const log = usePolling((signal) => (admin // a user's page never asks for the log: only an admin may read it
+    ? getJson<LogEntry[]>(`/api/items/${doc.id}/log`, { signal }).then((r) => r.data)
+    : Promise.resolve(undefined)), 0, false);
   const ids = useId();
   const audio = useRef<HTMLAudioElement>(null);
   const transcriptPanel = useRef<HTMLDivElement>(null);
@@ -196,8 +200,8 @@ function RecordingViewer({ doc, t }: { doc: RecordingDocument; t: number | null 
           <p className="text-muted">Nothing was found in this recording.</p>
         )}
         <aside className="min-w-0 lg:sticky lg:top-4 lg:self-start">
-          <TabList label="Transcript, related files or check" tabs={RECORDING_TABS} current={tab} onChange={setTab}
-            prefix={ids} />
+          <TabList label={admin ? "Transcript, related files or check" : "Transcript or related files"}
+            tabs={admin ? RECORDING_TABS : READING_TABS} current={tab} onChange={setTab} prefix={ids} />
           <div ref={transcriptPanel} {...panel("transcript")}>
             <Transcript sections={sections} selected={selected}
               onSelect={(index, start) => select(index, "transcript", start)} />
@@ -205,9 +209,11 @@ function RecordingViewer({ doc, t }: { doc: RecordingDocument; t: number | null 
           <div {...panel("related")}>
             {tab === "related" && <RelatedPanel id={doc.id} document={false} />}
           </div>
-          <div ref={checkPanel} {...panel("check")}>
-            <CheckPanel log={log.data} error={log.error} section={sections[selected] ?? null} />
-          </div>
+          {admin && (
+            <div ref={checkPanel} {...panel("check")}>
+              <CheckPanel log={log.data} error={log.error} section={sections[selected] ?? null} />
+            </div>
+          )}
         </aside>
       </div>
     </div>

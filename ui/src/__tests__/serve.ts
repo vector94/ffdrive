@@ -9,7 +9,8 @@ export function serve(route: Route) {
     const reply = route(new URL(String(input), "http://127.0.0.1"), init) ?? { status: 404, body: { detail: "Not Found" } };
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     if (reply.total !== undefined) headers["X-Total-Count"] = String(reply.total);
-    return new Response(JSON.stringify(reply.body), { status: reply.status ?? 200, headers });
+    const status = reply.status ?? 200;
+    return new Response(status === 204 ? null : JSON.stringify(reply.body), { status, headers }); // 204 has no body
   });
   vi.stubGlobal("fetch", fetch);
   return fetch;

@@ -6,8 +6,20 @@ import { AddFiles } from "./library/AddFiles";
 import { ItemsTable } from "./library/ItemsTable";
 import { JobsPanel } from "./library/JobsPanel";
 
-/** The processed files: add more, follow them while they are processed, then open or delete each. */
-export function LibraryView() {
+/** The processed files: add more, follow them while they are processed, then open or delete each. A user only lists
+ * and opens them: adding, processing and deleting are an admin's. */
+export function LibraryView({ admin }: { admin: boolean }) {
+  return (
+    <div className="max-w-6xl">
+      <h1 tabIndex={-1} className="text-[22px] font-semibold tracking-tight">Library</h1>
+      {admin && <Processing />}
+      <ItemsTable admin={admin} />
+    </div>
+  );
+}
+
+/** Adding files, and following them while they are processed. */
+function Processing() {
   const [following, setFollowing] = useState(false);
   const jobs = usePolling((signal) => getJson<JobReply[]>("/api/jobs", { signal }).then((r) => r.data), 1_000, following);
   const busy = jobs.data?.some((job) => job.status === "waiting" || job.status === "working") ?? false;
@@ -19,11 +31,9 @@ export function LibraryView() {
     seen.current = finished;
   }, [finished]);
   return (
-    <div className="max-w-6xl">
-      <h1 tabIndex={-1} className="text-[22px] font-semibold tracking-tight">Library</h1>
+    <>
       <AddFiles onQueued={jobs.reload} />
       <JobsPanel jobs={jobs.data ?? []} />
-      <ItemsTable />
-    </div>
+    </>
   );
 }

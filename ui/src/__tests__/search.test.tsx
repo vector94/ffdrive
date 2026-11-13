@@ -12,6 +12,7 @@ const HEALTHY: Health = {
   meaning_message: "Search by meaning is on.",
 };
 const TECHNICAL = /OpenSearch|BM25|RRF|EmbeddingGemma|nimble|gemma4/;
+const ADMIN = { name: "Asif", role: "admin" };
 const SAVINGS = {
   before_bytes: 1_044_000_000, after_bytes: 34_000_000, saved_bytes: 1_010_000_000, saved_share: 0.967,
   by_cause: { duplicate: 1_010_000_000 }, own_data_bytes: 0,
@@ -52,12 +53,13 @@ afterEach(() => {
   window.location.hash = "";
 });
 
-test("the menu has Search between Library and Storage", () => {
-  server({ "GET /api/health": HEALTHY, "GET /api/jobs": [], "GET /api/items": [], "GET /api/savings": SAVINGS });
+test("the menu has Search between Library and Storage", async () => {
+  server({ "GET /api/me": ADMIN, "GET /api/health": HEALTHY, "GET /api/jobs": [], "GET /api/items": [],
+    "GET /api/savings": SAVINGS });
   render(<App />);
-  const menu = screen.getByRole("navigation", { name: "Views" });
+  const menu = await screen.findByRole("navigation", { name: "Views" });
   expect(within(menu).getAllByRole("link").map((link) => link.textContent))
-    .toEqual(["Library", "Search", "Storage", "Clean-up"]);
+    .toEqual(["Library", "Search", "Storage", "Clean-up", "Users"]);
 });
 
 test("a question shows a cited answer whose source opens the moment in the recording", async () => {
@@ -114,8 +116,8 @@ test("when search is not running the page says how to start it", async () => {
 });
 
 test("#/search?q= runs the search when the page opens", async () => {
-  const fetch = server({ "GET /api/health": HEALTHY, "POST /api/search": searched(), "GET /api/places": [],
-    "GET /api/savings": SAVINGS });
+  const fetch = server({ "GET /api/me": ADMIN, "GET /api/health": HEALTHY, "POST /api/search": searched(),
+    "GET /api/places": [], "GET /api/savings": SAVINGS });
   window.location.hash = "#/search?q=launch";
   render(<App />);
   await screen.findByRole("region", { name: "Passages" });
@@ -154,4 +156,18 @@ test("the Files choice asks for documents, decks and PDFs together, or for pictu
   await user.selectOptions(screen.getByRole("combobox", { name: "Files" }), "pictures");
   await user.click(screen.getByRole("button", { name: "Search" }));
   await waitFor(() => expect(sent()).toEqual([undefined, ["pdf", "pptx", "document"], ["image"]]));
+});
+
+test("choosing a place narrows the search to it", async () => {
+  const place = { name: "Team site", root: "/team", kind: "shared_site", files: 2, bytes: 5_000, by_kind: {},
+    empty: 0, unreadable: 0, flagged: [] };
+  const fetch = server({ "POST /api/search": searched(), "GET /api/places": [place] });
+  const user = userEvent.setup();
+  window.location.hash = "#/search?q=launch"; // searching again for the same words runs at once
+  render(<SearchView q="launch" health={HEALTHY} />);
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Place" }), "Team site");
+  await user.click(screen.getByRole("button", { name: "Search" }));
+  const sent = () => fetch.mock.calls.filter(([url]) => String(url).endsWith("/api/search"))
+    .map(([, init]) => JSON.parse(String(init?.body)).places);
+  await waitFor(() => expect(sent()).toEqual([undefined, ["Team site"]])); // every place, then the one chosen
 });

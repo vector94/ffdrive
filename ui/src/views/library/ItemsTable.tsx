@@ -11,9 +11,9 @@ import { KIND_NAMES } from "../../lib/kinds";
 import { DANGER, SECONDARY } from "../../lib/styles";
 import { usePages } from "../../lib/usePages";
 
-/** The processed files, 50 at a time: open one to read it, or delete ffdrive's results for it. When files finish
- * or change, the rows shown so far are loaded again in place. */
-export function ItemsTable() {
+/** The processed files, 50 at a time: open one to read it, or, for an admin, delete ffdrive's results for it. When
+ * files finish or change, the rows shown so far are loaded again in place. */
+export function ItemsTable({ admin }: { admin: boolean }) {
   const { rows: items, total, busy, error, more, refresh, setRows, setTotal } =
     usePages<LibraryItem>("/api/items", 50, (item) => item.id);
   useChanges(refresh);
@@ -82,8 +82,8 @@ export function ItemsTable() {
             </thead>
             <tbody>
               {items.map((item) => (
-                <Row key={item.id} item={item} asking={asking === item.id} deleting={deleting} refused={refused}
-                  onAsk={ask} onKeep={keep} onDelete={remove}
+                <Row key={item.id} item={item} admin={admin} asking={asking === item.id} deleting={deleting}
+                  refused={refused} onAsk={ask} onKeep={keep} onDelete={remove}
                   deleteButton={(button) => {
                     if (button) deleteButtons.current.set(item.id, button);
                     else deleteButtons.current.delete(item.id);
@@ -109,8 +109,9 @@ export function ItemsTable() {
   );
 }
 
-function Row({ item, asking, deleting, refused, onAsk, onKeep, onDelete, deleteButton }: {
+function Row({ item, admin, asking, deleting, refused, onAsk, onKeep, onDelete, deleteButton }: {
   item: LibraryItem;
+  admin: boolean; // only an admin deletes
   asking: boolean;
   deleting: boolean;
   refused: string | null;
@@ -153,10 +154,12 @@ function Row({ item, asking, deleting, refused, onAsk, onKeep, onDelete, deleteB
         <td className="py-3 pr-4 text-right whitespace-nowrap tabular-nums">{saved}</td>
         <td className="py-2.5 text-right whitespace-nowrap">
           <a href={`#/library/${item.id}`} aria-label={`Open ${item.name}`} className={SECONDARY}>Open</a>{" "}
-          <button type="button" ref={deleteButton} onClick={() => onAsk(item.id)} aria-label={`Delete ${item.name}`}
-            className={SECONDARY}>
-            Delete
-          </button>
+          {admin && (
+            <button type="button" ref={deleteButton} onClick={() => onAsk(item.id)} aria-label={`Delete ${item.name}`}
+              className={SECONDARY}>
+              Delete
+            </button>
+          )}
         </td>
       </tr>
       {asking && (

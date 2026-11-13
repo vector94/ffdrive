@@ -25,7 +25,9 @@ const job = (id: number, status: string) => ({
   id, name: `Talk ${id}.mp4`, path: `/talks/Talk ${id}.mp4`, kind: "recording", status, step: null, message: "",
   size_before: null, size_after: null, fraction: null, detail: "", started: null, finished: null,
 });
+const ADMIN = { name: "Asif", role: "admin" };
 const RUNNING: Replies = {
+  "/api/me": { body: ADMIN },
   "/api/health": { body: { postgres: "ok", message: "The database is running." } },
   "/api/savings": { body: SAVINGS },
   "/api/jobs": { body: [] },
@@ -35,17 +37,18 @@ const RUNNING: Replies = {
   "/api/duplicates": { body: [] },
 };
 
-test("the menu shows only the views that work", () => {
+test("the menu shows only the views that work", async () => {
   serve(RUNNING);
   render(<App />);
-  const menu = screen.getByRole("navigation", { name: "Views" });
+  const menu = await screen.findByRole("navigation", { name: "Views" });
   expect(within(menu).getAllByRole("link").map((link) => link.textContent))
-    .toEqual(["Library", "Search", "Storage", "Clean-up"]);
+    .toEqual(["Library", "Search", "Storage", "Clean-up", "Users"]);
 });
 
 test("a stopped database is explained, with the command", async () => {
   const down = "cannot reach the database at 127.0.0.1:5433; start it with `docker compose up -d postgres`";
   serve({
+    "/api/me": { status: 503, body: { detail: down } }, // the sessions are in the database too
     "/api/health": { body: { postgres: "down", message: down } },
     "/api/savings": { status: 503, body: { detail: down } },
     "/api/jobs": { body: [] },
@@ -113,6 +116,7 @@ test("parts that could not load in an outage load again once the database is bac
       return { body: up ? { postgres: "ok", message: "The database is running." } : { postgres: "down", message: stopped } };
     }
     if (url.pathname === "/api/jobs") return { body: [] };
+    if (url.pathname === "/api/me") return { body: ADMIN }; // signed in just before the database stopped
     if (!up) return { status: 503, body: { detail: stopped } };
     if (url.pathname === "/api/places") return { body: [place] };
     if (url.pathname === "/api/tree") return { body: [] };

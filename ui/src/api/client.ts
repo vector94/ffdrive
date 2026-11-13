@@ -42,6 +42,12 @@ export type DuplicateProposalsReply = Shapes["DuplicateProposalsReply"];
 export type BinReply = Shapes["BinReply"];
 export type BinEntryReply = Shapes["BinEntryReply"];
 export type BinDays = Shapes["BinDays"];
+export type MeReply = Shapes["MeReply"]; // who is signed in
+export type Role = MeReply["role"];
+export type UserReply = Shapes["UserReply"];
+export type LoginBody = Shapes["LoginBody"];
+export type NewUserBody = Shapes["NewUserBody"];
+export type PasswordBody = Shapes["PasswordBody"];
 
 /** A failed call: the HTTP status (0 when the server cannot be reached) and the server's own message. */
 export class ApiError extends Error {
@@ -60,6 +66,7 @@ export interface Reply<T> {
 }
 
 const UNREACHABLE = "cannot reach ffdrive's server; start it with `uv run ffdrive app`";
+const SIGNED_OUT = "ffdrive:signed-out";
 
 async function call(path: string, init: RequestInit): Promise<Response> {
   let reply: Response;
@@ -69,8 +76,16 @@ async function call(path: string, init: RequestInit): Promise<Response> {
     if (init.signal?.aborted) throw error; // cancelled on purpose: not a failure to show
     throw new ApiError(0, UNREACHABLE);
   }
+  // 401: no one is signed in, such as after the session ended; the page goes back to signing in
+  if (reply.status === 401 && !init.signal?.aborted) window.dispatchEvent(new Event(SIGNED_OUT));
   if (!reply.ok) throw new ApiError(reply.status, await failure(reply));
   return reply;
+}
+
+/** Calls `react` each time the server answers that no one is signed in. Returns the way to stop. */
+export function onSignedOut(react: () => void): () => void {
+  window.addEventListener(SIGNED_OUT, react);
+  return () => window.removeEventListener(SIGNED_OUT, react);
 }
 
 async function failure(reply: Response): Promise<string> {
@@ -98,6 +113,7 @@ export async function sendJson<T>(
 ): Promise<T> {
   const json = body === undefined ? {} : { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } };
   const reply = await call(path, { method, signal, ...json });
+  if (reply.status === 204) return undefined as T; // done, with nothing to say: signing out, removing a user
   return (await reply.json()) as T;
 }
 

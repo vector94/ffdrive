@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { getJson, sendForm, sendJson } from "../api/client";
+import { getJson, onSignedOut, sendForm, sendJson } from "../api/client";
 
 const json = (body: unknown, init: ResponseInit = {}) =>
   new Response(JSON.stringify(body), { ...init, headers: { "Content-Type": "application/json", ...init.headers } });
@@ -40,4 +40,29 @@ test("sending a form posts the files as they are", async () => {
   form.append("files", new Blob(["x"]), "Talk.mp4");
   expect(await sendForm("/api/upload", form)).toEqual({ queued: ["Talk.mp4"] });
   expect(fetch).toHaveBeenCalledWith("/api/upload", expect.objectContaining({ method: "POST", body: form }));
+});
+
+test("a reply with no content, such as signing out, is undefined", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 204 })));
+  expect(await sendJson("POST", "/api/logout")).toBeUndefined();
+});
+
+test("a 401 tells the page that no one is signed in", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => json({ detail: "sign in first" }, { status: 401 })));
+  const signedOut = vi.fn();
+  const stop = onSignedOut(signedOut);
+  await expect(getJson("/api/items")).rejects.toMatchObject({ status: 401, message: "sign in first" });
+  expect(signedOut).toHaveBeenCalledTimes(1);
+  stop();
+  await expect(sendJson("DELETE", "/api/items/1")).rejects.toMatchObject({ status: 401 });
+  expect(signedOut).toHaveBeenCalledTimes(1); // no longer listening
+});
+
+test("a refusal for a role signs no one out", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => json({ detail: "only an admin can do this" }, { status: 403 })));
+  const signedOut = vi.fn();
+  const stop = onSignedOut(signedOut);
+  await expect(getJson("/api/places")).rejects.toMatchObject({ status: 403, message: "only an admin can do this" });
+  expect(signedOut).not.toHaveBeenCalled();
+  stop();
 });

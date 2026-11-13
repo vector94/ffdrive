@@ -1,18 +1,20 @@
-import { HardDrive, Library, Search, Shrink } from "lucide-react";
+import { HardDrive, Library, Search, Shrink, Users } from "lucide-react";
+import { ADMIN_VIEWS } from "../lib/route";
 
 const VIEWS = [
   { view: "library", label: "Library", Icon: Library },
   { view: "search", label: "Search", Icon: Search },
   { view: "storage", label: "Storage", Icon: HardDrive },
   { view: "cleanup", label: "Clean-up", Icon: Shrink },
+  { view: "users", label: "Users", Icon: Users },
 ] as const;
 
-/** The views that work today, and only those. */
-export function SideNav({ current }: { current: (typeof VIEWS)[number]["view"] }) {
+/** The views that work today, and only those: an admin sees them all, a user only Library and Search. */
+export function SideNav({ current, admin }: { current: (typeof VIEWS)[number]["view"]; admin: boolean }) {
   return (
     <nav aria-label="Views" className="border-b border-line bg-surface lg:w-52 lg:shrink-0 lg:border-r lg:border-b-0">
-      <ul className="flex gap-1 px-3 py-2 lg:flex-col lg:py-5">
-        {VIEWS.map(({ view, label, Icon }) => {
+      <ul className="flex flex-wrap gap-1 px-3 py-2 lg:flex-col lg:py-5">
+        {VIEWS.filter(({ view }) => admin || !ADMIN_VIEWS.has(view)).map(({ view, label, Icon }) => {
           const here = view === current;
           return (
             <li key={view}>

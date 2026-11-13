@@ -4,9 +4,8 @@ import { Field } from "../../components/Field";
 import { Message } from "../../components/Notice";
 import { Section } from "../../components/Section";
 import { count } from "../../lib/format";
-import { PRIMARY } from "../../lib/styles";
+import { INPUT, PRIMARY } from "../../lib/styles";
 
-const INPUT = "w-full rounded-md border border-line bg-surface px-3 py-2 text-[15px] placeholder:text-muted";
 // What can be chosen to upload: recordings and sound, and the files read page by page, as the server's kinds.py says
 const ACCEPTED = ["video/*", "audio/*", ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".webp",
   ".txt", ".md", ".html", ".htm", ".xhtml", ".svg", ".epub", ".xps", ".fb2", ".mobi", ".cbz", ".docx", ".pptx",
