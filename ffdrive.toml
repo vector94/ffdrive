@@ -13,3 +13,13 @@ shrink = "standard"
 # Each engine's own options go in a table of their own, such as:
 # [options.speech.faster_whisper]
 # model = "large-v3-turbo"
+#
+# The video engines are stretches (today's) and sections; the Settings page in the app chooses between them and
+# writes this file. The sections engine's options, with their defaults:
+# [options.video.sections]
+# timeline_fps = 2.0         # snapshots a second while skimming: 2.0 fast, 4.0 balanced, 6.0 thorough
+# timeline_width = 640       # skim width in pixels: 640 low memory, 960 catches small edits
+# min_stretch_s = 3.0        # seconds a slide must stay still to be captured
+# min_subhold_s = 2.0        # seconds that rescue quicker clicks inside a run of slides
+# occlusion_bridge_s = 6.0   # longest blank or glitch to bridge across
+# merge_builds = true        # true: fold bullet build-up steps into the finished slide

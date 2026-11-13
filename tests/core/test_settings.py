@@ -1,7 +1,7 @@
 """ffdrive.toml: which engine each family uses, and each engine's own options."""
 import pytest
 
-from ffdrive.core.settings import DEFAULT_ENGINES, Settings, load_settings
+from ffdrive.core.settings import DEFAULT_ENGINES, Settings, load_settings, save_settings
 
 
 def test_without_a_settings_file_every_family_uses_todays_engine(tmp_path, monkeypatch):
@@ -42,3 +42,45 @@ def test_an_option_can_be_set_without_touching_the_file(tmp_path):
     changed = settings.with_option("speech", "faster_whisper", "model", "tiny.en")
     assert changed.options_for("speech", "faster_whisper") == {"model": "tiny.en"}
     assert settings.options_for("speech", "faster_whisper") == {}  # the settings themselves stay as they were
+
+
+def test_save_settings_roundtrips_engines_and_typed_options_atomically(tmp_path):
+    target = tmp_path / "conf" / "ffdrive.toml"
+    base = Settings(dict(DEFAULT_ENGINES), {"speech": {"faster_whisper": {"model": "small.en"}}})
+    updated = (
+        base.with_engine("video", "sections")
+        .with_engine_options(
+            "video",
+            "sections",
+            {
+                "timeline_fps": 4.0,
+                "timeline_width": 960,
+                "min_stretch_s": 2.5,
+                "min_subhold_s": 1.5,
+                "occlusion_bridge_s": 5.0,
+                "merge_builds": False,
+            },
+        )
+    )
+    assert save_settings(updated, target) == target
+    assert list(target.parent.glob(".ffdrive_settings_*.toml")) == []
+
+    reloaded = load_settings(target)
+    assert reloaded.engine("video") == "sections"
+    assert reloaded.options_for("speech", "faster_whisper") == {"model": "small.en"}
+    opts = reloaded.options_for("video", "sections")
+    assert opts == {
+        "timeline_fps": 4.0,
+        "timeline_width": 960,
+        "min_stretch_s": 2.5,
+        "min_subhold_s": 1.5,
+        "occlusion_bridge_s": 5.0,
+        "merge_builds": False,
+    }
+    assert isinstance(opts["timeline_width"], int) and not isinstance(opts["timeline_width"], bool)
+    assert isinstance(opts["merge_builds"], bool)
+
+    with pytest.raises(ValueError, match="no engine family called bogus"):
+        base.with_engine("bogus", "x")
+    with pytest.raises(ValueError, match="TOML float must be finite"):
+        save_settings(base.with_option("video", "sections", "timeline_fps", float("nan")), target)

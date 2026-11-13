@@ -3216,6 +3216,102 @@
         "title": "VersionReply",
         "type": "object"
       },
+      "VideoSettingsBody": {
+        "description": "Updated video engine and `[options.video.sections]` tuning parameters.",
+        "properties": {
+          "merge_builds": {
+            "default": true,
+            "title": "Merge Builds",
+            "type": "boolean"
+          },
+          "min_stretch_s": {
+            "default": 3.0,
+            "title": "Min Stretch S",
+            "type": "number"
+          },
+          "min_subhold_s": {
+            "default": 2.0,
+            "title": "Min Subhold S",
+            "type": "number"
+          },
+          "occlusion_bridge_s": {
+            "default": 6.0,
+            "title": "Occlusion Bridge S",
+            "type": "number"
+          },
+          "timeline_fps": {
+            "default": 2.0,
+            "title": "Timeline Fps",
+            "type": "number"
+          },
+          "timeline_width": {
+            "default": 640,
+            "title": "Timeline Width",
+            "type": "integer"
+          },
+          "video_engine": {
+            "title": "Video Engine",
+            "type": "string"
+          }
+        },
+        "required": [
+          "video_engine"
+        ],
+        "title": "VideoSettingsBody",
+        "type": "object"
+      },
+      "VideoSettingsReply": {
+        "description": "Current video engine and `[options.video.sections]` tuning parameters.",
+        "properties": {
+          "available_engines": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Available Engines",
+            "type": "array"
+          },
+          "merge_builds": {
+            "title": "Merge Builds",
+            "type": "boolean"
+          },
+          "min_stretch_s": {
+            "title": "Min Stretch S",
+            "type": "number"
+          },
+          "min_subhold_s": {
+            "title": "Min Subhold S",
+            "type": "number"
+          },
+          "occlusion_bridge_s": {
+            "title": "Occlusion Bridge S",
+            "type": "number"
+          },
+          "timeline_fps": {
+            "title": "Timeline Fps",
+            "type": "number"
+          },
+          "timeline_width": {
+            "title": "Timeline Width",
+            "type": "integer"
+          },
+          "video_engine": {
+            "title": "Video Engine",
+            "type": "string"
+          }
+        },
+        "required": [
+          "video_engine",
+          "available_engines",
+          "timeline_fps",
+          "timeline_width",
+          "min_stretch_s",
+          "min_subhold_s",
+          "occlusion_bridge_s",
+          "merge_builds"
+        ],
+        "title": "VideoSettingsReply",
+        "type": "object"
+      },
       "WordToken": {
         "properties": {
           "number": {
@@ -4525,6 +4621,60 @@
           }
         },
         "summary": "Search Route"
+      }
+    },
+    "/api/settings/video": {
+      "get": {
+        "operationId": "get_video_settings_api_settings_video_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoSettingsReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Video Settings"
+      },
+      "put": {
+        "operationId": "put_video_settings_api_settings_video_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VideoSettingsBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoSettingsReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Video Settings"
       }
     },
     "/api/slides/{slide_id}/image": {

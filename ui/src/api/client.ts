@@ -42,6 +42,8 @@ export type DuplicateProposalsReply = Shapes["DuplicateProposalsReply"];
 export type BinReply = Shapes["BinReply"];
 export type BinEntryReply = Shapes["BinEntryReply"];
 export type BinDays = Shapes["BinDays"];
+export type VideoSettingsReply = Shapes["VideoSettingsReply"];
+export type VideoSettingsBody = Shapes["VideoSettingsBody"];
 
 /** A failed call: the HTTP status (0 when the server cannot be reached) and the server's own message. */
 export class ApiError extends Error {

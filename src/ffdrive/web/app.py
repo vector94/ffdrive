@@ -23,6 +23,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from ffdrive.core import db
 from ffdrive.core.catalogue import Catalogue, SourceInUseError
+from ffdrive.core.settings import SETTINGS_FILE, default_settings_path
 from ffdrive.search.ask import answer_question, log_search, question_trace
 from ffdrive.cleanup.propose import refresh_proposals
 from ffdrive.search.vectors import meaning_status
@@ -42,6 +43,7 @@ from ffdrive.storage.tree import folder_files, place_trees
 from ffdrive.processing.versions import diff_versions, related_to, version_order
 from ffdrive.web.cleanup import CleanupRunner, cleanup_router
 from ffdrive.web.jobs import JobQueue, find_files
+from ffdrive.web.video_settings import video_settings_router
 from ffdrive.engines import Engines, configured
 from ffdrive.web.schemas import (AddReply, AskReply, AskRequest, DeleteReply, Document, DuplicateGroupReply,
                                  FileLeafReply, ForgetReply, Health, JobReply, LibraryItem, LogEntry, PlaceTotals,
@@ -64,7 +66,8 @@ class ScanRequest(BaseModel):
 
 
 def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None, database_url: str | None = None,
-               principals: frozenset[str] = frozenset({"*"}), cleanup_every_s: float = 60.0) -> FastAPI:
+               principals: frozenset[str] = frozenset({"*"}), cleanup_every_s: float = 60.0,
+               settings_path: Path | None = None) -> FastAPI:
     """The app, with `engines`, else those ffdrive.toml chooses. A search part given as None is off: with no search
     model (engines.embeddings), processing has no index step; with no answer models (engines.answers), a question gets
     the passages found and why there is no answer; with no search index (engines.search_index), nothing keeps it in
@@ -73,6 +76,14 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
     carried out every `cleanup_every_s` seconds."""
     principals = frozenset(principals) | {"*"}
     data_dir, out_dir = Path(data_dir).resolve(), Path(out_dir).resolve()
+    if settings_path is not None:
+        resolved_settings_path = Path(settings_path).resolve()
+    elif os.environ.get("FFDRIVE_SETTINGS"):
+        resolved_settings_path = Path(os.environ["FFDRIVE_SETTINGS"]).resolve()
+    elif engines is not None:
+        resolved_settings_path = data_dir / SETTINGS_FILE
+    else:
+        resolved_settings_path = default_settings_path().resolve()
     engines = engines or configured()
     engines.check()  # an engine named in ffdrive.toml that has no folder stops the app at once
     embedder = engines.embeddings
@@ -121,6 +132,7 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
             cat.close()
 
     app.include_router(cleanup_router(catalogue, data_dir, engines.shrink))
+    app.include_router(video_settings_router(jobs, resolved_settings_path))
 
     @app.exception_handler(db.DatabaseUnavailable)
     def database_unavailable(request: Request, error: db.DatabaseUnavailable) -> JSONResponse:

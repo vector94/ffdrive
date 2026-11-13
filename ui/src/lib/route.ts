@@ -1,13 +1,14 @@
 import { useMemo, useSyncExternalStore } from "react";
 
 /** Where the page is, from the address's hash: #/library (the default), #/search (?q=<what to search for>),
- * #/storage, #/cleanup, and a file in the library: #/library/<id>, at a time (?t=<seconds>), at a page (?page=<n>) or
- * compared with another version (?compare=<id>). */
+ * #/storage, #/cleanup, #/settings, and a file in the library: #/library/<id>, at a time (?t=<seconds>), at a page
+ * (?page=<n>) or compared with another version (?compare=<id>). */
 export type Route =
   | { view: "library" }
   | { view: "search"; q: string | null }
   | { view: "storage" }
   | { view: "cleanup" }
+  | { view: "settings" }
   | { view: "item"; id: number; t: number | null; page: number | null; compare: number | null };
 
 export function parseRoute(hash: string): Route {
@@ -18,6 +19,7 @@ export function parseRoute(hash: string): Route {
     return { view: "search", q: q?.trim() ? q : null };
   }
   if (path === "/cleanup") return { view: "cleanup" };
+  if (path === "/settings") return { view: "settings" };
   const item = /^\/library\/(\d+)$/.exec(path);
   if (item) {
     const params = new URLSearchParams(query);

@@ -9,6 +9,7 @@ import { usePolling } from "./lib/usePolling";
 import { CleanupView } from "./views/CleanupView";
 import { LibraryView } from "./views/LibraryView";
 import { SearchView } from "./views/SearchView";
+import { SettingsView } from "./views/SettingsView";
 import { StorageView } from "./views/StorageView";
 import { ViewerView } from "./views/viewer/ViewerView";
 
@@ -33,6 +34,8 @@ export default function App() {
               <SearchView q={route.q} health={health.data} />
             ) : route.view === "cleanup" ? (
               <CleanupView />
+            ) : route.view === "settings" ? (
+              <SettingsView />
             ) : route.view === "item" ? (
               <ViewerView key={route.id} id={route.id} t={route.t} page={route.page} compare={route.compare} />
             ) : (

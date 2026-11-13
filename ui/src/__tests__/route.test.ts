@@ -29,3 +29,7 @@ test("search has its own view, and runs what the address says", () => {
 test("storage has its own view", () => {
   expect(parseRoute("#/storage")).toEqual({ view: "storage" });
 });
+
+test("settings has its own view", () => {
+  expect(parseRoute("#/settings")).toEqual({ view: "settings" });
+});
