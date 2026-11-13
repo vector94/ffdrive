@@ -73,6 +73,8 @@ def main(argv: list[str] | None = None) -> int:
             status = _forget(catalogue, args.name)
         elif args.command == "place-access":
             status = _place_access(catalogue, args.name, args.principals)
+        elif args.command == "access-log":
+            status = _access_log(catalogue, args.path)
         elif args.command == "index":
             status = _index(catalogue, args.data)
         elif args.command == "cleanup":
@@ -140,6 +142,11 @@ def _parser() -> argparse.ArgumentParser:
     access = commands.add_parser("place-access", help="say who may open the files in a place, in search and answers")
     access.add_argument("name", metavar="NAME", help="the place's name; \"Added in the app\" for files added in the app")
     access.add_argument("principals", nargs="+", metavar="PRINCIPAL", help="who may open them; * for everyone")
+    access_log = commands.add_parser(
+        "access-log",
+        help="import a storage system's access log (CSV with path and time columns; user is optional and not kept)",
+    )
+    access_log.add_argument("path", type=Path, metavar="PATH")
     search = commands.add_parser("search", help="find passages in the processed files by their words and meaning")
     search.add_argument("words", nargs="+", metavar="WORD")
     search.add_argument("--principal", action="append", default=[],
@@ -520,6 +527,26 @@ def _place_access(catalogue: Catalogue, name: str, principals: list[str]) -> int
         return 1
     print(f"{name}: open to {', '.join(sorted(set(principals)))}; {touched} file{'' if touched == 1 else 's'} "
           f"affected.")
+    return 0
+
+
+def _access_log(catalogue: Catalogue, path: Path) -> int:
+    from datetime import UTC, datetime
+
+    from ffdrive.cleanup.propose import refresh_proposals
+    from ffdrive.storage.importance import AccessLogRefused, import_access_log
+
+    try:
+        with path.open(encoding="utf-8-sig", newline="") as log:
+            report = import_access_log(catalogue, log)
+    except UnicodeDecodeError:
+        print("the log is not text in UTF-8", file=sys.stderr)
+        return 1
+    except (AccessLogRefused, OSError) as e:
+        print(e, file=sys.stderr)
+        return 1
+    refresh_proposals(catalogue, datetime.now(UTC))
+    print(report.summary())
     return 0
 
 

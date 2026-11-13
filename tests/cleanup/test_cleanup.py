@@ -20,6 +20,7 @@ from ffdrive.cleanup.marks import Marks, Proposal
 from ffdrive.core.probe import video_size
 from ffdrive.cleanup.propose import (MarkRefused, admin_proposal, change_mark, find_proposals, mark_choices,
                                        refresh_proposals, replacement_level)
+from ffdrive.cleanup.rules import set_cleanup_rules
 from ffdrive.cleanup.stats import StageStats, cleanup_stats
 from ffdrive.cli import main
 from ffdrive.processing.documents import process_document
@@ -138,11 +139,11 @@ def test_proposals_are_grouped_duplicates_by_size_then_copies_downgrades_by_size
             shutil.copy2(team / name, home / f"{Path(name).stem} ({n}).txt")
     photo(team / "wide.png", size=(2400, 1800))
     photo(team / "square.png", size=(1600, 1600))
+    aged(team / "wide.png", team / "square.png")
     (team / "b.txt").touch()
     (team / "a.txt").touch()
     scan_place(cat, team, name="Team site", kind="shared_site")
     scan_place(cat, home, name="Personal drive", kind="personal_drive")
-    rated(cat, 0.1)
     refresh_proposals(cat, NOW, large_bytes=EVERY_SIZE)
     groups = proposal_groups(cat)
     assert [(g.keep_path.name, g.keep_place, g.size_bytes, g.files, g.freed_bytes) for g in groups.duplicates] == [
@@ -216,6 +217,31 @@ def test_a_decline_without_ask_again_still_holds_back_only_the_same_thing_for_th
     shutil.copy2(samples.pdf, home / "empty.txt")
     scan_place(cat, home, name="Personal drive")
     assert refresh_proposals(cat, NOW).added == 1
+
+
+def test_a_large_old_pdf_nobody_opens_is_proposed_for_shrinking_until_people_open_it(cat, tmp_path):
+    from ffdrive.storage.importance import import_access_log
+
+    pic = photo(tmp_path / "pic.png", size=(2000, 1600))
+    team = tmp_path / "team"
+    team.mkdir()
+    pdf = pdf_with_picture(team / "Report.pdf", pic)
+    set_cleanup_rules(cat, large_bytes={"pdf": 1})
+    aged(pdf)
+    scan_place(cat, team, name="Team site", kind="shared_site")
+    refresh_proposals(cat, NOW)
+
+    [mark] = Marks(cat).all(("proposed",))
+    assert mark.why == "large"
+    assert "of low importance" in mark.reason
+
+    scanned_path = str(pdf.resolve())
+    lines = ["path,time\n"] + [
+        f"{scanned_path},{(NOW - timedelta(days=1) + timedelta(hours=h)).isoformat()}\n" for h in range(6)
+    ]
+    import_access_log(cat, lines)
+    refresh_proposals(cat, NOW)
+    assert Marks(cat).get(mark.id).status == "withdrawn"
 
 
 # --- the admin's own marks ----------------------------------------------------------------------------
@@ -304,8 +330,8 @@ def test_the_admin_changes_a_shrink_to_a_smaller_size_but_never_to_deleting_the_
     team = tmp_path / "team"
     team.mkdir()
     photo(team / "site.png", size=(2000, 1600))
+    aged(team / "site.png")
     scan_place(cat, team, name="Team site", kind="shared_site")
-    rated(cat, 0.1)
     refresh_proposals(cat, NOW, large_bytes=EVERY_SIZE)
     [mark] = Marks(cat).all(("proposed",))
     assert mark.what == "shrink to 1440p"
@@ -371,9 +397,9 @@ def proposed(cat, samples, tmp_path):
     team = place_with(tmp_path / "team", samples.pdf)
     home = place_with(tmp_path / "home", samples.pdf_copy)
     video(home / "talk.mp4", size="1280x720", seconds=2)
+    aged(home / "talk.mp4")
     scan_place(cat, team, name="Team site", kind="shared_site")
     scan_place(cat, home, name="Personal drive", kind="personal_drive")
-    rated(cat, 0.2)
     refresh_proposals(cat, NOW, large_bytes=EVERY_SIZE)
     return {m.action: m for m in Marks(cat).all(("proposed",))}
 
@@ -530,8 +556,8 @@ def test_level_c_makes_a_video_a_picture_and_a_pdf_smaller_in_their_place(cat, t
     snapshot = photo(team / "photo.png")
     report = pdf_with_picture(team / "report.pdf", picture(tmp_path / "inside.png", size=(3840, 2160)))
     before = {path.name: path.stat().st_size for path in (talk, snapshot, report)}
+    aged(talk, snapshot, report)
     scan_place(cat, team, name="Team site", kind="shared_site")
-    rated(cat, 0.2)
     refresh_proposals(cat, NOW, large_bytes=EVERY_SIZE)
     approve(cat, [m.id for m in Marks(cat).all(("proposed",))], "anna", NOW)
     done = run_due(cat, tmp_path / "data", NOW + timedelta(days=30), "anna")
@@ -550,8 +576,8 @@ def test_a_smaller_version_that_is_not_smaller_leaves_the_file_as_it_was(cat, tm
     team.mkdir()
     photo = picture(team / "photo.jpg", size=(3000, 2000), quality=5)
     before = photo.read_bytes()
+    aged(photo)
     scan_place(cat, team, name="Team site", kind="shared_site")
-    rated(cat, 0.2)
     refresh_proposals(cat, NOW, large_bytes=EVERY_SIZE)
     approve(cat, [m.id for m in Marks(cat).all(("proposed",))], "anna", NOW)
     [mark] = run_due(cat, tmp_path / "data", NOW + timedelta(days=30), "anna")

@@ -34,6 +34,7 @@ from ffdrive.search.search import SearchFilters, SearchUnavailable, search_piece
 from ffdrive.search.outbox import IndexWorker
 from ffdrive.storage.browse import BrowseRefused, browse_path, inspect_path
 from ffdrive.storage.duplicates import find_duplicates
+from ffdrive.storage.importance import record_opening
 from ffdrive.storage.near_duplicates import NearDuplicatePair, find_near_duplicates
 from ffdrive.processing.subclips import SubclipRecord, list_subclips, refresh_subclips
 from ffdrive.storage.inventory import Inventory, PlaceRefused, ScanRunningError, UnknownPlaceError
@@ -315,6 +316,7 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
             kind = cat.source(item_id).kind
         except KeyError:
             raise HTTPException(404, "not in the library") from None
+        record_opening(cat, item_id, datetime.now(UTC))
         document = deck_document(cat, item_id) if kind in PAGED_KINDS else recording_document(cat, item_id)
         return document | {"item": item_row(cat, item_id, out_dir)}  # for the viewer's header
 

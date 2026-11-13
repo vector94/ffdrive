@@ -136,3 +136,33 @@ test("the rules say who changed them last", async () => {
   render(<SettingsView />);
   expect(await screen.findByText("Last changed by admin on 13 Nov 2026")).toBeInTheDocument();
 });
+
+test("the access log section imports a file and says what it recorded", async () => {
+  serve((url, init) => {
+    if (url.pathname === "/api/settings" && (!init?.method || init.method === "GET")) return { body: SETTINGS };
+    if (url.pathname === "/api/cleanup/important") return { body: [] };
+    if (url.pathname === "/api/settings/access-log" && init?.method === "POST") {
+      return {
+        body: {
+          lines: 3,
+          recorded: 2,
+          repeated: 0,
+          unknown: 1,
+          unknown_examples: ["/elsewhere/x.pdf"],
+        },
+      };
+    }
+    return undefined;
+  });
+
+  const user = userEvent.setup();
+  render(<SettingsView />);
+  const input = await screen.findByLabelText("Access log (CSV)");
+  await user.upload(input, new File(["path,time\n/a,2026-11-10T09:00:00Z\n"], "audit.csv", { type: "text/csv" }));
+  await user.click(screen.getByRole("button", { name: "Import" }));
+  expect(
+    await screen.findByText(
+      "Read 3 lines: 2 openings recorded, 0 already known, 1 for files not scanned, such as /elsewhere/x.pdf.",
+    ),
+  ).toBeInTheDocument();
+});

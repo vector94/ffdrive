@@ -896,3 +896,51 @@ def test_the_rules_say_which_admin_changed_them_last(client):
     again = client.get("/api/settings").json()["rules"]
     assert again["changed_by"] == "admin"
     assert again["changed_at"] == saved["changed_at"]
+
+
+def test_opening_an_item_in_the_viewer_records_one_opening_for_its_scanned_copy(client, cat, samples, tmp_path):
+    team = place_with(tmp_path / "team", samples.pdf)
+    assert client.post("/api/scan", json={"path": str(team), "name": "Team site", "kind": "shared_site"}).status_code == 200
+    assert client.post("/api/add", json={"path": str(samples.pdf)}).status_code == 200
+    wait(client)
+    item_id = items(client, "pdf")[0]["id"]
+    assert client.get(f"/api/items/{item_id}").status_code == 200
+    assert client.get(f"/api/items/{item_id}").status_code == 200
+
+    rows = cat.connection.execute(
+        "SELECT f.path, o.source FROM file_openings o JOIN files f ON f.id = o.file_id"
+    ).fetchall()
+    assert rows == [(str((team / "Roadmap.pdf").resolve()), "viewer")]
+
+
+def test_the_access_log_import_answers_its_counts_and_refuses_a_bad_log(client, samples, tmp_path):
+    team = place_with(tmp_path / "team", samples.pdf)
+    assert client.post("/api/scan", json={"path": str(team), "name": "Team site", "kind": "shared_site"}).status_code == 200
+    scanned_path = str((team / "Roadmap.pdf").resolve())
+    csv_body = (
+        f"path,time\n{scanned_path},2026-11-10T09:00:00Z\n{scanned_path},2026-11-11T09:00:00Z\n"
+        "/elsewhere/x.pdf,2026-11-11T10:00:00Z\n"
+    ).encode("utf-8")
+
+    ok = client.post("/api/settings/access-log", files={"log": ("audit.csv", csv_body, "text/csv")})
+    assert ok.status_code == 200
+    assert ok.json() == {
+        "lines": 3,
+        "recorded": 2,
+        "repeated": 0,
+        "unknown": 1,
+        "unknown_examples": ["/elsewhere/x.pdf"],
+    }
+
+    bad = client.post("/api/settings/access-log", files={"log": ("audit.csv", b"foo,bar\n", "text/csv")})
+    assert bad.status_code == 422
+    assert bad.json()["detail"] == (
+        "the log needs a first line naming its columns, with path and time; user may be there too"
+    )
+
+    binary = client.post("/api/settings/access-log", files={"log": ("audit.csv", b"\x80\x81", "text/csv")})
+    assert binary.status_code == 422
+    assert binary.json()["detail"] == "the log is not text in UTF-8"
+
+    user_client = signed_in(TestClient(client.app, base_url=LOCAL), name="user", role="user")
+    assert user_client.post("/api/settings/access-log", files={"log": ("audit.csv", csv_body, "text/csv")}).status_code == 403

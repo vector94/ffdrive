@@ -13,6 +13,7 @@ from ffdrive.cleanup.marks import KEPT, REPLACING, Mark, Marks, Proposal, descri
 from ffdrive.cleanup.measure import STEPS, pdf_pictures, picture_size, step_below
 from ffdrive.cleanup.rules import CleanupRules, cleanup_rules, is_protected_important
 from ffdrive.storage.duplicates import find_duplicates
+from ffdrive.storage.importance import update_importance
 from ffdrive.storage.inventory import Inventory
 from ffdrive.core.kinds import content_kind
 from ffdrive.storage.large import LARGE_BYTES, MEDIA_INFO_VERSION, is_large
@@ -119,6 +120,7 @@ def refresh_proposals(catalogue: Catalogue, now: datetime, unchanged_days: int |
     withdraw those that no longer hold. The admin's own marks, approved marks and things declined before are left
     alone."""
     marks = Marks(catalogue)
+    update_importance(catalogue, now)
     active_rules = cleanup_rules(catalogue)
     proposals = find_proposals(catalogue, now, unchanged_days, large_bytes, rules=active_rules)
     added = updated = withdrawn = 0

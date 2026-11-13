@@ -6,13 +6,14 @@ from collections.abc import Callable, Iterator
 from dataclasses import asdict
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, UploadFile
 from pydantic import BaseModel
 
 from ffdrive.cleanup.bin import bin_days
 from ffdrive.cleanup.propose import refresh_proposals
 from ffdrive.cleanup.rules import CleanupRules, cleanup_rules, preview_rules, set_cleanup_rules, validate_rules
 from ffdrive.core.catalogue import Catalogue
+from ffdrive.storage.importance import AccessLogRefused, import_access_log
 from ffdrive.storage.inventory import Inventory, UnknownPlaceError
 from ffdrive.web.cleanup import BinDays, Me
 
@@ -66,6 +67,14 @@ class SettingsReply(BaseModel):
     rules: RulesReply
     bin_days: BinDays
     places: list[PlaceAccessReply]
+
+
+class AccessLogReply(BaseModel):
+    lines: int
+    recorded: int
+    repeated: int
+    unknown: int
+    unknown_examples: list[str]
 
 
 def _rules_reply(rules: CleanupRules) -> dict:
@@ -156,5 +165,18 @@ def settings_router(catalogue: Callable[[], Iterator[Catalogue]]) -> APIRouter:
             "principals": sorted(set(cleaned)),
             "affected_contents": affected,
         }
+
+    @router.post("/access-log", response_model=AccessLogReply)
+    def post_access_log(log: UploadFile, cat: Catalogue = Depends(catalogue)):
+        try:
+            text = log.file.read().decode("utf-8-sig")
+        except UnicodeDecodeError:
+            raise HTTPException(422, "the log is not text in UTF-8") from None
+        try:
+            report = import_access_log(cat, text.splitlines())
+        except AccessLogRefused as refused:
+            raise HTTPException(422, str(refused)) from None
+        refresh_proposals(cat, datetime.now(UTC))
+        return asdict(report)
 
     return router

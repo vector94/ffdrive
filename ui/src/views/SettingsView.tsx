@@ -11,6 +11,7 @@ import { announceChange, useChanges } from "../lib/changes";
 import { count, day, size } from "../lib/format";
 import { PRIMARY, SECONDARY } from "../lib/styles";
 import { usePolling } from "../lib/usePolling";
+import { AccessLogsSection } from "./settings/AccessLogs";
 import { VideoSettings } from "./settings/VideoSettings";
 
 type Said = { text: string; problem: boolean } | null;
@@ -51,6 +52,7 @@ export function SettingsView() {
       ) : (
         <>
           <RulesSection key={rulesKey} rules={settings.data.rules} places={settings.data.places} />
+          <AccessLogsSection />
           <ImportantFilesSection locked={locked.data ?? []} error={locked.error} />
           <PlacesAccessSection places={settings.data.places} />
         </>

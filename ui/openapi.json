@@ -1,6 +1,42 @@
 {
   "components": {
     "schemas": {
+      "AccessLogReply": {
+        "properties": {
+          "lines": {
+            "title": "Lines",
+            "type": "integer"
+          },
+          "recorded": {
+            "title": "Recorded",
+            "type": "integer"
+          },
+          "repeated": {
+            "title": "Repeated",
+            "type": "integer"
+          },
+          "unknown": {
+            "title": "Unknown",
+            "type": "integer"
+          },
+          "unknown_examples": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unknown Examples",
+            "type": "array"
+          }
+        },
+        "required": [
+          "lines",
+          "recorded",
+          "repeated",
+          "unknown",
+          "unknown_examples"
+        ],
+        "title": "AccessLogReply",
+        "type": "object"
+      },
       "AddReply": {
         "properties": {
           "queued": {
@@ -364,6 +400,20 @@
           "days"
         ],
         "title": "BinReply",
+        "type": "object"
+      },
+      "Body_post_access_log_api_settings_access_log_post": {
+        "properties": {
+          "log": {
+            "contentMediaType": "application/octet-stream",
+            "title": "Log",
+            "type": "string"
+          }
+        },
+        "required": [
+          "log"
+        ],
+        "title": "Body_post_access_log_api_settings_access_log_post",
         "type": "object"
       },
       "Body_upload_api_upload_post": {
@@ -7098,6 +7148,44 @@
           }
         },
         "summary": "Get Settings"
+      }
+    },
+    "/api/settings/access-log": {
+      "post": {
+        "operationId": "post_access_log_api_settings_access_log_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_post_access_log_api_settings_access_log_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessLogReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Access Log"
       }
     },
     "/api/settings/places-access": {

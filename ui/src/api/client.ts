@@ -68,6 +68,7 @@ export type RulesReply = Shapes["RulesReply"];
 export type RulesPreviewReply = Shapes["RulesPreviewReply"];
 export type PlaceAccessReply = Shapes["PlaceAccessReply"];
 export type PlaceAccessUpdatedReply = Shapes["PlaceAccessUpdatedReply"];
+export type AccessLogReply = Shapes["AccessLogReply"];
 export type ExportSummaryReply = Shapes["ExportSummaryReply"];
 export type PersonaOptionReply = Shapes["PersonaOptionReply"];
 export type DemoPersonaReply = Shapes["DemoPersonaReply"];

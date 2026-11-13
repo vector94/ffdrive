@@ -874,6 +874,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/access-log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Access Log */
+        post: operations["post_access_log_api_settings_access_log_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/settings/places-access": {
         parameters: {
             query?: never;
@@ -1118,6 +1135,19 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AccessLogReply */
+        AccessLogReply: {
+            /** Lines */
+            lines: number;
+            /** Recorded */
+            recorded: number;
+            /** Repeated */
+            repeated: number;
+            /** Unknown */
+            unknown: number;
+            /** Unknown Examples */
+            unknown_examples: string[];
+        };
         /** AddReply */
         AddReply: {
             /** Queued */
@@ -1241,6 +1271,11 @@ export interface components {
             files: components["schemas"]["BinEntryReply"][];
             /** Held Bytes */
             held_bytes: number;
+        };
+        /** Body_post_access_log_api_settings_access_log_post */
+        Body_post_access_log_api_settings_access_log_post: {
+            /** Log */
+            log: string;
         };
         /** Body_upload_api_upload_post */
         Body_upload_api_upload_post: {
@@ -4413,6 +4448,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SettingsReply"];
+                };
+            };
+        };
+    };
+    post_access_log_api_settings_access_log_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_post_access_log_api_settings_access_log_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessLogReply"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

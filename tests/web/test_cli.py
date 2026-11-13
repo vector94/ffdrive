@@ -438,3 +438,19 @@ def test_the_app_says_how_to_make_an_admin_while_there_is_none(db, cat, tmp_path
     add_user(cat.connection, "Ada", "correct horse", "admin")
     assert main(command) == 0
     assert NO_ADMIN not in capsys.readouterr().err
+
+
+def test_access_log_prints_what_it_recorded(db, tmp_path, capsys):
+    log = tmp_path / "audit.csv"
+    log.write_text("path,time\n/elsewhere/x.pdf,2026-11-10T09:00:00Z\n", encoding="utf-8")
+    assert main(["access-log", str(log)]) == 0
+    assert capsys.readouterr().out == (
+        "Read 1 line: 0 openings recorded, 0 already known, 1 for files not scanned, such as /elsewhere/x.pdf.\n"
+    )
+
+    bad = tmp_path / "bad.csv"
+    bad.write_text("wrong,columns\n", encoding="utf-8")
+    assert main(["access-log", str(bad)]) == 1
+    assert capsys.readouterr().err == (
+        "the log needs a first line naming its columns, with path and time; user may be there too\n"
+    )

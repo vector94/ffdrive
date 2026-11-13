@@ -119,9 +119,9 @@ def test_a_file_made_smaller_in_its_place_keeps_its_original_in_the_bin(cat, tmp
     team = tmp_path / "team"
     team.mkdir()
     site = photo(team / "site.png", size=(2000, 1600))
+    aged(site)
     original = sha256_of(site)
     scan_place(cat, team, name="Team site", kind="shared_site")
-    rated(cat, 0.1)
     refresh_proposals(cat, NOW, large_bytes=EVERY_SIZE)
     approve(cat, [m.id for m in Marks(cat).all(("proposed",))], "anna", NOW)
     [done] = run_due(cat, tmp_path / "data", DAY_30, "anna")
@@ -165,9 +165,9 @@ def test_a_file_made_smaller_is_restored_as_it_was(cat, tmp_path):
     team = tmp_path / "team"
     team.mkdir()
     site = photo(team / "site.png", size=(2000, 1600))
+    aged(site)
     before = site.read_bytes()
     scan_place(cat, team, name="Team site", kind="shared_site")
-    rated(cat, 0.1)
     refresh_proposals(cat, NOW, large_bytes=EVERY_SIZE)
     approve(cat, [m.id for m in Marks(cat).all(("proposed",))], "anna", NOW)
     [done] = run_due(cat, tmp_path / "data", DAY_30, "anna")
@@ -194,9 +194,9 @@ def test_only_what_is_in_the_bin_can_be_restored(cat, copies, tmp_path):
 def test_the_bin_keeps_a_copy_30_days_and_a_replaced_original_90_then_purges_them(cat, copies, tmp_path):
     team = tmp_path / "team"
     site = photo(team / "site.png", size=(2000, 1600))
+    aged(site)
     kept, copy, done = binned(cat, copies, tmp_path)
     scan_place(cat, team, name="Team site")
-    rated(cat, 0.1, "site.png")
     refresh_proposals(cat, DAY_7, large_bytes=EVERY_SIZE)
     shrink = next(m for m in Marks(cat).all(("proposed",)) if m.path.name == "site.png")
     approve(cat, [shrink.id], "anna", DAY_7, due_at=DAY_7)
