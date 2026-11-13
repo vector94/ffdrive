@@ -45,9 +45,10 @@ export function CleanupView() {
 
   const all = marks.data ?? [];
   const duplicates = groups.data?.duplicates ?? [];
+  const subclips = groups.data?.subclips ?? [];
   const downgrades = groups.data?.downgrades ?? [];
   const empty = groups.data?.empty ?? [];
-  const proposed = [...duplicates.flatMap((group) => group.copies), ...downgrades, ...empty];
+  const proposed = [...duplicates.flatMap((group) => group.copies), ...subclips, ...downgrades, ...empty];
   const waiting = all.filter((mark) => mark.status === "approved");
   const finished = all.filter((mark) => mark.status !== "proposed" && mark.status !== "approved");
   const done = all.filter((mark) => mark.status === "done");
@@ -150,6 +151,17 @@ export function CleanupView() {
                 </ul>
               )}
             </Group>
+            {subclips.length > 0 && (
+              <Group title="Video sub-clips" note="Shorter cuts contained in a verified longer recording; a timestamped pointer takes their place.">
+                <ul className="grid gap-3">
+                  {subclips.map((mark) => (
+                    <Mark key={mark.id} mark={mark} heading="h4" onMarkImportant={markImportant}>
+                      <Tick mark={mark} unticked={unticked} toggle={toggle} />
+                    </Mark>
+                  ))}
+                </ul>
+              </Group>
+            )}
             <Group title="Downgrades" note="The largest files first.">
               {!downgrades.length ? <p className="text-muted">No downgrades.</p> : (
                 <ul className="grid gap-3">
@@ -473,6 +485,11 @@ function Mark({ mark, heading: Heading = "h3", changeable = false, onMarkImporta
         <p className="text-sm text-muted">{`${mark.place_name} · ${size(mark.size_bytes)} · ${mark.status === "approved" && mark.due_at
           ? `on ${day(mark.due_at)}` : STATES[mark.status]}${mark.changed_by ? ` · changed by ${mark.changed_by}` : ""}`}</p>
         <p className="mt-1 text-sm">{`Why: ${mark.reason}.`}</p>
+        {mark.why === "subclip" && mark.keep_offset_s != null && mark.keep_end_s != null && (
+          <p className="text-sm font-medium text-cobalt tabular-nums">
+            {`Parent window: ${clock(mark.keep_offset_s)}–${clock(mark.keep_end_s)}${mark.keep_path ? ` in ${base(mark.keep_path)}` : ""}`}
+          </p>
+        )}
         <p className="text-sm">{mark.effects}</p>
         {mark.outcome && <p className={`mt-1 text-sm ${mark.status === "failed" ? "text-bad" : ""}`}>{capital(mark.outcome)}.</p>}
         {mark.status === "proposed" && (changeable || onMarkImportant) && (changing
@@ -770,4 +787,14 @@ const bytesOf = (marks: MarkReply[]) => marks.reduce((sum, mark) => sum + mark.f
 function freed(marks: MarkReply[]): string {
   const total = bytesOf(marks);
   return `${marks.some((mark) => mark.freed_estimated) && total > 0 ? "about " : ""}${size(total)}`;
+}
+
+function clock(seconds: number): string {
+  const total = Math.max(0, Math.round(seconds));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  return h > 0
+    ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`
+    : `${m}:${String(s).padStart(2, "0")}`;
 }

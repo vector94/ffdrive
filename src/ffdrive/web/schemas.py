@@ -110,6 +110,48 @@ class DuplicateGroupReply(BaseModel):
     differs_in: list[str]  # the fields the content fingerprint leaves out whose values differ between the copies
 
 
+class SubclipReply(BaseModel):
+    child_content_id: int
+    parent_content_id: int
+    child: CopyReply
+    parent: CopyReply
+    child_size_bytes: int
+    parent_size_bytes: int
+    child_duration_s: float
+    parent_duration_s: float
+    offset_s: float
+    end_s: float
+    matched_share: float
+    audio_coverage: float
+    visual_coverage: float
+    max_unmatched_s: float
+    quality_ok: bool
+    extraction_verified: bool
+    ready_to_clean: bool
+    block_reason: str | None
+
+
+class NearDuplicateReply(BaseModel):
+    older_content_id: int
+    newer_content_id: int
+    older: CopyReply
+    newer: CopyReply
+    older_size_bytes: int
+    newer_size_bytes: int
+    older_revision: str | None
+    newer_revision: str | None
+    doc_number: str | None
+    older_slides: int
+    newer_slides: int
+    shared_slides: int
+    added_slides: int
+    changed_slides: int
+    removed_slides: int
+    similarity: float
+    in_library: bool
+    summary: str
+
+
 class FileSavingReply(BaseModel):
     path: str
     place_name: str

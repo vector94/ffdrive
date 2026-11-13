@@ -30,6 +30,7 @@ class CleanupRules:
     large_bytes: dict[str, int] = field(default_factory=lambda: dict(LARGE_BYTES))
     protected_places: tuple[str, ...] = ()
     important_globs: tuple[str, ...] = ()
+    auto_approve_subclips: bool = True
 
 
 @dataclass(frozen=True)
@@ -51,12 +52,14 @@ def cleanup_rules(catalogue: Catalogue) -> CleanupRules:
         large_bytes=large,
         protected_places=tuple(raw.get("protected_places") or ()),
         important_globs=tuple(raw.get("important_globs") or ()),
+        auto_approve_subclips=bool(raw.get("auto_approve_subclips", True)),
     )
 
 
 def validate_rules(*, unchanged_days: int, leave_alone_from: float, large_bytes: dict[str, int],
                    protected_places: list[str] | tuple[str, ...],
-                   important_globs: list[str] | tuple[str, ...]) -> CleanupRules:
+                   important_globs: list[str] | tuple[str, ...],
+                   auto_approve_subclips: bool = True) -> CleanupRules:
     if not (1 <= unchanged_days <= 36500):
         raise ValueError("unchanged_days must be between 1 and 36500 days")
     if not (0.0 <= leave_alone_from <= 1.0):
@@ -76,13 +79,15 @@ def validate_rules(*, unchanged_days: int, leave_alone_from: float, large_bytes:
         large_bytes=merged_large,
         protected_places=places,
         important_globs=globs,
+        auto_approve_subclips=bool(auto_approve_subclips),
     )
 
 
 def set_cleanup_rules(catalogue: Catalogue, *, unchanged_days: int | None = None,
                       leave_alone_from: float | None = None, large_bytes: dict[str, int] | None = None,
                       protected_places: list[str] | None = None,
-                      important_globs: list[str] | None = None) -> CleanupRules:
+                      important_globs: list[str] | None = None,
+                      auto_approve_subclips: bool | None = None) -> CleanupRules:
     current = cleanup_rules(catalogue)
     updated = validate_rules(
         unchanged_days=current.unchanged_days if unchanged_days is None else unchanged_days,
@@ -90,6 +95,9 @@ def set_cleanup_rules(catalogue: Catalogue, *, unchanged_days: int | None = None
         large_bytes=current.large_bytes if large_bytes is None else (dict(current.large_bytes) | large_bytes),
         protected_places=current.protected_places if protected_places is None else protected_places,
         important_globs=current.important_globs if important_globs is None else important_globs,
+        auto_approve_subclips=(
+            current.auto_approve_subclips if auto_approve_subclips is None else auto_approve_subclips
+        ),
     )
     payload = {
         "unchanged_days": updated.unchanged_days,
@@ -97,6 +105,7 @@ def set_cleanup_rules(catalogue: Catalogue, *, unchanged_days: int | None = None
         "large_bytes": updated.large_bytes,
         "protected_places": list(updated.protected_places),
         "important_globs": list(updated.important_globs),
+        "auto_approve_subclips": updated.auto_approve_subclips,
     }
     catalogue.connection.execute(
         "INSERT INTO settings (name, value) VALUES ('cleanup_rules', %s) "

@@ -24,6 +24,7 @@ from ffdrive.cleanup.propose import MarkRefused, admin_proposal, change_mark, ma
 from ffdrive.cleanup.rules import important_files, mark_file_important
 from ffdrive.cleanup.stats import cleanup_stats
 from ffdrive.core.db import DatabaseUnavailable
+from ffdrive.processing.subclips import refresh_subclips
 
 Status = Literal["proposed", "approved", "done", "failed", "cancelled", "declined", "withdrawn", "restored"]
 
@@ -38,8 +39,10 @@ class MarkReply(BaseModel):
     target: int | None
     what: str  # what it does in plain words, such as "shrink to 720p"; people never see the level's name
     keep_path: str | None
+    keep_offset_s: float | None = None
+    keep_end_s: float | None = None
     size_bytes: int  # the file's size when it was marked
-    why: Literal["copy", "empty", "large", "unchanged", "admin", "leaver"]
+    why: Literal["copy", "subclip", "empty", "large", "unchanged", "admin", "leaver"]
     reason: str
     effects: str
     freed_bytes: int
@@ -85,9 +88,10 @@ class DuplicateProposalsReply(BaseModel):
 
 
 class ProposalsReply(BaseModel):
-    """The marks still proposed, in three groups: duplicate groups (the largest first, and of the same size, the one
-    with most copies first), downgrades (the largest file first) and empty files."""
+    """The marks still proposed: duplicate groups (the largest first, and of the same size, the one with most copies
+    first), verified video sub-clips, downgrades (the largest file first) and empty files."""
     duplicates: list[DuplicateProposalsReply]
+    subclips: list[MarkReply] = []
     downgrades: list[MarkReply]
     empty: list[MarkReply]
 
@@ -304,6 +308,7 @@ def cleanup_router(catalogue: Callable[[], Iterator[Catalogue]], data_dir: Path,
                                 "size_bytes": group.size_bytes, "files": group.files,
                                 "copies": [_reply(mark) for mark in group.copies], "freed_bytes": group.freed_bytes}
                                for group in groups.duplicates],
+                "subclips": [_reply(mark) for mark in groups.subclips],
                 "downgrades": [_reply(mark) for mark in groups.downgrades],
                 "empty": [_reply(mark) for mark in groups.empty]}
 
@@ -337,6 +342,7 @@ def cleanup_router(catalogue: Callable[[], Iterator[Catalogue]], data_dir: Path,
 
     @router.post("/propose", response_model=RefreshReply)
     def propose(cat: Catalogue = Depends(catalogue)):
+        refresh_subclips(cat)
         return refresh_proposals(cat, datetime.now(UTC))._asdict()
 
     @router.post("/marks", response_model=MarkReply)
@@ -492,7 +498,9 @@ def cleanup_router(catalogue: Callable[[], Iterator[Catalogue]], data_dir: Path,
 def _reply(mark: Mark) -> dict:
     return {"id": mark.id, "path": str(mark.path), "place_name": mark.place_name, "action": mark.action,
             "level": mark.level, "target": mark.target, "what": mark.what,
-            "keep_path": str(mark.keep_path) if mark.keep_path else None, "size_bytes": mark.size_bytes,
+            "keep_path": str(mark.keep_path) if mark.keep_path else None,
+            "keep_offset_s": mark.keep_offset_s, "keep_end_s": mark.keep_end_s,
+            "size_bytes": mark.size_bytes,
             "why": mark.why, "reason": mark.reason,
             "effects": mark.effects, "freed_bytes": mark.freed_bytes, "freed_estimated": mark.freed_estimated,
             "status": mark.status, "proposed_by": mark.proposed_by, "proposed_at": mark.proposed_at,

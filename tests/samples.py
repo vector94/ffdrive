@@ -347,7 +347,8 @@ def _document_set(dest: Path) -> DocumentSet:
              ".txt": "Notes.txt", ".md": "Notes.md", ".html": "Report.html", ".htm": "Report.htm",
              ".xhtml": "Report.xhtml", ".svg": "Diagram.svg", ".epub": "Report.epub", ".xps": "Report.xps",
              ".fb2": "Report.fb2", ".mobi": "Report.mobi", ".cbz": "Comic.cbz", ".docx": "Report.docx",
-             ".pptx": "Roadmap.pptx", ".xlsx": "Budget.xlsx", ".odt": "Report.odt", ".odp": "Roadmap.odp"}
+             ".pptx": "Roadmap.pptx", ".xlsx": "Budget.xlsx", ".odt": "Report.odt", ".odp": "Roadmap.odp",
+             ".msg": "Chat.msg"}
     return DocumentSet(files={suffix: dest / name for suffix, name in names.items()},
                        page_two=dest / "Roadmap page 2.png", chart=dest / "chart.png",
                        broken={suffix: dest / f"broken{suffix}" for suffix in (".png", ".docx", ".epub")})
@@ -365,6 +366,7 @@ def make_documents(dest: Path, pdf: Path) -> DocumentSet:
     marker = dest / f".done-v{DOCUMENTS_VERSION}"
     if marker.exists():
         _add_mobi(documents.files)  # Calibre installed since the samples were made
+        _add_msg(documents.files)
         return documents
     work = dest / "work"
     work.mkdir(exist_ok=True)
@@ -416,6 +418,7 @@ def make_documents(dest: Path, pdf: Path) -> DocumentSet:
     _soffice(work, "--infilter=impress_pdf_import", "--convert-to", "pptx", "--outdir", dest, work / "Roadmap.pdf")
     _soffice(work, "--convert-to", "odp", "--outdir", dest, files[".pptx"])
     _add_mobi(files)
+    _add_msg(files)
 
     for n, path in enumerate(documents.broken.values()):
         path.write_bytes(random.Random(n + 1).randbytes(2048))
@@ -429,6 +432,14 @@ def _add_mobi(files: dict[str, Path]) -> None:
     need it are skipped."""
     if not files[".mobi"].exists() and shutil.which("ebook-convert"):
         subprocess.run(["ebook-convert", files[".epub"], files[".mobi"]], check=True, capture_output=True)
+
+
+def _add_msg(files: dict[str, Path]) -> None:
+    """The Outlook .msg sample, written directly as a CFB MAPI message."""
+    if not files[".msg"].exists():
+        from ffdrive.core.msg import pack_minimal_msg
+
+        files[".msg"].write_bytes(pack_minimal_msg(TITLE, "alice@example.com", BODY))
 
 
 def _picture(title: str, line: str) -> Image.Image:

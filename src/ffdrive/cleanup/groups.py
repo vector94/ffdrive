@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from ffdrive.core.catalogue import Catalogue
@@ -21,26 +21,30 @@ class DuplicateProposals:
 
 @dataclass(frozen=True)
 class ProposalGroups:
-    """The marks still proposed on the clean-up page, in three groups, all read straight from the marks in the
+    """The marks still proposed on the clean-up page, grouped by kind, all read straight from the marks in the
     database."""
 
     duplicates: list[DuplicateProposals]  # the largest first, and of the same size, the one with most copies first
     downgrades: list[Mark]  # the largest file first
     empty: list[Mark]  # by path
+    subclips: list[Mark] = field(default_factory=list)  # verified sub-clips when auto-approval is turned off
 
 
 def proposal_groups(catalogue: Catalogue) -> ProposalGroups:
-    """Group the marks still proposed: marks on copies into duplicate groups by the copy kept, downgrades in one
-    group, and deletions of empty files in another. A mark the admin changed stays in the group it was in."""
+    """Group the marks still proposed: marks on exact copies into duplicate groups by the copy kept, verified sub-clips
+    in their own group, downgrades in one group, and deletions of empty files in another."""
     marks = Marks(catalogue)
     proposed = marks.all(("proposed",))
     kept = marks.kept_files({mark.keep_file_id for mark in proposed if mark.keep_file_id is not None})
     by_keep: dict[Path, list[Mark]] = {}
+    subclips: list[Mark] = []
     downgrades: list[Mark] = []
     empty: list[Mark] = []
     for mark in proposed:
         if mark.why == "empty" or (mark.action == "delete" and mark.sha256 is None):
             empty.append(mark)
+        elif mark.why == "subclip":
+            subclips.append(mark)
         elif mark.keep_path is not None:  # a copy to delete, or one the admin changed to downgrade: still in its group
             by_keep.setdefault(mark.keep_path, []).append(mark)
         else:  # a downgrade, or one the admin changed to deleting the only copy before that was refused
@@ -55,6 +59,7 @@ def proposal_groups(catalogue: Catalogue) -> ProposalGroups:
             files=1 + len(copies), copies=sorted(copies, key=lambda m: (m.place_name, str(m.path))),
             freed_bytes=sum(mark.freed_bytes for mark in copies)))
     duplicates.sort(key=lambda group: (-group.size_bytes, -group.files, str(group.keep_path)))
+    subclips.sort(key=lambda mark: (-mark.size_bytes, str(mark.path)))
     downgrades.sort(key=lambda mark: (-mark.size_bytes, str(mark.path)))
     empty.sort(key=lambda mark: str(mark.path))
-    return ProposalGroups(duplicates=duplicates, downgrades=downgrades, empty=empty)
+    return ProposalGroups(duplicates=duplicates, downgrades=downgrades, empty=empty, subclips=subclips)

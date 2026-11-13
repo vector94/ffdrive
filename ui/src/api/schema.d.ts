@@ -636,6 +636,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/near-duplicates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Near Duplicates */
+        get: operations["near_duplicates_api_near_duplicates_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/places": {
         parameters: {
             query?: never;
@@ -822,6 +839,23 @@ export interface paths {
         };
         /** Slide Image */
         get: operations["slide_image_api_slides__slide_id__image_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/subclips": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Subclips */
+        get: operations["subclips_api_subclips_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1655,6 +1689,10 @@ export interface components {
             freed_estimated: boolean;
             /** Id */
             id: number;
+            /** Keep End S */
+            keep_end_s?: number | null;
+            /** Keep Offset S */
+            keep_offset_s?: number | null;
             /** Keep Path */
             keep_path: string | null;
             /** Level */
@@ -1689,7 +1727,7 @@ export interface components {
              * Why
              * @enum {string}
              */
-            why: "copy" | "empty" | "large" | "unchanged" | "admin" | "leaver";
+            why: "copy" | "subclip" | "empty" | "large" | "unchanged" | "admin" | "leaver";
         };
         /** MarkRequest */
         MarkRequest: {
@@ -1704,6 +1742,43 @@ export interface components {
             path: string;
             /** Target */
             target?: (1440 | 1080 | 720 | 480 | 360) | null;
+        };
+        /** NearDuplicateReply */
+        NearDuplicateReply: {
+            /** Added Slides */
+            added_slides: number;
+            /** Changed Slides */
+            changed_slides: number;
+            /** Doc Number */
+            doc_number: string | null;
+            /** In Library */
+            in_library: boolean;
+            newer: components["schemas"]["CopyReply"];
+            /** Newer Content Id */
+            newer_content_id: number;
+            /** Newer Revision */
+            newer_revision: string | null;
+            /** Newer Size Bytes */
+            newer_size_bytes: number;
+            /** Newer Slides */
+            newer_slides: number;
+            older: components["schemas"]["CopyReply"];
+            /** Older Content Id */
+            older_content_id: number;
+            /** Older Revision */
+            older_revision: string | null;
+            /** Older Size Bytes */
+            older_size_bytes: number;
+            /** Older Slides */
+            older_slides: number;
+            /** Removed Slides */
+            removed_slides: number;
+            /** Shared Slides */
+            shared_slides: number;
+            /** Similarity */
+            similarity: number;
+            /** Summary */
+            summary: string;
         };
         /** NoticeItemReply */
         NoticeItemReply: {
@@ -1909,8 +1984,8 @@ export interface components {
         };
         /**
          * ProposalsReply
-         * @description The marks still proposed, in three groups: duplicate groups (the largest first, and of the same size, the one
-         *     with most copies first), downgrades (the largest file first) and empty files.
+         * @description The marks still proposed: duplicate groups (the largest first, and of the same size, the one with most copies
+         *     first), verified video sub-clips, downgrades (the largest file first) and empty files.
          */
         ProposalsReply: {
             /** Downgrades */
@@ -1919,6 +1994,11 @@ export interface components {
             duplicates: components["schemas"]["DuplicateProposalsReply"][];
             /** Empty */
             empty: components["schemas"]["MarkReply"][];
+            /**
+             * Subclips
+             * @default []
+             */
+            subclips: components["schemas"]["MarkReply"][];
         };
         /** QuestionTrace */
         QuestionTrace: {
@@ -2035,6 +2115,11 @@ export interface components {
         };
         /** RulesReply */
         RulesReply: {
+            /**
+             * Auto Approve Subclips
+             * @default true
+             */
+            auto_approve_subclips: boolean;
             /** Important Globs */
             important_globs: string[];
             /** Large Bytes */
@@ -2050,6 +2135,8 @@ export interface components {
         };
         /** RulesRequest */
         RulesRequest: {
+            /** Auto Approve Subclips */
+            auto_approve_subclips?: boolean | null;
             /** Important Globs */
             important_globs?: string[] | null;
             /** Large Bytes */
@@ -2349,6 +2436,43 @@ export interface components {
             freed_bytes: number;
             /** Freed Estimated */
             freed_estimated: boolean;
+        };
+        /** SubclipReply */
+        SubclipReply: {
+            /** Audio Coverage */
+            audio_coverage: number;
+            /** Block Reason */
+            block_reason: string | null;
+            child: components["schemas"]["CopyReply"];
+            /** Child Content Id */
+            child_content_id: number;
+            /** Child Duration S */
+            child_duration_s: number;
+            /** Child Size Bytes */
+            child_size_bytes: number;
+            /** End S */
+            end_s: number;
+            /** Extraction Verified */
+            extraction_verified: boolean;
+            /** Matched Share */
+            matched_share: number;
+            /** Max Unmatched S */
+            max_unmatched_s: number;
+            /** Offset S */
+            offset_s: number;
+            parent: components["schemas"]["CopyReply"];
+            /** Parent Content Id */
+            parent_content_id: number;
+            /** Parent Duration S */
+            parent_duration_s: number;
+            /** Parent Size Bytes */
+            parent_size_bytes: number;
+            /** Quality Ok */
+            quality_ok: boolean;
+            /** Ready To Clean */
+            ready_to_clean: boolean;
+            /** Visual Coverage */
+            visual_coverage: number;
         };
         /** UnopenedFolder */
         UnopenedFolder: {
@@ -3589,6 +3713,38 @@ export interface operations {
             };
         };
     };
+    near_duplicates_api_near_duplicates_get: {
+        parameters: {
+            query?: {
+                limit?: number | null;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NearDuplicateReply"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     places_api_places_get: {
         parameters: {
             query?: never;
@@ -3905,6 +4061,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    subclips_api_subclips_get: {
+        parameters: {
+            query?: {
+                limit?: number | null;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubclipReply"][];
                 };
             };
             /** @description Validation Error */

@@ -146,7 +146,10 @@ def _package(catalogue: Catalogue, recording_id: int, info: MediaInfo, out_dir: 
 def _remember(catalogue: Catalogue, recording_id: int, report: PackageReport, level: str,
               motion: bool) -> PackageReport:
     """Record where the package is, how big, its level and whether it warns of motion; then hand the report back."""
+    from ffdrive.processing.subclips import refresh_subclips
+
     catalogue.set_package(recording_id, report.package_dir, report.after_bytes, level=level, motion_warning=motion)
+    refresh_subclips(catalogue)
     return report
 
 

@@ -65,6 +65,7 @@ function RulesSection({ rules, places }: { rules: RulesReply; places: PlaceAcces
   const [cutoff, setCutoff] = useState(String(rules.leave_alone_from));
   const [globs, setGlobs] = useState(rules.important_globs.join(", "));
   const [protectedPlaces, setProtectedPlaces] = useState<Set<string>>(new Set(rules.protected_places));
+  const [autoApproveSubclips, setAutoApproveSubclips] = useState(rules.auto_approve_subclips ?? true);
   const [preview, setPreview] = useState<RulesPreviewReply | null>(null);
   const [said, setSaid] = useState<Said>(null);
   const [busy, setBusy] = useState(false);
@@ -75,6 +76,7 @@ function RulesSection({ rules, places }: { rules: RulesReply; places: PlaceAcces
       leave_alone_from: Number(cutoff),
       protected_places: Array.from(protectedPlaces),
       important_globs: globs.split(",").map((g) => g.trim()).filter(Boolean),
+      auto_approve_subclips: autoApproveSubclips,
     };
   }
 
@@ -161,6 +163,20 @@ function RulesSection({ rules, places }: { rules: RulesReply; places: PlaceAcces
           />
           <span className="text-xs text-muted">
             Matching files are protected from automatic downgrade proposals unless they are exact duplicates.
+          </span>
+        </label>
+
+        <label className="inline-flex items-start gap-2.5 text-sm">
+          <input
+            type="checkbox"
+            checked={autoApproveSubclips}
+            onChange={(e) => setAutoApproveSubclips(e.target.checked)}
+            aria-label="Auto-approve verified video sub-clips"
+            className="mt-0.5 size-4 accent-cobalt"
+          />
+          <span>
+            Automatically approve verified video sub-clips once all 4 completeness gates pass (full containment,
+            resolution/audio parity, verified parent slide &amp; speech extraction, and reversible bin pointer).
           </span>
         </label>
 

@@ -117,17 +117,30 @@ def _carry_out(catalogue: Catalogue, mark: Mark, data_dir: Path, now: datetime, 
         _check_unchanged(mark)
     before = (binned if resumed else mark.path).stat().st_size
     if mark.action == "delete":
-        same_bytes = _check_kept(mark, binned if resumed else mark.path) if mark.keep_path is not None else True
+        kept_target = mark.keep_path
+        if mark.why == "subclip" or mark.keep_offset_s is not None:
+            kept_target = _check_subclip_kept(catalogue, mark)
+            same_bytes = True
+        else:
+            same_bytes = _check_kept(mark, binned if resumed else mark.path) if mark.keep_path is not None else True
         if not resumed:
             move(mark.path, binned)
         pointer = None
-        if mark.keep_path is not None:  # a copy: whoever looks for it finds a pointer to the copy kept (8.5)
+        if mark.keep_path is not None:  # a copy or sub-clip: whoever looks for it finds a pointer to what is kept (8.5)
             kept_place = Marks(catalogue).kept_files({mark.keep_file_id}).get(mark.keep_file_id, (None, 0))[0]
             saved_with = () if same_bytes else Inventory(catalogue).file_by_id(mark.file_id).left_out
-            pointer = write_pointer(mark, kept_place, now, now + timedelta(days=bin_days(catalogue)["copies"]),
-                                    saved_with)
+            pointer = write_pointer(
+                mark,
+                kept_place,
+                now,
+                now + timedelta(days=bin_days(catalogue)["copies"]),
+                saved_with,
+                kept_target=kept_target,
+                offset_s=mark.keep_offset_s,
+                end_s=mark.keep_end_s,
+            )
         _binned(catalogue, mark, "copy", binned, now, pointer=pointer)
-        said = f"; {pointer.name} points to {mark.keep_path}" if pointer else ""
+        said = f"; {pointer.name} points to {kept_target}" if pointer else ""
         return {"outcome": f"moved to the bin{said}", "freed_bytes": before}
     if mark.level in REPLACING:
         row = Inventory(catalogue).file_by_id(mark.file_id)
@@ -178,6 +191,40 @@ def _binned(catalogue: Catalogue, mark: Mark, kind: str, binned: Path, now: date
                 "RETURNING content_id", (mark.file_id,)).fetchone()
             if row and row[0] is not None:
                 queue_contents(catalogue, [row[0]])
+
+
+def _check_subclip_kept(catalogue: Catalogue, mark: Mark) -> Path:
+    """Before a sub-clip goes into the bin, verify its parent recording is still kept with a passing package — either
+    as the original recording on disk or as the `.ffdrive` package placed in clean-up."""
+    if mark.keep_path is None:
+        raise CannotDowngrade("no parent recording is recorded for this sub-clip")
+    parent_row = Inventory(catalogue).file_by_id(mark.keep_file_id) if mark.keep_file_id is not None else None
+    parent_cid = parent_row.content_id if parent_row is not None else None
+    parent_sha = parent_row.sha256 if parent_row is not None else None
+
+    if mark.keep_path.exists():
+        if parent_sha is not None and sha256_of(mark.keep_path) != parent_sha:
+            raise CannotDowngrade(f"the parent recording changed since verification: {mark.keep_path}")
+        if checked_package(catalogue, parent_cid, parent_sha) is None:
+            raise CannotDowngrade(f"the parent recording's verified package is missing: {mark.keep_path}")
+        return mark.keep_path
+
+    # Parent recording may have been replaced by its `.ffdrive` package in the same clean-up batch.
+    if mark.keep_file_id is not None:
+        placed_row = catalogue.connection.execute(
+            "SELECT b.placed_path FROM cleanup_bin b JOIN cleanup_marks m ON m.id = b.mark_id "
+            "WHERE m.file_id = %s AND b.restored_at IS NULL AND b.purged_at IS NULL AND b.placed_path IS NOT NULL "
+            "ORDER BY b.binned_at DESC LIMIT 1",
+            (mark.keep_file_id,),
+        ).fetchone()
+        if placed_row and placed_row[0]:
+            placed = Path(placed_row[0])
+            index_html = placed / "index.html"
+            if index_html.is_file():
+                return index_html
+            if (placed / "manifest.json").is_file():
+                return placed
+    raise CannotDowngrade(f"the parent recording is gone: {mark.keep_path}")
 
 
 def _check_kept(mark: Mark, this_copy: Path) -> bool:

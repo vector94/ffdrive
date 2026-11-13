@@ -33,6 +33,8 @@ const RUNNING: Replies = {
   "/api/places": { body: [] },
   "/api/tree": { body: [] },
   "/api/duplicates": { body: [] },
+  "/api/subclips": { body: [] },
+  "/api/near-duplicates": { body: [] },
 };
 
 test("the menu shows only the views that work", () => {
@@ -117,6 +119,8 @@ test("parts that could not load in an outage load again once the database is bac
     if (url.pathname === "/api/places") return { body: [place] };
     if (url.pathname === "/api/tree") return { body: [] };
     if (url.pathname === "/api/duplicates") return { body: [], total: 0 };
+    if (url.pathname === "/api/subclips") return { body: [], total: 0 };
+    if (url.pathname === "/api/near-duplicates") return { body: [], total: 0 };
     if (url.pathname === "/api/savings") return { body: SAVINGS };
     return undefined;
   });

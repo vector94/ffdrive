@@ -18,7 +18,7 @@ from ffdrive.core.kinds import content_kind
 from ffdrive.storage.large import LARGE_BYTES, MEDIA_INFO_VERSION, is_large
 from ffdrive.core.models import DuplicateGroup, FileRow
 from ffdrive.processing.package import SUFFIX, package_level, package_sha256
-from ffdrive.core.readable import size
+from ffdrive.core.readable import clock, size, span
 from ffdrive.core.probe import UnreadableMediaError, video_size
 from ffdrive.engines import configured
 from ffdrive.engines.shrink.interface import CannotDowngrade
@@ -82,11 +82,25 @@ def find_proposals(catalogue: Catalogue, now: datetime, unchanged_days: int | No
     leave_alone = active_rules.leave_alone_from
     proposals: list[Proposal] = []
     grouped: set[int] = set()
+    deleting: set[int] = set()
     for group in find_duplicates(catalogue):
         grouped.update(copy.id for copy in group.copies)
         for copy in group.copies[1:]:
             if not is_protected_important(copy, active_rules):
                 proposals.append(_copy_proposal(copy, group, "copy"))
+                deleting.add(copy.id)
+    from ffdrive.processing.subclips import MIN_MATCHED_SHARE, MAX_UNMATCHED_ACTIVE_S, list_subclips
+
+    for sub in list_subclips(catalogue, refresh=True):
+        if sub.ready_to_clean and sub.child_file.id not in grouped and sub.parent_file.id not in deleting:
+            grouped.add(sub.child_file.id)
+            if not is_protected_important(sub.child_file, active_rules):
+                proposals.append(_subclip_proposal(sub, "subclip"))
+                deleting.add(sub.child_file.id)
+        elif (sub.quality_ok and sub.matched_share >= MIN_MATCHED_SHARE
+              and sub.max_unmatched_s <= MAX_UNMATCHED_ACTIVE_S):
+            # Contained in a parent recording that is not processed yet: hold off shrinking it separately.
+            grouped.add(sub.child_file.id)
     for row in Inventory(catalogue).files(("active", "empty")):
         if is_protected_important(row, active_rules):
             continue
@@ -105,7 +119,8 @@ def refresh_proposals(catalogue: Catalogue, now: datetime, unchanged_days: int |
     withdraw those that no longer hold. The admin's own marks, approved marks and things declined before are left
     alone."""
     marks = Marks(catalogue)
-    proposals = find_proposals(catalogue, now, unchanged_days, large_bytes)
+    active_rules = cleanup_rules(catalogue)
+    proposals = find_proposals(catalogue, now, unchanged_days, large_bytes, rules=active_rules)
     added = updated = withdrawn = 0
     with catalogue.transaction():
         open_marks = marks.open_marks()
@@ -119,20 +134,37 @@ def refresh_proposals(catalogue: Catalogue, now: datetime, unchanged_days: int |
             if existing is not None and (existing.status != "proposed" or existing.proposed_by != FFDRIVE
                                          or existing.changed_by is not None):
                 continue  # approved marks, the admin's own marks and marks the admin changed are left alone
-            if existing is not None and (existing.action, existing.level, existing.target) == (
-                    proposal.action, proposal.level, proposal.target):
+            if existing is not None and (existing.action, existing.level, existing.target, existing.why) == (
+                    proposal.action, proposal.level, proposal.target, proposal.why):
                 marks.refresh(existing.id, proposal)
+                if proposal.why == "subclip" and active_rules.auto_approve_subclips:
+                    marks.set_status(
+                        existing.id, "approved", FFDRIVE,
+                        {"policy": "auto_approve_subclips", "due_at": str(now)},
+                        approved_by=FFDRIVE, approved_at=now, due_at=now,
+                    )
                 updated += 1
                 continue
             if existing is not None:
                 marks.set_status(existing.id, "withdrawn", FFDRIVE, {"replaced by": proposal.reason})
                 withdrawn += 1
-            marks.add(proposal, FFDRIVE)
+            created = marks.add(proposal, FFDRIVE)
+            if proposal.why == "subclip" and active_rules.auto_approve_subclips:
+                marks.set_status(
+                    created.id, "approved", FFDRIVE,
+                    {"policy": "auto_approve_subclips", "due_at": str(now)},
+                    approved_by=FFDRIVE, approved_at=now, due_at=now,
+                )
             added += 1
         for file_id, mark in open_marks.items():
             if (mark.status == "proposed" and mark.proposed_by == FFDRIVE and mark.changed_by is None
                     and file_id not in wanted):
                 marks.set_status(mark.id, "withdrawn", FFDRIVE, {"reason": "no longer applies"})
+                withdrawn += 1
+            elif (mark.status == "approved" and mark.why == "subclip" and mark.approved_by == FFDRIVE
+                  and file_id not in wanted):
+                marks.set_status(mark.id, "cancelled", FFDRIVE, {"reason": "parent verification no longer holds"},
+                                 finished_at=now, outcome="cancelled because parent verification no longer holds")
                 withdrawn += 1
         for mark in marks.orphaned_proposals(FFDRIVE):
             marks.set_status(mark.id, "withdrawn", FFDRIVE, {"reason": "no longer applies"})
@@ -232,9 +264,35 @@ def _copy_proposal(copy: FileRow, group: DuplicateGroup, why: str, keep: FileRow
                     f"Nothing is lost: {keep.path} stays.", copy.size_bytes, False)
 
 
+def _subclip_proposal(sub, why: str) -> Proposal:
+    child, parent = sub.child_file, sub.parent_file
+    window = span(sub.offset_s, sub.end_s)
+    return Proposal(
+        child.id,
+        child.path,
+        child.place_name,
+        child.sha256,
+        child.size_bytes,
+        "delete",
+        None,
+        None,
+        parent.id,
+        parent.path,
+        why,
+        f"verified sub-clip ({clock(sub.child_duration_s)}) contained in {parent.path.name} at {window} "
+        f"({sub.matched_share:.0%} verified; parent slides and transcript checked)",
+        f"Nothing is lost: {parent.path} keeps the full recording and verified extraction at {window}.",
+        child.size_bytes,
+        False,
+        keep_offset_s=sub.offset_s,
+        keep_end_s=sub.end_s,
+    )
+
+
 def _delete(catalogue: Catalogue, row: FileRow, open_marks: dict[int, Mark], why: str) -> Proposal | str:
     """Deleting a file, or why it cannot be: an empty file loses nothing; a copy keeps another copy not marked for
-    deletion. The only copy of its content, or the last one not marked, is never deleted (N1.1)."""
+    deletion; a verified sub-clip keeps its processed parent recording. The only copy of its content, or the last one
+    not marked, is never deleted (N1.1)."""
     if row.state == "empty":
         return _empty_proposal(row, why)
     group = next((g for g in find_duplicates(catalogue) if any(c.id == row.id for c in g.copies)), None)
@@ -242,6 +300,14 @@ def _delete(catalogue: Catalogue, row: FileRow, open_marks: dict[int, Mark], why
                                        and not (c.id in open_marks and open_marks[c.id].action == "delete")]
     if others:
         return _copy_proposal(row, group, why, keep=others[0])
+    if content_kind(row.path) == "recording":
+        from ffdrive.processing.subclips import list_subclips
+
+        sub = next((s for s in list_subclips(catalogue) if s.child_file.id == row.id and s.ready_to_clean), None)
+        if sub is not None and not (
+            sub.parent_file.id in open_marks and open_marks[sub.parent_file.id].action == "delete"
+        ):
+            return _subclip_proposal(sub, why if why == "admin" else "subclip")
     return LAST_COPY if group else ONLY_COPY
 
 

@@ -134,28 +134,54 @@ def record(catalogue: Catalogue, mark: Mark, kind: str, binned: Path, now: datet
 
 
 def write_pointer(mark: Mark, kept_place: str | None, binned_at: datetime, keep_until: datetime,
-                  saved_with: tuple[tuple[str, str | None], ...] = ()) -> Path:
-    """Leave a pointer in a copy's place: a web page saying it was cleaned up, naming the copy kept, with a link to
-    it, and until when it can be restored (8.5). `saved_with` holds the fields this copy was saved with that the
-    content fingerprint leaves out, when its bytes differed from the kept copy's: so they are not lost either."""
+                  saved_with: tuple[tuple[str, str | None], ...] = (), *,
+                  kept_target: Path | None = None, offset_s: float | None = None,
+                  end_s: float | None = None) -> Path:
+    """Leave a pointer in a copy's or verified sub-clip's place: a web page saying it was cleaned up, naming the file
+    kept, with a link to it (at `#t=<offset_s>` for a sub-clip), and until when it can be restored (8.5)."""
+    from ffdrive.core.readable import span
+
     pointer = mark.path.with_name(mark.path.name + POINTER_SUFFIX)
-    kept = mark.keep_path
+    kept = kept_target or mark.keep_path
     name = html.escape(mark.path.name)
     where = f" in {html.escape(kept_place)}" if kept_place else ""
     fields = "".join(f"<li>{html.escape(field)}: {html.escape(value or '')}</li>" for field, value in saved_with)
     saved = (f"<p>It was saved with these details, which the copy kept has otherwise:</p><ul>{fields}</ul>\n"
              if fields else "")
-    data = json.dumps({"mark": mark.id, "file": str(mark.path), "kept": str(kept), "cleaned_up": binned_at.isoformat(),
-                       "restore_until": keep_until.isoformat(), "saved_with": dict(saved_with)},
-                      ensure_ascii=False).replace("</", "<\\/")
+    payload: dict[str, object] = {
+        "mark": mark.id,
+        "file": str(mark.path),
+        "kept": str(kept),
+        "cleaned_up": binned_at.isoformat(),
+        "restore_until": keep_until.isoformat(),
+        "saved_with": dict(saved_with),
+    }
+    href = kept.as_uri()
+    if offset_s is not None:
+        payload["offset_s"] = offset_s
+        if end_s is not None:
+            payload["end_s"] = end_s
+        href = f"{href}#t={int(offset_s)}"
+        window = span(offset_s, end_s) if end_s is not None else f"{int(offset_s)}s"
+        lead = (
+            f"It was a verified sub-clip of a longer recording that is kept: "
+            f'<a href="{html.escape(href)}">{html.escape(str(kept))}</a>{where} (at {html.escape(window)}). '
+            f"Open that one to jump straight to this segment."
+        )
+    else:
+        lead = (
+            f"It was a copy of a file that is kept: "
+            f'<a href="{html.escape(href)}">{html.escape(str(kept))}</a>{where}. '
+            f"Open that one: it has the same content."
+        )
+    data = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
     pointer.write_text(
         f"""<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><title>{name}: the copy kept is elsewhere</title></head>
 <body>
 <h1>{name} was cleaned up</h1>
-<p>It was a copy of a file that is kept: <a href="{html.escape(kept.as_uri())}">{html.escape(str(kept))}</a>{where}.
-Open that one: it has the same content.</p>
+<p>{lead}</p>
 {saved}<p>Cleaned up by ffdrive on {binned_at:%d %B %Y}. Until {keep_until:%d %B %Y}, the storage admin can put it
 back.</p>
 <script type="application/json" id="ffdrive-pointer">{data}</script>

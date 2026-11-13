@@ -23,6 +23,7 @@ class RulesReply(BaseModel):
     large_bytes: dict[str, int]
     protected_places: list[str]
     important_globs: list[str]
+    auto_approve_subclips: bool = True
 
 
 class RulesRequest(BaseModel):
@@ -31,6 +32,7 @@ class RulesRequest(BaseModel):
     large_bytes: dict[str, int] | None = None
     protected_places: list[str] | None = None
     important_globs: list[str] | None = None
+    auto_approve_subclips: bool | None = None
 
 
 class RulesPreviewReply(BaseModel):
@@ -71,6 +73,7 @@ def _rules_reply(rules: CleanupRules) -> dict:
         "large_bytes": dict(rules.large_bytes),
         "protected_places": list(rules.protected_places),
         "important_globs": list(rules.important_globs),
+        "auto_approve_subclips": rules.auto_approve_subclips,
     }
 
 
@@ -99,6 +102,7 @@ def settings_router(catalogue: Callable[[], Iterator[Catalogue]]) -> APIRouter:
                 large_bytes=request.large_bytes,
                 protected_places=request.protected_places,
                 important_globs=request.important_globs,
+                auto_approve_subclips=request.auto_approve_subclips,
             )
         except ValueError as wrong:
             raise HTTPException(422, str(wrong)) from None
@@ -122,6 +126,11 @@ def settings_router(catalogue: Callable[[], Iterator[Catalogue]]) -> APIRouter:
                 ),
                 important_globs=(
                     current.important_globs if request.important_globs is None else request.important_globs
+                ),
+                auto_approve_subclips=(
+                    current.auto_approve_subclips
+                    if request.auto_approve_subclips is None
+                    else request.auto_approve_subclips
                 ),
             )
         except ValueError as wrong:

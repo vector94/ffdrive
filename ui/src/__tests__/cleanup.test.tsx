@@ -384,3 +384,26 @@ test("approve and carry out now, owner notices keep original, and departing pers
   );
   expect(document.body.textContent).not.toMatch(/level/i);
 });
+
+test("verified video sub-clips show their parent time window in proposals and waiting marks", async () => {
+  const sub = mark(30, {
+    path: "/home/Cut_30m.mp4",
+    keep_path: "/team/Master_60m.mp4",
+    keep_offset_s: 600,
+    keep_end_s: 2400,
+    size_bytes: 250_000_000,
+    freed_bytes: 250_000_000,
+    why: "subclip",
+    reason: "a 30:00 sub-clip fully contained in Master_60m.mp4 (10:00–40:00)",
+    effects: "Nothing is lost: slides and speech are verified in /team/Master_60m.mp4, and a pointer to 10:00 is left in its place.",
+  });
+  serve((url) => {
+    if (url.pathname === "/api/cleanup/stats") return { body: stats() };
+    if (url.pathname === "/api/cleanup/marks") return { body: [sub] };
+    if (url.pathname === "/api/cleanup/proposals") return { body: proposals({ subclips: [sub] }) };
+    return undefined;
+  });
+  render(<CleanupView />);
+  expect(await screen.findByRole("heading", { name: "Video sub-clips" })).toBeInTheDocument();
+  expect(screen.getByText("Parent window: 10:00–40:00 in Master_60m.mp4")).toBeInTheDocument();
+});

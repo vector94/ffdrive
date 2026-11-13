@@ -23,7 +23,8 @@ from ffdrive.core.catalogue import Catalogue
 from ffdrive.engines import Engines, configured
 from ffdrive.engines.converter.interface import ConversionFailed, OfficeConverter
 from ffdrive.processing.fingerprint import phash_of
-from ffdrive.core.kinds import IMAGE_TYPES, OFFICE_TYPES, kind_of
+from ffdrive.core.kinds import IMAGE_TYPES, MAIL_TYPES, OFFICE_TYPES, kind_of
+from ffdrive.core.msg import annotate_chat_timestamps, msg_to_html, read_msg
 from ffdrive.processing.library import page_picture
 from ffdrive.core.models import SourceRecord
 from ffdrive.processing.package import PackageReport, build_document_package, find_package, read_report
@@ -106,7 +107,7 @@ def _add(catalogue: Catalogue, path: Path, sha256: str, data_dir: Path,
             picture = render_page(page, RENDER_WIDTH)
             text = engines.ocr.read(_at_own_size(page)) if suffix in PICTURE_PAGES else page.get_text()
             catalogue.add_slide(source_id, phash_of(picture), text, page_number=number)
-            if suffix in OFFICE_TYPES:  # so the viewer need not have LibreOffice convert it again
+            if suffix in (OFFICE_TYPES | MAIL_TYPES):  # so the viewer need not convert or render it again
                 _save_png(picture, page_picture(data_dir, sha256, number))
             if kind == "document" and suffix not in PICTURE_PAGES:
                 for block in _embedded_pictures(page):
@@ -130,6 +131,8 @@ def open_document(path: Path, *, data_dir: Path, converter: OfficeConverter | No
         if suffix in OFFICE_TYPES:
             doc = pymupdf.open(stream=_converted_to_pdf(path, data_dir, converter or configured().converter),
                                filetype="pdf")
+        elif suffix in MAIL_TYPES:
+            doc = pymupdf.open(stream=_msg_as_pdf(path), filetype="pdf")
         elif suffix == ".webp":
             doc = pymupdf.open(stream=_webp_as_png(path), filetype="png")
         else:
@@ -175,6 +178,28 @@ def _webp_as_png(path: Path) -> bytes:
     return out.getvalue()
 
 
+def _msg_as_pdf(path: Path) -> bytes:
+    """An Outlook .msg message or meeting chat rendered as clean multi-page A4 PDF bytes."""
+    try:
+        msg = read_msg(path)
+    except ValueError as error:
+        raise UnreadableDocumentError(path, _DAMAGED["document"]) from error
+    annotated = annotate_chat_timestamps(msg.body, path.parent, msg.date)
+    story = pymupdf.Story(html=msg_to_html(msg, annotated))
+    out = io.BytesIO()
+    writer = pymupdf.DocumentWriter(out)
+    mediabox = pymupdf.paper_rect("a4")
+    where = mediabox + (36, 36, -36, -36)
+    more = True
+    while more:
+        dev = writer.begin_page(mediabox)
+        more, _ = story.place(where)
+        story.draw(dev)
+        writer.end_page()
+    writer.close()
+    return out.getvalue()
+
+
 def _at_own_size(page: pymupdf.Page) -> np.ndarray:
     """A picture page drawn at the picture's own width in pixels, so OCR can read small text."""
     return render_page(page, max(info["width"] for info in page.get_image_info()))
@@ -205,8 +230,8 @@ def page_picture_of(source: SourceRecord, page_number: int, data_dir: Path,
     if cached.exists():
         return cached
     with open_document(source.path, data_dir=data_dir, converter=converter) as doc:
-        office = source.path.suffix.lower() in OFFICE_TYPES
-        for number in range(1, doc.page_count + 1) if office else [page_number]:
+        multi = source.path.suffix.lower() in (OFFICE_TYPES | MAIL_TYPES)
+        for number in range(1, doc.page_count + 1) if multi else [page_number]:
             _save_png(render_page(_load_page(doc, number, source.path), RENDER_WIDTH),
                       page_picture(data_dir, source.sha256, number))
     return cached

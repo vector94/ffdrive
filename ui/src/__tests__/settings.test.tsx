@@ -11,6 +11,7 @@ const SETTINGS = {
     large_bytes: { recording: 500_000_000, pdf: 25_000_000, image: 5_000_000 },
     protected_places: [],
     important_globs: ["*contract*"],
+    auto_approve_subclips: true,
   },
   bin_days: { copies: 30, replaced: 90 },
   places: [
@@ -77,6 +78,7 @@ test("settings previews rule impact, saves rules, unlocks important files, and u
   render(<SettingsView />);
 
   const rulesSection = (await screen.findByRole("heading", { name: "Clean-up & importance rules" })).closest("section")!;
+  expect(within(rulesSection).getByRole("checkbox", { name: "Auto-approve verified video sub-clips" })).toBeChecked();
   await user.click(within(rulesSection).getByRole("checkbox", { name: "Protect HR Vault" }));
   await user.click(within(rulesSection).getByRole("button", { name: "Preview impact" }));
   expect(

@@ -15,6 +15,8 @@ function storage(replies: Record<string, Reply> = {}): Route {
     "/api/places": { body: [] },
     "/api/tree": { body: [] },
     "/api/duplicates": { body: [], total: 0 },
+    "/api/subclips": { body: [], total: 0 },
+    "/api/near-duplicates": { body: [], total: 0 },
     "/api/savings": { body: NOTHING_SCANNED },
   };
   return (url) => replies[url.pathname] ?? base[url.pathname];
@@ -440,4 +442,70 @@ test("savings panel renders three clean-up scenarios, bin status, and processing
   expect(screen.getByText("80.4%")).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "Processing cost vs storage saved" })).toBeInTheDocument();
   expect(screen.getByText(/3 files processed in 18\.4s/)).toBeInTheDocument();
+});
+
+test("video sub-clips and near-duplicate revised decks are surfaced with 4-gate status and revision badges", async () => {
+  serve(storage({
+    "/api/subclips": {
+      body: [
+        {
+          child_content_id: 11,
+          parent_content_id: 10,
+          child: { place_name: "Personal drive", place_kind: "personal_drive", path: "/home/Highlight_30m.mp4" },
+          parent: { place_name: "Team site", place_kind: "shared_site", path: "/team/Townhall_Full_60m.mp4" },
+          child_size_bytes: 280_000_000,
+          parent_size_bytes: 620_000_000,
+          child_duration_s: 1800,
+          parent_duration_s: 3600,
+          offset_s: 720,
+          end_s: 2520,
+          matched_share: 0.99,
+          audio_coverage: 0.99,
+          visual_coverage: 0.98,
+          max_unmatched_s: 0,
+          quality_ok: true,
+          extraction_verified: true,
+          ready_to_clean: true,
+          block_reason: null,
+        },
+      ],
+      total: 1,
+    },
+    "/api/near-duplicates": {
+      body: [
+        {
+          older_content_id: 21,
+          newer_content_id: 22,
+          older: { place_name: "Team site", place_kind: "shared_site", path: "/team/Branch_Network_final2.pptx" },
+          newer: { place_name: "Team site", place_kind: "shared_site", path: "/team/Branch_Network_final.pptx" },
+          older_size_bytes: 16_000_000,
+          newer_size_bytes: 17_000_000,
+          older_revision: "A",
+          newer_revision: "B",
+          doc_number: "6/221 09-ABC 100 0001",
+          older_slides: 25,
+          newer_slides: 28,
+          shared_slides: 25,
+          added_slides: 3,
+          changed_slides: 0,
+          removed_slides: 0,
+          similarity: 1.0,
+          in_library: true,
+          summary: "Rev A → Rev B (6/221 09-ABC 100 0001); 25 unchanged, 3 added",
+        },
+      ],
+      total: 1,
+    },
+  }));
+  render(<StorageView />);
+  const subclipSec = (await screen.findByRole("heading", { name: "Video sub-clips" })).closest("section")!;
+  expect(within(subclipSec).getByText("Highlight_30m.mp4")).toBeInTheDocument();
+  expect(within(subclipSec).getByText("4/4 gates verified")).toBeInTheDocument();
+  expect(within(subclipSec).getByText(/Taken from Townhall_Full_60m\.mp4 \(12:00–42:00 of 1:00:00\)/)).toBeInTheDocument();
+
+  const nearSec = screen.getByRole("heading", { name: "Near-duplicate & revised files" }).closest("section")!;
+  expect(within(nearSec).getByText("Branch_Network_final2.pptx → Branch_Network_final.pptx")).toBeInTheDocument();
+  expect(within(nearSec).getByText("Rev A → Rev B")).toBeInTheDocument();
+  expect(within(nearSec).getByRole("link", { name: "Open & compare revisions in Library" }))
+    .toHaveAttribute("href", "#/library/22");
 });

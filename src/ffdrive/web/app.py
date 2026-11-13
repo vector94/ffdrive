@@ -31,6 +31,8 @@ from ffdrive.engines.answers.interface import AnswersUnavailable
 from ffdrive.search.search import SearchFilters, SearchUnavailable, search_pieces, where_of
 from ffdrive.search.outbox import IndexWorker
 from ffdrive.storage.duplicates import find_duplicates
+from ffdrive.storage.near_duplicates import NearDuplicatePair, find_near_duplicates
+from ffdrive.processing.subclips import SubclipRecord, list_subclips, refresh_subclips
 from ffdrive.storage.inventory import Inventory, PlaceRefused, ScanRunningError, UnknownPlaceError
 from ffdrive.core.kinds import PAGED_KINDS, content_kind, kind_of
 from ffdrive.processing.library import (deck_document, delete_results, diff_reply, item_row, list_items, slide_picture,
@@ -47,9 +49,9 @@ from ffdrive.web.settings import settings_router
 from ffdrive.engines import Engines, configured
 from ffdrive.web.schemas import (AddReply, AskReply, AskRequest, DeleteReply, DemoPersonaReply, DemoPersonaRequest,
                                  Document, DuplicateGroupReply, ExportSummaryReply, FileLeafReply, ForgetReply, Health,
-                                 JobReply, LibraryItem, LogEntry, PersonaOptionReply, PlaceTotals, PlaceTreeReply,
+                                 JobReply, LibraryItem, LogEntry, NearDuplicateReply, PersonaOptionReply, PlaceTotals, PlaceTreeReply,
                                  QuestionTrace, RelatedReply, SavingsReply, ScanReply, SearchHitReply, SearchReply,
-                                 SearchRequest, UploadReply, VersionDiffReply)
+                                 SearchRequest, SubclipReply, UploadReply, VersionDiffReply)
 
 UI_BUILD = Path(__file__).parent / "ui_build"  # the React app, built from ui/ and committed
 LOCAL_NAMES = ["127.0.0.1", "localhost"]  # this laptop's own names, the only ones the app answers to
@@ -456,6 +458,7 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
             raise HTTPException(409, why_not_scanned(e)) from None
         except OSError as e:  # no such folder, or one that cannot be opened
             raise HTTPException(400, why_not_scanned(e)) from None
+        refresh_subclips(cat)
         refresh_proposals(cat, datetime.now(UTC))
         return _scan_reply(report) | {"root": Inventory(cat).place_roots()[report.place_name]}
 
@@ -499,6 +502,16 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
     def duplicates(response: Response, limit: int | None = Query(None, ge=1), offset: int = Query(0, ge=0),
                    cat: Catalogue = Depends(catalogue)):
         return _page([_group_reply(group) for group in find_duplicates(cat)], response, limit, offset)
+
+    @app.get("/api/subclips", response_model=list[SubclipReply])
+    def subclips(response: Response, limit: int | None = Query(None, ge=1), offset: int = Query(0, ge=0),
+                 cat: Catalogue = Depends(catalogue)):
+        return _page([_subclip_reply(rec) for rec in list_subclips(cat)], response, limit, offset)
+
+    @app.get("/api/near-duplicates", response_model=list[NearDuplicateReply])
+    def near_duplicates(response: Response, limit: int | None = Query(None, ge=1), offset: int = Query(0, ge=0),
+                        cat: Catalogue = Depends(catalogue)):
+        return _page([_near_duplicate_reply(pair) for pair in find_near_duplicates(cat)], response, limit, offset)
 
     @app.get("/api/savings", response_model=SavingsReply, response_model_exclude_none=True)
     def savings(files: bool = False, cat: Catalogue = Depends(catalogue)):
@@ -555,6 +568,52 @@ def _group_reply(group: DuplicateGroup) -> dict:
 def _copy_reply(row: FileRow) -> dict:
     """Where one copy of a file is."""
     return {"place_name": row.place_name, "place_kind": row.place_kind, "path": str(row.path)}
+
+
+def _subclip_reply(rec: SubclipRecord) -> dict:
+    return {
+        "child_content_id": rec.child_content_id,
+        "parent_content_id": rec.parent_content_id,
+        "child": _copy_reply(rec.child_file),
+        "parent": _copy_reply(rec.parent_file),
+        "child_size_bytes": rec.child_file.size_bytes,
+        "parent_size_bytes": rec.parent_file.size_bytes,
+        "child_duration_s": rec.child_duration_s,
+        "parent_duration_s": rec.parent_duration_s,
+        "offset_s": rec.offset_s,
+        "end_s": rec.end_s,
+        "matched_share": rec.matched_share,
+        "audio_coverage": rec.audio_coverage,
+        "visual_coverage": rec.visual_coverage,
+        "max_unmatched_s": rec.max_unmatched_s,
+        "quality_ok": rec.quality_ok,
+        "extraction_verified": rec.extraction_verified,
+        "ready_to_clean": rec.ready_to_clean,
+        "block_reason": rec.block_reason,
+    }
+
+
+def _near_duplicate_reply(pair: NearDuplicatePair) -> dict:
+    return {
+        "older_content_id": pair.older_content_id,
+        "newer_content_id": pair.newer_content_id,
+        "older": _copy_reply(pair.older_file),
+        "newer": _copy_reply(pair.newer_file),
+        "older_size_bytes": pair.older_file.size_bytes,
+        "newer_size_bytes": pair.newer_file.size_bytes,
+        "older_revision": pair.older_revision,
+        "newer_revision": pair.newer_revision,
+        "doc_number": pair.doc_number,
+        "older_slides": pair.older_slides,
+        "newer_slides": pair.newer_slides,
+        "shared_slides": pair.shared_slides,
+        "added_slides": int(pair.added_slides or 0),
+        "changed_slides": int(pair.changed_slides or 0),
+        "removed_slides": int(pair.removed_slides or 0),
+        "similarity": pair.similarity,
+        "in_library": pair.in_library,
+        "summary": pair.summary,
+    }
 
 
 def _savings_reply(report: SavingsReport, *, with_files: bool) -> dict:

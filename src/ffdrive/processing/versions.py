@@ -39,7 +39,10 @@ MIN_TEMPLATE_SLIDES = 3  # with fewer slides, no line can be told apart as templ
 GENERIC_NAMES = {"agenda", "copy", "deck", "doc", "document", "draft", "file", "final", "meeting", "minutes", "new",
                  "notes", "presentation", "report", "slide deck", "slides", "untitled"}
 
-_COPY_MARKS = re.compile(r"^\s*copy of\s+|\s*\(\d+\)\s*$|[\s_-]+copy(?:[\s_-]*\d+)?\s*$", re.IGNORECASE)
+_COPY_MARKS = re.compile(
+    r"^\s*copy of\s+|\s*\(\d+\)\s*$|[\s_-]+(?:copy|final|latest|updated)(?:[\s_-]*\d+)?\s*$",
+    re.IGNORECASE,
+)
 _SEPARATORS = re.compile(r"[\s._-]+")
 _WORD = re.compile(r"[a-z0-9]+")
 _DIGITS = re.compile(r"\d+")

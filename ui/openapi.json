@@ -2091,6 +2091,28 @@
             "title": "Id",
             "type": "integer"
           },
+          "keep_end_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keep End S"
+          },
+          "keep_offset_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keep Offset S"
+          },
           "keep_path": {
             "anyOf": [
               {
@@ -2186,6 +2208,7 @@
           "why": {
             "enum": [
               "copy",
+              "subclip",
               "empty",
               "large",
               "unchanged",
@@ -2279,6 +2302,123 @@
           "action"
         ],
         "title": "MarkRequest",
+        "type": "object"
+      },
+      "NearDuplicateReply": {
+        "properties": {
+          "added_slides": {
+            "title": "Added Slides",
+            "type": "integer"
+          },
+          "changed_slides": {
+            "title": "Changed Slides",
+            "type": "integer"
+          },
+          "doc_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doc Number"
+          },
+          "in_library": {
+            "title": "In Library",
+            "type": "boolean"
+          },
+          "newer": {
+            "$ref": "#/components/schemas/CopyReply"
+          },
+          "newer_content_id": {
+            "title": "Newer Content Id",
+            "type": "integer"
+          },
+          "newer_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Newer Revision"
+          },
+          "newer_size_bytes": {
+            "title": "Newer Size Bytes",
+            "type": "integer"
+          },
+          "newer_slides": {
+            "title": "Newer Slides",
+            "type": "integer"
+          },
+          "older": {
+            "$ref": "#/components/schemas/CopyReply"
+          },
+          "older_content_id": {
+            "title": "Older Content Id",
+            "type": "integer"
+          },
+          "older_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Older Revision"
+          },
+          "older_size_bytes": {
+            "title": "Older Size Bytes",
+            "type": "integer"
+          },
+          "older_slides": {
+            "title": "Older Slides",
+            "type": "integer"
+          },
+          "removed_slides": {
+            "title": "Removed Slides",
+            "type": "integer"
+          },
+          "shared_slides": {
+            "title": "Shared Slides",
+            "type": "integer"
+          },
+          "similarity": {
+            "title": "Similarity",
+            "type": "number"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "older_content_id",
+          "newer_content_id",
+          "older",
+          "newer",
+          "older_size_bytes",
+          "newer_size_bytes",
+          "older_revision",
+          "newer_revision",
+          "doc_number",
+          "older_slides",
+          "newer_slides",
+          "shared_slides",
+          "added_slides",
+          "changed_slides",
+          "removed_slides",
+          "similarity",
+          "in_library",
+          "summary"
+        ],
+        "title": "NearDuplicateReply",
         "type": "object"
       },
       "NoticeItemReply": {
@@ -2806,7 +2946,7 @@
         "type": "object"
       },
       "ProposalsReply": {
-        "description": "The marks still proposed, in three groups: duplicate groups (the largest first, and of the same size, the one\nwith most copies first), downgrades (the largest file first) and empty files.",
+        "description": "The marks still proposed: duplicate groups (the largest first, and of the same size, the one with most copies\nfirst), verified video sub-clips, downgrades (the largest file first) and empty files.",
         "properties": {
           "downgrades": {
             "items": {
@@ -2827,6 +2967,14 @@
               "$ref": "#/components/schemas/MarkReply"
             },
             "title": "Empty",
+            "type": "array"
+          },
+          "subclips": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/MarkReply"
+            },
+            "title": "Subclips",
             "type": "array"
           }
         },
@@ -3166,6 +3314,11 @@
       },
       "RulesReply": {
         "properties": {
+          "auto_approve_subclips": {
+            "default": true,
+            "title": "Auto Approve Subclips",
+            "type": "boolean"
+          },
           "important_globs": {
             "items": {
               "type": "string"
@@ -3208,6 +3361,17 @@
       },
       "RulesRequest": {
         "properties": {
+          "auto_approve_subclips": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto Approve Subclips"
+          },
           "important_globs": {
             "anyOf": [
               {
@@ -4127,6 +4291,109 @@
           "freed_estimated"
         ],
         "title": "StageStatsReply",
+        "type": "object"
+      },
+      "SubclipReply": {
+        "properties": {
+          "audio_coverage": {
+            "title": "Audio Coverage",
+            "type": "number"
+          },
+          "block_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Block Reason"
+          },
+          "child": {
+            "$ref": "#/components/schemas/CopyReply"
+          },
+          "child_content_id": {
+            "title": "Child Content Id",
+            "type": "integer"
+          },
+          "child_duration_s": {
+            "title": "Child Duration S",
+            "type": "number"
+          },
+          "child_size_bytes": {
+            "title": "Child Size Bytes",
+            "type": "integer"
+          },
+          "end_s": {
+            "title": "End S",
+            "type": "number"
+          },
+          "extraction_verified": {
+            "title": "Extraction Verified",
+            "type": "boolean"
+          },
+          "matched_share": {
+            "title": "Matched Share",
+            "type": "number"
+          },
+          "max_unmatched_s": {
+            "title": "Max Unmatched S",
+            "type": "number"
+          },
+          "offset_s": {
+            "title": "Offset S",
+            "type": "number"
+          },
+          "parent": {
+            "$ref": "#/components/schemas/CopyReply"
+          },
+          "parent_content_id": {
+            "title": "Parent Content Id",
+            "type": "integer"
+          },
+          "parent_duration_s": {
+            "title": "Parent Duration S",
+            "type": "number"
+          },
+          "parent_size_bytes": {
+            "title": "Parent Size Bytes",
+            "type": "integer"
+          },
+          "quality_ok": {
+            "title": "Quality Ok",
+            "type": "boolean"
+          },
+          "ready_to_clean": {
+            "title": "Ready To Clean",
+            "type": "boolean"
+          },
+          "visual_coverage": {
+            "title": "Visual Coverage",
+            "type": "number"
+          }
+        },
+        "required": [
+          "child_content_id",
+          "parent_content_id",
+          "child",
+          "parent",
+          "child_size_bytes",
+          "parent_size_bytes",
+          "child_duration_s",
+          "parent_duration_s",
+          "offset_s",
+          "end_s",
+          "matched_share",
+          "audio_coverage",
+          "visual_coverage",
+          "max_unmatched_s",
+          "quality_ok",
+          "extraction_verified",
+          "ready_to_clean",
+          "block_reason"
+        ],
+        "title": "SubclipReply",
         "type": "object"
       },
       "UnopenedFolder": {
@@ -5987,6 +6254,68 @@
         "summary": "Job List"
       }
     },
+    "/api/near-duplicates": {
+      "get": {
+        "operationId": "near_duplicates_api_near_duplicates_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/NearDuplicateReply"
+                  },
+                  "title": "Response Near Duplicates Api Near Duplicates Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Near Duplicates"
+      }
+    },
     "/api/places": {
       "get": {
         "operationId": "places_api_places_get",
@@ -6372,6 +6701,68 @@
           }
         },
         "summary": "Slide Image"
+      }
+    },
+    "/api/subclips": {
+      "get": {
+        "operationId": "subclips_api_subclips_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SubclipReply"
+                  },
+                  "title": "Response Subclips Api Subclips Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Subclips"
       }
     },
     "/api/thumbnails/{name}": {
