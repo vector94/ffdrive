@@ -305,7 +305,7 @@ export function SearchView({ q, health, admin = true }: { q: string | null; heal
   );
 }
 
-function exportQuery(choices: Choices, format?: "jsonl" | "markdown"): string {
+function exportQuery(choices: Choices, format?: "bundle" | "jsonl" | "markdown"): string {
   const params = new URLSearchParams();
   if (format) params.set("format", format);
   const kinds = KINDS[choices.kind];
@@ -345,6 +345,12 @@ function CleanExportBar({ choices }: { choices: Choices }) {
         </p>
       </div>
       <div className="flex flex-wrap gap-2">
+        <a href={`/api/export${exportQuery(choices, "bundle")}`} download
+          title="Text, each slide's picture, the speech as sound and the transcripts, with every detail of each file"
+          className="inline-flex items-center gap-1.5 rounded-md border border-cobalt bg-cobalt px-3 py-1.5 font-medium text-white hover:bg-cobalt/90">
+          <Download aria-hidden="true" className="size-4" />
+          Download with slides and sound (zip)
+        </a>
         <a href={`/api/export${exportQuery(choices, "jsonl")}`} download
           className="inline-flex items-center gap-1.5 rounded-md border border-line bg-paper px-3 py-1.5 font-medium hover:border-cobalt">
           <Download aria-hidden="true" className="size-4 text-cobalt" />

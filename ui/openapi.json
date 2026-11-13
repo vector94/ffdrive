@@ -6715,7 +6715,8 @@
               "enum": [
                 "jsonl",
                 "json",
-                "markdown"
+                "markdown",
+                "bundle"
               ],
               "title": "Format",
               "type": "string"

@@ -9,23 +9,72 @@ Reads directly from PostgreSQL (the source of truth for permissions, revisions, 
   - 12.4: Deduplicated at both the file-copy level (multiple copies collapse into one item's `locations`) and the
           canonical slide level (each shared `slide_id` is emitted once; later decks/recordings reference `slide_ref`
           and emit only their new spoken words or notes).
+
+Every format also gives one `item` record per file with everything ffdrive knows about it: its title, size, media
+details and every property it carries, each copy's place and dates, who may open it, its older and newer versions,
+its links to other files, and how it was processed. The `bundle` format is a zip that adds what text cannot hold: each
+unique slide's picture once, the figures in documents, each level-B recording's speech as sound, and the transcripts,
+all named by relative path from `corpus.jsonl` and `corpus.md`.
 """
 
 from __future__ import annotations
 
 import json
+import zipfile
 from collections import defaultdict
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import IO, Any, Literal
 
 from ffdrive.core.catalogue import APP_PLACE, Catalogue
+from ffdrive.core.kinds import content_kind
+from ffdrive.core.readable import clock, size
 from ffdrive.engines.search_index.interface import SearchFilters
-from ffdrive.processing.library import time_param
+from ffdrive.processing.library import slide_picture, time_param
+from ffdrive.processing.package import AUDIO
 from ffdrive.processing.versions import without_template
+from ffdrive.storage.large import MEDIA_INFO_VERSION, inspect_media
+from ffdrive.storage.relations import DIRECTED
 
-ExportFormat = Literal["jsonl", "json", "markdown"]
+ExportFormat = Literal["jsonl", "json", "markdown", "bundle"]
+TextFormat = Literal["jsonl", "json", "markdown"]
+BUNDLE_NAME = "ffdrive-ai-data.zip"
+_ALREADY_PACKED = {".webp", ".png", ".jpg", ".jpeg", ".gif", ".opus", ".ogg", ".mp3", ".m4a"}  # stored, not deflated
+_MEDIA_LEFT_OUT = {"v", "pictures", "properties"}  # media details the item gives elsewhere, or that say nothing new
+
+
+BUNDLE_README = """# Clean data for AI, from ffdrive
+
+The content of the files you may open, with everything ffdrive knows about them, ready for AI and analytics tools.
+No content is in it twice: a slide shown by many files is here once, and the copies of a file are one item.
+
+## Files
+
+- `corpus.jsonl`: one JSON record per line; the records are below. Pictures and sound are named by their path here.
+- `corpus.md`: the same, to read: the slides as pictures, and a link to each moment of sound.
+- `slides/<slide id>.<ext>`: each unique slide's picture, once, however many files show it.
+- `figures/<item>-p<page>-<n>.<ext>`: the pictures inside documents.
+- `audio/<item>.opus`: a recording's speech, where ffdrive kept it as sound (level B).
+- `transcripts/<item>.vtt` and `transcripts/<item>.chapters.vtt`: a recording's transcript and chapters, as subtitles.
+
+## Records in corpus.jsonl
+
+- `meta`: when it was exported, whose access it covers (`principals_scope`), and the counts.
+- `slide`: a unique slide: `slide_id`, its picture (`image`), its text without the deck's template (`clean_text`), its
+  speaker `notes`, a fingerprint (`phash`), and the file and page it first came from.
+- `item`: a file: its `name`, `content_kind`, `sha256`, `title`, `doc_number`, `revision` and date, `size_bytes`,
+  `media` (length, size in pixels, pages), `properties` (everything the file says about itself, never where it was
+  taken), `locations` (each copy's place, path, owner and dates), `access` (who may open it), `older_versions` and
+  `newer_versions`, `links` to other files, `processing` (its steps, its level, and what made its transcript), and its
+  `audio`, `transcript`, `chapters` and `figures`.
+- `passage`: a piece of an item: the slide it shows (`slide_ref`), the slide's text the first time it appears, what was
+  said (`spoken_text`) and by whom (`speaker`), its time (`start_s`, `end_s`) or page, and the item's details again, so
+  each passage stands on its own. In a recording kept as sound, `audio` names the file and the stretch to play:
+  `{"file", "start_s", "end_s"}`.
+
+Times are seconds from the start of the recording. Dates are ISO 8601.
+"""
 
 
 @dataclass(frozen=True)
@@ -43,6 +92,8 @@ class ExportLocation:
     place: str
     path: str
     owner: str | None
+    created_at: str | None = None
+    modified_at: str | None = None
 
 
 @dataclass(frozen=True)
@@ -55,6 +106,15 @@ class ExportSlide:
     clean_text: str
     notes: str
     appearances_in_export: int
+    image: str | None = None  # the slide's picture in a bundle, such as "slides/14.webp"; None in a text-only export
+
+
+@dataclass(frozen=True)
+class ExportAudio:
+    """Where a passage is heard: a stretch of its recording's sound file in the bundle."""
+    file: str
+    start_s: float | None
+    end_s: float | None
 
 
 @dataclass(frozen=True)
@@ -74,6 +134,33 @@ class ExportPassage:
     exact_codes: list[str]
     where: str
     link: str
+    audio: ExportAudio | None = None
+
+
+@dataclass(frozen=True)
+class ExportVersion:
+    content_id: int
+    name: str
+    revision: str | None
+
+
+@dataclass(frozen=True)
+class ExportLink:
+    """A link to another file the viewer may open: what kind, how strong, why, and which way it points."""
+    kind: str
+    content_id: int
+    name: str
+    strength: float
+    why: str
+    direction: Literal["to", "from", "both"]
+
+
+@dataclass(frozen=True)
+class ExportFigure:
+    page_number: int
+    image: str
+    width: int
+    height: int
 
 
 @dataclass(frozen=True)
@@ -91,6 +178,19 @@ class ExportItem:
     places: list[str]
     locations: list[ExportLocation]
     passages: list[ExportPassage]
+    title: str | None = None
+    size_bytes: int | None = None
+    media: dict[str, Any] = field(default_factory=dict)  # length, size in pixels, pages and the like
+    properties: dict[str, Any] = field(default_factory=dict)  # what the file says about itself
+    access: list[str] = field(default_factory=list)  # who may open it: the names in its places' access lists
+    older_versions: list[ExportVersion] = field(default_factory=list)
+    newer_versions: list[ExportVersion] = field(default_factory=list)
+    links: list[ExportLink] = field(default_factory=list)
+    processing: dict[str, Any] = field(default_factory=dict)  # its steps, level, and what made its transcript
+    audio: str | None = None  # in a bundle: the recording's speech, such as "audio/12.opus"
+    transcript: str | None = None
+    chapters: str | None = None
+    figures: list[ExportFigure] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -109,7 +209,45 @@ def build_clean_corpus(
     filters: SearchFilters | None = None,
     include_older_versions: bool = False,
 ) -> CleanCorpus:
-    """Build the deduplicated, permission-checked corpus from Postgres."""
+    """Build the deduplicated, permission-checked corpus from Postgres, as text: it names no media."""
+    corpus, _ = _build(catalogue, principals, filters, include_older_versions, data_dir=None)
+    return corpus
+
+
+def write_bundle(
+    catalogue: Catalogue,
+    target: Path | IO[bytes],
+    *,
+    data_dir: Path,
+    principals: frozenset[str] | set[str],
+    filters: SearchFilters | None = None,
+    include_older_versions: bool = False,
+) -> CleanCorpus:
+    """Write the corpus as a zip to `target`: `corpus.jsonl` and `corpus.md`, a README, and the media they name by
+    relative path: each unique slide's picture once (a PDF page is drawn into `data_dir`, the app's data folder, if it
+    was not yet), the figures in documents, each level-B recording's speech as sound, and the transcripts. Only what
+    `principals` may open goes in, as in the text formats. Returns the corpus."""
+    corpus, media = _build(catalogue, principals, filters, include_older_versions, data_dir=data_dir)
+    with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
+        bundle.writestr("README.md", BUNDLE_README)
+        bundle.writestr("corpus.jsonl", format_clean_export(corpus, "jsonl"))
+        bundle.writestr("corpus.md", format_clean_export(corpus, "markdown"))
+        for name, source in sorted(media.items()):
+            packed = zipfile.ZIP_STORED if source.suffix.lower() in _ALREADY_PACKED else zipfile.ZIP_DEFLATED
+            bundle.write(source, name, compress_type=packed)
+    return corpus
+
+
+def _build(
+    catalogue: Catalogue,
+    principals: frozenset[str] | set[str],
+    filters: SearchFilters | None,
+    include_older_versions: bool,
+    *,
+    data_dir: Path | None,
+) -> tuple[CleanCorpus, dict[str, Path]]:
+    """The corpus, and with `data_dir` the media a bundle holds, by their path in it."""
+    media_files: dict[str, Path] = {}
     active_filters = filters or SearchFilters(include_older_versions=include_older_versions)
     keep_older = bool(include_older_versions or active_filters.include_older_versions)
     allowed = sorted(set(principals) | {"*"})
@@ -124,7 +262,7 @@ def build_clean_corpus(
         wanted_places = {p for p in active_filters.places if p in open_places}
         if not wanted_places:
             empty = ExportSummary(0, 0, 0, 0, 0, 0)
-            return CleanCorpus(datetime.now(UTC).isoformat(), allowed, empty, [], [])
+            return CleanCorpus(datetime.now(UTC).isoformat(), allowed, empty, [], []), {}
 
     open_contents = {
         row[0]
@@ -135,7 +273,7 @@ def build_clean_corpus(
     }
     if not open_contents:
         empty = ExportSummary(0, 0, 0, 0, 0, 0)
-        return CleanCorpus(datetime.now(UTC).isoformat(), allowed, empty, [], [])
+        return CleanCorpus(datetime.now(UTC).isoformat(), allowed, empty, [], []), {}
 
     # Load all permitted pieces in deterministic content + ordinal order.
     rows = conn.execute(
@@ -152,16 +290,16 @@ def build_clean_corpus(
 
     # Load active file provenance in permitted places for open contents.
     file_rows = conn.execute(
-        "SELECT f.content_id, pl.name, pl.kind, f.path, f.owner, f.author, f.doc_number "
-        "FROM files f JOIN places pl ON pl.id = f.place_id "
+        "SELECT f.content_id, pl.name, pl.kind, f.path, f.owner, f.author, f.doc_number, f.created_at, f.modified_at, "
+        "f.title FROM files f JOIN places pl ON pl.id = f.place_id "
         "WHERE f.content_id = ANY(%s) AND f.state = 'active' AND pl.name = ANY(%s) "
         "ORDER BY (pl.kind = 'app'), pl.name, f.path",
         (sorted(open_contents), sorted(open_places)),
     ).fetchall()
 
-    files_by_content: dict[int, list[tuple[str, str, str, str | None, str | None, str | None]]] = defaultdict(list)
-    for cid, pl_name, pl_kind, f_path, owner, author, doc_num in file_rows:
-        files_by_content[cid].append((pl_name, pl_kind, f_path, owner, author, doc_num))
+    files_by_content: dict[int, list[tuple]] = defaultdict(list)  # place, its kind, path, owner, author, doc number,
+    for cid, *details in file_rows:                                  # created, modified and title, for each copy
+        files_by_content[cid].append(tuple(details))
 
     superseded_skipped = 0
     kept_rows: list[tuple] = []
@@ -210,6 +348,10 @@ def build_clean_corpus(
         )
         origin_cid = slide.origin_source_id if slide.origin_source_id in open_contents else 0
         phash_hex = f"{slide.phash & ((1 << 64) - 1):016x}"
+        image = None
+        if data_dir is not None and (picture := slide_picture(catalogue, sid, data_dir)) is not None:
+            image = f"slides/{sid}{picture.suffix}"
+            media_files[image] = picture
         slides_out.append(
             ExportSlide(
                 slide_id=sid,
@@ -220,6 +362,7 @@ def build_clean_corpus(
                 clean_text=clean,
                 notes=slide.notes or "",
                 appearances_in_export=slide_counts[sid],
+                image=image,
             )
         )
 
@@ -230,6 +373,14 @@ def build_clean_corpus(
     by_content_rows: dict[int, list[tuple]] = defaultdict(list)
     for row in kept_rows:
         by_content_rows[row[1]].append(row)
+
+    exported = sorted(by_content_rows)
+    details = _stored_details(conn, exported)
+    access = _access(conn, exported)
+    older_versions, newer_versions = _versions(conn, exported, open_contents, open_places)
+    links = _links(conn, exported, open_contents, open_places)
+    processing = _processing(conn, exported)
+    figure_rows = _figures(conn, exported) if data_dir is not None else {}
 
     items_out: list[ExportItem] = []
     for content_id in sorted(by_content_rows):
@@ -252,9 +403,17 @@ def build_clean_corpus(
                 place=pl_name,
                 path=f_path if pl_name != APP_PLACE else src_name,
                 owner=(owner or "").strip() or None,
+                created_at=created.astimezone(UTC).isoformat() if created else None,
+                modified_at=modified.astimezone(UTC).isoformat() if modified else None,
             )
-            for pl_name, _pl_kind, f_path, owner, _author, _doc_num in chosen_files
+            for pl_name, _pl_kind, f_path, owner, _author, _doc_num, created, modified, _title in chosen_files
         ]
+        size_bytes, media_info = _media_info(catalogue, content_id, details, chosen_files)
+        audio = transcript = chapters = None
+        figures: list[ExportFigure] = []
+        if data_dir is not None:
+            audio, transcript, chapters = _package_files(catalogue, content_id, media_files)
+            figures = _figure_files(content_id, figure_rows.get(content_id, []), media_files)
         places = sorted({loc.place for loc in locations})
         owners = sorted({loc.owner for loc in locations if loc.owner})
         authors = sorted({(entry[4] or "").strip() for entry in chosen_files if (entry[4] or "").strip()})
@@ -301,6 +460,7 @@ def build_clean_corpus(
                     exact_codes=list(exact_codes or []),
                     where=where,
                     link=link,
+                    audio=ExportAudio(audio, start_s, end_s) if audio and start_s is not None else None,
                 )
             )
 
@@ -319,6 +479,19 @@ def build_clean_corpus(
                 places=places,
                 locations=locations,
                 passages=passages_out,
+                title=next((entry[8] for entry in chosen_files if entry[8]), None),
+                size_bytes=size_bytes,
+                media={key: value for key, value in media_info.items() if key not in _MEDIA_LEFT_OUT},
+                properties=dict(media_info.get("properties") or {}),
+                access=access.get(content_id, []),
+                older_versions=older_versions.get(content_id, []),
+                newer_versions=newer_versions.get(content_id, []),
+                links=links.get(content_id, []),
+                processing=processing.get(content_id, {}),
+                audio=audio,
+                transcript=transcript,
+                chapters=chapters,
+                figures=figures,
             )
         )
 
@@ -336,7 +509,145 @@ def build_clean_corpus(
         summary=summary,
         slides=slides_out,
         items=items_out,
-    )
+    ), media_files
+
+
+def _stored_details(conn, content_ids: list[int]) -> dict[int, tuple[int | None, dict[str, Any]]]:
+    """Each content's size, and its media details as the scan stored them."""
+    return {cid: (size_bytes, media or {}) for cid, size_bytes, media in conn.execute(
+        "SELECT id, size_bytes, media_info FROM contents WHERE id = ANY(%s)", (content_ids,))}
+
+
+def _media_info(catalogue: Catalogue, content_id: int, details: dict[int, tuple[int | None, dict[str, Any]]],
+                chosen_files: list[tuple]) -> tuple[int | None, dict[str, Any]]:
+    """A content's size and media details. A file never scanned, such as one added in the app, or scanned before its
+    properties were kept, is read now from a copy that is still there; nothing is stored."""
+    size_bytes, stored = details.get(content_id, (None, {}))
+    if stored.get("v") == MEDIA_INFO_VERSION:
+        return size_bytes, stored
+    candidates = [Path(entry[2]) for entry in chosen_files]
+    try:
+        candidates.append(catalogue.source(content_id).path)
+    except KeyError:
+        pass
+    present = next((path for path in candidates if path.is_file()), None)
+    return size_bytes, (inspect_media(present, content_kind(present)) if present is not None else stored)
+
+
+def _access(conn, content_ids: list[int]) -> dict[int, list[str]]:
+    """Who may open each content: the names in the access lists of the places that hold it."""
+    return {cid: sorted(names or []) for cid, names in conn.execute(
+        "SELECT content_id, allowed_principals FROM content_access WHERE content_id = ANY(%s)", (content_ids,))}
+
+
+def _names(conn, content_ids: set[int], open_places: set[str]) -> dict[int, tuple[str, str | None]]:
+    """Each content's file name and revision, from a copy in a place the viewer may open, a scanned place first."""
+    rows = conn.execute(
+        "SELECT DISTINCT ON (f.content_id) f.content_id, f.path, f.revision FROM files f "
+        "JOIN places pl ON pl.id = f.place_id WHERE f.content_id = ANY(%s) AND f.state = 'active' "
+        "AND pl.name = ANY(%s) ORDER BY f.content_id, (pl.kind = 'app'), pl.name, f.path",
+        (sorted(content_ids), sorted(open_places)))
+    return {cid: (Path(path).name, revision) for cid, path, revision in rows}
+
+
+def _versions(conn, content_ids: list[int], open_contents: set[int], open_places: set[str],
+              ) -> tuple[dict[int, list[ExportVersion]], dict[int, list[ExportVersion]]]:
+    """Each content's older and newer versions, those the viewer may open."""
+    rows = conn.execute("SELECT older_id, newer_id FROM content_versions WHERE older_id = ANY(%s) OR newer_id = ANY(%s)",
+                        (content_ids, content_ids)).fetchall()
+    pairs = sorted((older, newer) for older, newer in rows if older in open_contents and newer in open_contents)
+    names = _names(conn, {cid for pair in pairs for cid in pair}, open_places)
+    older_of: dict[int, list[ExportVersion]] = defaultdict(list)
+    newer_of: dict[int, list[ExportVersion]] = defaultdict(list)
+    for older, newer in pairs:
+        if older in names and newer in names:
+            older_of[newer].append(ExportVersion(older, *names[older]))
+            newer_of[older].append(ExportVersion(newer, *names[newer]))
+    return older_of, newer_of
+
+
+def _links(conn, content_ids: list[int], open_contents: set[int], open_places: set[str]) -> dict[int, list[ExportLink]]:
+    """Each content's links to other files the viewer may open, from the relations ffdrive works out between files:
+    the strongest of each kind and way, strongest first. A link between two copies of one content is left out."""
+    rows = [row for row in conn.execute(
+        "SELECT fa.content_id, fb.content_id, r.kind, r.strength, r.evidence FROM relations r "
+        "JOIN files fa ON fa.id = r.from_file JOIN files fb ON fb.id = r.to_file "
+        "WHERE fa.content_id = ANY(%s) OR fb.content_id = ANY(%s)", (content_ids, content_ids))
+        if row[0] in open_contents and row[1] in open_contents and row[0] != row[1]]
+    names = _names(conn, {cid for row in rows for cid in row[:2]}, open_places)
+    wanted = set(content_ids)
+    best: dict[int, dict[tuple[int, str, str], ExportLink]] = defaultdict(dict)
+    for one, other, kind, strength, why in rows:
+        directed = kind in DIRECTED
+        for here, there, direction in ((one, other, "to" if directed else "both"),
+                                       (other, one, "from" if directed else "both")):
+            if here not in wanted or there not in names:
+                continue
+            key = (there, kind, direction)
+            if key not in best[here] or strength > best[here][key].strength:
+                best[here][key] = ExportLink(kind, there, names[there][0], round(float(strength), 2), why, direction)
+    return {cid: sorted(found.values(), key=lambda link: (-link.strength, link.kind, link.content_id))
+            for cid, found in best.items()}
+
+
+def _processing(conn, content_ids: list[int]) -> dict[int, dict[str, Any]]:
+    """How each content was processed, as recorded: the steps done, the level its package keeps, and what made its
+    transcript (subtitles, a file next to it, or speech to text and its model)."""
+    found: dict[int, dict[str, Any]] = defaultdict(dict)
+    for cid, step in conn.execute(
+            "SELECT content_id, step FROM steps WHERE content_id = ANY(%s) ORDER BY content_id, step", (content_ids,)):
+        found[cid].setdefault("steps", []).append(step)
+    for cid, step, data in conn.execute(
+            "SELECT DISTINCT ON (content_id, step) content_id, step, data FROM process_log WHERE content_id = ANY(%s) "
+            "AND ((step = 'speech' AND event = 'transcript') OR (step = 'package' AND event = 'package')) "
+            "ORDER BY content_id, step, id DESC", (content_ids,)):
+        if step == "package" and data.get("level"):
+            found[cid]["level"] = data["level"]
+        elif step == "speech":
+            found[cid]["transcript"] = {key: data[key] for key in ("source", "model", "file") if data.get(key)}
+    return dict(found)
+
+
+def _figures(conn, content_ids: list[int]) -> dict[int, list[tuple[int, str, int, int]]]:
+    """Each content's figures: page, picture, width and height, in page order."""
+    found: dict[int, list[tuple[int, str, int, int]]] = defaultdict(list)
+    for cid, page, image_path, width, height in conn.execute(
+            "SELECT content_id, page_number, image_path, width, height FROM figures WHERE content_id = ANY(%s) "
+            "ORDER BY content_id, page_number, id", (content_ids,)):
+        found[cid].append((page, image_path, width, height))
+    return found
+
+
+def _package_files(catalogue: Catalogue, content_id: int, media_files: dict[str, Path],
+                   ) -> tuple[str | None, str | None, str | None]:
+    """The sound, transcript and chapters a content's package holds, by their path in the bundle, each added to
+    `media_files`; None for one it does not hold."""
+    found = catalogue.package_of(content_id)
+    named: list[str | None] = []
+    for file_name, bundle_name in ((AUDIO, f"audio/{content_id}{Path(AUDIO).suffix}"),
+                                   ("transcript.vtt", f"transcripts/{content_id}.vtt"),
+                                   ("chapters.vtt", f"transcripts/{content_id}.chapters.vtt")):
+        source = found[0] / file_name if found is not None else None
+        if source is not None and source.is_file():
+            media_files[bundle_name] = source
+            named.append(bundle_name)
+        else:
+            named.append(None)
+    audio, transcript, chapters = named
+    return audio, transcript, chapters
+
+
+def _figure_files(content_id: int, rows: list[tuple[int, str, int, int]], media_files: dict[str, Path],
+                  ) -> list[ExportFigure]:
+    """A content's figures whose pictures are still there, by their path in the bundle, each added to `media_files`."""
+    figures: list[ExportFigure] = []
+    for number, (page, image_path, width, height) in enumerate(rows, start=1):
+        source = Path(image_path)
+        if source.is_file():
+            name = f"figures/{content_id}-p{page}-{number}{source.suffix}"
+            media_files[name] = source
+            figures.append(ExportFigure(page, name, width, height))
+    return figures
 
 
 def export_summary(
@@ -351,8 +662,8 @@ def export_summary(
     ).summary
 
 
-def format_clean_export(corpus: CleanCorpus, fmt: ExportFormat = "jsonl") -> str:
-    """Serialize `corpus` into JSONL, JSON, or Markdown."""
+def format_clean_export(corpus: CleanCorpus, fmt: TextFormat = "jsonl") -> str:
+    """Serialize `corpus` into JSONL, JSON, or Markdown. A bundle is a zip, written by `write_bundle`."""
     if fmt == "json":
         return json.dumps(asdict(corpus), indent=2, ensure_ascii=False) + "\n"
     if fmt == "jsonl":
@@ -370,6 +681,8 @@ def format_clean_export(corpus: CleanCorpus, fmt: ExportFormat = "jsonl") -> str
         for slide in corpus.slides:
             lines.append(json.dumps({"type": "slide", **asdict(slide)}, ensure_ascii=False))
         for item in corpus.items:
+            details = {key: value for key, value in asdict(item).items() if key != "passages"}
+            lines.append(json.dumps({"type": "item", **details}, ensure_ascii=False))
             provenance = {
                 "content_id": item.content_id,
                 "name": item.name,
@@ -402,6 +715,7 @@ def format_clean_export(corpus: CleanCorpus, fmt: ExportFormat = "jsonl") -> str
                             "exact_codes": passage.exact_codes,
                             "where": passage.where,
                             "link": passage.link,
+                            "audio": asdict(passage.audio) if passage.audio else None,
                         },
                         ensure_ascii=False,
                     )
@@ -424,6 +738,8 @@ def format_clean_export(corpus: CleanCorpus, fmt: ExportFormat = "jsonl") -> str
             out.append("")
             for slide in corpus.slides:
                 out.append(f"### Slide #{slide.slide_id} ({slide.origin_name}, p. {slide.page_number or '?'})")
+                if slide.image:
+                    out.append(f"![Slide {slide.slide_id}]({slide.image})")
                 if slide.clean_text:
                     out.append(slide.clean_text)
                 if slide.notes:
@@ -446,6 +762,7 @@ def format_clean_export(corpus: CleanCorpus, fmt: ExportFormat = "jsonl") -> str
             for loc in item.locations:
                 owner_part = f" (owner: {loc.owner})" if loc.owner else ""
                 out.append(f"  - `{loc.place}`: `{loc.path}`{owner_part}")
+            out.extend(_markdown_details(item))
             out.append("")
             for p in item.passages:
                 slide_tag = (
@@ -459,9 +776,40 @@ def format_clean_export(corpus: CleanCorpus, fmt: ExportFormat = "jsonl") -> str
                     out.append(p.slide_text)
                 if p.spoken_text:
                     out.append(f"> {p.spoken_text}" if p.slide_text else p.spoken_text)
+                if p.audio and p.audio.start_s is not None:
+                    stretch = f"{p.audio.start_s:g},{p.audio.end_s:g}" if p.audio.end_s is not None else f"{p.audio.start_s:g}"
+                    out.append(f"[Listen from {clock(p.audio.start_s)}]({p.audio.file}#t={stretch})")
                 out.append("")
         return "\n".join(out).rstrip() + "\n"
     raise ValueError(f"unknown export format: {fmt}")
+
+
+def _markdown_details(item: ExportItem) -> list[str]:
+    """The lines about an item beyond its provenance: its title, size and length, versions, links and media."""
+    lines: list[str] = []
+    facts = [f"title: {item.title}"] if item.title else []
+    if item.size_bytes is not None:
+        facts.append(f"size: {size(item.size_bytes)}")
+    if item.media.get("duration_s"):
+        facts.append(f"length: {clock(item.media['duration_s'])}")
+    if item.media.get("pages"):
+        facts.append(f"pages: {item.media['pages']}")
+    if facts:
+        lines.append(f"- **Details:** {' | '.join(facts)}")
+    if item.properties:
+        lines.append("- **Properties:** " + " | ".join(f"{name}: {value}" for name, value in item.properties.items()))
+    if item.older_versions or item.newer_versions:
+        versions = [f"older: {v.name}" for v in item.older_versions] + [f"newer: {v.name}" for v in item.newer_versions]
+        lines.append(f"- **Versions:** {' | '.join(versions)}")
+    if item.links:
+        lines.append("- **Links:** " + " | ".join(f"{link.kind} {link.direction} {link.name} ({link.why})"
+                                                   for link in item.links))
+    if item.audio:
+        lines.append(f"- **Sound:** [{item.audio}]({item.audio})")
+    if item.transcript:
+        lines.append(f"- **Transcript:** [{item.transcript}]({item.transcript})")
+    lines.extend(f"- ![Figure on page {figure.page_number}]({figure.image})" for figure in item.figures)
+    return lines
 
 
 def _where(kind: str, page_number: int | None, start_s: float | None) -> str:

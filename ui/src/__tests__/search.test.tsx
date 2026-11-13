@@ -189,6 +189,8 @@ test("the clean export bar summarises deduplicated passages and offers JSONL and
   expect(within(bar).getByText(/4 files · 18 passages · 11 unique slides/)).toBeInTheDocument();
   expect(within(bar).getByText(/5 repeated slide uses deduplicated/)).toBeInTheDocument();
   expect(within(bar).getByText(/2 duplicate copies collapsed/)).toBeInTheDocument();
+  expect(within(bar).getByRole("link", { name: "Download with slides and sound (zip)" }))
+    .toHaveAttribute("href", "/api/export?format=bundle");
   expect(within(bar).getByRole("link", { name: "Download JSONL" })).toHaveAttribute("href", "/api/export?format=jsonl");
   expect(within(bar).getByRole("link", { name: "Download Markdown" })).toHaveAttribute("href", "/api/export?format=markdown");
   expect(bar.textContent).not.toMatch(TECHNICAL);

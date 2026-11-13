@@ -4085,7 +4085,7 @@ export interface operations {
     export_route_api_export_get: {
         parameters: {
             query?: {
-                format?: "jsonl" | "json" | "markdown";
+                format?: "jsonl" | "json" | "markdown" | "bundle";
                 places?: string[] | null;
                 kinds?: ("recording" | "pdf" | "pptx" | "document" | "image")[] | null;
                 include_older_versions?: boolean;

@@ -159,8 +159,9 @@ def _parser() -> argparse.ArgumentParser:
     bench.add_argument("path", type=Path, metavar="FILE")
     bench.add_argument("--principal", action="append", default=[], help="ask as someone allowed where this principal is")
     export = commands.add_parser("export", help="export clean, deduplicated, permission-filtered data for AI & analytics (UC12)")
-    export.add_argument("--format", choices=("jsonl", "json", "markdown"), default="jsonl",
-                        help="output format (default: jsonl)")
+    export.add_argument("--format", choices=("jsonl", "json", "markdown", "bundle"), default="jsonl",
+                        help="output format (default: jsonl); bundle: a zip with the slides' pictures, the speech "
+                             "as sound and the transcripts, which needs --out")
     export.add_argument("--out", type=Path, metavar="FILE", help="write to this file instead of stdout")
     export.add_argument("--principal", action="append", default=[],
                         help="export only what this principal (plus *) may open; repeat for more")
@@ -467,19 +468,27 @@ def _benchmark(catalogue: Catalogue, args: argparse.Namespace) -> int:
 
 
 def _export(catalogue: Catalogue, args: argparse.Namespace) -> int:
-    from ffdrive.search.export import build_clean_corpus, format_clean_export
+    from ffdrive.search.export import build_clean_corpus, format_clean_export, write_bundle
 
-    corpus = build_clean_corpus(
-        catalogue,
-        principals=frozenset(args.principal),
-        include_older_versions=args.include_older_versions,
-    )
-    rendered = format_clean_export(corpus, args.format)
-    if args.out is not None:
+    if args.format == "bundle":
+        if args.out is None:
+            print("a bundle is a zip file: give --out FILE.zip", file=sys.stderr)
+            return 2
         args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(rendered, encoding="utf-8")
+        corpus = write_bundle(catalogue, args.out, data_dir=args.data, principals=frozenset(args.principal),
+                              include_older_versions=args.include_older_versions)
     else:
-        sys.stdout.write(rendered)
+        corpus = build_clean_corpus(
+            catalogue,
+            principals=frozenset(args.principal),
+            include_older_versions=args.include_older_versions,
+        )
+        rendered = format_clean_export(corpus, args.format)
+        if args.out is not None:
+            args.out.parent.mkdir(parents=True, exist_ok=True)
+            args.out.write_text(rendered, encoding="utf-8")
+        else:
+            sys.stdout.write(rendered)
     s = corpus.summary
     print(
         f"Exported {s.items} items, {s.passages} passages, {s.unique_slides} unique slides "

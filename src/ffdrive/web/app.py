@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import tempfile
 import shutil
 import time
 from collections.abc import Iterator
@@ -19,6 +20,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from starlette.background import BackgroundTask
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 
@@ -26,7 +28,8 @@ from ffdrive.core import db
 from ffdrive.core.catalogue import Catalogue, SourceInUseError
 from ffdrive.core.settings import SETTINGS_FILE, default_settings_path
 from ffdrive.search.ask import answer_question, log_search, question_trace
-from ffdrive.search.export import ExportFormat, build_clean_corpus, export_summary, format_clean_export
+from ffdrive.search.export import (BUNDLE_NAME, ExportFormat, build_clean_corpus, export_summary,
+                                   format_clean_export, write_bundle)
 from ffdrive.cleanup.propose import refresh_proposals
 from ffdrive.search.vectors import meaning_status
 from ffdrive.engines.answers.interface import AnswersUnavailable
@@ -492,6 +495,17 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
                      include_older_versions: bool = False,
                      cat: Catalogue = Depends(catalogue)):
         filters = SearchFilters(places=places, kinds=kinds, include_older_versions=include_older_versions)
+        if format == "bundle":  # a zip with the slides' pictures and the speech: built in a file, removed once sent
+            handle = tempfile.NamedTemporaryFile(prefix="ffdrive-export-", suffix=".zip", delete=False)
+            try:
+                with handle:
+                    write_bundle(cat, handle, data_dir=data_dir, principals=active_principals(), filters=filters,
+                                 include_older_versions=include_older_versions)
+            except BaseException:
+                os.unlink(handle.name)
+                raise
+            return FileResponse(handle.name, media_type="application/zip", filename=BUNDLE_NAME,
+                                background=BackgroundTask(os.unlink, handle.name))
         corpus = build_clean_corpus(cat, principals=active_principals(), filters=filters,
                                     include_older_versions=include_older_versions)
         body = format_clean_export(corpus, format)
