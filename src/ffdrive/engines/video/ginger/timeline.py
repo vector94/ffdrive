@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
+from ffdrive.engines.video.ginger.attention import compute_timeline_self_attention
 from ffdrive.engines.video.ginger.session import TIMELINE_FPS, TimelineFrames
 
 MIN_BT_THRESH = 16.0
@@ -38,6 +39,9 @@ class TimelineTensors:
     phase_dx: np.ndarray = field(default_factory=lambda: np.zeros(1, dtype=np.float32))
     phase_dy: np.ndarray = field(default_factory=lambda: np.zeros(1, dtype=np.float32))
     phase_conf: np.ndarray = field(default_factory=lambda: np.zeros(1, dtype=np.float32))
+    frame_keys: np.ndarray = field(default_factory=lambda: np.zeros((0, 64), dtype=np.float32))
+    attn_novelty: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.float32))
+    plateau_coherence: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.float32))
     fps: float = TIMELINE_FPS
 
     @property
@@ -281,6 +285,7 @@ def compute_timeline_tensors(
     keyframe_pts: np.ndarray | None = None,
     *,
     fps: float = TIMELINE_FPS,
+    use_attention: bool = True,
 ) -> TimelineTensors:
     """Compute streaming `uint8` Birchfield-Tomasi dissimilarity, phase correlation, and Welch overlay masks."""
     fps = float(fps)
@@ -429,13 +434,22 @@ def compute_timeline_tensors(
         cell_score, thresh, n, gh, gw, spectral_overlay=spectral_ov | caption_band, fps=fps,
     )
     blank_step = _blank_steps_outside_overlays(frames, blk_ptp, overlay_mask)
+    if use_attention:
+        frame_keys, attn_novelty, plateau_coherence = compute_timeline_self_attention(
+            frames, overlay_mask, caption_band, blank_step, fps=fps, chunk_size=_STREAM_CHUNK
+        )
+    else:
+        frame_keys = np.zeros((0, 64), dtype=np.float32)
+        attn_novelty = np.zeros(0, dtype=np.float32)
+        plateau_coherence = np.zeros(0, dtype=np.float32)
 
     return TimelineTensors(
         frames=frames, cell_score=cell_score, cell_max=cell_max, cut_impulse=cut_impulse,
         motion_mask=motion_mask, overlay_mask=overlay_mask, blk_ptp=blk_ptp, sharp_share=sharp_share,
         hpp_comb=hpp_comb, scc_score=scc_score, blank_step=blank_step, thresh=thresh, px_delta=px_delta,
         tw=tw, th=th, caption_band_mask=caption_band, focus_scores=focus_scores,
-        phase_dx=phase_dx, phase_dy=phase_dy, phase_conf=phase_conf, fps=fps,
+        phase_dx=phase_dx, phase_dy=phase_dy, phase_conf=phase_conf,
+        frame_keys=frame_keys, attn_novelty=attn_novelty, plateau_coherence=plateau_coherence, fps=fps,
     )
 
 
@@ -445,10 +459,11 @@ def decode_regimes_viterbi(tt: TimelineTensors) -> list[tuple[int, int, str]]:
     if n <= max(2, int(round(2.0 * tt.fps))):
         return [(0, n, "blank" if bool(tt.blank_step.all()) else "static")]
 
-    is_dyn = np.zeros(n, dtype=bool)
+    raw_is_dyn = np.zeros(n, dtype=bool)
     m_steps = tt.cell_score.shape[0]
     k3 = np.ones((3, 3), np.uint8)
     gate = np.float16(tt.thresh)
+    has_attn = len(tt.attn_novelty) == n and len(tt.plateau_coherence) == n
 
     for t in range(n):
         if tt.blank_step[t]:
@@ -467,7 +482,106 @@ def decode_regimes_viterbi(tt: TimelineTensors) -> list[tuple[int, int, str]]:
                        or area_share >= 0.065)
         natural_cam = tt.scc_score[t] < 0.46 and area_share >= 0.006
         if wide_motion or natural_cam:
-            is_dyn[t] = True
+            raw_is_dyn[t] = True
+
+    is_dyn = raw_is_dyn.copy()
+    coherent_static_cutaway = np.zeros(n, dtype=bool)
+
+    if has_attn:
+        # 1a. 2D Subspace Geodesic Dissolve Bridge (`Fernando et al. 2000`):
+        # A linear cross-dissolve `I(t) = (1 - a) I_L + a I_R` stays inside `span(k_L, k_R)` (`proj_energy >= 0.84`),
+        # whereas 3D rotations, wipes, and camera pans displace edges into orthogonal spatial cells (`proj_energy < 0.70`).
+        w_plat = max(3, int(round(2.0 * tt.fps)))
+        max_dissolve_len = max(2, int(round(3.0 * tt.fps)))
+        idx_d = 0
+        while idx_d < n:
+            if not raw_is_dyn[idx_d]:
+                idx_d += 1
+                continue
+            end_d = idx_d + 1
+            while end_d < n and raw_is_dyn[end_d]:
+                end_d += 1
+            if (end_d - idx_d) <= max_dissolve_len and idx_d >= w_plat and (end_d + w_plat) <= n:
+                left_sl = slice(idx_d - w_plat, idx_d)
+                right_sl = slice(end_d, end_d + w_plat)
+                if (
+                    not bool(raw_is_dyn[left_sl].any())
+                    and not bool(raw_is_dyn[right_sl].any())
+                    and not bool(tt.blank_step[left_sl].any())
+                    and not bool(tt.blank_step[right_sl].any())
+                    and float(tt.scc_score[left_sl].mean()) >= 0.52
+                    and float(tt.scc_score[right_sl].mean()) >= 0.52
+                    and float(tt.plateau_coherence[left_sl].mean()) >= 0.90
+                    and float(tt.plateau_coherence[right_sl].mean()) >= 0.90
+                    and float(tt.attn_novelty[idx_d : min(n, end_d + 1)].max()) >= 0.38
+                ):
+                    k_l = tt.frame_keys[left_sl].mean(axis=0)
+                    nl = float(np.linalg.norm(k_l))
+                    k_r = tt.frame_keys[right_sl].mean(axis=0)
+                    nr = float(np.linalg.norm(k_r))
+                    if nl > 1e-6 and nr > 1e-6:
+                        u1 = k_l / nl
+                        k_rn = k_r / nr
+                        orth = k_rn - float(np.dot(k_rn, u1)) * u1
+                        n_orth = float(np.linalg.norm(orth))
+                        u2 = orth / n_orth if n_orth > 1e-6 else np.zeros_like(u1)
+                        mid_k = tt.frame_keys[idx_d:end_d]
+                        mid_norms = np.linalg.norm(mid_k, axis=-1)
+                        if bool((mid_norms > 0.5).all()):
+                            proj_energy = (mid_k @ u1) ** 2 + (mid_k @ u2) ** 2
+                            if float(proj_energy.min()) >= 0.84:
+                                is_dyn[idx_d:end_d] = False
+            idx_d = end_d
+
+        # 1b. Scene-Transition-Graph (STG) Cutaway Contrast (`Yeung & Yeo 1998`; `Sidiropoulos et al. 2011`):
+        # Recover >= 4.0s coherent full-screen slide cutaways inside camera/stage talks (`min_cos <= 0.30`),
+        # while ignoring pauses inside ongoing synthetic whiteboards (`l_scc & r_scc >= 0.88`) or same-shot pauses (`max_cos > 0.85`).
+        min_cutaway_len = max(6, int(round(4.0 * tt.fps)))
+        ctx_far = max(4, int(round(4.0 * tt.fps)))
+        ctx_near = max(1, int(round(1.0 * tt.fps)))
+        idx_s = 0
+        while idx_s < n:
+            if is_dyn[idx_s] or tt.blank_step[idx_s]:
+                idx_s += 1
+                continue
+            end_s = idx_s + 1
+            while end_s < n and not is_dyn[end_s] and not tt.blank_step[end_s]:
+                end_s += 1
+            if (end_s - idx_s) >= min_cutaway_len:
+                core_sl = slice(idx_s + 1, max(idx_s + 2, end_s - 1))
+                if (
+                    float(tt.scc_score[idx_s:end_s].mean()) >= 0.72
+                    and float(tt.plateau_coherence[core_sl].mean()) >= 0.90
+                ):
+                    k_in = tt.frame_keys[core_sl].mean(axis=0)
+                    n_in = float(np.linalg.norm(k_in))
+                    l_lo, l_hi = max(0, idx_s - ctx_far), max(0, idx_s - ctx_near)
+                    r_lo, r_hi = min(n, end_s + ctx_near), min(n, end_s + ctx_far)
+                    if n_in > 1e-6 and (l_hi - l_lo >= 2 or r_hi - r_lo >= 2):
+                        k_in = k_in / n_in
+                        cos_vals: list[float] = []
+                        scc_vals: list[float] = []
+                        if l_hi - l_lo >= 2:
+                            lk = tt.frame_keys[l_lo:l_hi]
+                            lv = np.linalg.norm(lk, axis=-1) > 0.5
+                            if bool(lv.any()):
+                                cos_vals.append(float((lk[lv] @ k_in).mean()))
+                            scc_vals.append(float(tt.scc_score[l_lo:l_hi].mean()))
+                        if r_hi - r_lo >= 2:
+                            rk = tt.frame_keys[r_lo:r_hi]
+                            rv = np.linalg.norm(rk, axis=-1) > 0.5
+                            if bool(rv.any()):
+                                cos_vals.append(float((rk[rv] @ k_in).mean()))
+                            scc_vals.append(float(tt.scc_score[r_lo:r_hi].mean()))
+                        both_synthetic = len(scc_vals) == 2 and min(scc_vals) >= 0.88
+                        if (
+                            cos_vals
+                            and not both_synthetic
+                            and min(cos_vals) <= 0.30
+                            and max(cos_vals) <= 0.85
+                        ):
+                            coherent_static_cutaway[idx_s:end_s] = True
+            idx_s = end_s
 
     cost_emit = np.empty((n, 3), dtype=np.float64)
     for t in range(n):
@@ -475,6 +589,8 @@ def decode_regimes_viterbi(tt: TimelineTensors) -> list[tuple[int, int, str]]:
             cost_emit[t] = [0.0, 2.2, 2.6]
         elif is_dyn[t]:
             cost_emit[t] = [3.0, 1.25, 0.0]
+        elif coherent_static_cutaway[t]:
+            cost_emit[t] = [3.0, 0.0, 1.15]
         else:
             cost_emit[t] = [3.0, 0.0, 0.68]
 

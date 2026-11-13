@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 import cv2
 import numpy as np
 
+from ffdrive.core.models import Sentence
 from ffdrive.core.words import numbers_conflict, same_words, words_in_common, words_of
 from ffdrive.engines.video.ginger.area import compute_ssim, hamming_dist, monotonic_edge_inclusion
+from ffdrive.engines.video.ginger.attention import (
+    compute_nonlocal_build_targets,
+    compute_speech_screen_cross_attention,
+    cross_attention_blocks_merge,
+)
 from ffdrive.engines.video.ginger.detectors import dedup_ocr_lines
 from ffdrive.engines.video.ginger.stretches import SpanCandidate
 
@@ -287,6 +293,8 @@ def consolidate_spans(
     *,
     occlusion_bridge_s: float = 6.0,
     merge_builds: bool = True,
+    speech: Sequence[Sentence] = (),
+    use_attention: bool = True,
 ) -> list[SpanCandidate]:
     """Bridge brief occlusions, merge adjacent identical slides, and optionally join progressive builds."""
     # Step 1: Bridge brief interruptions/occlusions (<= occlusion_bridge_s, non-demo, non-speaker)
@@ -391,9 +399,20 @@ def consolidate_spans(
     if not merge_builds:
         return deduped
 
+    cross_profile = (
+        compute_speech_screen_cross_attention(
+            speech,
+            [(s.start_s, s.end_s) for s in deduped],
+            [s.text for s in deduped],
+        )
+        if (use_attention and speech and len(deduped) >= 2)
+        else None
+    )
+
     # Step 3: Join progressive bullet builds and live-ink whiteboard strokes into the completed slide
     prog: list[SpanCandidate] = []
-    for sp in deduped:
+    prog_src_idx: list[int] = []
+    for cur_idx, sp in enumerate(deduped):
         max_build_gap = 8.0 if (prog and "slide_with_motion" in (prog[-1].kind, sp.kind)) else 4.0
         if (prog
                 and prog[-1].kind in ("slide", "slide_with_motion")
@@ -418,10 +437,12 @@ def consolidate_spans(
                 if prev.kind == "slide_with_motion":
                     sp.kind = "slide_with_motion"
                 prog[-1] = sp
+                prog_src_idx[-1] = cur_idx
                 continue
 
             if _has_spotlight_region_shift(prev.thumb_bgr, sp.thumb_bgr, build_mask):
                 prog.append(sp)
+                prog_src_idx.append(cur_idx)
                 continue
 
             we, wl = Counter(words_of(prev.text)), Counter(words_of(sp.text))
@@ -446,6 +467,7 @@ def consolidate_spans(
             )
             if prev_in_spotlight_seq and not micro_highlight:
                 prog.append(sp)
+                prog_src_idx.append(cur_idx)
                 continue
 
             additive_visual = False
@@ -455,6 +477,7 @@ def consolidate_spans(
                         or (words_in_common(fl_a, fl_b) or 0.0) < 0.80
                         or not _is_purely_additive_visual_build(prev.thumb_bgr, sp.thumb_bgr, build_mask)):
                     prog.append(sp)
+                    prog_src_idx.append(cur_idx)
                     continue
                 additive_visual = True
 
@@ -480,6 +503,17 @@ def consolidate_spans(
                     and (word_contain >= 0.60 or (not num_conflict and max(we.total(), wl.total()) <= 5))
                 )
             )
+            if (
+                edge_build
+                and not lexical_build
+                and not additive_visual
+                and not micro_highlight
+                and cross_attention_blocks_merge(prev, sp, prog_src_idx[-1], cur_idx, cross_profile, speech)
+            ):
+                prog.append(sp)
+                prog_src_idx.append(cur_idx)
+                continue
+
             if lexical_build or edge_build or micro_highlight:
                 if on_join is not None:
                     on_join(prev, sp)
@@ -489,7 +523,56 @@ def consolidate_spans(
                 if prev.kind == "slide_with_motion":
                     sp.kind = "slide_with_motion"
                 prog[-1] = sp
+                prog_src_idx[-1] = cur_idx
                 continue
         prog.append(sp)
+        prog_src_idx.append(cur_idx)
+
+    # Step 4: Multi-head non-local self-attention value propagation across speaker/demo interludes
+    if use_attention and len(prog) >= 3:
+        _propagate_nonlocal_build_values(prog, on_join=on_join)
 
     return prog
+
+
+def _propagate_nonlocal_build_values(
+    spans: list[SpanCandidate],
+    on_join: Callable[[SpanCandidate, SpanCandidate], None] | None = None,
+) -> None:
+    """Upgrade incomplete earlier build steps to their attended completed slide across speaker/demo cutaways."""
+    for idx_a, idx_b, _weight in compute_nonlocal_build_targets(spans):
+        earlier = spans[idx_a]
+        later = spans[idx_b]
+        if earlier.thumb_bgr is None or later.thumb_bgr is None or later.frame_path is None:
+            continue
+        if earlier.frame_path == later.frame_path:
+            continue
+        mask = _intersect_static_masks(earlier.static_mask, later.static_mask, earlier.thumb_bgr.shape[:2])
+        if _has_spotlight_region_shift(earlier.thumb_bgr, later.thumb_bgr, mask):
+            continue
+        if numbers_conflict(earlier.text, later.text):
+            fl_a, fl_b = _first_line(earlier.text), _first_line(later.text)
+            if numbers_conflict(fl_a, fl_b) or (words_in_common(fl_a, fl_b) or 0.0) < 0.80:
+                continue
+
+        we, wl = Counter(words_of(earlier.text)), Counter(words_of(later.text))
+        word_contain = (sum((we & wl).values()) / we.total()) if we else 1.0
+        ok_edge, containment = monotonic_edge_inclusion(earlier.thumb_bgr, later.thumb_bgr, valid_mask=mask)
+        pure_add = _is_purely_additive_visual_build(earlier.thumb_bgr, later.thumb_bgr, mask)
+        strict_lex = (
+            not numbers_conflict(earlier.text, later.text)
+            and bool(we)
+            and we.total() < wl.total()
+            and not (we - wl)
+            and _still_shown_thumb(earlier.thumb_bgr, later.thumb_bgr)
+        )
+        if strict_lex or (ok_edge and pure_add and containment >= 0.92 and (we.total() < 3 or word_contain >= 0.80)):
+            if on_join is not None:
+                on_join(earlier, later)
+            earlier.crop_box = later.crop_box
+            earlier.frame_path = later.frame_path
+            earlier.thumb_bgr = later.thumb_bgr
+            earlier.phash = later.phash
+            earlier.sharpness = later.sharpness
+            earlier.static_mask = later.static_mask
+            earlier.text = later.text

@@ -108,9 +108,12 @@ def select_sharpest_timestamp(tt: TimelineTensors, st_s: float, seen_s: float, e
     best_focus = -1.0
     n_f = len(tt.frames)
     has_pre = len(tt.focus_scores) == n_f
+    has_attn = len(tt.attn_novelty) == n_f
     for ct in cand_ts:
         fi = max(0, min(n_f - 1, int(round(ct * tt.fps))))
         foc = float(tt.focus_scores[fi]) if has_pre else focus_sharpness(tt.frames[fi])
+        if has_attn:
+            foc *= max(0.25, 1.0 - 0.65 * float(tt.attn_novelty[fi]))
         if foc >= best_focus * 0.97:
             best_focus = max(best_focus, foc)
             best_t = float(ct)
