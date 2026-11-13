@@ -2,36 +2,24 @@
 
 from __future__ import annotations
 
-from collections import Counter
-from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import cv2
 import numpy as np
-from PIL import Image
 
 from ffdrive.core.catalogue import Catalogue
 from ffdrive.processing.fingerprint import phash_of
 from ffdrive.core.models import SlideRecord
-from ffdrive.stretches import Stretch
 from ffdrive.engines import configured
 from ffdrive.engines.ocr.interface import OcrEngine
-from ffdrive.processing.words import numbers_conflict, same_words, words_in_common, words_of
+from ffdrive.core.words import numbers_conflict, same_words, words_in_common
+from ffdrive.processing.pictures import save_picture
 
-BUILD_GAP_S = 0.5  # a build step is followed by the next step within this many seconds
 SEARCH_DISTANCE = 12  # fingerprints within this many bits are checked further
 SURE_DISTANCE = 6  # when the words cannot tell, fingerprints this close are the same slide
 PIXEL_DELTA = 40  # grey levels: a pixel has changed when it differs by more than this
-STILL_SHOWN_SHARE = 0.9  # a build step keeps at least this share of what the earlier step showed
 NEARLY_IDENTICAL = 0.01  # two pictures of one slide differ in fewer than this share of pixels: the mouse pointer
-
-
-@dataclass(eq=False)
-class SlideCandidate:
-    stretch: Stretch
-    image: np.ndarray
-    text: str
 
 
 @dataclass(frozen=True)
@@ -44,54 +32,6 @@ class MatchResult:
     distance: int | None = field(default=None, compare=False)  # fingerprint bits from the slide matched, or the nearest
     similarity: float | None = field(default=None, compare=False)  # the share of words in common with that slide
     unread_share: float | None = field(default=None, compare=False)  # for a new slide: how much is not in its text
-
-
-def _is_build_step(earlier: SlideCandidate, later: SlideCandidate) -> bool:
-    """The later picture is the earlier one with more points shown: its words contain the earlier words."""
-    if abs(later.stretch.start_s - earlier.stretch.end_s) > BUILD_GAP_S:
-        return False
-    we, wl = Counter(words_of(earlier.text)), Counter(words_of(later.text))
-    if not we:  # a picture with no text could be a chart; never fold it away
-        return False
-    return we.total() < wl.total() and not (we - wl) and _still_shown(earlier.image, later.image)
-
-
-def _still_shown(earlier: np.ndarray, later: np.ndarray) -> bool:
-    """Whether the later picture still shows what was drawn on the earlier one, as a build step does.
-    A chart followed by a slide that repeats its title is no build step: the chart is gone."""
-    if earlier.shape != later.shape:
-        return False
-    a = cv2.cvtColor(earlier, cv2.COLOR_BGR2GRAY).astype(np.int16)
-    b = cv2.cvtColor(later, cv2.COLOR_BGR2GRAY).astype(np.int16)
-    drawn = np.abs(a - int(np.median(a))) > PIXEL_DELTA
-    if not drawn.any():
-        return True
-    kept = drawn & (np.abs(a - b) <= PIXEL_DELTA)
-    return kept.sum() >= STILL_SHOWN_SHARE * drawn.sum()
-
-
-def merge_builds(candidates: list[SlideCandidate]) -> list[SlideCandidate]:
-    """Join each run of build steps into its complete slide, from the first step's start to the last step's end."""
-    return list(iter_merge_builds(candidates))
-
-
-def iter_merge_builds(candidates: Iterable[SlideCandidate],
-                      on_join: Callable[[SlideCandidate, SlideCandidate], None] | None = None,
-                      ) -> Iterator[SlideCandidate]:
-    """The same, one candidate at a time: each is given out as soon as the next one shows it is complete.
-    `on_join(earlier, later)` is told of each build step joined to the step after it."""
-    held: SlideCandidate | None = None
-    for cand in candidates:
-        if held is not None and _is_build_step(held, cand):
-            if on_join is not None:
-                on_join(held, cand)
-            cand = SlideCandidate(Stretch(held.stretch.start_s, cand.stretch.end_s, cand.stretch.picture_s),
-                                  cand.image, cand.text)
-        elif held is not None:
-            yield held
-        held = cand
-    if held is not None:
-        yield held
 
 
 def find_or_add_slide(catalogue: Catalogue, recording_id: int, image_bgr: np.ndarray, text: str, *,
@@ -152,12 +92,4 @@ def _nearly_identical(image_bgr: np.ndarray, stored: Path | None) -> bool:
     a = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2GRAY).astype(np.int16)
     b = cv2.cvtColor(other, cv2.COLOR_BGR2GRAY).astype(np.int16)
     return (np.abs(a - b) > PIXEL_DELTA).mean() < NEARLY_IDENTICAL
-
-
-def save_picture(image_bgr: np.ndarray, slides_dir: Path, slide_id: int) -> Path:
-    """Keep a slide's picture as a lossless WebP named after the slide, and give its path."""
-    slides_dir.mkdir(parents=True, exist_ok=True)
-    path = slides_dir / f"{slide_id}.webp"
-    Image.fromarray(cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB)).save(path, format="WEBP", lossless=True)
-    return path
 

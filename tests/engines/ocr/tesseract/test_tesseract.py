@@ -6,9 +6,10 @@ checks the results, and later whoever searches, knows its text is not the whole 
 
 import cv2
 import numpy as np
+import pytesseract
 
-from ffdrive.engines.ocr.tesseract.reading import read_closely
-from ffdrive.processing.words import UNREAD_FLAG
+from ffdrive.engines.ocr.tesseract.reading import ocr_text, read_closely
+from ffdrive.core.words import UNREAD_FLAG, words_of
 
 FONT = cv2.FONT_HERSHEY_SIMPLEX
 
@@ -55,3 +56,17 @@ def test_an_empty_picture_has_nothing_unread():
 def test_symbols_alone_are_not_words():
     text = read_closely(slide(("Launch plan", 2.0), ("=  |  =", 1.4))).text
     assert "Launch plan" in text and "=" not in text and "|" not in text
+
+
+def test_ocr_reads_a_clear_slide():
+    img = np.full((720, 960, 3), 255, np.uint8)
+    cv2.putText(img, "Launch plan", (100, 360), cv2.FONT_HERSHEY_SIMPLEX, 3, (0, 0, 0), 6)
+    assert "launch" in words_of(ocr_text(img))
+
+
+def test_text_keeps_only_the_words_it_reads_with_confidence(monkeypatch):
+    # Tesseract reads drawings as junk ("Tae") with low confidence; slide text reads at 85 to 96
+    data = {"text": ["Ethernet", "IEEE", "802.3", "", "Tae", "Drafted", "on"], "conf": [95, 93, 90, -1, 31, 91, 88],
+            "block_num": [1, 1, 1, 1, 2, 3, 3], "par_num": [1] * 7, "line_num": [1] * 7}
+    monkeypatch.setattr(pytesseract, "image_to_data", lambda *a, **kw: data)
+    assert ocr_text(np.zeros((10, 10, 3), np.uint8)) == "Ethernet IEEE 802.3\nDrafted on"

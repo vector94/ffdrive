@@ -17,3 +17,9 @@ def clock(seconds: float) -> str:
     s = int(seconds)
     h, m = divmod(s // 60, 60)
     return f"{h}:{m:02d}:{s % 60:02d}" if h else f"{m:02d}:{s % 60:02d}"
+
+
+def span(start_s: float, end_s: float) -> str:
+    """A stretch of time, such as 01:54–04:15; under a second shows as one time and how long, not 00:00–00:00."""
+    start, end = clock(start_s), clock(end_s)
+    return f"{start}–{end}" if start != end else f"{start} ({end_s - start_s:.1f} s)"

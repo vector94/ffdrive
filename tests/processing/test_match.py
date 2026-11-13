@@ -4,12 +4,13 @@ import pytest
 from PIL import Image
 
 from ffdrive.processing.fingerprint import phash_of
-from ffdrive.processing.match import MatchResult, SlideCandidate, find_or_add_slide, iter_merge_builds, merge_builds
+from ffdrive.processing.match import MatchResult, find_or_add_slide
 from ffdrive.processing.pdfs import add_pdf
-from ffdrive.screen import classify
-from ffdrive.stretches import Stretch, capture
+from ffdrive.engines.video.stretches.screen import classify
+from ffdrive.engines.video.stretches.stretches import Stretch, capture
 from ffdrive.engines.ocr.tesseract.reading import ocr_text
-from ffdrive.processing.words import same_words, words_in_common
+from ffdrive.core.words import same_words, words_in_common
+from drawings import picture
 
 
 def test_same_words_tolerates_an_ocr_slip():
@@ -39,30 +40,8 @@ def test_numbers_written_with_letters_must_agree_too():
                       "Q2 budget is 150k euro for the pilot team in Sweden and Norway this year") is False
 
 
-def cand(start, end, text):
-    return SlideCandidate(Stretch(start, end), np.zeros((4, 4, 3), np.uint8), text)
-
-
-def test_build_steps_join_the_complete_slide():
-    out = merge_builds([cand(0, 5, "Plan first point"), cand(5, 9, "Plan first point second point"),
-                        cand(9, 20, "Another slide entirely here")])
-    assert [(c.stretch.start_s, c.stretch.end_s, c.text) for c in out] == [
-        (0, 9, "Plan first point second point"), (9, 20, "Another slide entirely here")]
-
-
-def test_changed_numbers_are_not_build_steps():
-    a = cand(24, 34, "Budget Quarter 1 budget is 120 thousand euro for the pilot team")
-    b = cand(34, 44, "Budget Quarter 2 budget is 150 thousand euro for the pilot team")
-    assert merge_builds([a, b]) == [a, b]
-
-
-def test_a_gap_stops_a_build():
-    a, b = cand(0, 5, "plan first point"), cand(8, 12, "plan first point second point")
-    assert merge_builds([a, b]) == [a, b]
-
-
 def frame_at(samples, start, end):
-    _, clean = classify(capture(samples.video, [Stretch(start, end)])[0].image)
+    _, clean = classify(capture(samples.video, [Stretch(start, end)])[0].image, ocr=ocr_text)
     return clean
 
 
@@ -93,43 +72,6 @@ def test_unknown_slide_is_saved_as_lossless_webp_and_found_next_time(cat, sample
     assert Image.open(path).format == "WEBP"
     second = find_or_add_slide(cat, rec, img, text, slides_dir=tmp_path / "slides")
     assert second == MatchResult(slide_id=first.slide_id, found=True)
-
-
-def test_a_picture_with_no_text_is_never_folded_away():
-    chart, next_slide = cand(0, 5, ""), cand(5, 9, "Results by region for the pilot")
-    assert merge_builds([chart, next_slide]) == [chart, next_slide]
-
-
-def picture(*lines):
-    img = np.full((360, 480, 3), 255, np.uint8)
-    for n, line in enumerate(lines):
-        cv2.putText(img, line, (20, 50 + 50 * n), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 0), 2)
-    return img
-
-
-def test_a_chart_is_not_folded_into_the_slide_that_repeats_its_title():
-    chart = picture("Revenue by region")
-    cv2.rectangle(chart, (60, 200), (130, 340), (0, 0, 0), -1); cv2.rectangle(chart, (220, 260), (290, 340), (0, 0, 0), -1)
-    a = SlideCandidate(Stretch(0, 30), chart, "Revenue by region")
-    b = SlideCandidate(Stretch(30, 60), picture("Revenue by region", "Nordics up 10 percent", "Europe flat"),
-                       "Revenue by region Nordics up 10 percent Europe flat")
-    assert merge_builds([a, b]) == [a, b]
-
-
-def test_a_build_step_drawn_on_the_same_slide_still_joins():
-    a = SlideCandidate(Stretch(0, 5), picture("Plan", "first point"), "Plan first point")
-    b = SlideCandidate(Stretch(5, 9), picture("Plan", "first point", "second point"), "Plan first point second point")
-    assert [(c.stretch.start_s, c.stretch.end_s, c.text) for c in merge_builds([a, b])] == [(0, 9, b.text)]
-
-
-def test_build_steps_are_joined_one_at_a_time():
-    def candidates():
-        yield cand(0, 5, "plan first point")
-        yield cand(5, 9, "plan first point second point")
-        yield cand(9, 20, "another slide entirely here")
-        raise AssertionError("read further than needed")
-    first = next(iter_merge_builds(candidates()))
-    assert (first.stretch.start_s, first.stretch.end_s) == (0, 9)
 
 
 def test_a_slide_whose_picture_was_never_saved_gets_it_when_found_again(cat, samples, tmp_path):

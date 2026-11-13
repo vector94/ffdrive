@@ -118,10 +118,9 @@ def test_the_app_serves_the_latest_run_and_an_empty_one_for_older_recordings(db,
 
 
 def test_a_stretch_shorter_than_a_second_says_how_long():
-    from ffdrive.processing.recordings import _when
-    from ffdrive.stretches import Stretch
-    assert _when(Stretch(0.0, 0.7)) == "00:00 (0.7 s)"  # as the lecture's black start, not "00:00–00:00"
-    assert _when(Stretch(10.0, 14.0)) == "00:10–00:14"
+    from ffdrive.core.readable import span
+    assert span(0.0, 0.7) == "00:00 (0.7 s)"  # as the lecture's black start, not "00:00–00:00"
+    assert span(10.0, 14.0) == "00:10–00:14"
 
 
 def test_a_partly_read_slide_is_flagged_in_the_log_the_document_and_the_library(db, cat, samples, tmp_path,

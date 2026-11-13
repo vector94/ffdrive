@@ -258,7 +258,7 @@ def diff_versions(catalogue: Catalogue, older_id: int, newer_id: int) -> list[Sl
     3. Older slides still left over were removed; newer ones were added.
     """
     from ffdrive.processing.match import SEARCH_DISTANCE, SURE_DISTANCE
-    from ffdrive.processing.words import MIN_WORDS, same_words, words_in_common, words_of
+    from ffdrive.core.words import MIN_WORDS, same_words, words_in_common, words_of
 
     older = [catalogue.get_slide(i) for i in catalogue.slides_of_source(older_id)]
     newer = [catalogue.get_slide(i) for i in catalogue.slides_of_source(newer_id)]
@@ -344,7 +344,7 @@ def without_template(slides: list[SlideRecord]) -> dict[int, str]:
 def _tokens(older_text: str, newer_text: str) -> list[Token]:
     """The words of two texts, as written, marked same, removed or added. Words are compared without case and
     punctuation; marks such as bullets are left out."""
-    from ffdrive.processing.words import _is_number
+    from ffdrive.core.words import _is_number
 
     def words(text: str) -> list[tuple[str, str]]:
         return [(word, key) for word in text.split() if (key := "".join(_WORD.findall(word.lower())))]
@@ -427,7 +427,7 @@ def _shared(catalogue: Catalogue, content_id: int, listed: set[int]) -> list[Sha
     """The other files holding some of this file's slides: the same slide shown by another recording, or a slide
     drawn alike with the same words in another file. Files already listed as versions, recordings or decks are left
     out."""
-    from ffdrive.processing.words import same_words
+    from ffdrive.core.words import same_words
 
     own = catalogue.slides_of_source(content_id) + [row[0] for row in catalogue.connection.execute(
         "SELECT DISTINCT slide_id FROM spans WHERE content_id = %s AND slide_id IS NOT NULL", (content_id,))]

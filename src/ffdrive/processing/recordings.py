@@ -16,22 +16,20 @@ from dataclasses import asdict, replace
 from functools import partial
 from pathlib import Path
 
-from ffdrive.area import SlideArea, find_slide_area
 from ffdrive.core.catalogue import Catalogue
 from ffdrive.search.pieces import rebuild_pieces
 from ffdrive.processing.link import link, merge_adjacent
-from ffdrive.processing.match import MatchResult, SlideCandidate, find_or_add_slide, iter_merge_builds
+from ffdrive.processing.match import MatchResult, find_or_add_slide
 from ffdrive.core.models import ScreenKind, Sentence, SlideSpan
 from ffdrive.processing.package import (PackageLevel, PackageReport, build_package, find_package, package_complete,
                              package_level, read_report)
 from ffdrive.core.probe import MediaInfo, extract_audio, extract_subtitles, probe_media
-from ffdrive.core.readable import clock, size
+from ffdrive.core.readable import clock, size, span
 from ffdrive.storage.scan import document_details
-from ffdrive.screen import classify, save_thumbnail
-from ffdrive.stretches import MOTION_WARNING_SHARE, Stretch, find_stretches, iter_capture, motion_share, split_long
+from ffdrive.processing.pictures import save_thumbnail
 from ffdrive.engines import Engines, configured
-from ffdrive.engines.ocr.interface import OcrEngine
-from ffdrive.processing.words import UNREAD_FLAG
+from ffdrive.engines.video.interface import MOTION_WARNING_SHARE, Shown
+from ffdrive.core.words import UNREAD_FLAG
 from ffdrive.transcribe import DEFAULT_MODEL, load_transcript, progress_path, read_progress, transcribe_isolated
 
 Transcriber = Callable[[Path, str], list[Sentence]]
@@ -103,7 +101,7 @@ def process_recording(recording: Path, *, catalogue: Catalogue, data_dir: Path, 
     if not catalogue.step_done(recording_id, "slides"):
         report("slides")
         if info.has_video:
-            _slides(recording, recording_id, catalogue, data_dir, work, report, log, info.duration_s, engines.ocr)
+            _slides(recording, recording_id, catalogue, data_dir, work, report, log, info.duration_s, engines)
         catalogue.mark_step_done(recording_id, "slides")
 
     motion = catalogue.motion_warning(recording_id)
@@ -203,58 +201,39 @@ def _watch_speech(wav: Path, duration_s: float, report: Progress) -> Iterator[No
 
 
 def _slides(recording: Path, recording_id: int, catalogue: Catalogue, data_dir: Path, work: Path,
-            report: Progress, log: Log, duration_s: float, ocr: OcrEngine) -> None:
-    """Find the stretches, sort each picture, match the slides and store the time spans.
-
-    Pictures go through one at a time, so memory holds a few of them, however long the recording is.
-    Progress: the slide area is the first 5%, finding where the slides change the next 55%, the pictures the rest.
-    """
-    report("slides", 0.0, "finding the slide area")
-    area = find_slide_area(recording, progress=lambda f: report("slides", 0.05 * f, "finding the slide area"))
-    log("slides", "area", _area_line(area), {"box": list(area.box), "how": area.how, "share": area.share})
-    stretches = split_long(find_stretches(
-        recording, area=area, stats_csv=work / "changes.csv",
-        progress=lambda f: report("slides", 0.05 + 0.55 * f, "finding where the slides change")))
-    log("slides", "stretches", f"{len(stretches)} stretches of unchanging picture", {"stretches": len(stretches)})
-    moving = motion_share(work / "changes.csv", duration_s)
+            report: Progress, log: Log, duration_s: float, engines: Engines) -> None:
+    """Ask the video engine what the recording showed, then match each slide, keep each speaker's thumbnail and store
+    the time spans. What was shown comes one picture at a time, so memory holds a few of them, however long the
+    recording is."""
+    capture = engines.video.capture(recording, duration_s=duration_s, work=work, ocr=engines.ocr,
+                                    progress=lambda fraction, text: report("slides", fraction, text),
+                                    log=lambda event, message, data: log("slides", event, message, data))
+    moving = capture.motion_share
     if moving >= MOTION_WARNING_SHARE:  # a screen demo, a scrolling terminal or a turning model: no slide talk
         log("slides", "motion_warning", f"{moving:.0%} of the video shows continuous motion; static slides alone "
             "may miss screen activity", {"motion_share": round(moving, 3)})
     catalogue.set_motion_warning(recording_id, moving >= MOTION_WARNING_SHARE)
     spans: list[SlideSpan] = []
-
-    def slide_candidates():
-        for n, cap in enumerate(iter_capture(recording, stretches, area=area), start=1):
-            report("slides", 0.6 + 0.4 * n / len(stretches), f"reading picture {n} of {len(stretches)}")
-            kind, clean = classify(cap.image, ocr=ocr.read)
-            if kind is ScreenKind.BLANK:
-                log("slides", "blank", f"{_when(cap.stretch)} dropped as a blank screen", _times(cap.stretch))
-                continue
-            if kind is ScreenKind.SPEAKER_ONLY:
-                thumb = data_dir / "thumbnails" / f"{recording_id}-{round(cap.stretch.start_s * 1000)}.webp"
-                spans.append(SlideSpan(None, ScreenKind.SPEAKER_ONLY, cap.stretch.start_s, cap.stretch.end_s,
-                                       thumbnail=save_thumbnail(clean, thumb)))
-                log("slides", "speaker only", f"{_when(cap.stretch)} shows a speaker, not a slide: kept as a thumbnail",
-                    _times(cap.stretch))
-            else:
-                yield SlideCandidate(cap.stretch, clean, ocr.read(clean))
-
-    def joined(earlier: SlideCandidate, later: SlideCandidate) -> None:
-        log("slides", "joined", f"{_when(earlier.stretch)} joined to the picture after it: a build step of one slide",
-            _times(earlier.stretch) | {"next_start_s": later.stretch.start_s})
-
-    for cand in iter_merge_builds(slide_candidates(), on_join=joined):
-        found = find_or_add_slide(catalogue, recording_id, cand.image, cand.text, slides_dir=data_dir / "slides",
-                                  ocr=ocr)
-        log("slides", "matched", _match_line(cand, found),
-            _times(cand.stretch) | {"slide_id": found.slide_id, "found": found.found, "reason": found.reason,
-                                    "distance": found.distance, "similarity": found.similarity})
+    for shown in capture.shown:
+        if shown.kind == "speaker":
+            thumb = data_dir / "thumbnails" / f"{recording_id}-{round(shown.start_s * 1000)}.webp"
+            spans.append(SlideSpan(None, ScreenKind.SPEAKER_ONLY, shown.start_s, shown.end_s,
+                                   thumbnail=save_thumbnail(shown.picture, thumb)))
+            log("slides", "speaker only", f"{_when(shown)} shows a speaker, not a slide: kept as a thumbnail",
+                _times(shown))
+            continue
+        text = shown.text if shown.text is not None else engines.ocr.read(shown.picture)
+        found = find_or_add_slide(catalogue, recording_id, shown.picture, text, slides_dir=data_dir / "slides",
+                                  ocr=engines.ocr)
+        log("slides", "matched", _match_line(shown, text, found),
+            _times(shown) | {"slide_id": found.slide_id, "found": found.found, "reason": found.reason,
+                             "distance": found.distance, "similarity": found.similarity})
         if found.unread_share is not None and found.unread_share >= UNREAD_FLAG:
-            log("slides", "partly read", f"{_when(cand.stretch)} slide {found.slide_id} {_title(cand.text)}: "
+            log("slides", "partly read", f"{_when(shown)} slide {found.slide_id} {_title(text)}: "
                 f"{found.unread_share:.0%} of what is drawn on it is not in its text, such as a diagram, a picture "
-                "or text too small to read", _times(cand.stretch) | {"slide_id": found.slide_id,
-                                                                      "unread_share": found.unread_share})
-        spans.append(SlideSpan(found.slide_id, ScreenKind.SLIDE, cand.stretch.start_s, cand.stretch.end_s))
+                "or text too small to read", _times(shown) | {"slide_id": found.slide_id,
+                                                               "unread_share": found.unread_share})
+        spans.append(SlideSpan(found.slide_id, ScreenKind.SLIDE, shown.start_s, shown.end_s))
     catalogue.save_spans(recording_id, merge_adjacent(sorted(spans, key=lambda sp: sp.start_s)))
 
 
@@ -280,35 +259,23 @@ def _transcript_line(sentences: list[Sentence], source: dict) -> str:
     return f"{count} from {clock(first)} to {clock(last)}, {how}"
 
 
-def _area_line(area: SlideArea) -> str:
-    x0, y0, x1, y1 = area.box
-    where = f"slide area {x0}, {y0} to {x1}, {y1}"
-    if area.how == "framed":
-        return f"{where}: a framed rectangle holding {area.share:.0%} of the changes"
-    if area.how == "groups":
-        return f"{where}: around the changes, grown over the slide's background"
-    return f"{where}: the whole picture, as almost nothing on it changes"
+def _when(shown: Shown) -> str:
+    return span(shown.start_s, shown.end_s)
 
 
-def _when(stretch: Stretch) -> str:
-    start, end = clock(stretch.start_s), clock(stretch.end_s)
-    # under a second shows as one time and how long, not "00:00–00:00"
-    return f"{start}–{end}" if start != end else f"{start} ({stretch.end_s - stretch.start_s:.1f} s)"
+def _times(shown: Shown) -> dict:
+    return {"start_s": float(shown.start_s), "end_s": float(shown.end_s)}
 
 
-def _times(stretch: Stretch) -> dict:
-    return {"start_s": float(stretch.start_s), "end_s": float(stretch.end_s)}
-
-
-def _match_line(cand: SlideCandidate, found: MatchResult) -> str:
+def _match_line(shown: Shown, text: str, found: MatchResult) -> str:
     """Such as: 01:54–04:15 → slide 3 "Ethernet IEEE 802.3": seen before, words agree (fingerprint 2 apart, words 0.90)"""
     numbers = ([f"fingerprint {found.distance} apart"] if found.distance is not None else []) + (
         [f"words {found.similarity:.2f}"] if found.similarity is not None else [])
-    title = _title(cand.text)
+    title = _title(text)
     if found.found:
-        return f"{_when(cand.stretch)} → slide {found.slide_id} {title}: {found.reason} ({', '.join(numbers)})"
+        return f"{_when(shown)} → slide {found.slide_id} {title}: {found.reason} ({', '.join(numbers)})"
     nearest = f" (the nearest: {', '.join(numbers)})" if numbers else ""
-    return f"{_when(cand.stretch)} → new slide {found.slide_id} {title}{nearest}"
+    return f"{_when(shown)} → new slide {found.slide_id} {title}{nearest}"
 
 
 def _title(text: str) -> str:

@@ -163,7 +163,7 @@ def test_a_name_with_a_colon_or_a_leading_dash_can_be_processed(cat, samples, tm
 def test_slides_are_matched_while_the_pictures_are_still_being_taken(cat, samples, tmp_path, monkeypatch):
     # so memory holds a few pictures, not one per stretch of a long recording
     import ffdrive.processing.recordings as pipeline
-    import ffdrive.stretches as stretches
+    import ffdrive.engines.video.stretches.stretches as stretches
     taken, first_match = [], []
     real_take, real_find = stretches._picture_at, pipeline.find_or_add_slide
     monkeypatch.setattr(stretches, "_picture_at", lambda *a: taken.append(1) or real_take(*a))

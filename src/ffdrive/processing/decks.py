@@ -35,7 +35,7 @@ from pptx.shapes.picture import Picture
 from ffdrive.core.catalogue import Catalogue
 from ffdrive.processing.fingerprint import phash_of
 from ffdrive.core.kinds import LOCKED_OR_OLD_DECK, NOT_A_DECK, OLD_OFFICE
-from ffdrive.processing.match import save_picture
+from ffdrive.processing.pictures import save_picture
 from ffdrive.processing.pdfs import render_page
 from ffdrive.core.probe import sha256_of
 from ffdrive.storage.scan import document_details

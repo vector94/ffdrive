@@ -14,7 +14,7 @@ from ffdrive.core.kinds import PAGED_KINDS
 from ffdrive.core.models import ScreenKind, SourceRecord
 from ffdrive.processing.package import find_package, read_report
 from ffdrive.storage.scan import revision_from_name
-from ffdrive.processing.words import UNREAD_FLAG
+from ffdrive.core.words import UNREAD_FLAG
 from ffdrive.processing.versions import SlideDiffEntry, rebuild_version_links
 
 

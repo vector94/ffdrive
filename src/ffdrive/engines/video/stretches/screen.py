@@ -1,18 +1,15 @@
-"""Step 3, pass 2: drop blank screens, remove black borders, and spot a speaker with no slide."""
+"""Sorting a picture: a blank screen, a speaker with no slide, or a slide; and removing black borders."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
 
-from pathlib import Path
-
 import cv2
 import numpy as np
-from PIL import Image
 
-from ffdrive.faces import haar_faces
 from ffdrive.core.models import ScreenKind
-from ffdrive.processing.words import words_of
+from ffdrive.core.words import words_of
+from ffdrive.engines.video.stretches.faces import haar_faces
 
 # A blank screen has at least this share of pixels within BLANK_TOLERANCE of its median. A title slide
 # with two short lines differs in about 1% of its pixels, a one-word title in 0.4%, while a black screen
@@ -24,7 +21,6 @@ BORDER_DARK = 16  # an edge row or column whose brightest pixel is at most this 
 BORDER_MIN_AREA = 0.25  # keep a crop only if at least this share of the picture remains
 SPEAKER_FACE_SHARE = 0.12  # speaker only: faces cover at least this share of the picture...
 SPEAKER_MAX_WORDS = 5  # ...and there are at most this many words on it
-THUMBNAIL_WIDTH = 320
 
 
 def is_blank(image_bgr: np.ndarray) -> bool:
@@ -47,13 +43,10 @@ def remove_black_borders(image_bgr: np.ndarray) -> np.ndarray:
     return image_bgr[y0:y1, x0:x1]
 
 
-def classify(image_bgr: np.ndarray, *, face_boxes=haar_faces,
-             ocr: Callable[[np.ndarray], str] | None = None) -> tuple[ScreenKind, np.ndarray]:
+def classify(image_bgr: np.ndarray, *, ocr: Callable[[np.ndarray], str],
+             face_boxes=haar_faces) -> tuple[ScreenKind, np.ndarray]:
     """What a picture shows, and the picture without borders (the original picture when blank). `ocr` reads its
-    words; without one, the configured OCR engine does."""
-    from ffdrive.engines import configured  # here: until the video engine is given its OCR engine
-
-    ocr = ocr or configured().ocr.read
+    words."""
     if is_blank(image_bgr):  # on the whole picture, before any border is removed
         return ScreenKind.BLANK, image_bgr
     clean = remove_black_borders(image_bgr)
@@ -63,11 +56,3 @@ def classify(image_bgr: np.ndarray, *, face_boxes=haar_faces,
             return ScreenKind.SPEAKER_ONLY, clean
     return ScreenKind.SLIDE, clean
 
-
-def save_thumbnail(image_bgr: np.ndarray, path: Path, width: int = THUMBNAIL_WIDTH) -> Path:
-    """A small WebP of the picture, keeping its proportions."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    h, w = image_bgr.shape[:2]
-    small = cv2.resize(image_bgr, (width, max(1, round(h * width / w))), interpolation=cv2.INTER_AREA)
-    Image.fromarray(cv2.cvtColor(small, cv2.COLOR_BGR2RGB)).save(path, format="WEBP", quality=80)
-    return path

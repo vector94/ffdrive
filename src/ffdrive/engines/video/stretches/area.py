@@ -15,7 +15,7 @@ from typing import Literal
 import cv2
 import numpy as np
 
-from ffdrive.faces import haar_faces
+from ffdrive.engines.video.stretches.faces import haar_faces
 
 ANALYSIS_WIDTH = 640
 PIXEL_DELTA = 40  # grey levels: a pixel has changed when it differs by more than this

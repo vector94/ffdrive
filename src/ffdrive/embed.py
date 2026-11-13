@@ -17,7 +17,7 @@ import numpy as np
 from huggingface_hub import try_to_load_from_cache
 
 from ffdrive.core.catalogue import Catalogue
-from ffdrive.processing.words import words_of
+from ffdrive.core.words import words_of
 
 DIMENSIONS = 768
 GEMMA = "google/embeddinggemma-2"

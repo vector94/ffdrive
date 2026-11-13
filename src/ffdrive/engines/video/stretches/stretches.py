@@ -31,14 +31,13 @@ finally:
     if _hide_pyav:
         del sys.modules["av"]
 
-from ffdrive.area import SlideArea
+from ffdrive.engines.video.stretches.area import SlideArea
 
 ANALYSIS_WIDTH = 640
 PIXEL_DELTA = 40  # grey levels: a pixel has changed when it differs by more than this
 MIN_CHANGED_PIXELS = 20  # the picture has changed when at least this many pixels changed
 MOTION_PIXELS = 3 * MIN_CHANGED_PIXELS  # a second moves when every picture in it differs this much from the slide
 MOTION_RUN_S = 5  # only a run of this many moving seconds is continuous motion; a slide change takes about 3
-MOTION_WARNING_SHARE = 0.40  # from this share of the video in continuous motion, the slides alone may miss it
 
 
 @dataclass(frozen=True)

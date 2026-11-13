@@ -17,7 +17,7 @@ from pathlib import Path
 from ffdrive.core.catalogue import Catalogue
 from ffdrive.processing.library import recording_document
 from ffdrive.search.outbox import queue_contents, queue_removals
-from ffdrive.processing.words import _is_number, words_of
+from ffdrive.core.words import _is_number, words_of
 from ffdrive.processing.versions import diff_versions, without_template
 
 MAX_PIECE_S = 180.0  # a longer stretch on one slide is split into several pieces, on sentence boundaries
