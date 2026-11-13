@@ -205,13 +205,13 @@ def test_edge_cases_broken_audio_only_truncated_mdat_and_single_frame(samples, t
     engine = SectionsEngine()
     ocr = Engines().ocr
 
-    with pytest.raises(ValueError):
+    with pytest.raises(UnreadableMediaError):
         engine.capture(
             samples.broken, duration_s=10.0, work=tmp_path / "w1", ocr=ocr, progress=lambda *a: None, log=lambda *a: None
         )
     assert _no_stashes(tmp_path / "w1")
 
-    with pytest.raises(ValueError):
+    with pytest.raises(UnreadableMediaError):
         engine.capture(
             samples.audio_only,
             duration_s=60.0,
@@ -222,7 +222,7 @@ def test_edge_cases_broken_audio_only_truncated_mdat_and_single_frame(samples, t
         )
     assert _no_stashes(tmp_path / "w2")
 
-    # Truncated +faststart MP4 (moov intact, mdat cut at 50%): must raise ValueError and clean up stash
+    # Truncated +faststart MP4 (moov intact, mdat cut at 50%): must raise UnreadableMediaError and clean up stash
     fast_src = tmp_path / "fast_full.mp4"
     subprocess.run(
         [
@@ -235,7 +235,7 @@ def test_edge_cases_broken_audio_only_truncated_mdat_and_single_frame(samples, t
     raw = fast_src.read_bytes()
     trunc_mp4 = tmp_path / "fast_trunc.mp4"
     trunc_mp4.write_bytes(raw[: int(len(raw) * 0.50)])
-    with pytest.raises(ValueError):
+    with pytest.raises(UnreadableMediaError):
         engine.capture(
             trunc_mp4, duration_s=12.0, work=tmp_path / "w_trunc", ocr=ocr, progress=lambda *a: None, log=lambda *a: None
         )
@@ -404,7 +404,9 @@ def test_large_split_speaker_and_rapid_slide_scrub_edge_cases(tmp_path):
     assert all("transient" not in w for w in scrub_words)
 
 
-def test_truncated_faststart_recording_fails_cleanly_in_pipeline_and_cli_without_orphan_rows(cat, tmp_path, capsys):
+def test_truncated_faststart_recording_fails_cleanly_in_pipeline_and_cli_without_orphan_rows(
+    cat, tmp_path, capsys, monkeypatch
+):
     fast_src = tmp_path / "half_copied_src.mp4"
     subprocess.run(
         [
@@ -429,6 +431,9 @@ def test_truncated_faststart_recording_fails_cleanly_in_pipeline_and_cli_without
     assert cat.sources() == []
     assert not (tmp_path / "data" / "work").exists() or list((tmp_path / "data" / "work").iterdir()) == []
 
+    cfg = tmp_path / "sections_settings.toml"
+    cfg.write_text('[engines]\nvideo = "sections"\n', encoding="utf-8")
+    monkeypatch.setenv("FFDRIVE_SETTINGS", str(cfg))
     code = cli_main(["--data", str(tmp_path / "d2"), "process", str(trunc_mp4), "--out", str(tmp_path / "o2")])
     assert code == 2
     assert "cannot open" in capsys.readouterr().err
@@ -620,3 +625,146 @@ def test_layout_cut_peak_timing_and_multi_click_gap_recovery(tmp_path):
     assert any("beta" in w for w in all_words)
     assert any("gamma" in w for w in all_words)
     assert all("transient" not in w for w in all_words)
+
+
+def test_matching_value_error_propagates_without_deleting_new_recording_entry(cat, samples, tmp_path, monkeypatch):
+    # A bug raising ValueError inside slide matching must surface directly (never masked as UnreadableMediaError)
+    # and must NOT delete the newly added recording's catalogue entry.
+    import ffdrive.processing.recordings as rec_mod
+
+    def _boom(*args, **kwargs):
+        raise ValueError("synthetic matching bug")
+
+    monkeypatch.setattr(rec_mod, "find_or_add_slide", _boom)
+    with pytest.raises(ValueError, match="synthetic matching bug"):
+        process_recording(
+            samples.no_blank,
+            catalogue=cat,
+            data_dir=tmp_path / "data",
+            out_dir=tmp_path / "out",
+            engines=sections_engines(),
+        )
+    assert cat.find_source_by_sha256(sha256_of(samples.no_blank)) is not None
+
+
+def test_windowed_isoluminant_banner_and_edge_swoosh_preserve_whole_slide(tmp_path):
+    rng = np.random.default_rng(31)
+
+    def make_slide(n: int, code: str) -> np.ndarray:
+        img = np.full((720, 1280, 3), 250, np.uint8)
+        # Decorative curved grey swoosh near the right edge
+        cv2.ellipse(img, (1320, 360), (140, 480), 0, 90, 270, (226, 226, 226), -1)
+        # Dark brown banner (isoluminant with 70-grey desktop)
+        cv2.rectangle(img, (0, 0), (1280, 90), (120, 60, 20), -1)
+        cv2.putText(img, f"Slide {n}: {code}", (40, 62), cv2.FONT_HERSHEY_SIMPLEX, 1.4, (255, 255, 255), 3)
+        cv2.putText(img, f"Protocol layer {n * 10 + 1} specification", (80, 240),
+                    cv2.FONT_HERSHEY_SIMPLEX, 1.1, (30, 30, 30), 2)
+        cv2.putText(img, f"End of slide {n}", (980, 680), cv2.FONT_HERSHEY_SIMPLEX, 1.1, (0, 0, 160), 2)
+        return img
+
+    raw_avi = tmp_path / "win_iso.avi"
+    writer = cv2.VideoWriter(str(raw_avi), cv2.VideoWriter_fourcc(*"MJPG"), 5, (1280, 720))
+    for n, code in ((1, "IEEE 802.2"), (2, "IEEE 802.3")):
+        sl = cv2.resize(make_slide(n, code), (800, 450), interpolation=cv2.INTER_AREA)
+        for k in range(30):  # 6.0 s per slide at 5 fps
+            t = (n - 1) * 6.0 + k / 5.0
+            fr = np.full((720, 1280, 3), 70, np.uint8)
+            cv2.rectangle(fr, (0, 0), (1280, 100), (200, 200, 205), -1)
+            for y in range(120, 700, 95):
+                cv2.rectangle(fr, (15, y), (205, y + 80), (235, 235, 235), -1)
+            fr[130:580, 240:1040] = sl
+            cam = np.full((180, 180, 3), 90, np.uint8)
+            cv2.circle(cam, (90 + int(25 * np.sin(t * 1.4)), 95 + int(10 * np.cos(t * 0.9))), 45, (140, 170, 210), -1)
+            cam = cv2.add(cam, rng.integers(0, 25, cam.shape, dtype=np.uint8))
+            fr[130:310, 1070:1250] = cam
+            writer.write(fr)
+    writer.release()
+    mp4 = tmp_path / "win_iso.mp4"
+    subprocess.run(
+        ["ffmpeg", "-nostdin", "-y", "-v", "error", "-i", str(raw_avi), "-c:v", "libx264", "-pix_fmt", "yuv420p", str(mp4)],
+        check=True,
+    )
+
+    shown = list(
+        SectionsEngine().capture(
+            mp4, duration_s=12.0, work=tmp_path / "w_iso", ocr=Engines().ocr, progress=lambda *a: None, log=lambda *a: None
+        ).shown
+    )
+    assert len(shown) == 2
+    for idx, (sp, expected_sub) in enumerate(zip(shown, ("2", "3")), start=1):
+        h, w = sp.picture.shape[:2]
+        assert abs(w / 800 - 1.0) <= 0.05 and abs(h / 450 - 1.0) <= 0.05
+        toks = set(words_of(sp.text or ""))
+        assert {"slide", "ieee", "802", expected_sub, "end"} <= toks, f"slide {idx} tokens: {toks}"
+
+
+def test_continuous_pan_emits_half_screen_keyframes_and_zero_speaker_labels(tmp_path):
+    canvas = np.full((360, 2240, 3), 245, np.uint8)
+    cv2.rectangle(canvas, (0, 0), (2240, 56), (40, 75, 140), -1)
+    for idx, yr in enumerate(("1990", "2000", "2010", "2020")):
+        x0 = 120 + idx * 500
+        cv2.putText(canvas, f"Year {yr}", (x0, 40), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (255, 255, 255), 2)
+        cv2.rectangle(canvas, (x0, 100), (x0 + 340, 300), (210, 225, 240), -1)
+        cv2.putText(canvas, f"Model {yr} Release", (x0 + 20, 210), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (20, 20, 20), 2)
+
+    raw_avi = tmp_path / "pan.avi"
+    fps, dur_s = 10, 12
+    n_frames = fps * dur_s
+    max_x = canvas.shape[1] - 640
+    writer = cv2.VideoWriter(str(raw_avi), cv2.VideoWriter_fourcc(*"MJPG"), fps, (640, 360))
+    for k in range(n_frames):
+        x = int(round(max_x * k / max(1, n_frames - 1)))
+        writer.write(canvas[:, x : x + 640])
+    writer.release()
+    mp4 = tmp_path / "pan.mp4"
+    subprocess.run(
+        ["ffmpeg", "-nostdin", "-y", "-v", "error", "-i", str(raw_avi), "-c:v", "libx264", "-pix_fmt", "yuv420p", str(mp4)],
+        check=True,
+    )
+
+    shown = list(
+        SectionsEngine().capture(
+            mp4, duration_s=float(dur_s), work=tmp_path / "w_pan", ocr=Engines().ocr,
+            progress=lambda *a: None, log=lambda *a: None,
+        ).shown
+    )
+    assert len(shown) >= 2
+    assert all(s.kind == "slide" for s in shown)
+    assert all(s.picture.shape[:2] == (360, 640) for s in shown)
+    union_words = set().union(*(words_of(s.text or "") for s in shown))
+    assert "1990" in union_words and "2020" in union_words
+
+
+def test_pointer_only_cursor_gaps_merge_into_single_slide(tmp_path):
+    base = np.full((720, 1280, 3), 255, np.uint8)
+    cv2.putText(base, "The Layer Cake", (420, 110), cv2.FONT_HERSHEY_SIMPLEX, 1.6, (15, 15, 15), 3)
+    for row_i, label in enumerate(("Application", "Transport", "Network", "Data Link")):
+        y0 = 180 + row_i * 110
+        cv2.rectangle(base, (260, y0), (1020, y0 + 85), (230, 235, 240), -1)
+        cv2.rectangle(base, (260, y0), (1020, y0 + 85), (60, 60, 60), 2)
+        cv2.putText(base, label, (310, y0 + 55), cv2.FONT_HERSHEY_SIMPLEX, 1.1, (20, 20, 20), 2)
+
+    hold1 = base.copy()
+    cv2.circle(hold1, (380, 220), 7, (0, 0, 220), -1)
+    hold2 = base.copy()
+    cv2.circle(hold2, (820, 560), 7, (0, 0, 220), -1)
+
+    seq: list[tuple[np.ndarray, float]] = [(hold1, 4.5)]
+    for step in range(5):
+        mid = base.copy()
+        px = 380 + (step + 1) * 80
+        py = 220 + (step + 1) * 60
+        cv2.circle(mid, (px, py), 7, (0, 0, 220), -1)
+        seq.append((mid, 0.5))
+    seq.append((hold2, 4.5))
+    mp4 = _concat_segments(tmp_path, "ptr_repeat", seq)
+
+    shown = list(
+        SectionsEngine().capture(
+            mp4, duration_s=11.5, work=tmp_path / "w_ptr", ocr=Engines().ocr,
+            progress=lambda *a: None, log=lambda *a: None,
+        ).shown
+    )
+    assert len(shown) == 1
+    assert shown[0].start_s <= 0.5 and shown[0].end_s >= 11.0
+    assert {"layer", "cake"} <= set(words_of(shown[0].text or ""))

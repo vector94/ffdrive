@@ -1,4 +1,4 @@
-"""Whole-recording timeline signals, clock/caption masks, motion share, and 3-state section decoding."""
+"""Whole-recording timeline signals, clock/caption masks, motion share, and visual-section decoding."""
 
 from __future__ import annotations
 
@@ -7,19 +7,20 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
-from ffdrive.engines.video.sections.session import TIMELINE_FPS, TIMELINE_STEP_S
+from ffdrive.engines.video.sections.session import TIMELINE_FPS, TIMELINE_STEP_S, TimelineFrames
 
 MIN_BT_THRESH = 16.0
 MIN_PX_DELTA = 24
 MOTION_RUN_S = 5.0
 _FFT_PIXEL_BATCH = 4096
+_STREAM_CHUNK = 64
 
 
 @dataclass
 class TimelineTensors:
-    frames: np.ndarray  # (N, th, tw) uint8
-    cell_score: np.ndarray  # (N-1, gh, gw) float32 step dissimilarity per 8x8 cell
-    cell_max: np.ndarray  # (N-1, gh, gw) int16 peak pixel dissimilarity per 8x8 cell
+    frames: np.ndarray | TimelineFrames  # (N, th, tw) uint8 luma (disk-backed or ndarray)
+    cell_score: np.ndarray  # (N-1, gh, gw) float16 step dissimilarity per 8x8 cell
+    cell_max: np.ndarray  # (N-1, gh, gw) uint8 peak pixel dissimilarity per 8x8 cell
     cut_impulse: np.ndarray  # (N-1,) bool isolated scene-cut impulses
     motion_mask: np.ndarray  # (N, gh, gw) bool sustained-motion cells (>= 2.5 s)
     overlay_mask: np.ndarray  # (N, gh, gw) bool persistent localized overlay cells
@@ -33,6 +34,17 @@ class TimelineTensors:
     tw: int
     th: int
     caption_band_mask: np.ndarray = field(default_factory=lambda: np.zeros((1, 1), dtype=bool))
+    focus_scores: np.ndarray = field(default_factory=lambda: np.zeros(1, dtype=np.float32))
+    phase_dx: np.ndarray = field(default_factory=lambda: np.zeros(1, dtype=np.float32))
+    phase_dy: np.ndarray = field(default_factory=lambda: np.zeros(1, dtype=np.float32))
+    phase_conf: np.ndarray = field(default_factory=lambda: np.zeros(1, dtype=np.float32))
+
+    def bgr_frame(self, idx: int) -> np.ndarray:
+        """3-channel BGR timeline frame at `idx` (`yuv420p` when streamed, else grey-to-BGR)."""
+        if isinstance(self.frames, TimelineFrames):
+            return self.frames.bgr(idx)
+        g = self.frames[idx]
+        return cv2.cvtColor(g, cv2.COLOR_GRAY2BGR) if g.ndim == 2 else g
 
 
 def hpp_text_comb_score(gray: np.ndarray) -> float:
@@ -47,8 +59,14 @@ def hpp_text_comb_score(gray: np.ndarray) -> float:
     return float(np.std(comb) / (np.mean(hpp) + 6.0))
 
 
-def _detect_spectral_widget_overlays(frames: np.ndarray, blk_ptp: np.ndarray) -> np.ndarray:
-    """Find persistent clocks, tickers, and fixed webcams via batched pixel-wise temporal FFT power."""
+def _detect_spectral_widget_overlays(
+    frames: np.ndarray | TimelineFrames,
+    blk_ptp: np.ndarray,
+    d_act: np.ndarray,
+    first_act: np.ndarray,
+    last_act: np.ndarray,
+) -> np.ndarray:
+    """Find persistent clocks, tickers, and fixed webcams via online Welch Hann-windowed periodograms (`O(1)` RAM)."""
     n, th, tw = frames.shape
     gh, gw = max(1, th // 8), max(1, tw // 8)
     if n < 12 or th < 8 or tw < 8:
@@ -56,48 +74,52 @@ def _detect_spectral_widget_overlays(frames: np.ndarray, blk_ptp: np.ndarray) ->
 
     h8, w8 = gh * 8, gw * 8
     m_steps = n - 1
-    d_act = np.zeros((h8, w8), dtype=np.uint32)
-    first_act = np.full((h8, w8), m_steps, dtype=np.int32)
-    last_act = np.full((h8, w8), -1, dtype=np.int32)
-
-    step_chunk = 128
-    for s0 in range(0, m_steps, step_chunk):
-        s1 = min(m_steps, s0 + step_chunk)
-        a_blk = frames[s0:s1, :h8, :w8]
-        b_blk = frames[s0 + 1 : s1 + 1, :h8, :w8]
-        chg = np.abs(b_blk.astype(np.int16) - a_blk.astype(np.int16)) > 12
-        d_act += chg.sum(axis=0, dtype=np.uint32)
-        any_c = chg.any(axis=0)
-        if any_c.any():
-            first_local = s0 + np.argmax(chg, axis=0)
-            last_local = (s1 - 1) - np.argmax(chg[::-1], axis=0)
-            first_act = np.where(any_c & (first_local < first_act), first_local, first_act)
-            last_act = np.where(any_c & (last_local > last_act), last_local, last_act)
-
-    cand_mask = (d_act >= max(8, int(0.22 * n))) & ((last_act - first_act) >= int(0.55 * m_steps))
+    min_span = min(40, int(0.55 * m_steps))
+    cand_mask = (d_act >= max(8, min(24, int(0.22 * n)))) & ((last_act - first_act) >= min_span)
     cand_ys, cand_xs = np.nonzero(cand_mask)
     if cand_ys.size == 0 or cand_ys.size > int(0.35 * h8 * w8):
         return np.zeros((gh, gw), dtype=bool)
 
-    freqs = np.fft.rfftfreq(n, d=TIMELINE_STEP_S)
+    win_len = min(n, 64)
+    stride = max(16, win_len // 2)
+    starts = [0] if n <= win_len else list(range(0, n - win_len + 1, stride))
+    if n > win_len and starts[-1] != n - win_len:
+        starts.append(n - win_len)
+
+    hann = np.hanning(win_len).astype(np.float32)[:, None] if n > 64 else np.ones((win_len, 1), dtype=np.float32)
+    freqs = np.fft.rfftfreq(win_len, d=TIMELINE_STEP_S)
     hf_bins = freqs >= 0.25
+
+    hf_acc = np.zeros(cand_ys.size, dtype=np.float32)
+    tot_acc = np.zeros(cand_ys.size, dtype=np.float32)
+    max_std = np.zeros(cand_ys.size, dtype=np.float32)
+
+    for w0 in starts:
+        sub = frames[w0 : w0 + win_len]
+        for p0 in range(0, cand_ys.size, _FFT_PIXEL_BATCH):
+            p1 = min(cand_ys.size, p0 + _FFT_PIXEL_BATCH)
+            ys_b, xs_b = cand_ys[p0:p1], cand_xs[p0:p1]
+            fz = sub[:, ys_b, xs_b].astype(np.float32)
+            fz -= fz.mean(axis=0, keepdims=True)
+            std_p = fz.std(axis=0)
+            np.maximum(max_std[p0:p1], std_p, out=max_std[p0:p1])
+            spec = (np.abs(np.fft.rfft(fz * hann, axis=0)) ** 2).astype(np.float32)
+            active_w = std_p >= 6.0
+            if active_w.any():
+                hf_acc[p0:p1] += np.where(active_w, spec[hf_bins].sum(axis=0), 0.0)
+                tot_acc[p0:p1] += np.where(active_w, spec[1:].sum(axis=0), 0.0)
+
+    hf_ratio = hf_acc / (tot_acc + 1e-6)
+    valid = (max_std >= 8.0) & (hf_ratio >= 0.45)
     pix_seeds = np.zeros((h8, w8), dtype=bool)
-    for p0 in range(0, cand_ys.size, _FFT_PIXEL_BATCH):
-        p1 = min(cand_ys.size, p0 + _FFT_PIXEL_BATCH)
-        ys_b, xs_b = cand_ys[p0:p1], cand_xs[p0:p1]
-        fz = frames[:, ys_b, xs_b].astype(np.float32)
-        fz -= fz.mean(axis=0, keepdims=True)
-        std_p = fz.std(axis=0)
-        spec = np.abs(np.fft.rfft(fz, axis=0)) ** 2
-        hf_ratio = spec[hf_bins].sum(axis=0) / (spec[1:].sum(axis=0) + 1e-6)
-        valid = (std_p >= 8.0) & (hf_ratio >= 0.45)
-        pix_seeds[ys_b[valid], xs_b[valid]] = True
+    pix_seeds[cand_ys[valid], cand_xs[valid]] = True
 
     seed_cells = pix_seeds.reshape(gh, 8, gw, 8).transpose(0, 2, 1, 3).reshape(gh, gw, 64).sum(axis=-1) >= 2
     if not seed_cells.any() or float(seed_cells.mean()) >= 0.35:
         return np.zeros((gh, gw), dtype=bool)
 
-    med_ptp = np.median(blk_ptp, axis=0) > 18
+    med_sample_stride = max(1, len(blk_ptp) // 512)
+    med_ptp = np.median(blk_ptp[::med_sample_stride], axis=0) > 18
     text_widget = cv2.morphologyEx(med_ptp.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((1, 3), np.uint8))
     n_lbl, labels, stats, _ = cv2.connectedComponentsWithStats(text_widget, connectivity=8)
     expanded = seed_cells.copy()
@@ -110,15 +132,23 @@ def _detect_spectral_widget_overlays(frames: np.ndarray, blk_ptp: np.ndarray) ->
     return expanded
 
 
-def _detect_burned_in_caption_or_status_bands(frames: np.ndarray, cell_score: np.ndarray, thresh: float) -> np.ndarray:
+def _detect_burned_in_caption_or_status_bands(
+    n: int, th: int, tw: int, cell_score: np.ndarray, thresh: float
+) -> np.ndarray:
     """Find narrow top (<= 11%) or bottom (>= 86%) caption/status strips changing far faster than a still canvas."""
-    n, th, tw = frames.shape
     gh, gw = max(1, th // 8), max(1, tw // 8)
     band_mask = np.zeros((gh, gw), dtype=bool)
     if n < 16 or cell_score.shape[0] < 15 or gh < 6:
         return band_mask
 
-    act_freq = (cell_score >= max(10.0, thresh * 0.65)).mean(axis=0)
+    gate = np.float16(max(10.0, thresh * 0.65))
+    act_counts = np.zeros((gh, gw), dtype=np.int32)
+    m_steps = cell_score.shape[0]
+    for s0 in range(0, m_steps, 512):
+        s1 = min(m_steps, s0 + 512)
+        act_counts += (cell_score[s0:s1] >= gate).sum(axis=0, dtype=np.int32)
+    act_freq = act_counts.astype(np.float32) / max(1, m_steps)
+
     top_rows = max(2, int(round(0.11 * gh)))
     bot_start = min(gh - 2, int(round(0.86 * gh)))
     if bot_start <= top_rows:
@@ -141,7 +171,7 @@ def _extract_temporal_masks(cell_score: np.ndarray, thresh: float, n: int, gh: i
                             spectral_overlay: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Separate discrete scene-cut impulses, sustained motion (>= 2.5 s), and persistent localized overlays."""
     m_steps = n - 1
-    changed = cell_score >= thresh
+    changed = cell_score >= np.float16(thresh)
     ch_share = changed.mean(axis=(1, 2))
     cut_impulse = np.zeros(m_steps, dtype=bool)
     for t in range(m_steps):
@@ -190,87 +220,169 @@ def _extract_temporal_masks(cell_score: np.ndarray, thresh: float, n: int, gh: i
     return cut_impulse, motion_mask, overlay_mask
 
 
-def _blank_steps_outside_overlays(frames: np.ndarray, blk_ptp: np.ndarray, overlay_mask: np.ndarray) -> np.ndarray:
+def _blank_steps_outside_overlays(
+    frames: np.ndarray | TimelineFrames, blk_ptp: np.ndarray, overlay_mask: np.ndarray
+) -> np.ndarray:
     """Whether each timeline step is a uniform blank/waiting screen outside any persistent overlay."""
     n, th, tw = frames.shape
     gh, gw = overlay_mask.shape[1], overlay_mask.shape[2]
     blank_step = np.zeros(n, dtype=bool)
     k7 = np.ones((7, 7), np.uint8)
     min_bg_cells = max(1, int(0.60 * gh * gw))
-    for i in range(n):
-        ov_dil = cv2.dilate(overlay_mask[i].astype(np.uint8), k7) > 0 if overlay_mask[i].any() else overlay_mask[i]
-        bg_cells = ~ov_dil
-        if int(bg_cells.sum()) < min_bg_cells:
-            continue
-        pix_bg = (cv2.resize(bg_cells.astype(np.uint8), (tw, th), interpolation=cv2.INTER_NEAREST) > 0
-                  if ov_dil.any() else slice(None))
-        bg_pixels = frames[i][pix_bg]
-        if bg_pixels.size == 0:
-            continue
-        med_i = int(np.median(bg_pixels))
-        if (float((np.abs(bg_pixels.astype(np.int16) - med_i) <= 14).mean()) >= 0.985
-                and int((blk_ptp[i][bg_cells] > 25).sum()) <= 24):
-            blank_step[i] = True
+    for c0 in range(0, n, _STREAM_CHUNK):
+        c1 = min(n, c0 + _STREAM_CHUNK)
+        sub_f = frames[c0:c1]
+        for i in range(c0, c1):
+            frame_i = sub_f[i - c0]
+            ov_dil = cv2.dilate(overlay_mask[i].astype(np.uint8), k7) > 0 if overlay_mask[i].any() else overlay_mask[i]
+            bg_cells = ~ov_dil
+            if int(bg_cells.sum()) < min_bg_cells:
+                continue
+            pix_bg = (cv2.resize(bg_cells.astype(np.uint8), (tw, th), interpolation=cv2.INTER_NEAREST) > 0
+                      if ov_dil.any() else slice(None))
+            bg_pixels = frame_i[pix_bg]
+            if bg_pixels.size == 0:
+                continue
+            med_i = int(np.median(bg_pixels))
+            if (float((np.abs(bg_pixels.astype(np.int16) - med_i) <= 14).mean()) >= 0.985
+                    and int((blk_ptp[i][bg_cells] > 25).sum()) <= 24):
+                blank_step[i] = True
     return blank_step
 
 
-def compute_timeline_tensors(frames: np.ndarray, keyframe_pts: np.ndarray | None = None) -> TimelineTensors:
-    """Compute chunked Birchfield-Tomasi dissimilarity, keyframe-aware noise floor, and overlay/caption masks."""
-    if frames.ndim == 3 and (frames.shape[1] < 8 or frames.shape[2] < 8):
+def _phase_roi(frame_gray: np.ndarray, py0: int, py1: int, px0: int, px1: int) -> np.ndarray:
+    sub = frame_gray[py0:py1, px0:px1]
+    small = cv2.resize(sub, (256, 128), interpolation=cv2.INTER_AREA).astype(np.float32)
+    small -= float(small.mean())
+    return small
+
+
+def compute_timeline_tensors(
+    frames: np.ndarray | TimelineFrames, keyframe_pts: np.ndarray | None = None
+) -> TimelineTensors:
+    """Compute streaming `uint8` Birchfield-Tomasi dissimilarity, phase correlation, and Welch overlay masks."""
+    if isinstance(frames, np.ndarray) and frames.ndim == 3 and (frames.shape[1] < 8 or frames.shape[2] < 8):
         pad_h = max(8, frames.shape[1])
         pad_w = max(8, frames.shape[2])
         frames = np.array([cv2.resize(f, (pad_w, pad_h), interpolation=cv2.INTER_NEAREST) for f in frames], dtype=np.uint8)
+
     n, th, tw = frames.shape
     gh, gw = max(1, th // 8), max(1, tw // 8)
+    h8, w8 = gh * 8, gw * 8
 
-    blocks = frames[:, : gh * 8, : gw * 8].reshape(n, gh, 8, gw, 8).transpose(0, 1, 3, 2, 4).reshape(n, gh, gw, 64)
-    blk_ptp = np.ptp(blocks, axis=-1)
+    blk_ptp = np.empty((n, gh, gw), dtype=np.uint8)
+    sharp_share = np.empty(n, dtype=np.float32)
+    scc_score = np.empty(n, dtype=np.float32)
+    hpp_comb = np.empty(n, dtype=np.float32)
+    focus_scores = np.empty(n, dtype=np.float32)
 
-    flat_share = (blk_ptp <= 6).mean(axis=(1, 2))
-    sharp_share = (blk_ptp >= 75).mean(axis=(1, 2)).astype(np.float32)
-    mid_tex_share = ((blk_ptp >= 12) & (blk_ptp <= 55)).mean(axis=(1, 2))
-    scc_score = np.clip(flat_share + 2.0 * sharp_share - 1.2 * mid_tex_share, 0.0, 1.0).astype(np.float32)
-    hpp_comb = np.array([hpp_text_comb_score(frames[i]) for i in range(n)], dtype=np.float32)
+    for c0 in range(0, n, _STREAM_CHUNK):
+        c1 = min(n, c0 + _STREAM_CHUNK)
+        sub = frames[c0:c1, :h8, :w8]
+        blocks = sub.reshape(c1 - c0, gh, 8, gw, 8).transpose(0, 1, 3, 2, 4).reshape(c1 - c0, gh, gw, 64)
+        sub_ptp = blocks.max(axis=-1) - blocks.min(axis=-1)
+        blk_ptp[c0:c1] = sub_ptp
+        flat_s = (sub_ptp <= 6).mean(axis=(1, 2))
+        sharp_s = (sub_ptp >= 75).mean(axis=(1, 2)).astype(np.float32)
+        mid_s = ((sub_ptp >= 12) & (sub_ptp <= 55)).mean(axis=(1, 2))
+        sharp_share[c0:c1] = sharp_s
+        scc_score[c0:c1] = np.clip(flat_s + 2.0 * sharp_s - 1.2 * mid_s, 0.0, 1.0).astype(np.float32)
+        for k in range(c1 - c0):
+            fk = sub[k]
+            hpp_comb[c0 + k] = hpp_text_comb_score(fk)
+            focus_scores[c0 + k] = float(cv2.Laplacian(fk, cv2.CV_32F).var())
 
     if n < 2:
         ov0 = np.zeros((n, gh, gw), dtype=bool)
         return TimelineTensors(
-            frames=frames, cell_score=np.zeros((1, gh, gw), dtype=np.float32),
-            cell_max=np.zeros((1, gh, gw), dtype=np.int16), cut_impulse=np.zeros(1, dtype=bool),
+            frames=frames, cell_score=np.zeros((1, gh, gw), dtype=np.float16),
+            cell_max=np.zeros((1, gh, gw), dtype=np.uint8), cut_impulse=np.zeros(1, dtype=bool),
             motion_mask=np.zeros((n, gh, gw), dtype=bool), overlay_mask=ov0, blk_ptp=blk_ptp,
             sharp_share=sharp_share, hpp_comb=hpp_comb, scc_score=scc_score,
             blank_step=_blank_steps_outside_overlays(frames, blk_ptp, ov0),
             thresh=MIN_BT_THRESH, px_delta=MIN_PX_DELTA, tw=tw, th=th,
-            caption_band_mask=np.zeros((gh, gw), dtype=bool),
+            caption_band_mask=np.zeros((gh, gw), dtype=bool), focus_scores=focus_scores,
+            phase_dx=np.zeros(1, dtype=np.float32), phase_dy=np.zeros(1, dtype=np.float32),
+            phase_conf=np.zeros(1, dtype=np.float32),
         )
 
-    spectral_ov = _detect_spectral_widget_overlays(frames, blk_ptp)
-
-    # Slice in 256-step chunks so multi-hour recordings stay under 100 MB of working memory
+    m_steps = n - 1
     k3 = np.ones((3, 3), np.uint8)
-    cell_score = np.empty((n - 1, gh, gw), dtype=np.float32)
-    cell_max = np.empty((n - 1, gh, gw), dtype=np.int16)
-    step_chunk = 256
-    for c0 in range(0, n - 1, step_chunk):
-        c1 = min(n - 1, c0 + step_chunk)
+    cell_score = np.empty((m_steps, gh, gw), dtype=np.float16)
+    cell_max = np.empty((m_steps, gh, gw), dtype=np.uint8)
+    phase_dx = np.zeros(m_steps, dtype=np.float32)
+    phase_dy = np.zeros(m_steps, dtype=np.float32)
+    phase_conf = np.zeros(m_steps, dtype=np.float32)
+
+    d_act = np.zeros((h8, w8), dtype=np.uint32)
+    first_act = np.full((h8, w8), m_steps, dtype=np.int32)
+    last_act = np.full((h8, w8), -1, dtype=np.int32)
+
+    py0, py1 = int(0.16 * th), max(int(0.16 * th) + 16, int(0.94 * th))
+    px0, px1 = int(0.06 * tw), max(int(0.06 * tw) + 16, int(0.94 * tw))
+    can_phase = (py1 - py0 >= 16) and (px1 - px0 >= 32)
+    hann_2d = cv2.createHanningWindow((256, 128), cv2.CV_32F) if can_phase else None
+
+    for c0 in range(0, m_steps, _STREAM_CHUNK):
+        c1 = min(m_steps, c0 + _STREAM_CHUNK)
         sub_f = frames[c0 : c1 + 1]
-        f_max = np.array([cv2.dilate(f, k3) for f in sub_f], dtype=np.int16)
-        f_min = np.array([cv2.erode(f, k3) for f in sub_f], dtype=np.int16)
-        fi_i16 = sub_f.astype(np.int16)
-        d_ab = np.maximum(0, np.maximum(fi_i16[1:] - f_max[:-1], f_min[:-1] - fi_i16[1:]))
-        d_ba = np.maximum(0, np.maximum(fi_i16[:-1] - f_max[1:], f_min[1:] - fi_i16[:-1]))
-        diffs = np.maximum(d_ab, d_ba)
-        cells = diffs[:, : gh * 8, : gw * 8].reshape(c1 - c0, gh, 8, gw, 8).transpose(0, 1, 3, 2, 4).reshape(c1 - c0, gh, gw, 64)
+        chunk_len = c1 - c0
+
+        # 1. Activity accumulators for Welch spectral widget seed mask
+        raw_abs = cv2.absdiff(sub_f[1:, :h8, :w8], sub_f[:-1, :h8, :w8])
+        chg = raw_abs > 12
+        d_act += chg.sum(axis=0, dtype=np.uint32)
+        any_c = chg.any(axis=0)
+        if any_c.any():
+            first_local = c0 + np.argmax(chg, axis=0)
+            last_local = (c1 - 1) - np.argmax(chg[::-1], axis=0)
+            first_act = np.where(any_c & (first_local < first_act), first_local, first_act)
+            last_act = np.where(any_c & (last_local > last_act), last_local, last_act)
+
+        # 2. Pure-uint8 SIMD Birchfield-Tomasi dissimilarity (zero int16/int64 upcasts)
+        f_max = np.empty_like(sub_f)
+        f_min = np.empty_like(sub_f)
+        for k in range(chunk_len + 1):
+            cv2.dilate(sub_f[k], k3, dst=f_max[k])
+            cv2.erode(sub_f[k], k3, dst=f_min[k])
+
+        diffs = np.empty((chunk_len, h8, w8), dtype=np.uint8)
+        for k in range(chunk_len):
+            a_u, b_u = sub_f[k, :h8, :w8], sub_f[k + 1, :h8, :w8]
+            amx, amn = f_max[k, :h8, :w8], f_min[k, :h8, :w8]
+            bmx, bmn = f_max[k + 1, :h8, :w8], f_min[k + 1, :h8, :w8]
+            dab = cv2.max(cv2.subtract(b_u, amx), cv2.subtract(amn, b_u))
+            dba = cv2.max(cv2.subtract(a_u, bmx), cv2.subtract(bmn, a_u))
+            cv2.max(dab, dba, dst=diffs[k])
+
+        cells = diffs.reshape(chunk_len, gh, 8, gw, 8).transpose(0, 1, 3, 2, 4).reshape(chunk_len, gh, gw, 64)
         top_k = min(4, cells.shape[-1])
-        cell_score[c0:c1] = np.partition(cells, -top_k, axis=-1)[..., -top_k:].mean(axis=-1).astype(np.float32)
+        cell_score[c0:c1] = np.partition(cells, -top_k, axis=-1)[..., -top_k:].mean(axis=-1).astype(np.float16)
         cell_max[c0:c1] = cells.max(axis=-1)
+
+        # 3. Subpixel FFT Phase Correlation for pan/scroll velocity tracking
+        if can_phase and hann_2d is not None:
+            prev_p = _phase_roi(sub_f[0], py0, py1, px0, px1)
+            for k in range(chunk_len):
+                cur_p = _phase_roi(sub_f[k + 1], py0, py1, px0, px1)
+                if float(prev_p.std()) >= 3.0 and float(cur_p.std()) >= 3.0:
+                    (dx, dy), resp = cv2.phaseCorrelate(prev_p, cur_p, hann_2d)
+                    phase_dx[c0 + k] = float((dx / 256.0) * ((px1 - px0) / max(1, tw)))
+                    phase_dy[c0 + k] = float((dy / 128.0) * ((py1 - py0) / max(1, th)))
+                    phase_conf[c0 + k] = float(resp)
+                prev_p = cur_p
+
+    spectral_ov = _detect_spectral_widget_overlays(frames, blk_ptp, d_act, first_act, last_act)
 
     _, _, ov_init = _extract_temporal_masks(cell_score, MIN_BT_THRESH, n, gh, gw, spectral_overlay=spectral_ov)
     ov_any = cv2.dilate(ov_init.any(axis=0).astype(np.uint8), k3) > 0
     bg_mask = ~ov_any if int((~ov_any).sum()) >= max(1, int(0.40 * gh * gw)) else np.ones((gh, gw), dtype=bool)
 
-    quiet_noise = min(float(np.percentile(np.percentile(cell_score[:, bg_mask], 99.0, axis=1), 50)), 20.0)
-    quiet_max_px = min(float(np.percentile(np.percentile(cell_max[:, bg_mask], 99.8, axis=1), 50)), 36.0)
+    sample_step = max(1, m_steps // 1024)
+    cs_sub = cell_score[::sample_step, bg_mask].astype(np.float32)
+    cm_sub = cell_max[::sample_step, bg_mask].astype(np.float32)
+    quiet_noise = min(float(np.percentile(np.percentile(cs_sub, 99.0, axis=1), 50)), 20.0)
+    quiet_max_px = min(float(np.percentile(np.percentile(cm_sub, 99.8, axis=1), 50)), 36.0)
 
     kf_bt_noise = 0.0
     kf_px_noise = 0.0
@@ -278,7 +390,7 @@ def compute_timeline_tensors(frames: np.ndarray, keyframe_pts: np.ndarray | None
         for t_kf in keyframe_pts:
             if 1.0 <= t_kf <= (n - 2) * TIMELINE_STEP_S:
                 center = int(round(t_kf * TIMELINE_FPS))
-                for s_idx in range(max(0, center - 2), min(n - 1, center + 2)):
+                for s_idx in range(max(0, center - 2), min(m_steps, center + 2)):
                     bg_top = float(cell_score[s_idx, bg_mask].max())
                     if 6.0 <= bg_top <= 30.0:
                         kf_bt_noise = max(kf_bt_noise, bg_top)
@@ -287,7 +399,7 @@ def compute_timeline_tensors(frames: np.ndarray, keyframe_pts: np.ndarray | None
     thresh = max(MIN_BT_THRESH, quiet_noise * 1.6 + 11.0, kf_bt_noise * 1.15 + 1.5)
     px_delta = max(MIN_PX_DELTA, int(round(quiet_max_px * 1.8 + 16.0)), int(round(kf_px_noise * 1.25 + 6.0)))
 
-    caption_band = _detect_burned_in_caption_or_status_bands(frames, cell_score, thresh)
+    caption_band = _detect_burned_in_caption_or_status_bands(n, th, tw, cell_score, thresh)
     cut_impulse, motion_mask, overlay_mask = _extract_temporal_masks(
         cell_score, thresh, n, gh, gw, spectral_overlay=spectral_ov | caption_band,
     )
@@ -297,7 +409,8 @@ def compute_timeline_tensors(frames: np.ndarray, keyframe_pts: np.ndarray | None
         frames=frames, cell_score=cell_score, cell_max=cell_max, cut_impulse=cut_impulse,
         motion_mask=motion_mask, overlay_mask=overlay_mask, blk_ptp=blk_ptp, sharp_share=sharp_share,
         hpp_comb=hpp_comb, scc_score=scc_score, blank_step=blank_step, thresh=thresh, px_delta=px_delta,
-        tw=tw, th=th, caption_band_mask=caption_band,
+        tw=tw, th=th, caption_band_mask=caption_band, focus_scores=focus_scores,
+        phase_dx=phase_dx, phase_dy=phase_dy, phase_conf=phase_conf,
     )
 
 
@@ -310,13 +423,14 @@ def decode_regimes_viterbi(tt: TimelineTensors) -> list[tuple[int, int, str]]:
     is_dyn = np.zeros(n, dtype=bool)
     m_steps = tt.cell_score.shape[0]
     k3 = np.ones((3, 3), np.uint8)
+    gate = np.float16(tt.thresh)
 
     for t in range(n):
         if tt.blank_step[t]:
             continue
         ov_dil = cv2.dilate(tt.overlay_mask[t].astype(np.uint8), k3) > 0
         t_step = min(m_steps - 1, t)
-        non_ov_step = (((tt.cell_score[t_step] >= tt.thresh) & (~ov_dil))
+        non_ov_step = (((tt.cell_score[t_step] >= gate) & (~ov_dil))
                        if not tt.cut_impulse[t_step] else np.zeros((gh, gw), dtype=bool))
         dyn_cells = tt.motion_mask[t] | non_ov_step
         ys, xs = np.nonzero(dyn_cells)
@@ -373,6 +487,7 @@ def compute_motion_share(tt: TimelineTensors, duration_s: float, speaker_interva
         return 0.0
     m_steps = tt.cell_score.shape[0]
     k3 = np.ones((3, 3), np.uint8)
+    gate = np.float16(tt.thresh)
     moving_step = np.zeros(m_steps, dtype=bool)
     for s in range(m_steps):
         if tt.blank_step[s] or tt.cut_impulse[s]:
@@ -381,7 +496,7 @@ def compute_motion_share(tt: TimelineTensors, duration_s: float, speaker_interva
         if any(a - 0.25 <= t_mid <= b + 0.25 for a, b in speaker_intervals):
             continue
         ov_dil = cv2.dilate((tt.overlay_mask[s] | tt.caption_band_mask).astype(np.uint8), k3) > 0
-        if int(((tt.cell_score[s] >= tt.thresh) & (~ov_dil)).sum()) >= 2:
+        if int(((tt.cell_score[s] >= gate) & (~ov_dil)).sum()) >= 2:
             moving_step[s] = True
 
     raw_moving = moving_step.copy()

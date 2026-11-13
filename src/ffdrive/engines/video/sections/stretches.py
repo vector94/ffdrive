@@ -38,17 +38,30 @@ class FrameStash:
         if not cv2.imwrite(str(dest), image_bgr, [cv2.IMWRITE_PNG_COMPRESSION, 1]):
             raise RuntimeError(f"could not write stashed frame {dest}")
         h, w = image_bgr.shape[:2]
-        scale = min(1.0, 640.0 / max(1, w, h))
+        scale = min(1.0, 360.0 / max(1, w, h))
         tw, th = max(1, int(round(w * scale))), max(1, int(round(h * scale)))
         thumb = cv2.resize(image_bgr, (tw, th), interpolation=cv2.INTER_AREA) if (tw, th) != (w, h) else image_bgr.copy()
         phash = phash_int(image_bgr)
         sharp = focus_sharpness(cv2.cvtColor(thumb, cv2.COLOR_BGR2GRAY))
         return dest, thumb, phash, sharp
 
+    def save_temp_ocr(self, image_bgr: np.ndarray) -> Path:
+        self._seq += 1
+        dest = self.folder / f"{self._seq:04d}_ocr.png"
+        if not cv2.imwrite(str(dest), image_bgr, [cv2.IMWRITE_PNG_COMPRESSION, 1]):
+            raise RuntimeError(f"could not write temporary OCR frame {dest}")
+        return dest
+
     def load(self, path: Path) -> np.ndarray:
         img = cv2.imread(str(path), cv2.IMREAD_COLOR)
         if img is None:
             raise RuntimeError(f"stashed frame is missing or unreadable: {path}")
+        return img
+
+    def load_ocr(self, path: Path) -> np.ndarray:
+        img = cv2.imread(str(path), cv2.IMREAD_COLOR)
+        if img is None:
+            raise RuntimeError(f"temporary OCR frame is missing or unreadable: {path}")
         return img
 
     def cleanup(self) -> None:
@@ -95,9 +108,11 @@ def select_sharpest_timestamp(tt: TimelineTensors, st_s: float, seen_s: float, e
     cand_ts = np.linspace(max(lo, hi - 1.5), hi, num=3)
     best_t = float(cand_ts[-1])
     best_focus = -1.0
+    n_f = len(tt.frames)
+    has_pre = len(tt.focus_scores) == n_f
     for ct in cand_ts:
-        fi = max(0, min(len(tt.frames) - 1, int(round(ct * TIMELINE_FPS))))
-        foc = focus_sharpness(tt.frames[fi])
+        fi = max(0, min(n_f - 1, int(round(ct * TIMELINE_FPS))))
+        foc = float(tt.focus_scores[fi]) if has_pre else focus_sharpness(tt.frames[fi])
         if foc >= best_focus * 0.97:
             best_focus = max(best_focus, foc)
             best_t = float(ct)

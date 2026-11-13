@@ -8,7 +8,7 @@ def test_without_a_settings_file_every_family_uses_todays_engine(tmp_path, monke
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("FFDRIVE_SETTINGS", raising=False)
     assert load_settings().engines == DEFAULT_ENGINES
-    assert DEFAULT_ENGINES == {"speech": "faster_whisper", "video": "sections", "ocr": "tesseract",
+    assert DEFAULT_ENGINES == {"speech": "faster_whisper", "video": "stretches", "ocr": "tesseract",
                                "converter": "libreoffice", "embeddings": "embeddinggemma", "answers": "ollama",
                                "search_index": "opensearch", "shrink": "standard"}
 

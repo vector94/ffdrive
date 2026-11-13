@@ -31,14 +31,15 @@ from ffdrive.engines.video.sections.detectors import (
 from ffdrive.engines.video.sections.dynamic import (
     analyze_dynamic_segment,
     emit_demo_or_speaker,
+    is_live_closeup_frame,
     is_live_speaker_shot,
 )
 from ffdrive.engines.video.sections.session import (
     TIMELINE_FPS,
     TIMELINE_STEP_S,
     VideoSession,
-    decode_timeline_640,
     refine_boundary_pts,
+    stream_timeline_640,
 )
 from ffdrive.engines.video.sections.stretches import (
     FrameStash,
@@ -85,145 +86,152 @@ class SectionsEngine:
             eff_dur = max(float(duration_s), session.stream_duration_s) if duration_s > 0.0 else session.duration_s
 
             tell(0.03, "scanning the timeline")
-            frames, _, _ = decode_timeline_640(
-                video, orig_w, orig_h, eff_dur, fps=TIMELINE_FPS,
+            with stream_timeline_640(
+                video, orig_w, orig_h, eff_dur, work, fps=TIMELINE_FPS,
                 stream_index=session.stream_index, expected_video_s=session.stream_duration_s,
-            )
-            tell(0.08, "measuring visual changes")
-            tt = compute_timeline_tensors(frames, keyframe_pts=session.keyframe_pts)
-            tell(0.14, "finding visual sections")
-            regime_runs = decode_regimes_viterbi(tt)
+            ) as frames:
+                tell(0.08, "measuring visual changes")
+                tt = compute_timeline_tensors(frames, keyframe_pts=session.keyframe_pts)
+                tell(0.14, "finding visual sections")
+                regime_runs = decode_regimes_viterbi(tt)
 
-            logged_areas: list[tuple[SectionArea, float, float]] = []
-            collected: list[SpanCandidate] = []
-            pending_slides: list[tuple[int, np.ndarray, np.ndarray]] = []
+                logged_areas: list[tuple[SectionArea, float, float]] = []
+                collected: list[SpanCandidate] = []
+                pending_slides: list[tuple[int, Path, bool]] = []
 
-            n_regimes = max(1, len(regime_runs))
-            for r_idx, (f0, f1, regime) in enumerate(regime_runs):
-                tell(0.15 + 0.35 * (r_idx / n_regimes), "finding where the slides change")
-                m_b0 = _boundary_mask(tt, f0)
-                m_b1 = _boundary_mask(tt, f1)
-                seg_start = (0.0 if r_idx == 0 else refine_boundary_pts(
-                    session, f0 * TIMELINE_STEP_S, m_b0, tt.tw, tt.th, tt.thresh,
-                    px_delta=tt.px_delta, max_end_s=eff_dur,
-                ))
-                seg_end = (eff_dur if r_idx == len(regime_runs) - 1 else refine_boundary_pts(
-                    session, f1 * TIMELINE_STEP_S, m_b1, tt.tw, tt.th, tt.thresh,
-                    px_delta=tt.px_delta, max_end_s=eff_dur,
-                ))
-                if seg_end - seg_start < 0.4:
-                    continue
-
-                if regime == "blank":
-                    collected.append(SpanCandidate("blank", seg_start, seg_end, (0, 0, orig_w, orig_h)))
-                elif regime == "dynamic":
-                    collected.extend(analyze_dynamic_segment(
-                        session, tt, stash, ocr, f0, f1, seg_start, seg_end, self.min_stretch_s,
+                n_regimes = max(1, len(regime_runs))
+                for r_idx, (f0, f1, regime) in enumerate(regime_runs):
+                    tell(0.15 + 0.35 * (r_idx / n_regimes), "finding where the slides change")
+                    m_b0 = _boundary_mask(tt, f0)
+                    m_b1 = _boundary_mask(tt, f1)
+                    seg_start = (0.0 if r_idx == 0 else refine_boundary_pts(
+                        session, f0 * TIMELINE_STEP_S, m_b0, tt.tw, tt.th, tt.thresh,
+                        px_delta=tt.px_delta, max_end_s=eff_dur,
                     ))
-                else:
-                    _capture_static_section(
-                        session, tt, stash, ocr, f0, f1, seg_start, seg_end, eff_dur,
-                        self.min_stretch_s, r_idx, n_regimes, tell,
-                        logged_areas, collected, pending_slides,
-                    )
-
-            # Short-clip / single-frame fallback (< min_stretch_s)
-            if not collected and eff_dur < self.min_stretch_s:
-                fallback_fr = session.frame_at(min(0.1, max(0.0, eff_dur * 0.5)))
-                if fallback_fr is None:
-                    fallback_fr = session.frame_at(0.0)
-                fb_end = max(0.04, eff_dur)
-                if fallback_fr is None or is_blank(fallback_fr):
-                    collected.append(SpanCandidate("blank", 0.0, fb_end, (0, 0, orig_w, orig_h)))
-                else:
-                    clean_fb = remove_black_borders(fallback_fr)
-                    pending_slides.append((len(collected), clean_fb, clean_fb))
-                    collected.append(make_candidate(stash, "slide", 0.0, fb_end, (0, 0, orig_w, orig_h), clean_fb, ""))
-
-            _log_areas(log, logged_areas, orig_w, orig_h, eff_dur)
-
-            # 1. Read candidate slides in parallel (with overlays masked), then reclassify live speaker shots
-            tell(0.52, "reading candidate slides")
-            if pending_slides:
-                slide_texts = batch_polarity_read(ocr, [c_ocr for _, _, c_ocr in pending_slides])
-                tell(0.55, "checking speaker shots")
-                for (sp_i, clean_img, _), txt in zip(pending_slides, slide_texts):
-                    sp = collected[sp_i]
-                    sp.text = txt
-                    if len(words_of(txt)) <= 5 and is_live_speaker_shot(
-                        session, clean_img, txt, sp.start_s, sp.end_s, sp.crop_box
-                    ):
-                        sp.kind = "camera_people"
-                        sp.text = ""
-                del pending_slides[:]
-
-            # 2. Merge adjacent blank spans before consolidation so a single blank interval is logged once
-            merged_blanks: list[SpanCandidate] = []
-            for sp in collected:
-                if merged_blanks and merged_blanks[-1].kind == "blank" and sp.kind == "blank" and (
-                    sp.start_s - merged_blanks[-1].end_s <= 0.6
-                ):
-                    merged_blanks[-1].end_s = max(merged_blanks[-1].end_s, sp.end_s)
-                else:
-                    merged_blanks.append(sp)
-
-            # 3. Bridge brief occlusions, deduplicate adjacent identical slides, and join progressive builds
-            join_events: list[tuple[float, float, float]] = []
-            tell(0.57, "joining build steps")
-            consolidated = consolidate_spans(
-                merged_blanks,
-                on_join=lambda earlier, later: join_events.append((earlier.start_s, earlier.end_s, later.start_s)),
-            )
-
-            # 4. In camera-dominated talks, reclassify low-word motion spans into speaker shots, then merge camera runs
-            slide_dur = sum(s.end_s - s.start_s for s in consolidated if s.kind == "slide")
-            emb_or_demo_dur = sum(
-                s.end_s - s.start_s for s in consolidated if s.kind in ("slide_with_motion", "motion_demo")
-            )
-            cam_dur = sum(s.end_s - s.start_s for s in consolidated if s.kind == "camera_people")
-            total_words = sum(len(words_of(s.text)) for s in consolidated)
-            if (cam_dur > 0.0 and slide_dur < 0.15 * eff_dur
-                    and (cam_dur + emb_or_demo_dur) >= 0.65 * eff_dur and total_words < 40):
-                for sp in consolidated:
-                    if sp.kind == "motion_demo" and len(words_of(sp.text)) < 3:
-                        sp.kind = "camera_people"
-                        sp.text = ""
-
-            unified: list[SpanCandidate] = []
-            for sp in consolidated:
-                if unified and unified[-1].kind == "camera_people" and sp.kind == "camera_people" and (
-                    sp.start_s - unified[-1].end_s <= 0.6
-                ):
-                    unified[-1].end_s = max(unified[-1].end_s, sp.end_s)
-                else:
-                    unified.append(sp)
-
-            # 5. Extract persistent broadcast lower-thirds / KPI cards across finalized camera spans
-            tell(0.59, "checking camera overlays")
-            final_spans: list[SpanCandidate] = []
-            for sp in unified:
-                cards = extract_camera_overlay_cards(session, tt, sp.start_s, sp.end_s, ocr) if sp.kind == "camera_people" else []
-                if not cards:
-                    final_spans.append(sp)
-                    continue
-                cursor = sp.start_s
-                for c_start, c_end, card_crop, card_txt in cards:
-                    c_s = max(cursor, sp.start_s, c_start)
-                    c_e = min(sp.end_s, c_end)
-                    if c_e - c_s < 1.0:
+                    seg_end = (eff_dur if r_idx == len(regime_runs) - 1 else refine_boundary_pts(
+                        session, f1 * TIMELINE_STEP_S, m_b1, tt.tw, tt.th, tt.thresh,
+                        px_delta=tt.px_delta, max_end_s=eff_dur,
+                    ))
+                    if seg_end - seg_start < 0.4:
                         continue
-                    if c_s - cursor >= 0.5:
-                        final_spans.append(_speaker_subspan(session, stash, sp, cursor, c_s))
-                    final_spans.append(make_candidate(stash, "slide", c_s, c_e, sp.crop_box, card_crop, card_txt))
-                    cursor = c_e
-                if sp.end_s - cursor >= 0.5:
-                    final_spans.append(_speaker_subspan(session, stash, sp, cursor, sp.end_s))
 
-            # 6. Compute motion_share after all speaker shots and broadcast cards are finalized
-            speaker_intervals = [(s.start_s, s.end_s) for s in final_spans if s.kind == "camera_people"]
-            m_share = compute_motion_share(tt, eff_dur, speaker_intervals)
+                    if regime == "blank":
+                        collected.append(SpanCandidate("blank", seg_start, seg_end, (0, 0, orig_w, orig_h)))
+                    elif regime == "dynamic":
+                        collected.extend(analyze_dynamic_segment(
+                            session, tt, stash, ocr, f0, f1, seg_start, seg_end, self.min_stretch_s,
+                        ))
+                    else:
+                        _capture_static_section(
+                            session, tt, stash, ocr, f0, f1, seg_start, seg_end, eff_dur,
+                            self.min_stretch_s, r_idx, n_regimes, tell,
+                            logged_areas, collected, pending_slides,
+                        )
 
-            log("stretches", f"{len(collected)} stretches of unchanging picture", {"stretches": len(collected)})
+                # Short-clip / single-frame fallback (< min_stretch_s)
+                if not collected and eff_dur < self.min_stretch_s:
+                    fallback_fr = session.frame_at(min(0.1, max(0.0, eff_dur * 0.5)))
+                    if fallback_fr is None:
+                        fallback_fr = session.frame_at(0.0)
+                    fb_end = max(0.04, eff_dur)
+                    if fallback_fr is None or is_blank(fallback_fr):
+                        collected.append(SpanCandidate("blank", 0.0, fb_end, (0, 0, orig_w, orig_h)))
+                    else:
+                        clean_fb = remove_black_borders(fallback_fr)
+                        cand_fb = make_candidate(stash, "slide", 0.0, fb_end, (0, 0, orig_w, orig_h), clean_fb, "")
+                        if cand_fb.frame_path is not None:
+                            pending_slides.append((len(collected), cand_fb.frame_path, False))
+                        collected.append(cand_fb)
+
+                _log_areas(log, logged_areas, orig_w, orig_h, eff_dur)
+
+                # 1. Read candidate slides in bounded batches (zero full-res accumulation), then check speaker shots
+                tell(0.52, "reading candidate slides")
+                if pending_slides:
+                    for b0 in range(0, len(pending_slides), 16):
+                        batch = pending_slides[b0 : b0 + 16]
+                        ocr_imgs = [stash.load_ocr(ocr_p) for _, ocr_p, _ in batch]
+                        slide_texts = batch_polarity_read(ocr, ocr_imgs)
+                        del ocr_imgs
+                        for (sp_i, ocr_p, is_tmp), txt in zip(batch, slide_texts):
+                            if is_tmp:
+                                ocr_p.unlink(missing_ok=True)
+                            sp = collected[sp_i]
+                            sp.text = txt
+                            if len(words_of(txt)) <= 5 and sp.frame_path is not None:
+                                clean_img = stash.load_ocr(sp.frame_path)
+                                if is_live_speaker_shot(session, clean_img, txt, sp.start_s, sp.end_s, sp.crop_box):
+                                    sp.kind = "camera_people"
+                                    sp.text = ""
+                    tell(0.55, "checking speaker shots")
+                    del pending_slides[:]
+
+                # 2. Merge adjacent blank spans before consolidation so a single blank interval is logged once
+                merged_blanks: list[SpanCandidate] = []
+                for sp in collected:
+                    if merged_blanks and merged_blanks[-1].kind == "blank" and sp.kind == "blank" and (
+                        sp.start_s - merged_blanks[-1].end_s <= 0.6
+                    ):
+                        merged_blanks[-1].end_s = max(merged_blanks[-1].end_s, sp.end_s)
+                    else:
+                        merged_blanks.append(sp)
+
+                # 3. Bridge brief occlusions, deduplicate adjacent identical slides, and join progressive builds
+                join_events: list[tuple[float, float, float]] = []
+                tell(0.57, "joining build steps")
+                consolidated = consolidate_spans(
+                    merged_blanks,
+                    on_join=lambda earlier, later: join_events.append((earlier.start_s, earlier.end_s, later.start_s)),
+                )
+
+                # 4. Merge adjacent verified camera runs
+                unified: list[SpanCandidate] = []
+                for sp in consolidated:
+                    if unified and unified[-1].kind == "camera_people" and sp.kind == "camera_people" and (
+                        sp.start_s - unified[-1].end_s <= 0.6
+                    ):
+                        unified[-1].end_s = max(unified[-1].end_s, sp.end_s)
+                    else:
+                        unified.append(sp)
+
+                # 5. Extract persistent broadcast lower-thirds / KPI cards across finalized camera spans
+                tell(0.59, "checking camera overlays")
+                final_spans: list[SpanCandidate] = []
+                for idx_u, sp in enumerate(unified):
+                    cards = (extract_camera_overlay_cards(session, tt, sp.start_s, sp.end_s, ocr)
+                             if sp.kind == "camera_people" else [])
+                    if cards:
+                        neighbor_words: set[str] = set()
+                        for nb_idx in (idx_u - 1, idx_u + 1):
+                            if 0 <= nb_idx < len(unified) and unified[nb_idx].kind in ("slide", "slide_with_motion"):
+                                neighbor_words.update(words_of(unified[nb_idx].text))
+                        if neighbor_words:
+                            cards = [
+                                c for c in cards
+                                if len(cw := set(words_of(c[3]))) > 0
+                                and len(cw & neighbor_words) / len(cw) < 0.60
+                            ]
+                    if not cards:
+                        final_spans.append(sp)
+                        continue
+                    cursor = sp.start_s
+                    for c_start, c_end, card_crop, card_txt in cards:
+                        c_s = max(cursor, sp.start_s, c_start)
+                        c_e = min(sp.end_s, c_end)
+                        if c_e - c_s < 1.0:
+                            continue
+                        if c_s - cursor >= 0.5:
+                            final_spans.append(_speaker_subspan(session, stash, sp, cursor, c_s))
+                        final_spans.append(make_candidate(stash, "slide", c_s, c_e, sp.crop_box, card_crop, card_txt))
+                        cursor = c_e
+                    if sp.end_s - cursor >= 0.5:
+                        final_spans.append(_speaker_subspan(session, stash, sp, cursor, sp.end_s))
+
+                # 6. Compute motion_share after all speaker shots and broadcast cards are finalized
+                speaker_intervals = [(s.start_s, s.end_s) for s in final_spans if s.kind == "camera_people"]
+                m_share = compute_motion_share(tt, eff_dur, speaker_intervals)
+
+                log("stretches", f"{len(collected)} stretches of unchanging picture", {"stretches": len(collected)})
         except BaseException:
             stash.cleanup()
             raise
@@ -247,11 +255,12 @@ def _capture_static_section(
     min_stretch_s: float, r_idx: int, n_regimes: int, tell: _MonotonicProgress,
     logged_areas: list[tuple[SectionArea, float, float]],
     collected: list[SpanCandidate],
-    pending_slides: list[tuple[int, np.ndarray, np.ndarray]],
+    pending_slides: list[tuple[int, Path, bool]],
 ) -> None:
     """Locate each chrome-layout area inside a static section and capture its settled stretches and demo gaps."""
     orig_w, orig_h = session.width, session.height
     gh, gw = tt.overlay_mask.shape[1], tt.overlay_mask.shape[2]
+    n_tf = len(tt.frames)
     chrome_subs = split_static_by_structural_edges(tt.frames, tt.blank_step, f0, f1)
 
     for cs_idx, (sf0, sf1) in enumerate(chrome_subs):
@@ -281,6 +290,15 @@ def _capture_static_section(
         outside_crop = np.ones((gh, gw), dtype=bool)
         outside_crop[cy0:cy1, cx0:cx1] = False
 
+        tx0 = max(0, min(tt.tw - 1, int(round(cbox[0] * tt.tw / orig_w))))
+        ty0 = max(0, min(tt.th - 1, int(round(cbox[1] * tt.th / orig_h))))
+        tx1 = max(tx0 + 1, min(tt.tw, int(round(cbox[2] * tt.tw / orig_w))))
+        ty1 = max(ty0 + 1, min(tt.th, int(round(cbox[3] * tt.th / orig_h))))
+
+        def tl_crop_at(ts_val: float) -> np.ndarray:
+            fi = max(0, min(n_tf - 1, int(round(ts_val * TIMELINE_FPS))))
+            return tt.frames[fi][ty0:ty1, tx0:tx1]
+
         stretches = extract_settled_stretches(session, tt, sf0, sf1, sub_start, sub_end, outside_crop, min_stretch_s)
         x0, y0, x1, y1 = cbox
         crop_non_stat = None
@@ -290,8 +308,13 @@ def _capture_static_section(
 
         def emit_slide(s0: float, s1: float, raw_crop: np.ndarray) -> None:
             clean, clean_ocr, static_mask = prepare_slide_crop(raw_crop, crop_non_stat)
-            pending_slides.append((len(collected), clean, clean_ocr))
-            collected.append(make_candidate(stash, "slide", s0, s1, cbox, clean, "", static_mask))
+            cand = make_candidate(stash, "slide", s0, s1, cbox, clean, "", static_mask)
+            if cand.frame_path is not None:
+                if clean_ocr is clean:
+                    pending_slides.append((len(collected), cand.frame_path, False))
+                else:
+                    pending_slides.append((len(collected), stash.save_temp_ocr(clean_ocr), True))
+            collected.append(cand)
 
         prev_stretch_end = sub_start
         prev_slide_crop: np.ndarray | None = None
@@ -304,31 +327,26 @@ def _capture_static_section(
                 continue
 
             if (seen_s - st_s) < 1.5 and (en_s - seen_s) >= 3.5:
-                fa_u = session.frame_at(min(en_s - 0.2, st_s + 0.6))
-                fm_u = session.frame_at((st_s + en_s) * 0.5)
-                fb_u = session.frame_at(max(st_s + 0.2, en_s - 0.8))
-                if fa_u is not None and fm_u is not None and fb_u is not None:
-                    ca_u, cm_u, cb_u = fa_u[y0:y1, x0:x1], fm_u[y0:y1, x0:x1], fb_u[y0:y1, x0:x1]
-                    ok_m, cont_m = monotonic_edge_inclusion(ca_u, cb_u)
-                    if (compute_ssim(ca_u, cb_u) < 0.91
-                            and min(compute_ssim(ca_u, cm_u), compute_ssim(cm_u, cb_u)) < 0.92
-                            and not ok_m and cont_m < 0.88):
-                        if is_continuous_interaction_gap(tt, st_s, en_s, outside_crop):
-                            demo_s = (prev_stretch_end
-                                      if st_s - prev_stretch_end >= 2.2
-                                      and is_continuous_interaction_gap(tt, prev_stretch_end, st_s, outside_crop)
-                                      else st_s)
-                            collected.append(emit_demo_or_speaker(session, stash, demo_s, en_s, cbox, ocr))
-                        prev_stretch_end = en_s
-                        prev_slide_crop = None
-                        continue
+                ca_u = tl_crop_at(min(en_s - 0.2, st_s + 0.6))
+                cm_u = tl_crop_at((st_s + en_s) * 0.5)
+                cb_u = tl_crop_at(max(st_s + 0.2, en_s - 0.8))
+                ok_m, cont_m = monotonic_edge_inclusion(ca_u, cb_u)
+                if (compute_ssim(ca_u, cb_u) < 0.91
+                        and min(compute_ssim(ca_u, cm_u), compute_ssim(cm_u, cb_u)) < 0.92
+                        and not ok_m and cont_m < 0.88):
+                    if is_continuous_interaction_gap(tt, st_s, en_s, outside_crop):
+                        demo_s = (prev_stretch_end
+                                  if st_s - prev_stretch_end >= 2.2
+                                  and is_continuous_interaction_gap(tt, prev_stretch_end, st_s, outside_crop)
+                                  else st_s)
+                        collected.append(emit_demo_or_speaker(session, stash, demo_s, en_s, cbox, ocr))
+                    prev_stretch_end = en_s
+                    prev_slide_crop = None
+                    continue
 
             eff_seen_s = seen_s
             if (seen_s - st_s) < 1.5 and (en_s - st_s) >= 4.0:
-                fa_chk = session.frame_at(st_s + 0.8)
-                fm_chk = session.frame_at((st_s + en_s) * 0.5)
-                if (fa_chk is not None and fm_chk is not None
-                        and compute_ssim(fa_chk[y0:y1, x0:x1], fm_chk[y0:y1, x0:x1]) >= 0.92):
+                if compute_ssim(tl_crop_at(st_s + 0.8), tl_crop_at((st_s + en_s) * 0.5)) >= 0.92:
                     eff_seen_s = (st_s + en_s) * 0.5
 
             cap_t = select_sharpest_timestamp(tt, st_s, eff_seen_s, en_s)
@@ -368,6 +386,16 @@ def _capture_static_section(
 
             if is_blank(cropped):
                 collected.append(SpanCandidate("blank", st_s, en_s, cbox))
+                prev_stretch_end = en_s
+                prev_slide_crop = None
+                continue
+
+            if is_live_closeup_frame(tt, cap_t):
+                collected.append(
+                    make_candidate(
+                        stash, "camera_people", st_s, en_s, (0, 0, orig_w, orig_h), remove_black_borders(full_bgr), ""
+                    )
+                )
                 prev_stretch_end = en_s
                 prev_slide_crop = None
                 continue

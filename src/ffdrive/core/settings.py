@@ -18,7 +18,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 # Today's engine of each family. A name is a folder under src/ffdrive/engines/<family>/.
-DEFAULT_ENGINES = {"speech": "faster_whisper", "video": "sections", "ocr": "tesseract", "converter": "libreoffice",
+DEFAULT_ENGINES = {"speech": "faster_whisper", "video": "stretches", "ocr": "tesseract", "converter": "libreoffice",
                    "embeddings": "embeddinggemma", "answers": "ollama", "search_index": "opensearch",
                    "shrink": "standard"}
 SETTINGS_FILE = "ffdrive.toml"

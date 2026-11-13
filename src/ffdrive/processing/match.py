@@ -120,18 +120,22 @@ def _norm_math(text: str) -> str:
     return text.replace("×", "x").replace("−", "-")
 
 
-def _slide_texts(slide: SlideRecord) -> tuple[str, ...]:
-    """`slide.text` normalized, plus a variant without a standalone corner `page_number` line when >= 3 words remain."""
-    full = _norm_math(slide.text)
-    if slide.page_number is None:
+def _slide_texts_raw(text: str, page_number: int | None) -> tuple[str, ...]:
+    """`text` normalized, plus a variant without a standalone corner `page_number` line when >= 3 words remain."""
+    full = _norm_math(text)
+    if page_number is None:
         return (full,)
-    p_str = str(slide.page_number)
+    p_str = str(page_number)
     kept = [ln for ln in full.splitlines() if ln.strip() != p_str]
     if len(kept) < len(full.splitlines()):
         stripped = "\n".join(kept)
         if len(words_of(stripped)) >= 3:
             return (full, stripped)
     return (full,)
+
+
+def _slide_texts(slide: SlideRecord) -> tuple[str, ...]:
+    return _slide_texts_raw(slide.text, slide.page_number)
 
 
 def _why_same(image_bgr: np.ndarray, text: str, slide: SlideRecord, distance: int, *,
@@ -317,31 +321,90 @@ def _valid_projected_quad(H: np.ndarray, sw: int, sh: int, fw: int, fh: int) -> 
     return Hn, oriented_area
 
 
+@dataclass(frozen=True)
+class _SlideLexIndex:
+    source_ref: tuple[tuple[int, int, int | None, str], ...]
+    ids: np.ndarray
+    phashes: np.ndarray
+    is_deck: np.ndarray
+    variants: tuple[tuple[Counter[str], ...], ...]
+    postings: dict[str, tuple[int, ...]]
+
+
+_LEX_INDEX_CACHE: dict[int, _SlideLexIndex] = {}
+
+
+def _get_lex_index(catalogue: Catalogue) -> _SlideLexIndex | None:
+    summaries = catalogue.slide_summaries()
+    if not summaries:
+        return None
+    key = id(summaries)
+    cached = _LEX_INDEX_CACHE.get(key)
+    if cached is not None and cached.source_ref is summaries:
+        return cached
+    ids = np.array([s[0] for s in summaries], dtype=np.int64)
+    phashes = np.array([s[1] for s in summaries], dtype=np.uint64)
+    is_deck = np.array([s[2] is not None for s in summaries], dtype=bool)
+    variants_list: list[tuple[Counter[str], ...]] = []
+    raw_postings: dict[str, list[int]] = {}
+    for idx, (_, _, page_num, txt) in enumerate(summaries):
+        vc = tuple(Counter(words_of(bt)) for bt in _slide_texts_raw(txt, page_num))
+        variants_list.append(vc)
+        seen_toks: set[str] = set()
+        for cnt in vc:
+            for tok in cnt:
+                if tok not in seen_toks:
+                    seen_toks.add(tok)
+                    raw_postings.setdefault(tok, []).append(idx)
+    built = _SlideLexIndex(
+        source_ref=summaries,
+        ids=ids,
+        phashes=phashes,
+        is_deck=is_deck,
+        variants=tuple(variants_list),
+        postings={tok: tuple(ixs) for tok, ixs in raw_postings.items()},
+    )
+    if len(_LEX_INDEX_CACHE) >= 8:
+        _LEX_INDEX_CACHE.pop(next(iter(_LEX_INDEX_CACHE)))
+    _LEX_INDEX_CACHE[key] = built
+    return built
+
+
 def _match_geometrically(catalogue: Catalogue, image_bgr: np.ndarray, text: str, phash: int, *,
                          ocr: OcrEngine | None, data_dir: Path, only_deck: bool | None = None) -> MatchResult | None:
     """Match a shifted crop, uncropped window, or skewed view of a known slide via RootSIFT + USAC_MAGSAC rectification."""
-    all_candidates = catalogue.find_slides_by_fingerprint(phash, 64)
-    if not all_candidates:
+    lex = _get_lex_index(catalogue)
+    if lex is None:
         return None
+    n_all = len(lex.ids)
+    dists = np.bitwise_count(lex.phashes ^ np.uint64(phash))
     wa = Counter(words_of(_norm_math(text)))
+    if n_all <= 16:
+        cand_indices = range(n_all)
+    else:
+        cand_set = set(np.flatnonzero(dists <= 28).tolist())
+        for tok in wa:
+            cand_set.update(lex.postings.get(tok, ()))
+        cand_indices = sorted(cand_set)
+
     shortlist: list[tuple[float, int, int]] = []
-    for sid, dist in all_candidates:
-        slide = catalogue.get_slide(sid)
-        if only_deck is not None and (slide.page_number is not None) != only_deck:
+    wa_total = wa.total()
+    for idx in cand_indices:
+        if only_deck is not None and bool(lex.is_deck[idx]) != only_deck:
             continue
-        b_texts = _slide_texts(slide)
-        wb0 = Counter(words_of(b_texts[0]))
-        if wb0.total() >= 3:
-            best_rec = max(sum((wa & Counter(words_of(bt))).values()) / max(1, Counter(words_of(bt)).total()) for bt in b_texts)
-            best_con = (max(sum((wa & Counter(words_of(bt))).values()) / wa.total() for bt in b_texts)
-                        if wa.total() > 0 else 0.0)
+        dist = int(dists[idx])
+        sid = int(lex.ids[idx])
+        vc = lex.variants[idx]
+        if vc[0].total() >= 3:
+            best_rec = max(sum((wa & wb).values()) / max(1, wb.total()) for wb in vc)
+            best_con = max(sum((wa & wb).values()) / wa_total for wb in vc) if wa_total > 0 else 0.0
             if (best_rec >= 0.45
-                    or (wa.total() >= 3 and best_con >= 0.70 and dist <= 22)
+                    or (wa_total >= 3 and best_con >= 0.70 and dist <= 22)
                     or dist <= 16
-                    or (len(all_candidates) <= 16 and best_rec >= 0.35)):
+                    or (n_all <= 16 and best_rec >= 0.35)):
                 score = max(best_rec, best_con * 0.85) - 0.01 * dist
                 shortlist.append((-score, dist, sid))
-        elif dist <= 28 or len(all_candidates) <= 16:
+        elif dist <= 28 or n_all <= 16:
             shortlist.append((0.01 * dist, dist, sid))
     if not shortlist:
         return None

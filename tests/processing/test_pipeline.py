@@ -183,8 +183,13 @@ def test_slides_are_matched_while_the_pictures_are_still_being_taken(cat, sample
     monkeypatch.setattr(FrameStash, "load", lambda self, p: loaded.append(1) or real_load(self, p))
     monkeypatch.setattr(pipeline, "find_or_add_slide",
                         lambda *a, **kw: first_sec_match.append(len(loaded)) or real_find(*a, **kw))
-    process_recording(samples.no_blank, catalogue=cat, data_dir=tmp_path / "d2", out_dir=tmp_path / "o2",
-                      engines=speaking(fake_transcriber))
+    process_recording(
+        samples.no_blank,
+        catalogue=cat,
+        data_dir=tmp_path / "d2",
+        out_dir=tmp_path / "o2",
+        engines=Engines(Settings({**DEFAULT_ENGINES, "video": "sections"}, {}), speech=FakeSpeech(fake_transcriber)),
+    )
     assert len(loaded) >= 4 and first_sec_match[0] == 1
 
 

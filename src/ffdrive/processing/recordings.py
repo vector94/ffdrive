@@ -198,12 +198,9 @@ def _slides(recording: Path, recording_id: int, catalogue: Catalogue, data_dir: 
     """Ask the video engine what the recording showed, then match each slide, keep each speaker's thumbnail and store
     the time spans. What was shown comes one picture at a time, so memory holds a few of them, however long the
     recording is."""
-    try:
-        capture = engines.video.capture(recording, duration_s=duration_s, work=work, ocr=engines.ocr,
-                                        progress=lambda fraction, text: report("slides", fraction, text),
-                                        log=lambda event, message, data: log("slides", event, message, data))
-    except ValueError as exc:
-        raise UnreadableMediaError(recording, str(exc)) from exc
+    capture = engines.video.capture(recording, duration_s=duration_s, work=work, ocr=engines.ocr,
+                                    progress=lambda fraction, text: report("slides", fraction, text),
+                                    log=lambda event, message, data: log("slides", event, message, data))
     moving = capture.motion_share
     if moving >= MOTION_WARNING_SHARE:  # a screen demo, a scrolling terminal or a turning model: no slide talk
         log("slides", "motion_warning", f"{moving:.0%} of the video shows continuous motion; static slides alone "
@@ -232,8 +229,6 @@ def _slides(recording: Path, recording_id: int, catalogue: Catalogue, data_dir: 
                     "or text too small to read", _times(shown) | {"slide_id": found.slide_id,
                                                                    "unread_share": found.unread_share})
             spans.append(SlideSpan(found.slide_id, ScreenKind.SLIDE, shown.start_s, shown.end_s))
-    except ValueError as exc:
-        raise UnreadableMediaError(recording, str(exc)) from exc
     finally:
         if hasattr(shown_iter, "close"):
             shown_iter.close()

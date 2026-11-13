@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from importlib import resources
 import os
@@ -30,7 +31,7 @@ def _get_yunet_detector():
         )
         with resources.as_file(model_ref) as model_path:
             if model_path.is_file():
-                _YUNET_DETECTOR = cv2.FaceDetectorYN.create(str(model_path), "", (640, 360), 0.65, 0.3, 5000)
+                _YUNET_DETECTOR = cv2.FaceDetectorYN.create(str(model_path), "", (640, 360), 0.55, 0.3, 5000)
     return _YUNET_DETECTOR
 
 
@@ -126,7 +127,7 @@ def detect_scene_text_boxes(gray_or_bgr: np.ndarray,
 
 
 def polarity_read(ocr: OcrEngine, image_bgr: np.ndarray) -> str:
-    """Read text via `ocr.read` across light and dark UIs, picking the cleaner single polarity."""
+    """Read text via `ocr.read` across light and dark UIs, including dark title banners over light slide bodies."""
     if image_bgr is None or image_bgr.size == 0:
         return ""
     if image_bgr.ndim == 2:
@@ -140,6 +141,25 @@ def polarity_read(ocr: OcrEngine, image_bgr: np.ndarray) -> str:
             inv_txt = ocr.read(cv2.cvtColor(inv_gray, cv2.COLOR_GRAY2BGR))
             if len(words_of(inv_txt)) > len(words_of(txt)):
                 return inv_txt
+        else:
+            band_h = max(28, work.shape[0] // 7)
+            top_band = work[:band_h]
+            if (work.shape[0] >= 120
+                    and float(np.median(top_band)) < 95.0
+                    and float(np.median(work[band_h:])) >= 135.0):
+                lines = [ln.strip() for ln in txt.splitlines() if ln.strip()]
+                if not lines or ":" not in lines[0] or len(words_of(lines[0])) < 4:
+                    inv_top = 255 - cv2.cvtColor(top_band, cv2.COLOR_BGR2GRAY)
+                    top_txt = ocr.read(cv2.cvtColor(inv_top, cv2.COLOR_GRAY2BGR)).strip()
+                    top_cnt = Counter(words_of(top_txt))
+                    top_set = set(top_cnt)
+                    hdr_n = 0
+                    while hdr_n < min(3, len(lines)) and set(words_of(lines[hdr_n])) <= top_set:
+                        hdr_n += 1
+                    hdr_cnt = Counter(words_of(" ".join(lines[:hdr_n])))
+                    if top_cnt and bool(top_cnt - hdr_cnt) and not (hdr_cnt - top_cnt):
+                        kept_body = lines[hdr_n:]
+                        return "\n".join([top_txt, *kept_body]) if kept_body else top_txt
     return txt
 
 
@@ -192,7 +212,7 @@ def extract_camera_overlay_cards(session: VideoSession, tt: TimelineTensors, sta
         if boxes:
             ux0, uy0 = min(b[0] for b in boxes), min(b[1] for b in boxes)
             ux1, uy1 = max(b[2] for b in boxes), max(b[3] for b in boxes)
-            if len(boxes) >= 2 or (ux1 - ux0) >= 64:
+            if (uy1 - uy0) <= int(0.45 * tt.th) and (len(boxes) >= 2 or (ux1 - ux0) >= 64):
                 raw_hits.append((idx * TIMELINE_STEP_S, (ux0, uy0, ux1, uy1)))
 
     if not raw_hits:

@@ -10,6 +10,7 @@ import numpy as np
 
 from ffdrive.core.words import numbers_conflict, same_words, words_in_common, words_of
 from ffdrive.engines.video.sections.area import compute_ssim, hamming_dist, monotonic_edge_inclusion
+from ffdrive.engines.video.sections.detectors import dedup_ocr_lines
 from ffdrive.engines.video.sections.stretches import SpanCandidate
 
 
@@ -78,7 +79,51 @@ def _intersect_static_masks(mask_a: np.ndarray | None, mask_b: np.ndarray | None
     return _fit(mask_a) & _fit(mask_b)
 
 
-def _can_merge_same_slide(a: SpanCandidate, b: SpanCandidate, ssim: float) -> bool:
+def _is_pointer_only_diff(a_bgr: np.ndarray, b_bgr: np.ndarray, valid_mask: np.ndarray | None) -> bool:
+    """Whether two slide thumbnails differ only in a tiny mouse-pointer / cursor footprint (`<= 0.4%` of pixels)."""
+    if a_bgr is None or b_bgr is None or a_bgr.size == 0 or b_bgr.size == 0:
+        return False
+    if a_bgr.shape != b_bgr.shape:
+        b_bgr = cv2.resize(b_bgr, (a_bgr.shape[1], a_bgr.shape[0]), interpolation=cv2.INTER_AREA)
+    d = cv2.absdiff(a_bgr, b_bgr)
+    mx = d if d.ndim == 2 else np.max(d, axis=2)
+    chg = mx > 32
+    if valid_mask is not None:
+        m = (valid_mask if valid_mask.shape == chg.shape
+             else cv2.resize(valid_mask.astype(np.uint8), (chg.shape[1], chg.shape[0]), interpolation=cv2.INTER_NEAREST) > 0)
+        denom = max(1, int(m.sum()))
+        return (int((chg & m).sum()) / denom) <= 0.004
+    return float(chg.mean()) <= 0.004
+
+
+def _has_no_local_stroke_change(a_bgr: np.ndarray, b_bgr: np.ndarray, valid_mask: np.ndarray | None) -> bool:
+    """Whether no 16x16 patch on a 320x180 grid has crisp added/erased strokes inside `valid_mask`."""
+    if a_bgr is None or b_bgr is None or a_bgr.size == 0 or b_bgr.size == 0:
+        return False
+    ga = cv2.resize(cv2.cvtColor(a_bgr, cv2.COLOR_BGR2GRAY) if a_bgr.ndim == 3 else a_bgr,
+                    (320, 180), interpolation=cv2.INTER_AREA)
+    gb = cv2.resize(cv2.cvtColor(b_bgr, cv2.COLOR_BGR2GRAY) if b_bgr.ndim == 3 else b_bgr,
+                    (320, 180), interpolation=cv2.INTER_AREA)
+    k3 = np.ones((3, 3), np.uint8)
+    ai, bi = ga.astype(np.int16), gb.astype(np.int16)
+    bt_ab = np.maximum(0, np.maximum(ai - cv2.dilate(gb, k3).astype(np.int16), cv2.erode(gb, k3).astype(np.int16) - ai))
+    bt_ba = np.maximum(0, np.maximum(bi - cv2.dilate(ga, k3).astype(np.int16), cv2.erode(ga, k3).astype(np.int16) - bi))
+    chg = np.maximum(bt_ab, bt_ba) > 36
+    if valid_mask is not None:
+        m = cv2.resize(valid_mask.astype(np.uint8), (320, 180), interpolation=cv2.INTER_NEAREST)
+        m_safe = cv2.erode(m, k3) > 0
+        chg &= m_safe
+    blocks = chg[:176, :320].reshape(11, 16, 20, 16).sum(axis=(1, 3))
+    return int(blocks.max()) <= 6
+
+
+def _can_merge_same_slide(
+    a: SpanCandidate,
+    b: SpanCandidate,
+    ssim: float,
+    pointer_only: bool = False,
+    no_stroke_diff: bool = False,
+) -> bool:
     """Whether two visually close spans also agree in their words (preventing distinct minimalist titles from merging)."""
     if numbers_conflict(a.text, b.text):
         return False
@@ -87,6 +132,10 @@ def _can_merge_same_slide(a: SpanCandidate, b: SpanCandidate, ssim: float) -> bo
         return True
     wic = words_in_common(a.text, b.text)
     if wic is None:
+        return True
+    if pointer_only and ssim >= 0.990 and wic >= 0.50:
+        return True
+    if no_stroke_diff and ssim >= 0.960 and wic >= 0.72:
         return True
     return wic >= 0.80 and ssim >= 0.992
 
@@ -112,9 +161,15 @@ def consolidate_spans(spans: list[SpanCandidate],
                     continue
                 joint_mask = _intersect_static_masks(cur.static_mask, later.static_mask, cur.thumb_bgr.shape[:2])
                 ssim_bridge = compute_ssim(cur.thumb_bgr, later.thumb_bgr, valid_mask=joint_mask)
+                ptr_bridge = (hamming_dist(cur.phash, later.phash) <= 4
+                              and ssim_bridge >= 0.990
+                              and _is_pointer_only_diff(cur.thumb_bgr, later.thumb_bgr, joint_mask))
+                no_stroke = ("slide_with_motion" in (cur.kind, later.kind)
+                             and ssim_bridge >= 0.960
+                             and _has_no_local_stroke_change(cur.thumb_bgr, later.thumb_bgr, joint_mask))
                 if ((hamming_dist(cur.phash, later.phash) <= 6 or (joint_mask is not None and ssim_bridge >= 0.95))
                         and ssim_bridge >= 0.92
-                        and _can_merge_same_slide(cur, later, ssim_bridge)):
+                        and _can_merge_same_slide(cur, later, ssim_bridge, pointer_only=ptr_bridge, no_stroke_diff=no_stroke)):
                     chosen = later if later.sharpness >= 0.95 * cur.sharpness else cur
                     cur = SpanCandidate(
                         kind="slide_with_motion" if "slide_with_motion" in (cur.kind, later.kind) else "slide",
@@ -131,22 +186,34 @@ def consolidate_spans(spans: list[SpanCandidate],
         bridged.append(cur)
         i += 1
 
-    # Step 2: Merge adjacent identical slides (such as pointer motion or layout-section boundaries)
+    # Step 2: Merge adjacent identical slides (such as pointer motion, brief cursor waves, or layout boundaries)
     deduped: list[SpanCandidate] = []
     for sp in bridged:
         if (deduped
                 and deduped[-1].kind in ("slide", "slide_with_motion")
                 and sp.kind in ("slide", "slide_with_motion")
-                and abs(sp.start_s - deduped[-1].end_s) <= 0.6
+                and (sp.start_s - deduped[-1].end_s) <= 12.0
                 and deduped[-1].thumb_bgr is not None
                 and sp.thumb_bgr is not None):
             prev = deduped[-1]
             assert prev.thumb_bgr is not None
+            gap_s = sp.start_s - prev.end_s
             adj_mask = _intersect_static_masks(prev.static_mask, sp.static_mask, prev.thumb_bgr.shape[:2])
             adj_ssim = compute_ssim(prev.thumb_bgr, sp.thumb_bgr, valid_mask=adj_mask)
-            if ((hamming_dist(prev.phash, sp.phash) <= 6 or (adj_mask is not None and adj_ssim >= 0.95))
+            ptr_only = (hamming_dist(prev.phash, sp.phash) <= 4
+                        and adj_ssim >= 0.990
+                        and _is_pointer_only_diff(prev.thumb_bgr, sp.thumb_bgr, adj_mask))
+            motion_hold = ("slide_with_motion" in (prev.kind, sp.kind)
+                           and gap_s <= 6.0
+                           and adj_ssim >= 0.960
+                           and _has_no_local_stroke_change(prev.thumb_bgr, sp.thumb_bgr, adj_mask))
+            if ((abs(gap_s) <= 0.8 or ptr_only or motion_hold)
+                    and (hamming_dist(prev.phash, sp.phash) <= 6 or (adj_mask is not None and adj_ssim >= 0.95))
                     and adj_ssim >= 0.92
-                    and _can_merge_same_slide(prev, sp, adj_ssim)):
+                    and _can_merge_same_slide(prev, sp, adj_ssim, pointer_only=ptr_only, no_stroke_diff=motion_hold)):
+                merged_txt = (dedup_ocr_lines([prev.text, sp.text])
+                              if (ptr_only or motion_hold) and prev.text and sp.text
+                              else (sp.text if len(sp.text) >= len(prev.text) else prev.text))
                 if sp.sharpness > prev.sharpness * 1.05 and sp.frame_path is not None:
                     prev.crop_box = sp.crop_box
                     prev.frame_path = sp.frame_path
@@ -154,10 +221,9 @@ def consolidate_spans(spans: list[SpanCandidate],
                     prev.phash = sp.phash
                     prev.sharpness = sp.sharpness
                     prev.static_mask = sp.static_mask if sp.static_mask is not None else adj_mask
-                    if len(sp.text) >= len(prev.text):
-                        prev.text = sp.text
                 elif prev.static_mask is None and sp.static_mask is not None:
                     prev.static_mask = adj_mask
+                prev.text = merged_txt
                 prev.end_s = sp.end_s
                 if sp.kind == "slide_with_motion":
                     prev.kind = "slide_with_motion"
@@ -167,10 +233,11 @@ def consolidate_spans(spans: list[SpanCandidate],
     # Step 3: Join progressive bullet builds and live-ink whiteboard strokes into the completed slide
     prog: list[SpanCandidate] = []
     for sp in deduped:
+        max_build_gap = 8.0 if (prog and "slide_with_motion" in (prog[-1].kind, sp.kind)) else 4.0
         if (prog
                 and prog[-1].kind in ("slide", "slide_with_motion")
                 and sp.kind in ("slide", "slide_with_motion")
-                and (sp.start_s - prog[-1].end_s) <= 4.0
+                and (sp.start_s - prog[-1].end_s) <= max_build_gap
                 and prog[-1].thumb_bgr is not None
                 and sp.thumb_bgr is not None):
             prev = prog[-1]
@@ -190,6 +257,8 @@ def consolidate_spans(spans: list[SpanCandidate],
             ok_edge, containment = monotonic_edge_inclusion(prev.thumb_bgr, sp.thumb_bgr, valid_mask=build_mask)
             we, wl = Counter(words_of(prev.text)), Counter(words_of(sp.text))
             word_contain = (sum((we & wl).values()) / we.total()) if we else 1.0
+            if not additive_visual and not num_conflict and ok_edge and containment >= 0.94 and 0.55 <= word_contain < 0.75:
+                additive_visual = _is_purely_additive_visual_build(prev.thumb_bgr, sp.thumb_bgr, build_mask)
             lexical_build = (not num_conflict and abs(sp.start_s - prev.end_s) <= 0.6 and bool(we)
                              and we.total() < wl.total() and not (we - wl)
                              and _still_shown_thumb(prev.thumb_bgr, sp.thumb_bgr))

@@ -7,13 +7,17 @@ every timestamp to the container's own clock so slides and speech stay in step, 
 from __future__ import annotations
 
 import json
+import os
+from pathlib import Path
 import re
 import subprocess
 import tempfile
-from pathlib import Path
+import weakref
 
 import cv2
 import numpy as np
+
+from ffdrive.core.probe import UnreadableMediaError
 
 TIMELINE_FPS = 2.0
 TIMELINE_STEP_S = 1.0 / TIMELINE_FPS
@@ -37,6 +41,91 @@ def _display_rotation_deg(stream: dict) -> float:
     return 0.0
 
 
+def _cleanup_timeline_file(fd: int, path: Path) -> None:
+    try:
+        os.close(fd)
+    except OSError:
+        pass
+    path.unlink(missing_ok=True)
+
+
+class TimelineFrames:
+    """Disk-backed random-access `yuv420p` timeline store (`os.pread`, zero resident page-table bloat)."""
+
+    def __init__(self, path: Path, n: int, th: int, tw: int):
+        self.path = path
+        self.n = max(1, int(n))
+        self.th = int(th)
+        self.tw = int(tw)
+        self.shape = (self.n, self.th, self.tw)
+        self.ndim = 3
+        self._luma_bytes = self.tw * self.th
+        self._record_bytes = (self.tw * self.th * 3) // 2
+        self._fd = os.open(path, os.O_RDONLY)
+        self._closed = False
+        self._finalizer = weakref.finalize(self, _cleanup_timeline_file, self._fd, self.path)
+
+    def __len__(self) -> int:
+        return self.n
+
+    def close(self) -> None:
+        if not self._closed:
+            self._closed = True
+            self._finalizer.detach()
+            _cleanup_timeline_file(self._fd, self.path)
+
+    def __enter__(self) -> TimelineFrames:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+    def _norm_idx(self, idx: int) -> int:
+        i = int(idx)
+        if i < 0:
+            i += self.n
+        return max(0, min(self.n - 1, i))
+
+    def _read_luma_one(self, idx: int) -> np.ndarray:
+        i = self._norm_idx(idx)
+        raw = os.pread(self._fd, self._luma_bytes, i * self._record_bytes)
+        if len(raw) < self._luma_bytes:
+            return np.zeros((self.th, self.tw), dtype=np.uint8)
+        return np.frombuffer(raw, dtype=np.uint8).reshape((self.th, self.tw)).copy()
+
+    def bgr(self, idx: int) -> np.ndarray:
+        """Full 3-channel BGR frame at timeline index `idx`, decoded from planar `yuv420p`."""
+        i = self._norm_idx(idx)
+        raw = os.pread(self._fd, self._record_bytes, i * self._record_bytes)
+        if len(raw) < self._record_bytes:
+            return np.zeros((self.th, self.tw, 3), dtype=np.uint8)
+        yuv = np.frombuffer(raw, dtype=np.uint8).reshape((self.th * 3 // 2, self.tw))
+        return cv2.cvtColor(yuv, cv2.COLOR_YUV2BGR_I420)
+
+    def __getitem__(self, key) -> np.ndarray:
+        if isinstance(key, (int, np.integer)):
+            return self._read_luma_one(int(key))
+        if isinstance(key, slice):
+            start, stop, step = key.indices(self.n)
+            indices = range(start, stop, step)
+            out = np.empty((len(indices), self.th, self.tw), dtype=np.uint8)
+            for out_i, src_i in enumerate(indices):
+                out[out_i] = self._read_luma_one(src_i)
+            return out
+        if isinstance(key, tuple):
+            first = self[key[0]]
+            if len(key) <= 1:
+                return first
+            if isinstance(key[0], (int, np.integer)):
+                return first[key[1:]]
+            return first[(slice(None), *key[1:])]
+        idxs = [int(k) for k in key]
+        out = np.empty((len(idxs), self.th, self.tw), dtype=np.uint8)
+        for out_i, src_i in enumerate(idxs):
+            out[out_i] = self._read_luma_one(src_i)
+        return out
+
+
 class VideoSession:
     """Reads exact frames and short greyscale windows from a video stream at container-aligned elapsed times."""
 
@@ -47,23 +136,23 @@ class VideoSession:
             capture_output=True, text=True,
         )
         if probe.returncode != 0 or not probe.stdout.strip():
-            raise ValueError(f"cannot open media container {self.video.name}: {probe.stderr.strip()}")
+            raise UnreadableMediaError(self.video, f"cannot open media container {self.video.name}: {probe.stderr.strip()}")
         try:
             meta = json.loads(probe.stdout)
         except ValueError as exc:
-            raise ValueError(f"cannot parse media metadata in {self.video.name}") from exc
+            raise UnreadableMediaError(self.video, f"cannot parse media metadata in {self.video.name}") from exc
 
         streams = [s for s in meta.get("streams", [])
                    if s.get("codec_type") == "video" and not (s.get("disposition") or {}).get("attached_pic", 0)]
         if not streams:
-            raise ValueError(f"no video stream in {self.video.name}")
+            raise UnreadableMediaError(self.video, f"no video stream in {self.video.name}")
 
         vs = streams[0]
         self.stream_index = int(vs.get("index", 0))
         width = int(vs.get("width") or 0)
         height = int(vs.get("height") or 0)
         if width <= 0 or height <= 0:
-            raise ValueError(f"invalid video dimensions in {self.video.name}")
+            raise UnreadableMediaError(self.video, f"invalid video dimensions in {self.video.name}")
         if abs(round(_display_rotation_deg(vs))) % 180 == 90:
             width, height = height, width
         self.width, self.height = width, height
@@ -96,7 +185,7 @@ class VideoSession:
                 kf_vals.append(t_val)
 
         if not pts_vals:
-            raise ValueError(f"corrupted or empty video stream in {self.video.name}")
+            raise UnreadableMediaError(self.video, f"corrupted or empty video stream in {self.video.name}")
 
         self.packet_pts = np.array(sorted(pts_vals), dtype=np.float64)
         self.keyframe_pts = np.array(sorted(kf_vals), dtype=np.float64) if kf_vals else np.array([0.0])
@@ -185,10 +274,7 @@ class VideoSession:
         return raw_frames[keep_idx], [pts_raw[k] for k in keep_idx]
 
 
-def decode_timeline_640(video: Path, orig_w: int, orig_h: int, duration_s: float,
-                        fps: float = TIMELINE_FPS, *, stream_index: int = 0,
-                        expected_video_s: float | None = None) -> tuple[np.ndarray, int, int]:
-    """Stream the recording once at 640px greyscale and `fps` into a preallocated buffer without pipe deadlocks."""
+def _scaled_640_dims(orig_w: int, orig_h: int) -> tuple[int, int]:
     orig_w, orig_h = max(1, orig_w), max(1, orig_h)
     if orig_w >= orig_h:
         tw = 640
@@ -196,7 +282,73 @@ def decode_timeline_640(video: Path, orig_w: int, orig_h: int, duration_s: float
     else:
         th = 640
         tw = max(64, int(round(orig_w * 640 / orig_h / 8)) * 8)
+    return tw, th
 
+
+def stream_timeline_640(video: Path, orig_w: int, orig_h: int, duration_s: float, work: Path,
+                        fps: float = TIMELINE_FPS, *, stream_index: int = 0,
+                        expected_video_s: float | None = None) -> TimelineFrames:
+    """Stream `video` at 640px `yuv420p` and `fps` directly to a temporary disk file (`O(1)` memory)."""
+    tw, th = _scaled_640_dims(orig_w, orig_h)
+    cap_dur = max(0.05, float(duration_s))
+    record_bytes = (tw * th * 3) // 2
+    work.mkdir(parents=True, exist_ok=True)
+    fd_out, tmp_name = tempfile.mkstemp(prefix="_sections_tl_", suffix=".yuv", dir=work)
+    tmp_path = Path(tmp_name)
+
+    cmd = [
+        "ffmpeg", "-nostdin", "-threads", "0", "-v", "error", "-i", str(Path(video).resolve()),
+        "-t", f"{cap_dur:.3f}", "-map", f"0:{stream_index}", "-an", "-sn", "-dn",
+        "-vf", f"fps={fps},scale={tw}:{th}", "-pix_fmt", "yuv420p", "-f", "rawvideo", "-",
+    ]
+    total_written = 0
+    try:
+        with tempfile.TemporaryFile() as err_file:
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err_file)
+            try:
+                assert proc.stdout is not None
+                while True:
+                    chunk = proc.stdout.read(262144)
+                    if not chunk:
+                        break
+                    os.write(fd_out, chunk)
+                    total_written += len(chunk)
+                ret = proc.wait()
+            except BaseException:
+                proc.kill()
+                proc.wait()
+                raise
+            err_file.seek(0)
+            err_text = err_file.read(4096).decode("utf-8", "replace").strip()
+
+        n = total_written // record_bytes
+        if n == 0:
+            if err_text:
+                raise UnreadableMediaError(video, f"corrupted video stream in {video.name}: {err_text}")
+            os.write(fd_out, bytes(record_bytes))
+            n = 1
+        min_stream_s = min(cap_dur, float(expected_video_s)) if expected_video_s is not None else cap_dur
+        if (ret != 0 or err_text) and min_stream_s >= 4.0 and (n / fps) < 0.80 * min_stream_s:
+            raise UnreadableMediaError(
+                video, f"truncated or corrupted video stream in {video.name}: {err_text or f'exit {ret}'}"
+            )
+    except BaseException:
+        try:
+            os.close(fd_out)
+        except OSError:
+            pass
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+    os.close(fd_out)
+    return TimelineFrames(tmp_path, n, th, tw)
+
+
+def decode_timeline_640(video: Path, orig_w: int, orig_h: int, duration_s: float,
+                        fps: float = TIMELINE_FPS, *, stream_index: int = 0,
+                        expected_video_s: float | None = None) -> tuple[np.ndarray, int, int]:
+    """Decode the recording at 640px greyscale and `fps` into an in-memory `(N, th, tw)` array."""
+    tw, th = _scaled_640_dims(orig_w, orig_h)
     cap_dur = max(0.05, float(duration_s))
     expected_n = max(2, int(np.ceil(cap_dur * fps)) + 2)
     buf = np.empty((expected_n, th, tw), dtype=np.uint8)
@@ -233,25 +385,26 @@ def decode_timeline_640(video: Path, orig_w: int, orig_h: int, duration_s: float
     n = offset // frame_bytes
     if n == 0:
         if err_text:
-            raise ValueError(f"corrupted video stream in {video.name}: {err_text}")
+            raise UnreadableMediaError(video, f"corrupted video stream in {video.name}: {err_text}")
         return np.zeros((1, th, tw), dtype=np.uint8), tw, th
     min_stream_s = min(cap_dur, float(expected_video_s)) if expected_video_s is not None else cap_dur
     if (ret != 0 or err_text) and min_stream_s >= 4.0 and (n / fps) < 0.80 * min_stream_s:
-        raise ValueError(f"truncated or corrupted video stream in {video.name}: {err_text or f'exit {ret}'}")
+        raise UnreadableMediaError(
+            video, f"truncated or corrupted video stream in {video.name}: {err_text or f'exit {ret}'}"
+        )
     return buf[:n], tw, th
 
 
 def bt_diff_pair(a_gray: np.ndarray, b_gray: np.ndarray) -> np.ndarray:
-    """Symmetric 3x3 Birchfield-Tomasi pixel dissimilarity, tolerant to subpixel jitter and codec ringing."""
+    """Symmetric 3x3 Birchfield-Tomasi `uint8` pixel dissimilarity, tolerant to subpixel jitter and codec ringing."""
     k3 = np.ones((3, 3), np.uint8)
-    b_max = cv2.dilate(b_gray, k3).astype(np.int16)
-    b_min = cv2.erode(b_gray, k3).astype(np.int16)
-    a_max = cv2.dilate(a_gray, k3).astype(np.int16)
-    a_min = cv2.erode(a_gray, k3).astype(np.int16)
-    ai, bi = a_gray.astype(np.int16), b_gray.astype(np.int16)
-    d_ab = np.maximum(0, np.maximum(ai - b_max, b_min - ai))
-    d_ba = np.maximum(0, np.maximum(bi - a_max, a_min - bi))
-    return np.maximum(d_ab, d_ba)
+    b_max = cv2.dilate(b_gray, k3)
+    b_min = cv2.erode(b_gray, k3)
+    a_max = cv2.dilate(a_gray, k3)
+    a_min = cv2.erode(a_gray, k3)
+    d_ab = cv2.max(cv2.subtract(a_gray, b_max), cv2.subtract(b_min, a_gray))
+    d_ba = cv2.max(cv2.subtract(b_gray, a_max), cv2.subtract(a_min, b_gray))
+    return cv2.max(d_ab, d_ba)
 
 
 def cells_differ(a_gray: np.ndarray, b_gray: np.ndarray, mask_cells: np.ndarray, thresh: float,

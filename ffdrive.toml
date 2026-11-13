@@ -2,7 +2,7 @@
 # today's engine.
 [engines]
 speech = "faster_whisper"
-video = "sections"
+video = "stretches"
 ocr = "tesseract"
 converter = "libreoffice"
 embeddings = "embeddinggemma"
