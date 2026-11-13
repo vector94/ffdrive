@@ -10,7 +10,8 @@ const mark = (id: number, extra: object = {}) => ({
   reason: `an exact copy of Deck ${id}.pdf in Team site`,
   effects: `Nothing is lost: /team/Deck ${id}.pdf stays.`, freed_bytes: 1_200_000, freed_estimated: false,
   status: "proposed", proposed_by: "ffdrive", proposed_at: "2026-11-12T10:00:00Z", approved_by: null,
-  approved_at: null, due_at: null, finished_at: null, outcome: null, changed_by: null, changed_at: null, ...extra,
+  approved_at: null, due_at: null, finished_at: null, outcome: null, changed_by: null, changed_at: null,
+  important: false, ...extra,
 });
 
 type Copy = ReturnType<typeof mark>;
@@ -211,4 +212,35 @@ test("the page says that what is carried out cannot be taken back, and has no bi
   render(<CleanupView />);
   expect(await screen.findByText(/Once carried out, it cannot be taken back/)).toBeInTheDocument();
   expect(screen.queryByRole("heading", { name: "Bin" })).toBeNull();
+});
+
+test("important proposals start unticked, and putting a proposal aside sends the chosen reminder days or never", async () => {
+  const ordinary = mark(10, { path: "/home/Deck 10 (1).pdf" });
+  const importantCopy = mark(11, { path: "/home/Contract (1).pdf", important: true });
+  const fetch = serve((url) => {
+    if (url.pathname === "/api/cleanup/stats") return { body: stats() };
+    if (url.pathname === "/api/cleanup/marks") return { body: [] };
+    if (url.pathname === "/api/cleanup/proposals") return {
+      body: proposals({ duplicates: [group("Contract.pdf", [ordinary, importantCopy])] }),
+    };
+    if (url.pathname === "/api/cleanup/marks/11/suppress") return { body: { ...importantCopy, status: "withdrawn" } };
+    return undefined;
+  });
+  const user = userEvent.setup();
+  render(<CleanupView />);
+
+  expect(await screen.findByRole("checkbox", { name: "Select Deck 10 (1).pdf" })).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "Select Contract (1).pdf" })).not.toBeChecked();
+  expect(screen.getByText("Important")).toBeInTheDocument();
+  expect(screen.getByText("1 of 2 selected, freeing 1.2 MB")).toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Don't propose again for Contract (1).pdf" }));
+  const form = screen.getByRole("group", { name: "Put Contract (1).pdf aside" });
+  expect(within(form).getByRole("radio", { name: "30 days" })).toBeChecked();
+  await user.click(within(form).getByRole("radio", { name: "Never propose again" }));
+  await user.click(within(form).getByRole("button", { name: "Put aside" }));
+
+  await waitFor(() => expect(screen.queryByRole("group", { name: "Put Contract (1).pdf aside" })).toBeNull());
+  const sent = fetch.mock.calls.find(([input]) => String(input).endsWith("/api/cleanup/marks/11/suppress"));
+  expect(JSON.parse(String(sent?.[1]?.body))).toEqual({ days: null });
 });

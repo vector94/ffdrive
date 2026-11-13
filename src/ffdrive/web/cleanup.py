@@ -13,7 +13,8 @@ from pydantic import BaseModel
 
 from ffdrive.cleanup.carry import CleanupRefused, approve, cancel, decline, run_due
 from ffdrive.cleanup.groups import proposal_groups
-from ffdrive.cleanup.propose import MarkRefused, admin_proposal, change_mark, mark_choices, refresh_proposals
+from ffdrive.cleanup.propose import (MarkRefused, admin_proposal, change_mark, mark_choices, refresh_proposals,
+                                     suppress_mark)
 from ffdrive.cleanup.stats import cleanup_stats
 from ffdrive.db.catalogue import Catalogue
 from ffdrive.db.connection import ConnectionLost, DatabaseUnavailable
@@ -49,6 +50,7 @@ class MarkReply(BaseModel):
     outcome: str | None
     changed_by: str | None  # the admin who changed this proposal, if one did
     changed_at: datetime | None
+    important: bool = False
 
 
 class ChoiceReply(BaseModel):
@@ -67,6 +69,10 @@ class ChangeRequest(BaseModel):
     action: Literal["delete", "downgrade"]
     level: Literal["A", "B", "C"] | None = None
     target: Literal[1440, 1080, 720, 480, 360] | None = None  # not given when shrinking: shrink one size
+
+
+class SuppressRequest(BaseModel):
+    days: int | None = None  # None: never propose clean-up for this file again
 
 
 class DuplicateProposalsReply(BaseModel):
@@ -181,6 +187,15 @@ def cleanup_router(catalogue: Callable[[], Iterator[Catalogue]], data_dir: Path,
         except KeyError:
             raise HTTPException(404, f"no mark {mark_id}") from None
 
+    @router.post("/marks/{mark_id}/suppress", response_model=MarkReply)
+    def suppress(mark_id: int, request: SuppressRequest, cat: Catalogue = Depends(catalogue)):
+        try:
+            return _reply(suppress_mark(cat, mark_id, request.days, me, datetime.now(UTC)))
+        except MarkRefused as refused:
+            raise HTTPException(409, refused.reason) from None
+        except KeyError:
+            raise HTTPException(404, f"no mark {mark_id}") from None
+
     @router.get("/marks/{mark_id}/history", response_model=list[HistoryReply])
     def history(mark_id: int, cat: Catalogue = Depends(catalogue)):
         return [{"at": e.at, "event": e.event, "by_whom": e.by_whom, "detail": e.detail}
@@ -239,7 +254,7 @@ def _reply(mark: Mark) -> dict:
             "status": mark.status, "proposed_by": mark.proposed_by, "proposed_at": mark.proposed_at,
             "approved_by": mark.approved_by, "approved_at": mark.approved_at, "due_at": mark.due_at,
             "finished_at": mark.finished_at, "outcome": mark.outcome, "changed_by": mark.changed_by,
-            "changed_at": mark.changed_at}
+            "changed_at": mark.changed_at, "important": mark.important}
 
 
 class CleanupRunner:

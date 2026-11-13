@@ -28,7 +28,7 @@ from ffdrive.db.rules import load_rules
 from ffdrive.processing.package import SUFFIX as PACKAGE_SUFFIX
 from ffdrive.storage.content import CURRENT_METHODS, content_fingerprint
 from ffdrive.storage.large import MEDIA_INFO_VERSION, inspect_media
-from ffdrive.storage.rules import matching_rule, skips_file, skips_folder
+from ffdrive.storage.rules import apply_important_rules, matching_rule, skips_file, skips_folder
 
 try:
     import pwd  # the computer's user names, on macOS and Linux
@@ -165,12 +165,33 @@ def scan_place(catalogue: Catalogue, root: Path, *, name: str, kind: PlaceKind |
         seen = {path for path, _, _ in files}
         gone = inventory.missing_contents(place_id, seen) | dropped
         removed = inventory.mark_missing(place_id, seen)
+        apply_important_rules(catalogue, rules.important_rules, place_id)
         from ffdrive.processing.versions import rebuild_version_links  # here: versions reads the names this module parses
         from ffdrive.search.outbox import queue_contents  # here: outbox's modules use this one
 
         rebuild_version_links(catalogue)
         queue_contents(catalogue, gone | {c for _, known, details in files for c in _copy_changes(known, details)})
     return _report(place_id, name, files, unopened, removed, len(skipped))
+
+
+def record_uploaded_files(catalogue: Catalogue, place_id: int, paths: list[Path],
+                          important_rules: tuple[str, ...]) -> list[int]:
+    """Record files written into a scanned place inside an open scan transaction, apply important rules, rebuild
+    version links, and queue search index updates."""
+    inventory = Inventory(catalogue)
+    recorded: list[tuple[int, FileRow | None, dict[str, Any]]] = []
+    for path in paths:
+        known = inventory.known_file(place_id, path)
+        details = _look_at(path, path.lstat(), known, inventory)
+        file_id = _record_with_access(catalogue, inventory, place_id, path, known, details)
+        recorded.append((file_id, known, details))
+    apply_important_rules(catalogue, important_rules, place_id)
+    from ffdrive.processing.versions import rebuild_version_links
+    from ffdrive.search.outbox import queue_contents
+
+    rebuild_version_links(catalogue)
+    queue_contents(catalogue, {c for _, known, details in recorded for c in _copy_changes(known, details)})
+    return [file_id for file_id, _, _ in recorded]
 
 
 def _record_with_access(catalogue: Catalogue, inventory: Inventory, place_id: int, path: Path, known: FileRow | None,

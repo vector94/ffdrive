@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
 
@@ -74,14 +74,18 @@ def find_proposals(catalogue: Catalogue, now: datetime, rules: Rules | None = No
     with in its group only and never proposed for a downgrade. It only reads files and changes nothing (N1.5). A file
     that cannot be read is never proposed (8.8). The large-file sizes and importance cut-off come from `rules`."""
     rules = rules or load_rules(catalogue)
+    suppressed = Marks(catalogue).suppressed_files(now)
     proposals: list[Proposal] = []
     grouped: set[int] = set()
     for group in find_duplicates(catalogue):
         grouped.update(copy.id for copy in group.copies)
         for copy in group.copies[1:]:
-            proposals.append(_copy_proposal(copy, group, "copy"))
+            if copy.id not in suppressed:
+                proposals.append(_copy_proposal(copy, group, "copy"))
     accesses = recent_accesses(catalogue, now)
     for row in Inventory(catalogue).files(("active", "empty")):
+        if row.id in suppressed:
+            continue
         if row.state == "empty":
             proposals.append(_empty_proposal(row, "empty"))
         elif row.id not in grouped:
@@ -215,13 +219,32 @@ def change_mark(catalogue: Catalogue, mark_id: int, action: str, level: str | No
         return Marks(catalogue).change(mark, chosen, by_whom, now)
 
 
+def suppress_mark(catalogue: Catalogue, mark_id: int, days: int | None, by_whom: str, now: datetime) -> Mark:
+    """Put clean-up proposals for a mark's file aside for `days` days, or forever when `days` is None, and withdraw
+    the open proposal."""
+    if days is not None and days <= 0:
+        raise MarkRefused("the number of days must be at least 1, or leave it empty to never propose again")
+    with catalogue.transaction():
+        marks = Marks(catalogue)
+        mark = marks.get(mark_id)
+        if mark.status != "proposed":
+            raise MarkRefused(f"mark {mark_id} is {mark.status}; only a proposed mark can be put aside")
+        if mark.file_id is None:
+            raise MarkRefused("its file is no longer in a scanned place")
+        until_at = None if days is None else now + timedelta(days=days)
+        marks.suppress(mark.file_id, mark.path, until_at, by_whom)
+        detail = {"remind_after_days": days} if days is not None else {"remind": "never"}
+        marks.set_status(mark.id, "withdrawn", by_whom, detail)
+        return marks.get(mark.id)
+
+
 def _copy_proposal(copy: FileRow, group: DuplicateGroup, why: str, keep: FileRow | None = None) -> Proposal:
     keep = keep or group.keep
     same = (f"; the same content, only {', '.join(group.differs_in)} differ" if group.differs_in
             else "; the same content, stored differently" if group.match == "same content" else "")
     return Proposal(copy.id, copy.path, copy.place_name, copy.sha256, copy.size_bytes, "delete", None, None, keep.id,
                     keep.path, why, f"an exact copy of {keep.path.name} in {keep.place_name}{same}",
-                    f"Nothing is lost: {keep.path} stays.", copy.size_bytes, False)
+                    f"Nothing is lost: {keep.path} stays.", copy.size_bytes, False, copy.is_important)
 
 
 def _delete(catalogue: Catalogue, row: FileRow, open_marks: dict[int, Mark], why: str) -> Proposal | str:
@@ -239,7 +262,7 @@ def _delete(catalogue: Catalogue, row: FileRow, open_marks: dict[int, Mark], why
 
 def _empty_proposal(row: FileRow, why: str) -> Proposal:
     return Proposal(row.id, row.path, row.place_name, None, 0, "delete", None, None, None, None, why, "an empty file",
-                    "Nothing is lost: the file is empty.", 0, False)
+                    "Nothing is lost: the file is empty.", 0, False, row.is_important)
 
 
 def _downgrade(catalogue: Catalogue, row: FileRow, rules: Rules, accesses: int) -> Proposal | None:
@@ -282,7 +305,7 @@ def _level(catalogue: Catalogue, row: FileRow, level: str | None, target: int | 
 
     def proposal(effects: str, freed: int, estimated: bool, chosen: int | None = None) -> Proposal:
         return Proposal(row.id, row.path, row.place_name, row.sha256, row.size_bytes, "downgrade", level, chosen, None,
-                        None, why, reason, effects, max(0, freed), estimated)
+                        None, why, reason, effects, max(0, freed), estimated, row.is_important)
 
     if level in REPLACING:
         if kind != "recording":

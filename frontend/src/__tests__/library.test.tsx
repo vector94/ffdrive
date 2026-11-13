@@ -15,7 +15,12 @@ const pdf = (id: number, extra: object = {}) => ({
 
 /** The library's calls with nothing in it, except for the replies given. */
 function library(replies: Record<string, Reply> = {}): Route {
-  const base: Record<string, Reply> = { "/api/items": { body: [], total: 0 }, "/api/jobs": { body: [] } };
+  const base: Record<string, Reply> = {
+    "/api/items": { body: [], total: 0 },
+    "/api/jobs": { body: [] },
+    "/api/tree": { body: [] },
+    "/api/fs/inspect": { body: { exists: false, kind: null, resolved: null, processable: false } },
+  };
   return (url) => replies[url.pathname] ?? base[url.pathname];
 }
 
@@ -314,4 +319,82 @@ test("an upload sends each file's own modified time, so its date is the file's",
   await user.click(screen.getByRole("button", { name: "Upload" }));
   const [, init] = fetch.mock.calls.find(([url]) => String(url).endsWith("/api/upload"))!;
   expect((init?.body as FormData).getAll("modified")).toEqual(["1767225600000"]);
+});
+
+test("browsing picks a file or folder and live inspection reports whether the path is a folder or file", async () => {
+  serve((url, init) => {
+    if (url.pathname === "/api/fs/browse") {
+      return {
+        body: {
+          path: "/Users/anna/Talks",
+          parent: "/Users/anna",
+          selected_file: null,
+          entries: [
+            { name: "Q4", path: "/Users/anna/Talks/Q4", kind: "folder", size_bytes: null },
+            { name: "Kick off.mp4", path: "/Users/anna/Talks/Kick off.mp4", kind: "file", size_bytes: 50_000_000 },
+          ],
+        },
+      };
+    }
+    if (url.pathname === "/api/fs/inspect") {
+      const target = url.searchParams.get("path") ?? "";
+      if (target.endsWith(".mp4")) {
+        return { body: { exists: true, kind: "file", resolved: target, processable: true } };
+      }
+      return { body: { exists: true, kind: "folder", resolved: target, processable: true } };
+    }
+    return library()(url, init);
+  });
+  const user = userEvent.setup();
+  render(<LibraryView />);
+  await user.click(await screen.findByRole("button", { name: "Browse for file or folder" }));
+  const dialog = await screen.findByRole("dialog", { name: "Choose a file or folder" });
+  await user.click(within(dialog).getByRole("button", { name: /Kick off\.mp4/ }));
+  await user.click(within(dialog).getByRole("button", { name: "Choose Kick off.mp4" }));
+  expect(screen.getByLabelText("File or folder on this computer")).toHaveValue("/Users/anna/Talks/Kick off.mp4");
+  expect(await screen.findByText("Detected: file")).toBeInTheDocument();
+});
+
+test("uploading into a scanned place sends the chosen folder and marks ticked files important", async () => {
+  const tree = [{
+    name: "Team site", root: "/shares/team", kind: "shared_site",
+    tree: {
+      name: "Team site", path: "", bytes: 1000, files: 1, by_kind: { pdf: 1000 },
+      folders: [{
+        name: "Specs", path: "Specs", bytes: 1000, files: 1, by_kind: { pdf: 1000 },
+        folders: [], items: [], smaller_files: 0, smaller_bytes: 0,
+      }],
+      items: [], smaller_files: 0, smaller_bytes: 0,
+    },
+  }];
+  const fetch = serve(library({
+    "/api/tree": { body: tree },
+    "/api/upload": {
+      body: { queued: ["Roadmap.pdf", "Notes.pdf"], place: "Team site", folder: "/shares/team/Specs/2026",
+        saved: ["/shares/team/Specs/2026/Roadmap.pdf", "/shares/team/Specs/2026/Notes.pdf"], skipped_by_rule: [] },
+    },
+  }));
+  const user = userEvent.setup();
+  render(<LibraryView />);
+
+  const dest = await screen.findByLabelText("Save uploaded files in");
+  await user.selectOptions(dest, "Team site");
+  await user.selectOptions(screen.getByLabelText("Folder in place"), "Specs");
+  await user.type(screen.getByLabelText("New subfolder (optional)"), "2026");
+
+  const first = new File(["a"], "Roadmap.pdf", { type: "application/pdf" });
+  const second = new File(["b"], "Notes.pdf", { type: "application/pdf" });
+  await user.upload(screen.getByLabelText("Or upload files"), [first, second]);
+
+  const group = screen.getByRole("group", { name: "Which of them are important?" });
+  await user.click(within(group).getByRole("checkbox", { name: "Notes.pdf" }));
+  await user.click(screen.getByRole("button", { name: "Upload" }));
+
+  expect(await screen.findByText("2 files saved in Team site; 2 queued.")).toBeInTheDocument();
+  const [, init] = fetch.mock.calls.find(([url]) => String(url).endsWith("/api/upload"))!;
+  const sent = init?.body as FormData;
+  expect(sent.get("place")).toBe("Team site");
+  expect(sent.get("folder")).toBe("Specs/2026");
+  expect(sent.getAll("paths")).toEqual(["Roadmap.pdf", "Notes.pdf"]);
+  expect(sent.getAll("important")).toEqual(["1"]);
 });

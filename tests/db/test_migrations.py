@@ -149,3 +149,19 @@ def test_importance_from_use_and_default_rules_are_added_by_015_and_016(test_dat
                      (file_id,))
         keys = [r[0] for r in conn.execute("SELECT name FROM settings ORDER BY name")]
         assert keys == ["important_rules", "large_bytes", "leave_alone_from", "skip_rules"]
+
+
+def test_important_files_and_cleanup_suppressions_are_added_by_017(test_database):
+    with catalogue_before("017") as url, connect(url) as conn:
+        place = conn.execute("INSERT INTO places (name, kind, root) VALUES ('Team site', 'folder', '/t') "
+                             "RETURNING id").fetchone()[0]
+        file_id = conn.execute("INSERT INTO files (place_id, path, size_bytes) VALUES (%s, '/t/a.pdf', 1) RETURNING id",
+                               (place,)).fetchone()[0]
+        applied = migrate(conn)
+        assert applied[0] == "017_important_files.sql"
+        assert conn.execute("SELECT important, important_rule FROM files WHERE id = %s", (file_id,)).fetchone() == (
+            False, None)
+        conn.execute("INSERT INTO cleanup_suppressions (file_id, path, until_at, by_whom) "
+                     "VALUES (%s, '/t/a.pdf', NULL, 'anna')", (file_id,))
+        conn.execute("DELETE FROM files WHERE id = %s", (file_id,))
+        assert conn.execute("SELECT count(*) FROM cleanup_suppressions").fetchone() == (0,)

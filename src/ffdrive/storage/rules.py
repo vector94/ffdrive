@@ -6,6 +6,7 @@ from pathlib import Path
 
 from ffdrive.core.models import Rules
 from ffdrive.db.catalogue import Catalogue
+from ffdrive.db.inventory import Inventory
 from ffdrive.db.rules import load_rules, store_rules
 
 KINDS = ("recording", "pdf", "document", "image", "other")
@@ -19,7 +20,20 @@ def save_rules(catalogue: Catalogue, rules: Rules, by_whom: str, now: datetime) 
     _check(rules)
     with catalogue.transaction():
         store_rules(catalogue, rules, by_whom, now)
+        apply_important_rules(catalogue, rules.important_rules)
     return load_rules(catalogue)
+
+
+def apply_important_rules(catalogue: Catalogue, important_rules: tuple[str, ...],
+                          place_id: int | None = None) -> int:
+    inventory = Inventory(catalogue)
+    changed = 0
+    for file_id, root, path, current in inventory.important_rule_targets(place_id):
+        rule = matching_rule(important_rules, root, path)
+        if rule != current:
+            inventory.set_important_rule(file_id, rule)
+            changed += 1
+    return changed
 
 
 def _check(rules: Rules) -> None:

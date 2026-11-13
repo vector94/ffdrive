@@ -7,9 +7,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from conftest import place_with
-from fakes import speaking
 from ffdrive.db.inventory import Inventory
 from ffdrive.db.rules import load_rules
+from ffdrive.engines import Engines
+from ffdrive.storage.duplicates import find_duplicates
 from ffdrive.storage.rules import KINDS, RulesRefused, matching_rule, save_rules
 from ffdrive.storage.scan import scan_place
 from ffdrive.web.app import create_app
@@ -76,7 +77,8 @@ def test_a_scan_leaves_out_what_the_skip_rules_match_and_drops_what_it_held_of_t
 
 def test_the_settings_page_reads_and_saves_the_rules(db, tmp_path):
     team = place_with(tmp_path / "team", notes="minutes")
-    app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "data" / "out", engines=speaking())
+    app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "data" / "out",
+                     engines=Engines(embeddings=None, search_index=None, answers=None))
     with TestClient(app, base_url=LOCAL) as client:
         client.post("/api/scan", json={"path": str(team), "name": "Team site"})
         settings = client.get("/api/settings").json()
@@ -87,3 +89,27 @@ def test_the_settings_page_reads_and_saves_the_rules(db, tmp_path):
         refused = client.put("/api/settings", json=settings | {"leave_alone_from": 0})
         assert (refused.status_code, refused.json()["detail"]) == (
             422, "the importance cut-off must be more than 0 and at most 1")
+
+
+def test_important_rules_mark_matching_files_and_duplicates_keep_an_important_copy_first(cat, samples, tmp_path):
+    team = place_with(tmp_path / "team", samples.pdf)
+    home = tmp_path / "home"
+    (home / "Contracts").mkdir(parents=True)
+    (home / "Contracts" / "Roadmap (1).pdf").write_bytes(samples.pdf.read_bytes())
+
+    scan_place(cat, team, name="Team site", kind="shared_site")
+    scan_place(cat, home, name="Personal drive", kind="personal_drive")
+    [before_group] = find_duplicates(cat)
+    assert before_group.keep.place_name == "Team site"
+
+    rules(cat, important_rules=("Contracts/",))
+    rows = {row.place_name: row for row in Inventory(cat).files()}
+    assert (rows["Personal drive"].important_rule, rows["Personal drive"].is_important) == ("Contracts/", True)
+    assert (rows["Team site"].important_rule, rows["Team site"].is_important) == (None, False)
+
+    [after_group] = find_duplicates(cat)
+    assert after_group.keep.place_name == "Personal drive"
+
+    rules(cat, important_rules=())
+    cleared = {row.place_name: row for row in Inventory(cat).files()}
+    assert (cleared["Personal drive"].important_rule, cleared["Personal drive"].is_important) == (None, False)

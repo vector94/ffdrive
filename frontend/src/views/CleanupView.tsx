@@ -14,14 +14,15 @@ import { usePolling } from "../lib/usePolling";
 
 type Said = { text: string; problem: boolean } | null;
 
-/** Clean-up: ffdrive's proposals in three groups (duplicates, downgrades and empty files), all selected by default;
- * the admin unticks the ones not wanted, then approves. ffdrive carries out what is approved when its day comes. */
+/** Clean-up: ffdrive's proposals in three groups (duplicates, downgrades and empty files). Ordinary proposals start
+ * selected and important ones start unselected; the admin adjusts the ticks, then approves. ffdrive carries out what
+ * is approved when its day comes. */
 export function CleanupView() {
   const marks = usePolling((signal) => getJson<MarkReply[]>("/api/cleanup/marks", { signal }).then((r) => r.data), 10_000);
   const groups = usePolling((signal) => getJson<ProposalsReply>("/api/cleanup/proposals", { signal }).then((r) => r.data),
     10_000);
   const stats = usePolling((signal) => getJson<CleanupStatsReply>("/api/cleanup/stats", { signal }).then((r) => r.data), 10_000);
-  const [unticked, setUnticked] = useState<Set<number>>(new Set());
+  const [flipped, setFlipped] = useState<Set<number>>(new Set());
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<Said>(null);
   useChanges(() => {
@@ -38,14 +39,14 @@ export function CleanupView() {
   const waiting = all.filter((mark) => mark.status === "approved");
   const finished = all.filter((mark) => mark.status !== "proposed" && mark.status !== "approved");
   const done = all.filter((mark) => mark.status === "done");
-  const selected = proposed.filter((mark) => !unticked.has(mark.id));
+  const selected = proposed.filter((mark) => ticked(mark, flipped));
 
   async function act(call: () => Promise<string>) {
     setBusy(true);
     setSaid(null);
     try {
       setSaid({ text: await call(), problem: false });
-      setUnticked(new Set());
+      setFlipped(new Set());
       announceChange();
     } catch (failure) {
       setSaid({ text: messageOf(failure), problem: true });
@@ -67,7 +68,7 @@ export function CleanupView() {
     return reply.length ? `${count(reply.filter((m) => m.status === "done").length)} carried out, `
       + `${count(reply.filter((m) => m.status === "failed").length)} could not be.` : "Nothing is due yet.";
   });
-  const toggle = (id: number) => setUnticked((now) => {
+  const toggle = (id: number) => setFlipped((now) => {
     const next = new Set(now);
     if (next.has(id)) next.delete(id);
     else next.add(id);
@@ -78,8 +79,8 @@ export function CleanupView() {
     <div className="max-w-5xl">
       <h1 tabIndex={-1} className="mb-5 text-[22px] font-semibold tracking-tight">Clean-up</h1>
       <Notice title="Nothing is deleted or changed until you approve it and its day comes.">
-        A deletion waits 7 days and a downgrade 30, so it can still be cancelled. Once carried out, it cannot be taken
-        back. The only copy of anything is never deleted.
+        A deletion waits 7 days and a downgrade 30, so it can still be cancelled. Proposals for important files start
+        unticked. Once carried out, it cannot be taken back. The only copy of anything is never deleted.
       </Notice>
       {marks.error ? (
         <Failure what="The clean-up marks" error={marks.error} className="mb-3" />
@@ -109,7 +110,7 @@ export function CleanupView() {
                 <ul className="grid gap-3">
                   {duplicates.map((group) => (
                     <DuplicateGroup key={group.keep_path} group={group}>
-                      {(mark) => <Tick mark={mark} unticked={unticked} toggle={toggle} />}
+                      {(mark) => <Tick mark={mark} flipped={flipped} toggle={toggle} />}
                     </DuplicateGroup>
                   ))}
                 </ul>
@@ -120,7 +121,7 @@ export function CleanupView() {
                 <ul className="grid gap-3">
                   {downgrades.map((mark) => (
                     <Mark key={mark.id} mark={mark} heading="h4" changeable>
-                      <Tick mark={mark} unticked={unticked} toggle={toggle} />
+                      <Tick mark={mark} flipped={flipped} toggle={toggle} />
                     </Mark>
                   ))}
                 </ul>
@@ -131,7 +132,7 @@ export function CleanupView() {
                 <ul className="grid gap-3">
                   {empty.map((mark) => (
                     <Mark key={mark.id} mark={mark} heading="h4">
-                      <Tick mark={mark} unticked={unticked} toggle={toggle} />
+                      <Tick mark={mark} flipped={flipped} toggle={toggle} />
                     </Mark>
                   ))}
                 </ul>
@@ -289,10 +290,12 @@ function DuplicateGroup({ group, children }: {
   );
 }
 
-/** A proposal's checkbox, ticked by default. */
-function Tick({ mark, unticked, toggle }: { mark: MarkReply; unticked: Set<number>; toggle: (id: number) => void }) {
+const ticked = (mark: MarkReply, flipped: Set<number>) => Boolean(mark.important) === flipped.has(mark.id);
+
+/** A proposal's checkbox: ticked by default, unticked when the file is marked important. */
+function Tick({ mark, flipped, toggle }: { mark: MarkReply; flipped: Set<number>; toggle: (id: number) => void }) {
   return (
-    <input type="checkbox" checked={!unticked.has(mark.id)} onChange={() => toggle(mark.id)}
+    <input type="checkbox" checked={ticked(mark, flipped)} onChange={() => toggle(mark.id)}
       aria-label={`Select ${name(mark)}`} className="mt-1 size-4 accent-cobalt" />
   );
 }
@@ -305,28 +308,101 @@ function Mark({ mark, heading: Heading = "h3", changeable = false, children }: {
   children?: React.ReactNode;
 }) {
   const [changing, setChanging] = useState(false);
+  const [suppressing, setSuppressing] = useState(false);
   return (
     <li className="flex gap-3 rounded-md border border-line bg-surface px-4 py-3">
       {children && mark.status === "proposed" && children}
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-          <Heading className="font-medium break-all" title={mark.path}>{name(mark)}</Heading>
+          <div className="flex flex-wrap items-baseline gap-2">
+            <Heading className="font-medium break-all" title={mark.path}>{name(mark)}</Heading>
+            {mark.important && (
+              <span className="rounded bg-cobalt-soft px-2 py-0.5 text-xs font-medium text-cobalt">Important</span>
+            )}
+          </div>
           <p className="text-sm text-muted tabular-nums">
             {`${capital(mark.what)}, frees ${mark.freed_estimated ? "about " : ""}${size(mark.freed_bytes)}`}
           </p>
         </div>
         <p className="text-sm text-muted">{`${mark.place_name} · ${size(mark.size_bytes)} · ${mark.status === "approved" && mark.due_at
           ? `on ${day(mark.due_at)}` : STATES[mark.status]}${mark.changed_by ? ` · changed by ${mark.changed_by}` : ""}`}</p>
+        {mark.important && mark.status === "proposed" && (
+          <p className="mt-1 text-sm font-medium text-cobalt">
+            Marked important: left unselected until you tick it yourself.
+          </p>
+        )}
         <p className="mt-1 text-sm">{`Why: ${mark.reason}.`}</p>
         <p className="text-sm">{mark.effects}</p>
         {mark.outcome && <p className={`mt-1 text-sm ${mark.status === "failed" ? "text-bad" : ""}`}>{capital(mark.outcome)}.</p>}
-        {changeable && mark.status === "proposed" && (changing
-          ? <ChangeForm mark={mark} onClose={() => setChanging(false)} />
-          : <button type="button" onClick={() => setChanging(true)} aria-label={`Change ${name(mark)}`}
-            className={`${SECONDARY} mt-2`}>Change</button>)}
+        {mark.status === "proposed" && (
+          <>
+            {!changing && !suppressing && (
+              <div className="mt-2 flex flex-wrap gap-2">
+                {changeable && (
+                  <button type="button" onClick={() => setChanging(true)} aria-label={`Change ${name(mark)}`}
+                    className={SECONDARY}>Change</button>
+                )}
+                <button type="button" onClick={() => setSuppressing(true)}
+                  aria-label={`Don't propose again for ${name(mark)}`} className={SECONDARY}>
+                  Don&apos;t propose again
+                </button>
+              </div>
+            )}
+            {changing && <ChangeForm mark={mark} onClose={() => setChanging(false)} />}
+            {suppressing && <SuppressForm mark={mark} onClose={() => setSuppressing(false)} />}
+          </>
+        )}
       </div>
       {children && mark.status === "approved" && <div className="shrink-0">{children}</div>}
     </li>
+  );
+}
+
+const REMIND_CHOICES: { label: string; days: number | null }[] = [
+  { label: "7 days", days: 7 },
+  { label: "30 days", days: 30 },
+  { label: "90 days", days: 90 },
+  { label: "1 year", days: 365 },
+  { label: "Never propose again", days: null },
+];
+
+function SuppressForm({ mark, onClose }: { mark: MarkReply; onClose: () => void }) {
+  const [days, setDays] = useState<number | null>(30);
+  const [saving, setSaving] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  async function submit() {
+    setSaving(true);
+    setProblem(null);
+    try {
+      await sendJson<MarkReply>("POST", `/api/cleanup/marks/${mark.id}/suppress`, { days });
+      announceChange();
+      onClose();
+    } catch (failure) {
+      setProblem(messageOf(failure));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <fieldset className="mt-3 rounded-md border border-line px-3 pt-1 pb-3">
+      <legend className="px-1 text-sm font-medium">{`Put ${name(mark)} aside`}</legend>
+      <div className="grid gap-1.5 sm:grid-cols-2">
+        {REMIND_CHOICES.map((choice) => (
+          <label key={String(choice.days)} className="flex items-center gap-2 text-sm">
+            <input type="radio" name={`suppress-${mark.id}`} checked={days === choice.days}
+              onChange={() => setDays(choice.days)} className="accent-cobalt" />
+            <span>{choice.label}</span>
+          </label>
+        ))}
+      </div>
+      {problem && <p role="alert" className="mt-2 text-sm text-bad"><Message text={problem} /></p>}
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button type="button" className={PRIMARY} disabled={saving} onClick={submit}>Put aside</button>
+        <button type="button" className={SECONDARY} onClick={onClose}>Keep proposal</button>
+      </div>
+    </fieldset>
   );
 }
 

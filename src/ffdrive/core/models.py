@@ -176,6 +176,12 @@ class FileRow:
     media_info: dict[str, Any] | None = None  # sizes, length, embedded pictures read when scanning; None: not read yet
     importance: float | None = None  # how important the file is, from 0 to 1; None: not known
     accessed_at: datetime | None = None  # when the file was last opened on disk, as the last scan saw it
+    important: bool = False
+    important_rule: str | None = None
+
+    @property
+    def is_important(self) -> bool:
+        return self.important or self.important_rule is not None
 
 
 @dataclass(frozen=True)

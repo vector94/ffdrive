@@ -15,7 +15,7 @@ from fakes import speaking
 from ffdrive.cleanup.carry import CleanupRefused, approve, cancel, decline, place_package, run_due
 from ffdrive.cleanup.groups import proposal_groups
 from ffdrive.cleanup.propose import (MarkRefused, admin_proposal, change_mark, find_proposals, mark_choices,
-                                     refresh_proposals, replacement_level)
+                                     refresh_proposals, replacement_level, suppress_mark)
 from ffdrive.cleanup.stats import StageStats, cleanup_stats, placed_bytes
 from ffdrive.cli import main
 from ffdrive.core.probe import sha256_of, video_size
@@ -681,3 +681,30 @@ def test_the_command_line_reports_cleanup_stats(db, samples, tmp_path, capsys):
         "  approved, waiting for their day: 0 files, 0.0 B",
         "  carried out: 0 files, 0.0 B",
     ]
+
+
+def test_important_files_keep_their_flag_on_marks_and_suppressed_proposals_wait_for_their_day_or_forever(
+        cat, samples, tmp_path):
+    team = tmp_path / "team"
+    team.mkdir()
+    photo(team / "site.png", size=(2000, 1600))
+    aged_all(team)
+    scan_place(cat, team, name="Team site", kind="shared_site")
+    [row] = Inventory(cat).files()
+    Inventory(cat).set_important(row.id, True)
+    refresh_proposals(cat, NOW, every_size(cat))
+    [mark] = Marks(cat).all(("proposed",))
+    assert mark.important is True
+
+    snoozed = suppress_mark(cat, mark.id, 30, "anna", NOW)
+    assert snoozed.status == "withdrawn"
+    assert refresh_proposals(cat, NOW + timedelta(days=29), every_size(cat)) == (0, 0, 0)
+    assert Marks(cat).all(("proposed",)) == []
+
+    assert refresh_proposals(cat, NOW + timedelta(days=31), every_size(cat)) == (1, 0, 0)
+    [returned] = Marks(cat).all(("proposed",))
+    assert returned.important is True
+
+    forever = suppress_mark(cat, returned.id, None, "anna", NOW + timedelta(days=31))
+    assert forever.status == "withdrawn"
+    assert refresh_proposals(cat, NOW + timedelta(days=3650), every_size(cat)) == (0, 0, 0)

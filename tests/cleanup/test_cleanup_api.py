@@ -179,3 +179,19 @@ def test_cleanup_stats_endpoint_tracks_proposed_approved_and_done_marks(db, fold
         assert (done_stats["scanned_files"], done_stats["before_bytes"], done_stats["files"],
                 done_stats["freed_bytes"]) == (1, pdf_bytes, 0, 0)
         assert done_stats["done"] == {"files": 2, "freed_bytes": pdf_bytes, "freed_estimated": False}
+
+
+def test_suppress_endpoint_puts_a_proposal_aside_and_marks_carry_important_flag(db, folders, tmp_path):
+    with app(tmp_path) as client:
+        scanned(client, folders)
+        settings = client.get("/api/settings").json()
+        client.put("/api/settings", json=settings | {"important_rules": ["empty.txt"]})
+        client.post("/api/cleanup/propose")
+        marks = {m["path"].rsplit("/", 1)[1]: m for m in client.get("/api/cleanup/marks?status=proposed").json()}
+        assert marks["empty.txt"]["important"] is True
+        assert marks["Roadmap (1).pdf"]["important"] is False
+
+        reply = client.post(f"/api/cleanup/marks/{marks['empty.txt']['id']}/suppress", json={"days": 30})
+        assert reply.status_code == 200 and reply.json()["status"] == "withdrawn"
+        remaining = [m["path"].rsplit("/", 1)[1] for m in client.get("/api/cleanup/marks?status=proposed").json()]
+        assert remaining == ["Roadmap (1).pdf"]

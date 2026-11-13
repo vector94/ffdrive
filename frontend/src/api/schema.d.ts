@@ -162,6 +162,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cleanup/marks/{mark_id}/suppress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Suppress */
+        post: operations["suppress_api_cleanup_marks__mark_id__suppress_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cleanup/proposals": {
         parameters: {
             query?: never;
@@ -239,6 +256,40 @@ export interface paths {
         };
         /** Duplicates */
         get: operations["duplicates_api_duplicates_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/fs/browse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Browse */
+        get: operations["browse_api_fs_browse_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/fs/inspect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Inspect */
+        get: operations["inspect_api_fs_inspect_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -623,8 +674,10 @@ export interface paths {
         put?: never;
         /**
          * Upload
-         * @description Save the files sent and queue them. `modified` gives each file's own modified time, in milliseconds as
-         *     browsers give it, in the same order: the saved copy keeps it, so its date is the file's, not the upload's.
+         * @description Save the files sent and queue them. Without `place`, files go into `data/uploads`; with `place`, they are
+         *     written into the chosen folder of that scanned place, recorded in the catalogue, and marked important when
+         *     ticked. `modified` gives each file's own modified time, in milliseconds as browsers give it, in the same
+         *     order.
          */
         post: operations["upload_api_upload_post"];
         delete?: never;
@@ -721,6 +774,13 @@ export interface components {
             /** Files */
             files: string[];
             /**
+             * Folder
+             * @default
+             */
+            folder: string;
+            /** Important */
+            important?: number[] | null;
+            /**
              * Level
              * @default A
              * @enum {string}
@@ -728,6 +788,38 @@ export interface components {
             level: "A" | "B";
             /** Modified */
             modified?: number[] | null;
+            /** Paths */
+            paths?: string[] | null;
+            /**
+             * Place
+             * @default
+             */
+            place: string;
+        };
+        /** BrowseEntryReply */
+        BrowseEntryReply: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "folder" | "file";
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+            /** Size Bytes */
+            size_bytes?: number | null;
+        };
+        /** BrowseReply */
+        BrowseReply: {
+            /** Entries */
+            entries: components["schemas"]["BrowseEntryReply"][];
+            /** Parent */
+            parent: string | null;
+            /** Path */
+            path: string;
+            /** Selected File */
+            selected_file?: string | null;
         };
         /** ChangeRequest */
         ChangeRequest: {
@@ -1156,6 +1248,11 @@ export interface components {
             freed_estimated: boolean;
             /** Id */
             id: number;
+            /**
+             * Important
+             * @default false
+             */
+            important: boolean;
             /** Keep Path */
             keep_path: string | null;
             /** Level */
@@ -1205,6 +1302,17 @@ export interface components {
             path: string;
             /** Target */
             target?: (1440 | 1080 | 720 | 480 | 360) | null;
+        };
+        /** PathInspectReply */
+        PathInspectReply: {
+            /** Exists */
+            exists: boolean;
+            /** Kind */
+            kind: ("folder" | "file") | null;
+            /** Processable */
+            processable: boolean;
+            /** Resolved */
+            resolved: string | null;
         };
         /**
          * PdfDocument
@@ -1642,6 +1750,13 @@ export interface components {
             /** Slides */
             slides: number;
         };
+        /** SkippedUploadReply */
+        SkippedUploadReply: {
+            /** Path */
+            path: string;
+            /** Rule */
+            rule: string;
+        };
         /** SlideDiffReply */
         SlideDiffReply: {
             /**
@@ -1689,6 +1804,11 @@ export interface components {
             /** Freed Estimated */
             freed_estimated: boolean;
         };
+        /** SuppressRequest */
+        SuppressRequest: {
+            /** Days */
+            days?: number | null;
+        };
         /** UnopenedFolder */
         UnopenedFolder: {
             /** Path */
@@ -1698,8 +1818,22 @@ export interface components {
         };
         /** UploadReply */
         UploadReply: {
+            /** Folder */
+            folder?: string | null;
+            /** Place */
+            place?: string | null;
             /** Queued */
             queued: string[];
+            /**
+             * Saved
+             * @default []
+             */
+            saved: string[];
+            /**
+             * Skipped By Rule
+             * @default []
+             */
+            skipped_by_rule: components["schemas"]["SkippedUploadReply"][];
         };
         /** ValidationError */
         ValidationError: {
@@ -2103,6 +2237,41 @@ export interface operations {
             };
         };
     };
+    suppress_api_cleanup_marks__mark_id__suppress_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                mark_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SuppressRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarkReply"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     proposals_api_cleanup_proposals_get: {
         parameters: {
             query?: never;
@@ -2202,6 +2371,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DuplicateGroupReply"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    browse_api_fs_browse_get: {
+        parameters: {
+            query?: {
+                path?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowseReply"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    inspect_api_fs_inspect_get: {
+        parameters: {
+            query?: {
+                path?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PathInspectReply"];
                 };
             };
             /** @description Validation Error */

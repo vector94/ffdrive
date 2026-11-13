@@ -275,6 +275,25 @@
             "title": "Files",
             "type": "array"
           },
+          "folder": {
+            "default": "",
+            "title": "Folder",
+            "type": "string"
+          },
+          "important": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Important"
+          },
           "level": {
             "default": "A",
             "enum": [
@@ -297,12 +316,113 @@
               }
             ],
             "title": "Modified"
+          },
+          "paths": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paths"
+          },
+          "place": {
+            "default": "",
+            "title": "Place",
+            "type": "string"
           }
         },
         "required": [
           "files"
         ],
         "title": "Body_upload_api_upload_post",
+        "type": "object"
+      },
+      "BrowseEntryReply": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "folder",
+              "file"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          }
+        },
+        "required": [
+          "name",
+          "path",
+          "kind"
+        ],
+        "title": "BrowseEntryReply",
+        "type": "object"
+      },
+      "BrowseReply": {
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/BrowseEntryReply"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "parent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "selected_file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected File"
+          }
+        },
+        "required": [
+          "path",
+          "parent",
+          "entries"
+        ],
+        "title": "BrowseReply",
         "type": "object"
       },
       "ChangeRequest": {
@@ -1441,6 +1561,11 @@
             "title": "Id",
             "type": "integer"
           },
+          "important": {
+            "default": false,
+            "title": "Important",
+            "type": "boolean"
+          },
           "keep_path": {
             "anyOf": [
               {
@@ -1628,6 +1753,52 @@
           "action"
         ],
         "title": "MarkRequest",
+        "type": "object"
+      },
+      "PathInspectReply": {
+        "properties": {
+          "exists": {
+            "title": "Exists",
+            "type": "boolean"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "folder",
+                  "file"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "processable": {
+            "title": "Processable",
+            "type": "boolean"
+          },
+          "resolved": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved"
+          }
+        },
+        "required": [
+          "exists",
+          "kind",
+          "resolved",
+          "processable"
+        ],
+        "title": "PathInspectReply",
         "type": "object"
       },
       "PdfDocument": {
@@ -2898,6 +3069,24 @@
         "title": "ShownReply",
         "type": "object"
       },
+      "SkippedUploadReply": {
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "rule": {
+            "title": "Rule",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "rule"
+        ],
+        "title": "SkippedUploadReply",
+        "type": "object"
+      },
       "SlideDiffReply": {
         "properties": {
           "change": {
@@ -3050,6 +3239,23 @@
         "title": "StageStatsReply",
         "type": "object"
       },
+      "SuppressRequest": {
+        "properties": {
+          "days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days"
+          }
+        },
+        "title": "SuppressRequest",
+        "type": "object"
+      },
       "UnopenedFolder": {
         "properties": {
           "path": {
@@ -3070,11 +3276,49 @@
       },
       "UploadReply": {
         "properties": {
+          "folder": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folder"
+          },
+          "place": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Place"
+          },
           "queued": {
             "items": {
               "type": "string"
             },
             "title": "Queued",
+            "type": "array"
+          },
+          "saved": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Saved",
+            "type": "array"
+          },
+          "skipped_by_rule": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SkippedUploadReply"
+            },
+            "title": "Skipped By Rule",
             "type": "array"
           }
         },
@@ -3714,6 +3958,55 @@
         "summary": "History"
       }
     },
+    "/api/cleanup/marks/{mark_id}/suppress": {
+      "post": {
+        "operationId": "suppress_api_cleanup_marks__mark_id__suppress_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "mark_id",
+            "required": true,
+            "schema": {
+              "title": "Mark Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SuppressRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarkReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Suppress"
+      }
+    },
     "/api/cleanup/proposals": {
       "get": {
         "operationId": "proposals_api_cleanup_proposals_get",
@@ -3850,6 +4143,86 @@
           }
         },
         "summary": "Duplicates"
+      }
+    },
+    "/api/fs/browse": {
+      "get": {
+        "operationId": "browse_api_fs_browse_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowseReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Browse"
+      }
+    },
+    "/api/fs/inspect": {
+      "get": {
+        "operationId": "inspect_api_fs_inspect_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PathInspectReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Inspect"
       }
     },
     "/api/health": {
@@ -4721,7 +5094,7 @@
     },
     "/api/upload": {
       "post": {
-        "description": "Save the files sent and queue them. `modified` gives each file's own modified time, in milliseconds as\nbrowsers give it, in the same order: the saved copy keeps it, so its date is the file's, not the upload's.",
+        "description": "Save the files sent and queue them. Without `place`, files go into `data/uploads`; with `place`, they are\nwritten into the chosen folder of that scanned place, recorded in the catalogue, and marked important when\nticked. `modified` gives each file's own modified time, in milliseconds as browsers give it, in the same\norder.",
         "operationId": "upload_api_upload_post",
         "requestBody": {
           "content": {

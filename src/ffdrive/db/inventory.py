@@ -16,7 +16,8 @@ from ffdrive.db.outbox import keep_access, queue_contents
 # Its columns are FileRow's fields, in order.
 _FILE = ("SELECT f.id, p.name, p.kind, f.path, f.size_bytes, f.owner, f.created_at, f.modified_at, f.state, f.note, "
          "f.content_id, c.sha256, f.author, f.title, f.revision, f.doc_number, f.doc_date, f.date_source, "
-         "c.content_method, c.content_sha256, c.left_out, c.media_info, f.importance, f.accessed_at "
+         "c.content_method, c.content_sha256, c.left_out, c.media_info, f.importance, f.accessed_at, "
+         "f.important, f.important_rule "
          "FROM files f JOIN places p ON p.id = f.place_id LEFT JOIN contents c ON c.id = f.content_id")
 
 
@@ -96,6 +97,13 @@ class Inventory:
         """The folder a scanned place scans, written as it was when the place was made."""
         return Path(self._conn.execute("SELECT root FROM places WHERE id = %s", (place_id,)).fetchone()[0])
 
+    def place(self, name: str) -> tuple[int, Path]:
+        """The id and folder of a scanned place; raises UnknownPlaceError when no scanned place has that name."""
+        row = self._conn.execute("SELECT id, root FROM places WHERE name = %s AND kind <> 'app'", (name,)).fetchone()
+        if row is None:
+            raise UnknownPlaceError(f"no place called '{name}'")
+        return row[0], Path(row[1])
+
     def known_file(self, place_id: int, path: Path) -> FileRow | None:
         """What was last recorded at this path of the place, in any state, or None."""
         row = self._conn.execute(_FILE + " WHERE f.place_id = %s AND f.path = %s", (place_id, str(path))).fetchone()
@@ -159,6 +167,19 @@ class Inventory:
     def set_importance(self, file_id: int, importance: float | None) -> None:
         """Remember how important a file is, from 0 to 1; None when it is not known yet."""
         self._conn.execute("UPDATE files SET importance = %s WHERE id = %s", (importance, file_id))
+
+    def set_important(self, file_id: int, important: bool) -> None:
+        self._conn.execute("UPDATE files SET important = %s WHERE id = %s", (important, file_id))
+
+    def set_important_rule(self, file_id: int, rule: str | None) -> None:
+        self._conn.execute("UPDATE files SET important_rule = %s WHERE id = %s", (rule, file_id))
+
+    def important_rule_targets(self, place_id: int | None = None) -> list[tuple[int, Path, Path, str | None]]:
+        rows = self._conn.execute(
+            "SELECT f.id, p.root, f.path, f.important_rule FROM files f JOIN places p ON p.id = f.place_id "
+            "WHERE p.kind <> 'app' AND f.state <> 'removed' AND (%s::bigint IS NULL OR f.place_id = %s)",
+            (place_id, place_id)).fetchall()
+        return [(file_id, Path(root), Path(path), rule) for file_id, root, path, rule in rows]
 
     def drop_files(self, file_ids: list[int]) -> set[int]:
         """Remove files matched by skip rules from the catalogue without touching disk, and return the content ids

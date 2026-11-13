@@ -42,13 +42,15 @@ from ffdrive.storage.importance import record_opening
 from ffdrive.storage.savings import savings_report
 from ffdrive.storage.scan import forget_place, scan_place, why_not_scanned
 from ffdrive.storage.tree import folder_files, place_trees
+from ffdrive.storage.upload import Upload, UploadRefused, browse_path, inspect_path, upload_to_place
 from ffdrive.web.cleanup import CleanupRunner, cleanup_router
 from ffdrive.web.jobs import JobQueue, find_files
 from ffdrive.web.settings import settings_router
-from ffdrive.web.schemas import (AddReply, AskReply, AskRequest, DeleteReply, Document, DuplicateGroupReply,
-                                 FileLeafReply, ForgetReply, Health, JobReply, LibraryItem, LogEntry, PlaceTotals,
-                                 PlaceTreeReply, QuestionTrace, RelatedReply, SavingsReply, ScanReply, SearchHitReply,
-                                 SearchReply, SearchRequest, UploadReply, VersionDiffReply)
+from ffdrive.web.schemas import (AddReply, AskReply, AskRequest, BrowseReply, DeleteReply, Document,
+                                 DuplicateGroupReply, FileLeafReply, ForgetReply, Health, JobReply, LibraryItem,
+                                 LogEntry, PathInspectReply, PlaceTotals, PlaceTreeReply, QuestionTrace, RelatedReply,
+                                 SavingsReply, ScanReply, SearchHitReply, SearchReply, SearchRequest, UploadReply,
+                                 VersionDiffReply)
 
 UI_BUILD = Path(__file__).resolve().parents[3] / "frontend" / "dist"  # built from frontend/ and committed
 LOCAL_NAMES = ["127.0.0.1", "localhost"]  # this laptop's own names, the only ones the app answers to
@@ -177,12 +179,72 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
         queued = jobs.add([p.resolve() for p in found], level=request.level)
         return {"queued": [job.name for job in queued], "skipped": [p.name for p in skipped]}
 
+    @app.get("/api/fs/browse", response_model=BrowseReply)
+    def browse(path: str = ""):
+        try:
+            listing = browse_path(path)
+        except UploadRefused as e:
+            raise HTTPException(400, str(e)) from None
+        except OSError as e:
+            raise HTTPException(400, why_not_scanned(e)) from None
+        return {
+            "path": str(listing.path),
+            "parent": str(listing.parent) if listing.parent is not None else None,
+            "selected_file": str(listing.selected_file) if listing.selected_file is not None else None,
+            "entries": [{"name": entry.name, "path": str(entry.path), "kind": entry.kind,
+                         "size_bytes": entry.size_bytes} for entry in listing.entries],
+        }
+
+    @app.get("/api/fs/inspect", response_model=PathInspectReply)
+    def inspect(path: str = ""):
+        found = inspect_path(path)
+        return {"exists": found.exists, "kind": found.kind,
+                "resolved": str(found.resolved) if found.resolved is not None else None,
+                "processable": found.processable}
+
     @app.post("/api/upload", response_model=UploadReply)
     def upload(files: list[UploadFile], level: Annotated[Literal["A", "B"], Form()] = "A",
-               modified: Annotated[list[int] | None, Form()] = None):
-        """Save the files sent and queue them. `modified` gives each file's own modified time, in milliseconds as
-        browsers give it, in the same order: the saved copy keeps it, so its date is the file's, not the upload's."""
+               modified: Annotated[list[int] | None, Form()] = None,
+               place: Annotated[str, Form()] = "", folder: Annotated[str, Form()] = "",
+               paths: Annotated[list[str] | None, Form()] = None,
+               important: Annotated[list[int] | None, Form()] = None,
+               cat: Catalogue = Depends(catalogue)):
+        """Save the files sent and queue them. Without `place`, files go into `data/uploads`; with `place`, they are
+        written into the chosen folder of that scanned place, recorded in the catalogue, and marked important when
+        ticked. `modified` gives each file's own modified time, in milliseconds as browsers give it, in the same
+        order."""
         modified = modified or []
+        if place.strip():
+            if jobs.busy():
+                raise HTTPException(409, "wait until processing has finished")
+            chosen_paths = paths or []
+            important_indexes = set(important or [])
+            entries = [
+                Upload(chosen_paths[index] if index < len(chosen_paths) and chosen_paths[index]
+                       else (file.filename or ""),
+                       file.file, index in important_indexes,
+                       modified[index] if index < len(modified) else None)
+                for index, file in enumerate(files)
+            ]
+            try:
+                report = upload_to_place(cat, place.strip(), folder, entries)
+            except UnknownPlaceError as e:
+                raise HTTPException(404, str(e)) from None
+            except ScanRunningError as e:
+                raise HTTPException(409, why_not_scanned(e)) from None
+            except UploadRefused as e:
+                raise HTTPException(422, str(e)) from None
+            except OSError as e:
+                raise HTTPException(400, why_not_scanned(e)) from None
+            refresh_proposals(cat, datetime.now(UTC))
+            queued = jobs.add([path for path in report.saved if kind_of(path)], level=level)
+            return {
+                "queued": [job.name for job in queued],
+                "place": report.place_name,
+                "folder": str(report.folder),
+                "saved": [str(path) for path in report.saved],
+                "skipped_by_rule": [{"path": str(path), "rule": rule} for path, rule in report.skipped],
+            }
         uploads = data_dir / "uploads"
         uploads.mkdir(parents=True, exist_ok=True)
         saved = []
@@ -200,7 +262,7 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
             if index < len(modified) and modified[index] > 0:
                 os.utime(target, (modified[index] / 1000, modified[index] / 1000))
             saved.append(target)
-        return {"queued": [job.name for job in jobs.add(saved, level=level)]}
+        return {"queued": [job.name for job in jobs.add(saved, level=level)], "saved": [str(p) for p in saved]}
 
     @app.get("/api/jobs", response_model=list[JobReply])
     def job_list():

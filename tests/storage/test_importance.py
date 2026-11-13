@@ -6,10 +6,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from conftest import place_with
-from fakes import speaking
 from ffdrive.cli import main
 from ffdrive.db.connection import connect
 from ffdrive.db.inventory import Inventory
+from ffdrive.engines import Engines
 from ffdrive.storage.importance import (AuditRefused, import_audit_log, importance_of, recent_accesses,
                                         update_importance)
 from ffdrive.storage.scan import scan_place
@@ -18,6 +18,10 @@ from ffdrive.web.app import create_app
 NOW = datetime(2026, 11, 12, 12, 0, tzinfo=UTC)
 LONG_AGO = NOW - timedelta(days=400)
 LOCAL = "http://127.0.0.1"
+
+
+def local_engines() -> Engines:
+    return Engines(embeddings=None, search_index=None, answers=None)
 
 
 def test_a_recent_change_or_recent_use_keeps_a_file_important():
@@ -83,7 +87,7 @@ def test_an_audit_log_with_a_line_that_cannot_be_read_is_refused_whole(cat, tmp_
 
 def test_the_settings_page_and_the_command_line_import_a_log_and_importance_follows(db, tmp_path, capsys):
     team, note = old_note(tmp_path)
-    app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "data" / "out", engines=speaking())
+    app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "data" / "out", engines=local_engines())
     recent = datetime.now(UTC) - timedelta(days=1)
     log = f"path,time,user\n{note},{recent.isoformat()},anna\n{note},{(recent - timedelta(hours=1)).isoformat()},erik\n"
     with TestClient(app, base_url=LOCAL) as client:
@@ -111,7 +115,7 @@ def _importance(db) -> float:
 
 def test_opening_a_file_in_the_viewer_counts_for_its_copy_in_the_place_once_in_ten_minutes(db, samples, tmp_path):
     team = place_with(tmp_path / "team", samples.pdf)
-    app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "data" / "out", engines=speaking())
+    app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "data" / "out", engines=local_engines())
     with TestClient(app, base_url=LOCAL) as client:
         client.post("/api/scan", json={"path": str(team), "name": "Team site"})
         client.post("/api/add", json={"path": str(team / "Roadmap.pdf")})

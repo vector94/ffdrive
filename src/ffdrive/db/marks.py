@@ -19,7 +19,7 @@ REPLACING = tuple(KEPT)  # the levels that replace a recording with its smaller 
 
 _COLUMNS = ("id, file_id, path, place_name, sha256, size_bytes, action, level, target, keep_file_id, keep_path, why, "
             "reason, effects, freed_bytes, freed_estimated, status, proposed_by, proposed_at, approved_by, "
-            "approved_at, due_at, finished_at, outcome, changed_by, changed_at")
+            "approved_at, due_at, finished_at, outcome, changed_by, changed_at, important")
 
 
 class CleanupRefused(Exception):
@@ -50,6 +50,7 @@ class Proposal:
     effects: str
     freed_bytes: int
     freed_estimated: bool
+    important: bool = False
 
 
 @dataclass(frozen=True)
@@ -80,6 +81,7 @@ class Mark:
     outcome: str | None
     changed_by: str | None  # the admin who changed this proposal; ffdrive leaves it alone when proposing again
     changed_at: datetime | None
+    important: bool = False
 
     @property
     def what(self) -> str:
@@ -114,24 +116,25 @@ class Marks:
     def add(self, proposal: Proposal, by_whom: str) -> Mark:
         row = self._conn.execute(
             f"INSERT INTO cleanup_marks (file_id, path, place_name, sha256, size_bytes, action, level, target, "
-            f"keep_file_id, keep_path, why, reason, effects, freed_bytes, freed_estimated, status, proposed_by) "
-            f"VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'proposed', %s) RETURNING {_COLUMNS}",
+            f"keep_file_id, keep_path, why, reason, effects, freed_bytes, freed_estimated, status, proposed_by, "
+            f"important) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'proposed', %s, %s) "
+            f"RETURNING {_COLUMNS}",
             (proposal.file_id, str(proposal.path), proposal.place_name, proposal.sha256, proposal.size_bytes,
              proposal.action, proposal.level, proposal.target, proposal.keep_file_id,
              str(proposal.keep_path) if proposal.keep_path else None, proposal.why, proposal.reason, proposal.effects,
-             proposal.freed_bytes, proposal.freed_estimated, by_whom)).fetchone()
+             proposal.freed_bytes, proposal.freed_estimated, by_whom, proposal.important)).fetchone()
         mark = _mark(row)
         self.note(mark.id, "proposed", by_whom, {"what": mark.what, "reason": mark.reason})
         return mark
 
     def refresh(self, mark_id: int, proposal: Proposal) -> None:
-        """Give a mark that is still proposed the latest reason, effects and space freed."""
+        """Give a mark that is still proposed the latest reason, effects, space freed and importance flag."""
         self._conn.execute(
             "UPDATE cleanup_marks SET sha256 = %s, size_bytes = %s, keep_file_id = %s, keep_path = %s, reason = %s, "
-            "effects = %s, freed_bytes = %s, freed_estimated = %s WHERE id = %s AND status = 'proposed'",
+            "effects = %s, freed_bytes = %s, freed_estimated = %s, important = %s WHERE id = %s AND status = 'proposed'",
             (proposal.sha256, proposal.size_bytes, proposal.keep_file_id,
              str(proposal.keep_path) if proposal.keep_path else None, proposal.reason, proposal.effects,
-             proposal.freed_bytes, proposal.freed_estimated, mark_id))
+             proposal.freed_bytes, proposal.freed_estimated, proposal.important, mark_id))
 
     def change(self, mark: Mark, proposal: Proposal, by_whom: str, now: datetime) -> Mark:
         """The admin changes a mark that is still proposed to something else: delete, or downgrade to a level and
@@ -185,6 +188,20 @@ class Marks:
             "SELECT 1 FROM cleanup_marks WHERE status = 'declined' AND path = %s AND sha256 IS NOT DISTINCT FROM %s "
             "AND action = %s AND level IS NOT DISTINCT FROM %s AND target IS NOT DISTINCT FROM %s LIMIT 1",
             (str(proposal.path), proposal.sha256, proposal.action, proposal.level, proposal.target)).fetchone() is not None
+
+    def suppress(self, file_id: int, path: Path, until_at: datetime | None, by_whom: str) -> None:
+        """Put clean-up proposals for a file aside until `until_at`, or forever when `until_at` is None."""
+        self._conn.execute(
+            "INSERT INTO cleanup_suppressions (file_id, path, until_at, by_whom, created_at) "
+            "VALUES (%s, %s, %s, %s, now()) "
+            "ON CONFLICT (file_id) DO UPDATE SET path = EXCLUDED.path, until_at = EXCLUDED.until_at, "
+            "by_whom = EXCLUDED.by_whom, created_at = now()",
+            (file_id, str(path), until_at, by_whom))
+
+    def suppressed_files(self, now: datetime) -> set[int]:
+        """The files whose clean-up proposals are currently put aside."""
+        return {row[0] for row in self._conn.execute(
+            "SELECT file_id FROM cleanup_suppressions WHERE until_at IS NULL OR until_at > %s", (now,))}
 
     def due(self, now: datetime) -> list[Mark]:
         """Approved marks whose day has come, the earliest first."""

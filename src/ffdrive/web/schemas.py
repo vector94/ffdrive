@@ -335,8 +335,38 @@ class AddReply(BaseModel):
     skipped: list[str]
 
 
+class SkippedUploadReply(BaseModel):
+    path: str
+    rule: str
+
+
 class UploadReply(BaseModel):
     queued: list[str]
+    place: str | None = None
+    folder: str | None = None
+    saved: list[str] = []
+    skipped_by_rule: list[SkippedUploadReply] = []
+
+
+class BrowseEntryReply(BaseModel):
+    name: str
+    path: str
+    kind: Literal["folder", "file"]
+    size_bytes: int | None = None
+
+
+class BrowseReply(BaseModel):
+    path: str
+    parent: str | None
+    selected_file: str | None = None
+    entries: list[BrowseEntryReply]
+
+
+class PathInspectReply(BaseModel):
+    exists: bool
+    kind: Literal["folder", "file"] | None
+    resolved: str | None
+    processable: bool
 
 
 class DeleteReply(BaseModel):
