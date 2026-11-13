@@ -3,6 +3,7 @@ accounts, a user searches, asks and reads. Names are trimmed, at most 64 charact
 
 from __future__ import annotations
 
+import unicodedata
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal, get_args
@@ -61,13 +62,19 @@ def clean_name(name: str) -> str:
         raise NotAccepted("give the user a name")
     if len(name) > NAME_LENGTH:
         raise NotAccepted(f"a name has at most {NAME_LENGTH} characters")
+    if any(unicodedata.category(char) in ("Cc", "Cs") for char in name) or set(name) == {"."}:
+        # a control character (NUL among them) or a lone surrogate, which is not text; and "." or "..", which no
+        # address can name, so such an account could not be removed or given a new password on the Users page
+        raise NotAccepted("a name cannot have control characters or be only dots")
     if name.casefold() == KEPT_NAME:
         raise NotAccepted(f"the name {KEPT_NAME} is kept for ffdrive itself")
     return name
 
 
 def check_new_password(password: str) -> None:
-    """Refuse a password too short to keep."""
+    """Refuse a password that is not text, such as one of lone surrogates, or that is too short to keep."""
+    if not _text(password):
+        raise NotAccepted("a password must be plain text")
     if len(password) < passwords.MIN_LENGTH:
         raise NotAccepted(f"a password needs at least {passwords.MIN_LENGTH} characters")
 
@@ -89,6 +96,8 @@ def add_user(conn: psycopg.Connection, name: str, password: str, role: Role) -> 
 
 def find_user(conn: psycopg.Connection, name: str) -> User | None:
     """The account called `name`, trimmed; None when there is none."""
+    if not _storable(name):
+        return None
     row = conn.execute(f"SELECT {_COLUMNS} FROM users WHERE name = %s", (name.strip(),)).fetchone()
     return User(*row) if row else None
 
@@ -100,6 +109,8 @@ def all_users(conn: psycopg.Connection) -> list[User]:
 
 def remove_user(conn: psycopg.Connection, name: str) -> User:
     """Remove the account called `name`; its sessions end with it. Returns the account removed."""
+    if not _storable(name):
+        raise UnknownUser(name.strip())
     row = conn.execute(f"DELETE FROM users WHERE name = %s RETURNING {_COLUMNS}", (name.strip(),)).fetchone()
     if row is None:
         raise UnknownUser(name.strip())
@@ -109,6 +120,8 @@ def remove_user(conn: psycopg.Connection, name: str) -> User:
 def set_password(conn: psycopg.Connection, name: str, password: str) -> User:
     """Give the account called `name` a new password. Its sessions stay; the caller ends those that should end."""
     check_new_password(password)
+    if not _storable(name):
+        raise UnknownUser(name.strip())
     row = conn.execute(f"UPDATE users SET password_hash = %s WHERE name = %s RETURNING {_COLUMNS}",
                        (passwords.hash_password(password), name.strip())).fetchone()
     if row is None:
@@ -119,9 +132,26 @@ def set_password(conn: psycopg.Connection, name: str, password: str) -> User:
 def check(conn: psycopg.Connection, name: str, password: str) -> User | None:
     """The account called `name`, trimmed, when `password` is its password. None otherwise: the same answer, after the
     same work, for a wrong password as for a name no account has."""
-    row = conn.execute(f"SELECT {_COLUMNS}, password_hash FROM users WHERE name = %s", (name.strip(),)).fetchone()
+    row = None
+    if _storable(name):  # a name the database cannot hold is no account's
+        row = conn.execute(f"SELECT {_COLUMNS}, password_hash FROM users WHERE name = %s", (name.strip(),)).fetchone()
     if row is None:
         passwords.matches(password, _NOBODY)
         return None
     *account, stored = row
     return User(*account) if passwords.matches(password, stored) else None
+
+
+def _text(value: str) -> bool:
+    """Whether the value is text that can be written down, as UTF-8: not one with a lone surrogate."""
+    try:
+        value.encode()
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _storable(name: str) -> bool:
+    """Whether the database can hold the name at all: never with a NUL, nor with a lone surrogate. No account has such
+    a name, so a lookup by it finds none."""
+    return "\x00" not in name and _text(name)

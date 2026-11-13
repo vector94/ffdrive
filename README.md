@@ -96,6 +96,7 @@ On every system, in the folder you cloned:
 ```bash
 docker compose up -d --wait postgres opensearch   # the database on 127.0.0.1:5433, search on 127.0.0.1:9200
 uv sync                                # installs Python 3.12 and the packages
+uv run ffdrive add-user NAME --admin   # the first time only: make yourself an admin; it asks for a password
 uv run ffdrive app                   # opens http://127.0.0.1:8000 in your browser
 ```
 

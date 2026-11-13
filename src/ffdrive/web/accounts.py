@@ -2,12 +2,13 @@
 
 The guard is the one global dependency every route goes through (web/app.py). Every /api route needs a signed-in
 account, and a route is admin-only unless it is listed below as public or open to users, so a route added later is
-protected from the start. The schema at /openapi.json and the page's own files under /assets are served outside the
-routes, so they are public without being listed."""
+protected from the start. The page itself is public by its function (public_page), never by its path. The schema at
+/openapi.json and the page's own files under /assets are served outside the routes, so they are public without being
+listed."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
@@ -29,7 +30,6 @@ ONLY_AN_ADMIN = "only an admin can do this"
 
 # Each route is named by its method and its path as declared. Public: anyone, signed in or not.
 PUBLIC = frozenset({
-    ("GET", "/"),  # the page
     ("GET", "/api/health"),
     ("POST", "/api/login"),
     ("POST", "/api/logout"),
@@ -49,6 +49,19 @@ OPEN_TO_USERS = frozenset({
     ("GET", "/api/thumbnails/{name}"),
     ("GET", "/api/places"),  # the places, for Search's place filter; scanning and forgetting one stay an admin's
 })
+
+
+def public_page(endpoint: Callable) -> Callable:
+    """Mark the function that serves the app's page as public: the page holds no data, and shows the sign-in to anyone
+    not signed in. The guard knows the page by this mark on its function, never by its path, so a route that happens
+    to be declared as "/", such as a router's root given its prefix only when it is included, is not public."""
+    endpoint.ffdrive_public_page = True
+    return endpoint
+
+
+def is_public_page(endpoint: Callable | None) -> bool:
+    """Whether a route's function is marked as the page's, with public_page."""
+    return getattr(endpoint, "ffdrive_public_page", False) is True
 
 
 def access(method: str, path: str) -> Literal["public", "user", "admin"]:
@@ -84,6 +97,8 @@ def guard(request: Request) -> None:
     never reaches the database, so health answers even when the database is down. Any other route answers 401 when
     no one is signed in, and an admin's route 403 to a user."""
     route = request.scope.get("route")  # the route that answers: its path as declared, whatever was asked for
+    if is_public_page(getattr(route, "endpoint", None)):
+        return
     needed = access(request.method, getattr(route, "path", ""))
     if needed == "public":
         return
@@ -161,8 +176,11 @@ def accounts_router() -> APIRouter:
         """Sign out: the session ends and the cookie is cleared. 204 even when no one was signed in."""
         token = request.cookies.get(COOKIE)
         if token:
-            with db.connect(request.app.state.database_url) as conn:
-                sessions.end(conn, token)
+            try:
+                with db.connect(request.app.state.database_url) as conn:
+                    sessions.end(conn, token)
+            except (db.DatabaseUnavailable, psycopg.OperationalError):
+                pass  # the database is down: the cookie still goes, and its session runs out within its 7 days
         response.delete_cookie(COOKIE, path="/", httponly=True, samesite="lax")
 
     @router.get("/me", response_model=MeReply)

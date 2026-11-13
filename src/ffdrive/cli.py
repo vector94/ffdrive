@@ -25,7 +25,7 @@ from ffdrive.core.settings import load_settings
 from ffdrive.engines import Engines, configured
 
 MODEL_HELP = "speech-to-text model, such as tiny.en (default: the one ffdrive.toml sets, else the engine's own)"
-NO_ACCOUNTS = "No accounts yet: make the first admin with 'ffdrive add-user NAME --admin'"
+NO_ADMIN = "No admin yet: make one with 'ffdrive add-user NAME --admin'"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -510,12 +510,17 @@ def _set_password(conn, name: str) -> int:
 
 
 def _new_password() -> str:
-    """A new password, typed twice without being shown. Refused as soon as it is too short, and when the two differ."""
+    """A new password, typed twice without being shown. Refused as soon as it is too short, when the two differ, and
+    when typing stops at a prompt (Ctrl+D or Ctrl+C), which then says so rather than showing a traceback."""
     from ffdrive.accounts import users
 
-    password = getpass.getpass("Password: ")
-    users.check_new_password(password)
-    if getpass.getpass("Password again: ") != password:
+    try:
+        password = getpass.getpass("Password: ")
+        users.check_new_password(password)
+        again = getpass.getpass("Password again: ")
+    except (EOFError, KeyboardInterrupt):
+        raise users.NotAccepted("no password given") from None
+    if again != password:
         raise users.NotAccepted("the two passwords differ")
     return password
 
@@ -533,9 +538,9 @@ def _app(args: argparse.Namespace) -> int:
     url = f"http://127.0.0.1:{args.port}"
     web = create_app(data_dir=args.data, out_dir=args.out or args.data / "out", engines=_engines(args),
                      database_url=args.db, principals=frozenset(args.principal))
-    with db.connect(args.db) as conn:  # the app is of no use until someone can sign in
-        if not all_users(conn):
-            print(NO_ACCOUNTS, file=sys.stderr)
+    with db.connect(args.db) as conn:  # no one can add files or accounts until an admin signs in
+        if not any(user.role == "admin" for user in all_users(conn)):
+            print(NO_ADMIN, file=sys.stderr)
     if not args.no_browser:
         threading.Timer(1.5, webbrowser.open, (url,)).start()
     print(f"ffdrive is running at {url} (press Ctrl+C to stop)")

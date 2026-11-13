@@ -47,6 +47,37 @@ def test_the_name_ffdrive_is_kept_for_ffdrive_itself(conn):  # clean-up records 
     assert add_user(conn, "ffdrive admin", PASSWORD, "admin").name == "ffdrive admin"  # only the name itself
 
 
+@pytest.mark.parametrize("name", ["Ada\x00", "A\x00da", "Ada\tLovelace", "Ada\x7f", "A\x85da", ".", " .. ", "...",
+                                  "Ada\ud800"])  # the last: a lone surrogate, not text, which the database cannot hold
+def test_a_name_has_no_control_characters_and_is_not_only_dots(conn, name):
+    with pytest.raises(NotAccepted, match="^a name cannot have control characters or be only dots$"):
+        add_user(conn, name, PASSWORD, "user")
+    assert all_users(conn) == []
+    assert [add_user(conn, ok, PASSWORD, "user").name for ok in ("a.b", ".hidden", "Ada Lovelace")] == [
+        "a.b", ".hidden", "Ada Lovelace"]
+
+
+def test_a_password_must_be_plain_text(conn):
+    with pytest.raises(NotAccepted, match="^a password must be plain text$"):
+        add_user(conn, "Ada", "\ud800" * 8, "user")  # lone surrogates, which do not make text
+    add_user(conn, "Ada", PASSWORD, "user")
+    with pytest.raises(NotAccepted, match="^a password must be plain text$"):
+        set_password(conn, "Ada", "\ud800" * 8)
+    assert check(conn, "Ada", PASSWORD) is not None
+
+
+def test_a_name_the_database_cannot_hold_is_simply_unknown(conn):
+    ada = add_user(conn, "Ada", PASSWORD, "admin")
+    assert check(conn, "Ada\x00", PASSWORD) is None and check(conn, "Ada\ud800", PASSWORD) is None
+    assert check(conn, "Ada", "\ud800" * 8) is None  # a password that is not text is simply wrong
+    assert find_user(conn, "Ada\x00") is None
+    with pytest.raises(UnknownUser, match="^no user called Ada\x00$"):
+        remove_user(conn, "Ada\x00")
+    with pytest.raises(UnknownUser):
+        set_password(conn, "Ada\x00", "battery staple")
+    assert find_user(conn, "Ada") == ada
+
+
 def test_a_password_needs_at_least_8_characters(conn):
     with pytest.raises(NotAccepted, match="^a password needs at least 8 characters$"):
         add_user(conn, "Ada", "1234567", "user")

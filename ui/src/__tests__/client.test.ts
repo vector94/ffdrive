@@ -29,7 +29,8 @@ test("sending JSON posts the body and returns the reply", async () => {
   vi.stubGlobal("fetch", fetch);
   expect(await sendJson("POST", "/api/add", { path: "/talks" })).toEqual({ queued: ["Talk.mp4"], skipped: [] });
   expect(fetch).toHaveBeenCalledWith("/api/add", expect.objectContaining({
-    method: "POST", body: JSON.stringify({ path: "/talks" }), headers: { "Content-Type": "application/json" },
+    method: "POST", body: JSON.stringify({ path: "/talks" }),
+    headers: { "Content-Type": "application/json", "X-Ffdrive": "1" },
   }));
 });
 
@@ -40,6 +41,16 @@ test("sending a form posts the files as they are", async () => {
   form.append("files", new Blob(["x"]), "Talk.mp4");
   expect(await sendForm("/api/upload", form)).toEqual({ queued: ["Talk.mp4"] });
   expect(fetch).toHaveBeenCalledWith("/api/upload", expect.objectContaining({ method: "POST", body: form }));
+});
+
+test("every request says it comes from ffdrive's own page, which a page elsewhere cannot", async () => {
+  const fetch = vi.fn(async (_path: string, _init?: RequestInit) => json({}));
+  vi.stubGlobal("fetch", fetch);
+  await getJson("/api/health");
+  await sendJson("POST", "/api/cleanup/propose");
+  await sendJson("PUT", "/api/users/Bo/password", { password: "battery staple" });
+  await sendForm("/api/upload", new FormData());
+  expect(fetch.mock.calls.map(([, init]) => new Headers(init?.headers).get("X-Ffdrive"))).toEqual(["1", "1", "1", "1"]);
 });
 
 test("a reply with no content, such as signing out, is undefined", async () => {
