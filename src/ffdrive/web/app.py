@@ -83,7 +83,7 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
     Catalogue.open(url).close()  # create the tables before any request reads them
     jobs = JobQueue(data_dir=data_dir, out_dir=out_dir, engines=engines, database_url=url)
     worker = IndexWorker(url, index) if index is not None else None
-    runner = CleanupRunner(url, data_dir, cleanup_every_s)  # carries out the clean-up marks that are due
+    runner = CleanupRunner(url, data_dir, cleanup_every_s, engines.shrink)  # carries out the marks that are due
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -119,7 +119,7 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
         finally:
             cat.close()
 
-    app.include_router(cleanup_router(catalogue, data_dir))
+    app.include_router(cleanup_router(catalogue, data_dir, engines.shrink))
 
     @app.exception_handler(db.DatabaseUnavailable)
     def database_unavailable(request: Request, error: db.DatabaseUnavailable) -> JSONResponse:

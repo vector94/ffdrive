@@ -84,3 +84,31 @@ def sha256_of(path: Path) -> str:
 
 def _ffmpeg(*args: object) -> None:
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *map(str, args)], check=True)
+
+
+@dataclass(frozen=True)
+class VideoSize:
+    width: int
+    height: int
+    duration_s: float
+    audio_streams: int
+
+
+def video_size(path: Path) -> VideoSize | None:
+    """A recording's picture width and height, length and number of sound streams; None when it has only sound.
+    Raises UnreadableMediaError."""
+    found = _streams(path)
+    pictures = [s for s in found["streams"] if s.get("codec_type") == "video"
+                and not s.get("disposition", {}).get("attached_pic")]
+    if not pictures:
+        return None
+    audio = sum(1 for s in found["streams"] if s.get("codec_type") == "audio")
+    return VideoSize(int(pictures[0]["width"]), int(pictures[0]["height"]), float(found["format"]["duration"]), audio)
+
+
+def _streams(path: Path) -> dict:
+    result = subprocess.run(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(path)],
+                            capture_output=True, text=True)
+    if result.returncode != 0:
+        raise UnreadableMediaError(path, "ffprobe cannot read it as a recording")
+    return json.loads(result.stdout)

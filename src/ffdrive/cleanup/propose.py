@@ -10,8 +10,7 @@ import pymupdf
 
 from ffdrive.core.catalogue import Catalogue
 from ffdrive.cleanup.marks import KEPT, REPLACING, Mark, Marks, Proposal, describe
-from ffdrive.cleanup.media import (STEPS, VIDEO_ENCODERS, CannotDowngrade, pdf_pictures, picture_size, step_below,
-                                     video_size)
+from ffdrive.cleanup.measure import STEPS, pdf_pictures, picture_size, step_below
 from ffdrive.storage.duplicates import find_duplicates
 from ffdrive.storage.inventory import Inventory
 from ffdrive.core.kinds import content_kind
@@ -19,6 +18,9 @@ from ffdrive.storage.large import LARGE_BYTES, MEDIA_INFO_VERSION, is_large
 from ffdrive.core.models import DuplicateGroup, FileRow
 from ffdrive.processing.package import SUFFIX, package_level, package_sha256
 from ffdrive.core.readable import size
+from ffdrive.core.probe import UnreadableMediaError, video_size
+from ffdrive.engines import configured
+from ffdrive.engines.shrink.interface import CannotDowngrade
 
 FFDRIVE = "ffdrive"  # what proposed_by says for a mark ffdrive proposed itself
 UNCHANGED_DAYS = 365  # a file not changed for this long looks no longer important
@@ -311,7 +313,7 @@ def _level(catalogue: Catalogue, row: FileRow, level: str | None, target: int | 
                 height = found.height if found is not None else None
             if height is None:
                 return "it has only sound, so there is no picture to shrink"
-            if row.path.suffix.lower() not in VIDEO_ENCODERS:
+            if not configured().shrink.can_shrink("recording", row.path.suffix):
                 return f"ffdrive cannot shrink {row.path.suffix} recordings"
             chosen = target or step_below(height)
             if chosen is None or chosen >= height:
@@ -337,7 +339,8 @@ def _level(catalogue: Catalogue, row: FileRow, level: str | None, target: int | 
             freed = sum(_scaled(stored, chosen, short_px) for short_px, stored in pairs if short_px > chosen)
             return proposal(f"Pictures larger than {chosen}p are scaled down; every page, its text and its drawings "
                             "stay.", freed, True, chosen)
-    except (CannotDowngrade, OSError, pymupdf.FileDataError) as error:  # OSError: also a picture Pillow cannot read
+    except (CannotDowngrade, UnreadableMediaError, OSError,
+            pymupdf.FileDataError) as error:  # OSError: also a picture Pillow cannot read
         return f"it cannot be read: {getattr(error, 'reason', error)}"
     return f"only recordings, pictures and PDFs can be shrunk, not {kind} files"
 

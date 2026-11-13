@@ -12,6 +12,7 @@ import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
+from ffdrive.engines.shrink.interface import Shrinker
 from ffdrive.core.catalogue import Catalogue
 from ffdrive.cleanup.bin import bin_days, held, held_bytes, restore, set_bin_days
 from ffdrive.cleanup.carry import CleanupRefused, approve, cancel, decline, run_due
@@ -165,7 +166,8 @@ class CleanupStatsReply(BaseModel):
     done: StageStatsReply
 
 
-def cleanup_router(catalogue: Callable[[], Iterator[Catalogue]], data_dir: Path) -> APIRouter:
+def cleanup_router(catalogue: Callable[[], Iterator[Catalogue]], data_dir: Path,
+                   shrink: Shrinker | None = None) -> APIRouter:
     """The clean-up API. The page selects every proposal by default; this only does what the page asks for."""
     router = APIRouter(prefix="/api/cleanup")
     me = getpass.getuser()
@@ -272,7 +274,7 @@ def cleanup_router(catalogue: Callable[[], Iterator[Catalogue]], data_dir: Path)
     @router.post("/run", response_model=list[MarkReply])
     def run(cat: Catalogue = Depends(catalogue)):
         try:
-            return [_reply(mark) for mark in run_due(cat, data_dir, datetime.now(UTC), me)]
+            return [_reply(mark) for mark in run_due(cat, data_dir, datetime.now(UTC), me, shrink=shrink)]
         except CleanupRefused as refused:
             raise HTTPException(409, refused.reason) from None
 
@@ -295,8 +297,8 @@ class CleanupRunner:
     """While the app runs, carries out the marks whose day has come, every `every_s` seconds. When the database
     cannot be reached, or another process is carrying them out, it waits for the next time."""
 
-    def __init__(self, database_url: str, data_dir: Path, every_s: float):
-        self.database_url, self.data_dir, self.every_s = database_url, data_dir, every_s
+    def __init__(self, database_url: str, data_dir: Path, every_s: float, shrink: Shrinker | None = None):
+        self.database_url, self.data_dir, self.every_s, self.shrink = database_url, data_dir, every_s, shrink
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._loop, name="ffdrive-cleanup", daemon=True)
 
@@ -317,7 +319,7 @@ class CleanupRunner:
         except DatabaseUnavailable:
             return
         try:
-            run_due(catalogue, self.data_dir, datetime.now(UTC), getpass.getuser())
+            run_due(catalogue, self.data_dir, datetime.now(UTC), getpass.getuser(), shrink=self.shrink)
         except (CleanupRefused, psycopg.OperationalError):  # another run is going on, or the database stopped midway
             pass
         finally:

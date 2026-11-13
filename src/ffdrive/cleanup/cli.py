@@ -10,7 +10,7 @@ from pathlib import Path
 # clean-up is imported inside the commands.
 
 STATUSES = ("proposed", "approved", "done", "failed", "cancelled", "declined", "withdrawn", "restored")
-STEPS = (1440, 1080, 720, 480, 360)  # as cleanup.media.STEPS, not imported: the start stays light
+STEPS = (1440, 1080, 720, 480, 360)  # as cleanup.measure.STEPS, not imported: the start stays light
 
 
 def add_parser(commands) -> None:

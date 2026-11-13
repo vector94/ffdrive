@@ -8,13 +8,14 @@ from pathlib import Path
 from ffdrive.core.catalogue import Catalogue
 from ffdrive.cleanup.bin import bin_days, bin_file, move, purge_due, record, write_pointer
 from ffdrive.cleanup.marks import REPLACING, CleanupRefused, Mark, Marks
-from ffdrive.cleanup.media import CannotDowngrade, place_package, smaller_pdf, smaller_picture, smaller_video
 from ffdrive.cleanup.propose import ONLY_COPY, checked_package, deletes_only_copy
 from ffdrive.storage.content import content_fingerprint
 from ffdrive.storage.inventory import Inventory
 from ffdrive.core.kinds import content_kind
 from ffdrive.core.probe import sha256_of
 from ffdrive.core.readable import size
+from ffdrive.engines import configured
+from ffdrive.engines.shrink.interface import CannotDowngrade, Shrinker
 
 # How long an approved mark waits before it is carried out, unless the admin gives a day
 DEFAULT_WAIT = {"delete": timedelta(days=7), "downgrade": timedelta(days=30)}
@@ -54,11 +55,13 @@ def _change(catalogue: Catalogue, ids: list[int], from_status: str, to_status: s
     return [marks.get(mark_id) for mark_id in ids]
 
 
-def run_due(catalogue: Catalogue, data_dir: Path, now: datetime, by_whom: str) -> list[Mark]:
+def run_due(catalogue: Catalogue, data_dir: Path, now: datetime, by_whom: str, *,
+            shrink: Shrinker | None = None) -> list[Mark]:
     """Carry out every approved mark whose day has come, the earliest first, then purge what the bin has kept long
     enough. Each mark is checked again first (N1.1, N1.6); one that does not pass fails, and its file stays as it is.
     What clean-up takes out of storage goes into the bin, where it can be restored until it is purged (8.6). One run
-    at a time."""
+    at a time. Files are made smaller by `shrink`, else by the shrinking ffdrive.toml chooses."""
+    shrink = shrink or configured().shrink
     marks = Marks(catalogue)
     if not marks.take_run_lock():
         raise CleanupRefused("a clean-up run is already going on")
@@ -68,7 +71,7 @@ def run_due(catalogue: Catalogue, data_dir: Path, now: datetime, by_whom: str) -
         for mark in marks.due(now):
             marks.note(mark.id, "started", by_whom, {})
             try:
-                outcome = _carry_out(catalogue, mark, data_dir, now)
+                outcome = _carry_out(catalogue, mark, data_dir, now, shrink)
             except CannotDowngrade as refused:
                 marks.set_status(mark.id, "failed", by_whom, {"reason": refused.reason}, finished_at=now,
                                  outcome=refused.reason)
@@ -84,7 +87,7 @@ def run_due(catalogue: Catalogue, data_dir: Path, now: datetime, by_whom: str) -
         marks.release_run_lock()
 
 
-def _carry_out(catalogue: Catalogue, mark: Mark, data_dir: Path, now: datetime) -> dict:
+def _carry_out(catalogue: Catalogue, mark: Mark, data_dir: Path, now: datetime, shrink: Shrinker) -> dict:
     """Carry out one mark and say how it went, after checking the file is still the one marked. A run that stopped
     after moving the file into the bin, before recording it, is picked up where it stopped."""
     if mark.file_id is None:
@@ -125,7 +128,7 @@ def _carry_out(catalogue: Catalogue, mark: Mark, data_dir: Path, now: datetime) 
         _binned(catalogue, mark, "replaced", binned, now, placed=placed)
         return {"outcome": f"replaced by {placed.name}; the recording is in the bin",
                 "freed_bytes": before - package[1]}
-    return _smaller_in_place(catalogue, mark, data_dir, before, now)
+    return _smaller_in_place(catalogue, mark, data_dir, before, now, shrink)
 
 
 def _check_unchanged(mark: Mark) -> None:
@@ -178,15 +181,15 @@ def _check_kept(mark: Mark, this_copy: Path) -> bool:
     return False
 
 
-def _smaller_in_place(catalogue: Catalogue, mark: Mark, data_dir: Path, before: int, now: datetime) -> dict:
+def _smaller_in_place(catalogue: Catalogue, mark: Mark, data_dir: Path, before: int, now: datetime,
+                      shrink: Shrinker) -> dict:
     """Make the smaller version in ffdrive's working folder and check it; then the original goes into the bin and the
     smaller one takes its name and format. If that last step fails, the original is put back."""
     work = data_dir / "work" / "cleanup" / str(mark.id)
     smaller = work / mark.path.name
     staged = mark.path.parent / f".{mark.path.name}.ffdrive-new"
-    make = {"recording": smaller_video, "image": smaller_picture, "pdf": smaller_pdf}[content_kind(mark.path)]
     try:
-        make(mark.path, smaller, mark.target)
+        shrink.smaller(content_kind(mark.path), mark.path, smaller, mark.target)
         after = smaller.stat().st_size
         if after >= before:
             raise CannotDowngrade(f"the {mark.target}p version is not smaller ({size(after)})")
@@ -204,3 +207,27 @@ def _smaller_in_place(catalogue: Catalogue, mark: Mark, data_dir: Path, before: 
     _binned(catalogue, mark, "replaced", binned, now, placed=mark.path, placed_sha256=sha256_of(mark.path))
     return {"outcome": f"{size(before)} → {size(after)} at {mark.target}p; the next scan records its new content; "
                        "the original is in the bin", "freed_bytes": before - after}
+
+
+def place_package(package: Path, original: Path) -> Path:
+    """Copy a package, a recording's smaller version, into the original file's folder, named after the file, such
+    as Kick off.ffdrive next to Kick off.mp4; when something else has that name already, a number is added after
+    the name. It is copied as a hidden folder first, and gets its real name once every file's size is checked."""
+    from ffdrive.processing.package import SUFFIX
+
+    destination = original.parent / f"{original.stem}{SUFFIX}"
+    number = 2
+    while destination.exists():
+        destination = original.parent / f"{original.stem} ({number}){SUFFIX}"
+        number += 1
+    building = original.parent / f".{destination.name}.ffdrive-new"
+    if building.exists():
+        shutil.rmtree(building)
+    shutil.copytree(package, building)
+    sizes = {p.relative_to(package): p.stat().st_size for p in package.rglob("*") if p.is_file()}
+    copied = {p.relative_to(building): p.stat().st_size for p in building.rglob("*") if p.is_file()}
+    if copied != sizes:
+        shutil.rmtree(building)
+        raise CannotDowngrade("the package could not be copied next to the file")
+    building.rename(destination)
+    return destination

@@ -1,15 +1,17 @@
+"""Today's shrinking: a recording's picture scaled down by ffmpeg, a picture by Pillow, the pictures in a PDF by
+PyMuPDF. Each result is checked before clean-up uses it."""
+
 from __future__ import annotations
 
-import json
-import shutil
 import subprocess
-from dataclasses import dataclass
 from pathlib import Path
 
 import pymupdf
 from PIL import Image, ImageSequence
 
-STEPS = (1440, 1080, 720, 480, 360)  # level C's sizes: a video's height, a picture's shorter side; 360 is the least
+from ffdrive.core.probe import UnreadableMediaError, VideoSize, video_size
+from ffdrive.engines.shrink.interface import CannotDowngrade, Shrinker
+
 # Level C encodes a video again with the usual encoder for its container; the sound and the subtitles are copied as
 # they are
 VIDEO_ENCODERS = {".mp4": ["-c:v:0", "libx264", "-crf", "23", "-preset", "medium", "-movflags", "+faststart"],
@@ -22,61 +24,27 @@ PDF_JPEG_QUALITY = 85
 DURATION_TOLERANCE_S = 0.5  # after encoding again, the length may differ by this much at most
 
 
-class CannotDowngrade(Exception):
-    """The file cannot be brought to the level asked for, or what was made did not pass its check. `reason` says
-    why, for people."""
-
-    def __init__(self, reason: str):
-        super().__init__(reason)
-        self.reason = reason
+def create(options: dict) -> Shrinker:
+    """Today's shrinking. It takes no options."""
+    return StandardShrinker()
 
 
-@dataclass(frozen=True)
-class VideoSize:
-    width: int
-    height: int
-    duration_s: float
-    audio_streams: int
+class StandardShrinker:
+    def can_shrink(self, kind: str, suffix: str) -> bool:
+        return kind in ("image", "pdf") or (kind == "recording" and suffix.lower() in VIDEO_ENCODERS)
+
+    def smaller(self, kind: str, source: Path, dest: Path, target: int) -> None:
+        make = {"recording": smaller_video, "image": smaller_picture, "pdf": smaller_pdf}.get(kind)
+        if make is None:
+            raise CannotDowngrade(f"only recordings, pictures and PDFs can be shrunk, not {kind} files")
+        make(source, dest, target)
 
 
-def step_below(size: int) -> int | None:
-    """The first of level C's sizes below this one; None when it is 360 or less already."""
-    return next((step for step in STEPS if step < size), None)
-
-
-def video_size(path: Path) -> VideoSize | None:
-    """A recording's picture width and height, length and number of sound streams; None when it has only sound."""
-    found = _probe(path)
-    pictures = [s for s in found["streams"] if s.get("codec_type") == "video"
-                and not s.get("disposition", {}).get("attached_pic")]
-    if not pictures:
-        return None
-    audio = sum(1 for s in found["streams"] if s.get("codec_type") == "audio")
-    return VideoSize(int(pictures[0]["width"]), int(pictures[0]["height"]), float(found["format"]["duration"]), audio)
-
-
-def _probe(path: Path) -> dict:
-    result = subprocess.run(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(path)],
-                            capture_output=True, text=True)
-    if result.returncode != 0:
-        raise CannotDowngrade("ffprobe cannot read it as a recording")
-    return json.loads(result.stdout)
-
-
-def picture_size(path: Path) -> tuple[int, int]:
-    with Image.open(path) as image:
-        return image.size
-
-
-def pdf_pictures(path: Path) -> list[tuple[int, int, int, int]]:
-    """Every picture in a PDF: its xref, width and height in pixels, and stored bytes; each picture only once."""
-    found: dict[int, tuple[int, int, int, int]] = {}
-    with pymupdf.open(path) as doc:
-        for page in doc:
-            for xref, _smask, width, height, *_ in page.get_images(full=True):
-                if xref not in found:
-                    found[xref] = (xref, width, height, len(doc.xref_stream_raw(xref)))
-    return list(found.values())
+def _measured(path: Path) -> VideoSize | None:
+    try:
+        return video_size(path)
+    except UnreadableMediaError as error:
+        raise CannotDowngrade(error.reason) from None
 
 
 def smaller_video(src: Path, dst: Path, target: int) -> None:
@@ -85,7 +53,7 @@ def smaller_video(src: Path, dst: Path, target: int) -> None:
     encoder = VIDEO_ENCODERS.get(src.suffix.lower())
     if encoder is None:
         raise CannotDowngrade(f"ffdrive cannot shrink {src.suffix} recordings")
-    before = video_size(src)
+    before = _measured(src)
     if before is None:
         raise CannotDowngrade("it has no picture to make smaller")
     dst.parent.mkdir(parents=True, exist_ok=True)
@@ -94,7 +62,7 @@ def smaller_video(src: Path, dst: Path, target: int) -> None:
          *encoder, "-vf", f"scale=-2:{target}", "-map_metadata", "0", str(dst)], capture_output=True, text=True)
     if result.returncode != 0:
         raise CannotDowngrade(f"ffmpeg could not make it smaller: {result.stderr.strip()[-300:]}")
-    after = video_size(dst)
+    after = _measured(dst)
     if after is None or after.height != target or after.audio_streams != before.audio_streams \
             or abs(after.duration_s - before.duration_s) > DURATION_TOLERANCE_S:
         raise CannotDowngrade("the smaller recording did not keep its length and sound")
@@ -154,27 +122,3 @@ def smaller_pdf(src: Path, dst: Path, target: int) -> None:
     with pymupdf.open(src) as before, pymupdf.open(dst) as after:
         if before.page_count != after.page_count or any(a.get_text() != b.get_text() for a, b in zip(before, after)):
             raise CannotDowngrade("the smaller PDF did not keep every page and its text")
-
-
-def place_package(package: Path, original: Path) -> Path:
-    """Copy a package, a recording's smaller version, into the original file's folder, named after the file, such
-    as Kick off.ffdrive next to Kick off.mp4; when something else has that name already, a number is added after
-    the name. It is copied as a hidden folder first, and gets its real name once every file's size is checked."""
-    from ffdrive.processing.package import SUFFIX
-
-    destination = original.parent / f"{original.stem}{SUFFIX}"
-    number = 2
-    while destination.exists():
-        destination = original.parent / f"{original.stem} ({number}){SUFFIX}"
-        number += 1
-    building = original.parent / f".{destination.name}.ffdrive-new"
-    if building.exists():
-        shutil.rmtree(building)
-    shutil.copytree(package, building)
-    sizes = {p.relative_to(package): p.stat().st_size for p in package.rglob("*") if p.is_file()}
-    copied = {p.relative_to(building): p.stat().st_size for p in building.rglob("*") if p.is_file()}
-    if copied != sizes:
-        shutil.rmtree(building)
-        raise CannotDowngrade("the package could not be copied next to the file")
-    building.rename(destination)
-    return destination

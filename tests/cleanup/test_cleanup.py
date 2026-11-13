@@ -15,7 +15,7 @@ from ffdrive.core.catalogue import Catalogue
 from ffdrive.cleanup.carry import CleanupRefused, approve, cancel, decline, run_due
 from ffdrive.cleanup.groups import proposal_groups
 from ffdrive.cleanup.marks import Marks, Proposal
-from ffdrive.cleanup.media import video_size
+from ffdrive.core.probe import video_size
 from ffdrive.cleanup.propose import (MarkRefused, admin_proposal, change_mark, find_proposals, mark_choices,
                                        refresh_proposals, replacement_level)
 from ffdrive.cleanup.stats import StageStats, cleanup_stats
