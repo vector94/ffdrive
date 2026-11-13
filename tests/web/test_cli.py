@@ -8,6 +8,7 @@ from conftest import place_with, unreachable
 from decks import make_bloated_pdf, make_pptx
 from ffdrive.cli import main
 from ffdrive.core.readable import size as readable
+from ffdrive.engines import available
 
 
 def test_cannot_open(db, samples, tmp_path, capsys):
@@ -309,4 +310,5 @@ def test_an_engine_that_does_not_exist_stops_the_command_line_with_the_names_the
     settings.write_text('[engines]\nvideo = "nope"\n')
     monkeypatch.setenv("FFDRIVE_SETTINGS", str(settings))
     assert main(["--data", str(tmp_path / "data"), "savings"]) == 2
-    assert "no video engine called nope; there are: stretches" in capsys.readouterr().err
+    there_are = ", ".join(available("video"))  # every video engine there is, by name
+    assert f"no video engine called nope; there are: {there_are}" in capsys.readouterr().err
