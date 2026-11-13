@@ -2,14 +2,17 @@ import { useState } from "react";
 import { failureText, getJson, type QuestionTrace } from "../../api/client";
 
 /** How the passages and the answer were found, step by step: the one place that names the engine and the models. */
-export function HowFound({ traceId }: { traceId: string }) {
+export function HowFound({ traceId, viewAs }: { traceId: string; viewAs?: string }) {
   const [trace, setTrace] = useState<QuestionTrace | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   async function open(event: React.SyntheticEvent<HTMLDetailsElement>) {
     if (!event.currentTarget.open || trace) return;
     try {
-      setTrace((await getJson<QuestionTrace>(`/api/questions/${traceId}`)).data);
+      const path = viewAs?.trim()
+        ? `/api/questions/${traceId}?view_as=${encodeURIComponent(viewAs.trim())}`
+        : `/api/questions/${traceId}`;
+      setTrace((await getJson<QuestionTrace>(path)).data);
     } catch (failure) {
       setError(failureText("How it was found", failure));
     }

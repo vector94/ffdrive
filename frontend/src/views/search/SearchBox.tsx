@@ -2,13 +2,18 @@ import { Search } from "lucide-react";
 
 export type Choices = { kind: "all" | "recordings" | "documents" | "pictures"; place: string; older: boolean };
 
-/** The one box: a keyword, a subject, a question or a request; with the kind of file, the place and older versions. */
-export function SearchBox({ text, onText, choices, onChoices, onSubmit, places, busy }: {
+/** The one box: a keyword, a subject, a question or a request; with the kind of file, the place, older versions, and
+ * View as to preview another viewer's access list. */
+export function SearchBox({ text, onText, choices, onChoices, viewAs, onViewAs, onSubmit, allowEmptySubmit = false,
+  places, busy }: {
   text: string;
   onText: (text: string) => void;
   choices: Choices;
   onChoices: (choices: Choices) => void;
+  viewAs: string;
+  onViewAs: (viewer: string) => void;
   onSubmit: (text: string) => void;
+  allowEmptySubmit?: boolean;
   places: string[];
   busy: boolean;
 }) {
@@ -17,7 +22,7 @@ export function SearchBox({ text, onText, choices, onChoices, onSubmit, places, 
       role="search"
       onSubmit={(event) => {
         event.preventDefault();
-        if (text.trim()) onSubmit(text.trim());
+        if (text.trim() || allowEmptySubmit) onSubmit(text.trim());
       }}
       className="grid gap-3"
     >
@@ -35,7 +40,8 @@ export function SearchBox({ text, onText, choices, onChoices, onSubmit, places, 
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-muted">
         <label className="flex items-center gap-2">
           Files
-          <select value={choices.kind} onChange={(event) => onChoices({ ...choices, kind: event.target.value as Choices["kind"] })}
+          <select value={choices.kind}
+            onChange={(event) => onChoices({ ...choices, kind: event.target.value as Choices["kind"] })}
             className="rounded-md border border-line bg-surface px-2 py-1 text-ink">
             <option value="all">All</option>
             <option value="recordings">Recordings</option>
@@ -54,8 +60,15 @@ export function SearchBox({ text, onText, choices, onChoices, onSubmit, places, 
           </label>
         )}
         <label className="flex items-center gap-2">
-          <input type="checkbox" checked={choices.older} onChange={(event) => onChoices({ ...choices, older: event.target.checked })} />
+          <input type="checkbox" checked={choices.older}
+            onChange={(event) => onChoices({ ...choices, older: event.target.checked })} />
           Include older versions
+        </label>
+        <label className="flex items-center gap-2">
+          View as
+          <input type="text" value={viewAs} onChange={(event) => onViewAs(event.target.value)}
+            placeholder="Default access" autoComplete="off" spellCheck={false}
+            className="w-36 rounded-md border border-line bg-surface px-2 py-1 text-ink placeholder:text-muted" />
         </label>
       </div>
     </form>

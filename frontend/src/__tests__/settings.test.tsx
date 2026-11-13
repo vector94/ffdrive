@@ -21,6 +21,7 @@ test("the rules show as they are saved, and saving sends the sizes in bytes and 
     }
     if (url.pathname === "/api/settings") return { body: SETTINGS };
     if (url.pathname === "/api/settings/scans") return { body: [schedule()] };
+    if (url.pathname === "/api/settings/access") return { body: [] };
     return undefined;
   });
   const user = userEvent.setup();
@@ -50,6 +51,7 @@ test("an access log is imported, and the page says what was recorded and which p
   const fetch = serve((url) => {
     if (url.pathname === "/api/settings") return { body: SETTINGS };
     if (url.pathname === "/api/settings/scans") return { body: [] };
+    if (url.pathname === "/api/settings/access") return { body: [] };
     if (url.pathname === "/api/settings/access-log") return { body: { lines: 3, recorded: 2, repeated: 0, unknown: 1,
       unknown_examples: ["/elsewhere/x.pdf"] } };
     return undefined;
@@ -74,6 +76,7 @@ test("settings the server refuses say why, and nothing is said to be saved", asy
     }
     if (url.pathname === "/api/settings") return { body: SETTINGS };
     if (url.pathname === "/api/settings/scans") return { body: [] };
+    if (url.pathname === "/api/settings/access") return { body: [] };
     return undefined;
   });
   const user = userEvent.setup();
@@ -88,6 +91,10 @@ test("settings the server refuses say why, and nothing is said to be saved", asy
 test("each place shows how full its drive is and saves its own automatic scans", async () => {
   const fetch = serve((url, init) => {
     if (url.pathname === "/api/settings") return { body: SETTINGS };
+    if (url.pathname === "/api/settings/access") return { body: [{ name: "Team site", viewers: ["*"] }, { name: "HR", viewers: ["hr-team"] }] };
+    if (url.pathname.startsWith("/api/settings/access/")) {
+      return { body: { name: "HR", ...JSON.parse(String(init?.body)) } };
+    }
     if (url.pathname === "/api/settings/scans") return {
       body: [
         schedule({
@@ -115,4 +122,14 @@ test("each place shows how full its drive is and saves its own automatic scans",
     .toBe(true));
   const sent = fetch.mock.calls.find(([input]) => String(input).endsWith("/api/settings/scans/Team%20site"));
   expect(JSON.parse(String(sent?.[1]?.body))).toEqual({ scan_every_hours: 24, scan_when_full_percent: 85 });
+
+  const hrAccess = screen.getByLabelText("Who may view HR");
+  expect(hrAccess).toHaveValue("hr-team");
+  await user.clear(hrAccess);
+  await user.type(hrAccess, "hr-team, leadership");
+  await user.click(screen.getByRole("button", { name: "Save who may view HR" }));
+  await waitFor(() => expect(fetch.mock.calls.some(([input]) => String(input).endsWith("/api/settings/access/HR")))
+    .toBe(true));
+  const accessSent = fetch.mock.calls.find(([input]) => String(input).endsWith("/api/settings/access/HR"));
+  expect(JSON.parse(String(accessSent?.[1]?.body))).toEqual({ viewers: ["hr-team", "leadership"] });
 });

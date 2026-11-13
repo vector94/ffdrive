@@ -408,6 +408,7 @@ class SearchRequest(BaseModel):
     before: date | None = None
     include_older_versions: bool = False
     limit: int = Field(default=10, ge=1, le=50)
+    view_as: str | None = None
 
 
 class SearchHitReply(BaseModel):
@@ -429,6 +430,7 @@ class SearchHitReply(BaseModel):
     score: float
     link: str  # where the viewer opens it: the moment of a recording, or the page of a document
     where: str  # the same in words: "00:00:14, slide 2", "page 3"
+    file_id: int | None = None
 
 
 class SearchReply(BaseModel):
@@ -444,6 +446,7 @@ class AskRequest(BaseModel):
     after: date | None = None
     before: date | None = None
     include_older_versions: bool = False
+    view_as: str | None = None
 
 
 class CitationReply(BaseModel):
@@ -476,3 +479,63 @@ class QuestionTrace(BaseModel):
     shown_piece_ids: list[int]
     cited_piece_ids: list[int]
     duration_ms: int
+
+
+class ViewerReply(BaseModel):
+    viewer: str
+
+
+class RelationFileReply(BaseModel):
+    file_id: int
+    name: str
+    place: str
+    path: str
+    kind: ContentKind
+    size_bytes: int
+    modified_at: datetime | None
+    matched_in: str
+    snippet: str | None
+
+
+class RelationSearchReply(BaseModel):
+    viewer: str
+    query: str
+    hits: list[RelationFileReply]
+
+
+class NodeReply(BaseModel):
+    file_id: int
+    name: str
+    place: str
+    path: str
+    kind: ContentKind
+    size_bytes: int
+    modified_at: datetime | None
+    depth: int | None
+    via: int | None
+    more: int
+
+
+class EdgeReply(BaseModel):
+    from_file: int
+    to_file: int
+    kind: str
+    strength: float
+    evidence: str
+    source: str
+    directed: bool
+
+
+class GraphReply(BaseModel):
+    viewer: str
+    focus: int
+    nodes: list[NodeReply]
+    edges: list[EdgeReply]
+
+
+class RelationRunReply(BaseModel):
+    source: str
+    files_checked: int | None
+    added: int
+    updated: int
+    removed: int

@@ -11,7 +11,7 @@ import time
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 
-from ffdrive.db import pieces as db_pieces
+from ffdrive.db import pieces as db_pieces, relations as db_relations
 from ffdrive.db.catalogue import Catalogue
 from ffdrive.engines.embeddings.interface import Embedder, EmbedderUnavailable
 from ffdrive.engines.search_index.interface import QueryVectors, SearchFilters, SearchIndex, SearchUnavailable
@@ -41,6 +41,7 @@ class SearchHit:
     older_version: str | None
     score: float
     link: str
+    file_id: int | None = None
 
 
 @dataclass
@@ -89,7 +90,10 @@ def search_pieces(catalogue: Catalogue, index: SearchIndex, embedder: Embedder |
     steps.append({"step": "check", "detail": "versions and permissions checked again in the catalogue",
                   "dropped": dropped, "ms": round((time.monotonic() - started) * 1000)})
     pieces |= _pieces(catalogue, [pid for pid, _, _ in chosen if pid not in pieces])
-    return SearchResult([_hit(catalogue, pieces[pid], score, label, places) for pid, score, label in chosen], steps)
+    first_files = db_relations.first_visible_files(catalogue, {pieces[pid]["content_id"] for pid, _, _ in chosen},
+                                                   allowed)
+    return SearchResult([_hit(catalogue, pieces[pid], score, label, places,
+                              first_files.get(pieces[pid]["content_id"])) for pid, score, label in chosen], steps)
 
 
 def where_of(hit: SearchHit) -> str:
@@ -161,7 +165,8 @@ def _older_label(catalogue: Catalogue, piece: dict) -> str:
     return f"Older version: Rev {revision}" if revision else "Older version"
 
 
-def _hit(catalogue: Catalogue, piece: dict, score: float, older_version: str | None, open_places: set[str]) -> SearchHit:
+def _hit(catalogue: Catalogue, piece: dict, score: float, older_version: str | None, open_places: set[str],
+         file_id: int | None = None) -> SearchHit:
     content_id = piece["content_id"]
     revision, _, _ = catalogue.document_dates(content_id).get(content_id, (None, None, "unknown"))
     recording = piece["kind"] == "recording"
@@ -174,4 +179,4 @@ def _hit(catalogue: Catalogue, piece: dict, score: float, older_version: str | N
         page_number=piece["page_number"], start_s=piece["start_s"], end_s=piece["end_s"], slide_id=piece["slide_id"],
         slide_text=piece["slide_text"], spoken_text=piece["spoken_text"], revision=revision,
         source_date=piece["source_date"], date_source=piece["date_source"], older_version=older_version,
-        score=score, link=link)
+        score=score, link=link, file_id=file_id)

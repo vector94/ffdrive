@@ -1,7 +1,7 @@
 import { useId, useRef, useState, type FormEvent } from "react";
 import {
   getJson, messageOf, sendForm, sendJson,
-  type AuditImportReply, type LargeKind, type ScheduleReply, type SettingsBody, type SettingsReply,
+  type AccessReply, type AuditImportReply, type LargeKind, type ScheduleReply, type SettingsBody, type SettingsReply,
 } from "../api/client";
 import { Failure } from "../components/Failure";
 import { Field } from "../components/Field";
@@ -26,7 +26,12 @@ export function SettingsView() {
     false);
   const scans = usePolling((signal) => getJson<ScheduleReply[]>("/api/settings/scans", { signal }).then((r) => r.data),
     30_000);
-  useChanges(scans.reload);
+  const access = usePolling((signal) => getJson<AccessReply[]>("/api/settings/access", { signal }).then((r) => r.data),
+    0, false);
+  useChanges(() => {
+    scans.reload();
+    access.reload();
+  });
   return (
     <div className="max-w-5xl">
       <h1 tabIndex={-1} className="mb-5 text-[22px] font-semibold tracking-tight">Settings</h1>
@@ -38,6 +43,21 @@ export function SettingsView() {
         : !settings.data ? <p className="mt-6 text-muted">Loading…</p>
           : <RulesForm saved={settings.data} />}
       <AccessLog />
+      <Section title="Who may view each place">
+        <p className="mb-4 max-w-3xl text-sm text-muted">
+          Search and its map show a file only to the people and groups its place lists, in any letter case. Separate
+          names with commas; <code>*</code> means everyone. An empty list hides the place from search.
+        </p>
+        {access.error ? <Failure what="The places" error={access.error} />
+          : !access.data ? <p className="text-muted">Loading…</p>
+            : !access.data.length ? <p className="text-muted">No place scanned yet.</p> : (
+              <ul className="grid gap-2">
+                {access.data.map((place) => (
+                  <AccessRow key={`${place.name}\n${place.viewers.join(",")}`} place={place} onSaved={access.reload} />
+                ))}
+              </ul>
+            )}
+      </Section>
       <Section title="Scans by themselves">
         <p className="mb-4 max-w-3xl text-sm text-muted">
           While the app is open, it scans a place when its hours have passed since the last scan, or when the drive
@@ -212,6 +232,44 @@ function AccessLog() {
         </p>
       )}
     </Section>
+  );
+}
+
+function AccessRow({ place, onSaved }: { place: AccessReply; onSaved: () => void }) {
+  const [viewers, setViewers] = useState(place.viewers.join(", "));
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState<string | null>(null);
+  const id = useId();
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setSaid(null);
+    try {
+      await sendJson<AccessReply>("PUT", `/api/settings/access/${encodeURIComponent(place.name)}`,
+        { viewers: viewers.split(",").map((name) => name.trim()).filter(Boolean) });
+      onSaved();
+      announceChange();
+    } catch (failure) {
+      setSaid(messageOf(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <li>
+      <form onSubmit={save} className="flex flex-wrap items-end gap-3">
+        <Field id={id} label={`Who may view ${place.name}`} className="min-w-64 flex-1">
+          <input id={id} className={INPUT} value={viewers} onChange={(e) => setViewers(e.target.value)}
+            placeholder="nobody" autoComplete="off" spellCheck={false} />
+        </Field>
+        <button type="submit" disabled={busy} className={SECONDARY} aria-label={`Save who may view ${place.name}`}>
+          Save
+        </button>
+      </form>
+      {said && <p role="alert" className="mt-1 text-sm text-bad"><Message text={said} /></p>}
+    </li>
   );
 }
 

@@ -1,6 +1,43 @@
 {
   "components": {
     "schemas": {
+      "AccessBody": {
+        "properties": {
+          "viewers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Viewers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "viewers"
+        ],
+        "title": "AccessBody",
+        "type": "object"
+      },
+      "AccessReply": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "viewers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Viewers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "viewers",
+          "name"
+        ],
+        "title": "AccessReply",
+        "type": "object"
+      },
       "AddReply": {
         "properties": {
           "queued": {
@@ -207,6 +244,17 @@
           "question": {
             "title": "Question",
             "type": "string"
+          },
+          "view_as": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "View As"
           }
         },
         "required": [
@@ -924,6 +972,49 @@
         "title": "DuplicateProposalsReply",
         "type": "object"
       },
+      "EdgeReply": {
+        "properties": {
+          "directed": {
+            "title": "Directed",
+            "type": "boolean"
+          },
+          "evidence": {
+            "title": "Evidence",
+            "type": "string"
+          },
+          "from_file": {
+            "title": "From File",
+            "type": "integer"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "strength": {
+            "title": "Strength",
+            "type": "number"
+          },
+          "to_file": {
+            "title": "To File",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "from_file",
+          "to_file",
+          "kind",
+          "strength",
+          "evidence",
+          "source",
+          "directed"
+        ],
+        "title": "EdgeReply",
+        "type": "object"
+      },
       "FileLeafReply": {
         "description": "A file in the folder map.",
         "properties": {
@@ -1113,6 +1204,40 @@
           "files"
         ],
         "title": "ForgetReply",
+        "type": "object"
+      },
+      "GraphReply": {
+        "properties": {
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/EdgeReply"
+            },
+            "title": "Edges",
+            "type": "array"
+          },
+          "focus": {
+            "title": "Focus",
+            "type": "integer"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/NodeReply"
+            },
+            "title": "Nodes",
+            "type": "array"
+          },
+          "viewer": {
+            "title": "Viewer",
+            "type": "string"
+          }
+        },
+        "required": [
+          "viewer",
+          "focus",
+          "nodes",
+          "edges"
+        ],
+        "title": "GraphReply",
         "type": "object"
       },
       "GroupCopy": {
@@ -1755,6 +1880,94 @@
         "title": "MarkRequest",
         "type": "object"
       },
+      "NodeReply": {
+        "properties": {
+          "depth": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Depth"
+          },
+          "file_id": {
+            "title": "File Id",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "recording",
+              "pdf",
+              "pptx",
+              "document",
+              "image",
+              "other"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "modified_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modified At"
+          },
+          "more": {
+            "title": "More",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "place": {
+            "title": "Place",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "via": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Via"
+          }
+        },
+        "required": [
+          "file_id",
+          "name",
+          "place",
+          "path",
+          "kind",
+          "size_bytes",
+          "modified_at",
+          "depth",
+          "via",
+          "more"
+        ],
+        "title": "NodeReply",
+        "type": "object"
+      },
       "PathInspectReply": {
         "properties": {
           "exists": {
@@ -2350,6 +2563,148 @@
         "title": "RelatedReply",
         "type": "object"
       },
+      "RelationFileReply": {
+        "properties": {
+          "file_id": {
+            "title": "File Id",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "recording",
+              "pdf",
+              "pptx",
+              "document",
+              "image",
+              "other"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "matched_in": {
+            "title": "Matched In",
+            "type": "string"
+          },
+          "modified_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modified At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "place": {
+            "title": "Place",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "snippet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snippet"
+          }
+        },
+        "required": [
+          "file_id",
+          "name",
+          "place",
+          "path",
+          "kind",
+          "size_bytes",
+          "modified_at",
+          "matched_in",
+          "snippet"
+        ],
+        "title": "RelationFileReply",
+        "type": "object"
+      },
+      "RelationRunReply": {
+        "properties": {
+          "added": {
+            "title": "Added",
+            "type": "integer"
+          },
+          "files_checked": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Files Checked"
+          },
+          "removed": {
+            "title": "Removed",
+            "type": "integer"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "updated": {
+            "title": "Updated",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "source",
+          "files_checked",
+          "added",
+          "updated",
+          "removed"
+        ],
+        "title": "RelationRunReply",
+        "type": "object"
+      },
+      "RelationSearchReply": {
+        "properties": {
+          "hits": {
+            "items": {
+              "$ref": "#/components/schemas/RelationFileReply"
+            },
+            "title": "Hits",
+            "type": "array"
+          },
+          "query": {
+            "title": "Query",
+            "type": "string"
+          },
+          "viewer": {
+            "title": "Viewer",
+            "type": "string"
+          }
+        },
+        "required": [
+          "viewer",
+          "query",
+          "hits"
+        ],
+        "title": "RelationSearchReply",
+        "type": "object"
+      },
       "SavingsReply": {
         "properties": {
           "after_bytes": {
@@ -2655,6 +3010,17 @@
             ],
             "title": "End S"
           },
+          "file_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Id"
+          },
           "link": {
             "title": "Link",
             "type": "string"
@@ -2893,6 +3259,17 @@
           "query": {
             "title": "Query",
             "type": "string"
+          },
+          "view_as": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "View As"
           }
         },
         "required": [
@@ -3595,6 +3972,19 @@
           "in_library"
         ],
         "title": "VersionReply",
+        "type": "object"
+      },
+      "ViewerReply": {
+        "properties": {
+          "viewer": {
+            "title": "Viewer",
+            "type": "string"
+          }
+        },
+        "required": [
+          "viewer"
+        ],
+        "title": "ViewerReply",
         "type": "object"
       },
       "WordToken": {
@@ -4794,6 +5184,22 @@
               "title": "Trace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "view_as",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "View As"
+            }
           }
         ],
         "responses": {
@@ -4819,6 +5225,160 @@
           }
         },
         "summary": "Question Route"
+      }
+    },
+    "/api/relations/files": {
+      "get": {
+        "operationId": "relation_files_route_api_relations_files_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "viewer",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Viewer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelationSearchReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Relation Files Route"
+      }
+    },
+    "/api/relations/graph": {
+      "get": {
+        "operationId": "relation_graph_route_api_relations_graph_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "file",
+            "required": true,
+            "schema": {
+              "title": "File",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "viewer",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Viewer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "keep",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "integer"
+              },
+              "title": "Keep",
+              "type": "array"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Relation Graph Route"
+      }
+    },
+    "/api/relations/run": {
+      "post": {
+        "operationId": "relation_run_route_api_relations_run_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelationRunReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Relation Run Route"
       }
     },
     "/api/savings": {
@@ -4901,7 +5461,7 @@
     },
     "/api/search": {
       "post": {
-        "description": "Passages for anything typed, with where each one is; only from files the app's users may open.",
+        "description": "Passages for anything typed, with where each one is; only from files the viewer may open.",
         "operationId": "search_route_api_search_post",
         "requestBody": {
           "content": {
@@ -4992,6 +5552,28 @@
         "summary": "Save"
       }
     },
+    "/api/settings/access": {
+      "get": {
+        "operationId": "access_api_settings_access_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AccessReply"
+                  },
+                  "title": "Response Access Api Settings Access Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Access"
+      }
+    },
     "/api/settings/access-log": {
       "post": {
         "operationId": "access_log_api_settings_access_log_post",
@@ -5028,6 +5610,55 @@
           }
         },
         "summary": "Access Log"
+      }
+    },
+    "/api/settings/access/{name}": {
+      "put": {
+        "operationId": "set_access_api_settings_access__name__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccessBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Access"
       }
     },
     "/api/settings/scans": {
@@ -5311,6 +5942,24 @@
           }
         },
         "summary": "Upload"
+      }
+    },
+    "/api/viewer": {
+      "get": {
+        "operationId": "viewer_route_api_viewer_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ViewerReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Viewer Route"
       }
     }
   }

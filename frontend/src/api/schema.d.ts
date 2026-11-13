@@ -503,6 +503,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/relations/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Relation Files Route */
+        get: operations["relation_files_route_api_relations_files_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/relations/graph": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Relation Graph Route */
+        get: operations["relation_graph_route_api_relations_graph_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/relations/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Relation Run Route */
+        post: operations["relation_run_route_api_relations_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/savings": {
         parameters: {
             query?: never;
@@ -548,7 +599,7 @@ export interface paths {
         put?: never;
         /**
          * Search Route
-         * @description Passages for anything typed, with where each one is; only from files the app's users may open.
+         * @description Passages for anything typed, with where each one is; only from files the viewer may open.
          */
         post: operations["search_route_api_search_post"];
         delete?: never;
@@ -575,6 +626,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Access */
+        get: operations["access_api_settings_access_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/settings/access-log": {
         parameters: {
             query?: never;
@@ -586,6 +654,23 @@ export interface paths {
         put?: never;
         /** Access Log */
         post: operations["access_log_api_settings_access_log_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/access/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Access */
+        put: operations["set_access_api_settings_access__name__put"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -720,10 +805,39 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/viewer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Viewer Route */
+        get: operations["viewer_route_api_viewer_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AccessBody */
+        AccessBody: {
+            /** Viewers */
+            viewers: string[];
+        };
+        /** AccessReply */
+        AccessReply: {
+            /** Name */
+            name: string;
+            /** Viewers */
+            viewers: string[];
+        };
         /** AddReply */
         AddReply: {
             /** Queued */
@@ -784,6 +898,8 @@ export interface components {
             places?: string[] | null;
             /** Question */
             question: string;
+            /** View As */
+            view_as?: string | null;
         };
         /** AuditImportReply */
         AuditImportReply: {
@@ -1033,6 +1149,23 @@ export interface components {
             /** Size Bytes */
             size_bytes: number;
         };
+        /** EdgeReply */
+        EdgeReply: {
+            /** Directed */
+            directed: boolean;
+            /** Evidence */
+            evidence: string;
+            /** From File */
+            from_file: number;
+            /** Kind */
+            kind: string;
+            /** Source */
+            source: string;
+            /** Strength */
+            strength: number;
+            /** To File */
+            to_file: number;
+        };
         /**
          * FileLeafReply
          * @description A file in the folder map.
@@ -1113,6 +1246,17 @@ export interface components {
             files: number;
             /** Forgotten */
             forgotten: string;
+        };
+        /** GraphReply */
+        GraphReply: {
+            /** Edges */
+            edges: components["schemas"]["EdgeReply"][];
+            /** Focus */
+            focus: number;
+            /** Nodes */
+            nodes: components["schemas"]["NodeReply"][];
+            /** Viewer */
+            viewer: string;
         };
         /** GroupCopy */
         GroupCopy: {
@@ -1337,6 +1481,32 @@ export interface components {
             /** Target */
             target?: (1440 | 1080 | 720 | 480 | 360) | null;
         };
+        /** NodeReply */
+        NodeReply: {
+            /** Depth */
+            depth: number | null;
+            /** File Id */
+            file_id: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "recording" | "pdf" | "pptx" | "document" | "image" | "other";
+            /** Modified At */
+            modified_at: string | null;
+            /** More */
+            more: number;
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+            /** Place */
+            place: string;
+            /** Size Bytes */
+            size_bytes: number;
+            /** Via */
+            via: number | null;
+        };
         /** PathInspectReply */
         PathInspectReply: {
             /** Exists */
@@ -1559,6 +1729,52 @@ export interface components {
             /** Shared Slides */
             shared_slides: components["schemas"]["SharedReply"][];
         };
+        /** RelationFileReply */
+        RelationFileReply: {
+            /** File Id */
+            file_id: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "recording" | "pdf" | "pptx" | "document" | "image" | "other";
+            /** Matched In */
+            matched_in: string;
+            /** Modified At */
+            modified_at: string | null;
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+            /** Place */
+            place: string;
+            /** Size Bytes */
+            size_bytes: number;
+            /** Snippet */
+            snippet: string | null;
+        };
+        /** RelationRunReply */
+        RelationRunReply: {
+            /** Added */
+            added: number;
+            /** Files Checked */
+            files_checked: number | null;
+            /** Removed */
+            removed: number;
+            /** Source */
+            source: string;
+            /** Updated */
+            updated: number;
+        };
+        /** RelationSearchReply */
+        RelationSearchReply: {
+            /** Hits */
+            hits: components["schemas"]["RelationFileReply"][];
+            /** Query */
+            query: string;
+            /** Viewer */
+            viewer: string;
+        };
         /** SavingsReply */
         SavingsReply: {
             /** After Bytes */
@@ -1655,6 +1871,8 @@ export interface components {
             date_source: string;
             /** End S */
             end_s: number | null;
+            /** File Id */
+            file_id?: number | null;
             /** Link */
             link: string;
             /** Name */
@@ -1717,6 +1935,8 @@ export interface components {
             places?: string[] | null;
             /** Query */
             query: string;
+            /** View As */
+            view_as?: string | null;
         };
         /** Section */
         Section: {
@@ -1947,6 +2167,11 @@ export interface components {
             revision: string | null;
             /** Slides */
             slides: number;
+        };
+        /** ViewerReply */
+        ViewerReply: {
+            /** Viewer */
+            viewer: string;
         };
         /** WordToken */
         WordToken: {
@@ -2816,7 +3041,9 @@ export interface operations {
     };
     question_route_api_questions__trace_id__get: {
         parameters: {
-            query?: never;
+            query?: {
+                view_as?: string | null;
+            };
             header?: never;
             path: {
                 trace_id: string;
@@ -2841,6 +3068,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    relation_files_route_api_relations_files_get: {
+        parameters: {
+            query?: {
+                q?: string;
+                viewer?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelationSearchReply"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    relation_graph_route_api_relations_graph_get: {
+        parameters: {
+            query: {
+                file: number;
+                viewer?: string | null;
+                keep?: number[];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphReply"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    relation_run_route_api_relations_run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelationRunReply"];
                 };
             };
         };
@@ -2995,6 +3308,26 @@ export interface operations {
             };
         };
     };
+    access_api_settings_access_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessReply"][];
+                };
+            };
+        };
+    };
     access_log_api_settings_access_log_post: {
         parameters: {
             query?: never;
@@ -3015,6 +3348,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuditImportReply"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_access_api_settings_access__name__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessReply"];
                 };
             };
             /** @description Validation Error */
@@ -3228,6 +3596,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    viewer_route_api_viewer_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ViewerReply"];
                 };
             };
         };

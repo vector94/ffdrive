@@ -223,7 +223,9 @@ class Inventory:
             "state = EXCLUDED.state, note = EXCLUDED.note, content_id = EXCLUDED.content_id, "
             "author = EXCLUDED.author, title = EXCLUDED.title, revision = EXCLUDED.revision, "
             "doc_number = EXCLUDED.doc_number, doc_date = EXCLUDED.doc_date, date_source = EXCLUDED.date_source, "
-            "accessed_at = COALESCE(EXCLUDED.accessed_at, files.accessed_at) "
+            "accessed_at = COALESCE(EXCLUDED.accessed_at, files.accessed_at), "
+            "relations_due = files.relations_due OR files.content_id IS DISTINCT FROM EXCLUDED.content_id "
+            "OR files.state IS DISTINCT FROM EXCLUDED.state "
             "RETURNING id",
             (place_id, str(path), size_bytes, created_at, modified_at, owner, state, note, content_id, author, title,
              revision, doc_number, doc_date, date_source, accessed_at)).fetchone()[0]

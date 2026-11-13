@@ -2,7 +2,12 @@ import type { ReactNode } from "react";
 import type { SearchHit } from "../../api/client";
 
 /** The passages found, best first: the file, where it is, and the passage with the words typed marked. */
-export function PassageList({ title, hits, query }: { title: string; hits: SearchHit[]; query: string }) {
+export function PassageList({ title, hits, query, onShowOnMap }: {
+  title: string;
+  hits: SearchHit[];
+  query: string;
+  onShowOnMap?: (fileId: number) => void;
+}) {
   return (
     <section aria-label={title} className="mt-8">
       <h2 className="border-b border-line pb-2 text-[17px] font-semibold tracking-tight">{title}</h2>
@@ -12,12 +17,20 @@ export function PassageList({ title, hits, query }: { title: string; hits: Searc
         <ol className="mt-4 grid gap-3">
           {hits.map((hit) => (
             <li key={hit.piece_id} className="rounded-md border border-line bg-surface px-4 py-3">
-              <p className="flex flex-wrap items-baseline gap-x-2">
-                <a href={hit.link} className="font-medium text-cobalt hover:underline">{hit.name}</a>
-                <span className="text-sm text-muted">{hit.where}</span>
-                {hit.older_version && <span className="text-sm font-medium text-warn">{hit.older_version}</span>}
-                {hit.places.length > 0 && <span className="text-sm text-muted">in {hit.places.join(", ")}</span>}
-              </p>
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                <p className="flex flex-wrap items-baseline gap-x-2">
+                  <a href={hit.link} className="font-medium text-cobalt hover:underline">{hit.name}</a>
+                  <span className="text-sm text-muted">{hit.where}</span>
+                  {hit.older_version && <span className="text-sm font-medium text-warn">{hit.older_version}</span>}
+                  {hit.places.length > 0 && <span className="text-sm text-muted">in {hit.places.join(", ")}</span>}
+                </p>
+                {typeof hit.file_id === "number" && onShowOnMap && (
+                  <button type="button" onClick={() => onShowOnMap(hit.file_id!)}
+                    className="text-sm font-medium text-cobalt hover:underline">
+                    Show on map
+                  </button>
+                )}
+              </div>
               <p className="mt-1 text-sm leading-6">{marked(passage(hit), query)}</p>
             </li>
           ))}

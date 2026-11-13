@@ -33,6 +33,9 @@ from ffdrive.processing.library import (deck_document, delete_results, diff_repl
                                         recording_document, slide_picture, version_info)
 from ffdrive.processing.package import AUDIO, find_package
 from ffdrive.processing.versions import diff_versions, related_to, version_order
+from ffdrive.relations.access import principals_for
+from ffdrive.relations.graph import NotVisible, neighbourhood, search_files
+from ffdrive.relations.relations import run_relations
 from ffdrive.search.ask import answer_question, log_search, question_trace
 from ffdrive.search.outbox import IndexWorker
 from ffdrive.search.search import SearchFilters, SearchUnavailable, search_pieces, where_of
@@ -47,10 +50,10 @@ from ffdrive.web.cleanup import CleanupRunner, cleanup_router
 from ffdrive.web.jobs import JobQueue, find_files
 from ffdrive.web.settings import AutoScanRunner, settings_router
 from ffdrive.web.schemas import (AddReply, AskReply, AskRequest, BrowseReply, DeleteReply, Document,
-                                 DuplicateGroupReply, FileLeafReply, ForgetReply, Health, JobReply, LibraryItem,
-                                 LogEntry, PathInspectReply, PlaceTotals, PlaceTreeReply, QuestionTrace, RelatedReply,
-                                 SavingsReply, ScanReply, SearchHitReply, SearchReply, SearchRequest, UploadReply,
-                                 VersionDiffReply)
+                                 DuplicateGroupReply, FileLeafReply, ForgetReply, GraphReply, Health, JobReply,
+                                 LibraryItem, LogEntry, PathInspectReply, PlaceTotals, PlaceTreeReply, QuestionTrace,
+                                 RelatedReply, RelationRunReply, RelationSearchReply, SavingsReply, ScanReply,
+                                 SearchHitReply, SearchReply, SearchRequest, UploadReply, VersionDiffReply, ViewerReply)
 
 UI_BUILD = Path(__file__).resolve().parents[3] / "frontend" / "dist"  # built from frontend/ and committed
 LOCAL_NAMES = ["127.0.0.1", "localhost"]  # this laptop's own names, the only ones the app answers to
@@ -73,10 +76,10 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
     """The app, with `engines`, else those ffdrive.toml chooses. A search part given as None is off: with no search
     model (engines.embeddings), processing has no index step; with no answer models (engines.answers), a question gets
     the passages found and why there is no answer; with no search index (engines.search_index), nothing keeps it in
-    step and search answers 503. Whoever uses the app searches as `principals`, set when it starts; never from a
-    request. "*" (open to everyone) is always among them. While the app runs, the clean-up marks that are due are
-    carried out every `cleanup_every_s` seconds, and places with scheduled scans are checked every `auto_scan_every_s`
-    seconds."""
+    step and search answers 503. Whoever uses the app searches as `principals` by default; `view_as` on this laptop
+    previews another viewer's access list. "*" (open to everyone) is always among them. While the app runs, the
+    clean-up marks that are due are carried out every `cleanup_every_s` seconds, and places with scheduled scans are
+    checked every `auto_scan_every_s` seconds."""
     principals = frozenset(principals) | {"*"}
     data_dir, out_dir = Path(data_dir).resolve(), Path(out_dir).resolve()
     engines = engines or configured()
@@ -241,7 +244,9 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
                 raise HTTPException(422, str(e)) from None
             except OSError as e:
                 raise HTTPException(400, why_not_scanned(e)) from None
-            refresh_proposals(cat, datetime.now(UTC))
+            now = datetime.now(UTC)
+            refresh_proposals(cat, now)
+            run_relations(cat, now)
             queued = jobs.add([path for path in report.saved if kind_of(path)], level=level)
             return {
                 "queued": [job.name for job in queued],
@@ -356,22 +361,61 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
                 from None
         return {"deleted": item_id}
 
+    def effective_principals(cat: Catalogue, view_as: str | None) -> frozenset[str]:
+        if view_as is not None and view_as.strip():
+            return principals_for(cat, view_as.strip())
+        return principals
+
+    def viewer_principals(cat: Catalogue, viewer: str | None) -> tuple[str, frozenset[str]]:
+        if viewer is not None and viewer.strip():
+            who = viewer.strip()
+            return who, principals_for(cat, who)
+        who = getpass.getuser()
+        return who, principals | principals_for(cat, who)
+
+    @app.get("/api/viewer", response_model=ViewerReply)
+    def viewer_route():
+        return {"viewer": getpass.getuser()}
+
+    @app.get("/api/relations/files", response_model=RelationSearchReply)
+    def relation_files_route(q: str = "", viewer: str | None = None, limit: int = Query(50, ge=1, le=200),
+                             cat: Catalogue = Depends(catalogue)):
+        who, allowed = viewer_principals(cat, viewer)
+        hits = search_files(cat, q, allowed, limit=limit)
+        return {"viewer": who, "query": q.strip(), "hits": [asdict(hit) for hit in hits]}
+
+    @app.get("/api/relations/graph", response_model=GraphReply)
+    def relation_graph_route(file: int, viewer: str | None = None, keep: list[int] = Query([]),
+                             cat: Catalogue = Depends(catalogue)):
+        who, allowed = viewer_principals(cat, viewer)
+        try:
+            graph = neighbourhood(cat, file, allowed, keep=keep)
+        except NotVisible as hidden:
+            raise HTTPException(404, str(hidden)) from None
+        return {"viewer": who, "focus": graph.focus, "nodes": [asdict(node) for node in graph.nodes],
+                "edges": [asdict(edge) for edge in graph.edges]}
+
+    @app.post("/api/relations/run", response_model=RelationRunReply)
+    def relation_run_route(cat: Catalogue = Depends(catalogue)):
+        return asdict(run_relations(cat, datetime.now(UTC)))
+
     @app.post("/api/search", response_model=SearchReply)
     def search_route(request: SearchRequest, cat: Catalogue = Depends(catalogue)):
-        """Passages for anything typed, with where each one is; only from files the app's users may open."""
+        """Passages for anything typed, with where each one is; only from files the viewer may open."""
         if not request.query.strip():
             raise HTTPException(400, "type something to search for")
         if index is None:
             raise HTTPException(503, NO_INDEX)
+        active = effective_principals(cat, request.view_as)
         filters = SearchFilters(places=request.places, kinds=request.kinds, after=request.after,
                                 before=request.before, include_older_versions=request.include_older_versions)
         started = time.monotonic()
         try:
-            result = search_pieces(cat, index, embedder, request.query, principals=principals,
+            result = search_pieces(cat, index, embedder, request.query, principals=active,
                                    filters=filters, limit=request.limit)
         except SearchUnavailable as e:
             raise HTTPException(503, str(e)) from None
-        trace_id = log_search(cat, request.query, principals, result, started)
+        trace_id = log_search(cat, request.query, active, result, started)
         return SearchReply(hits=[hit_reply(hit) for hit in result.hits], steps=result.steps, trace_id=trace_id)
 
     @app.post("/api/ask", response_model=AskReply)
@@ -382,10 +426,11 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
             raise HTTPException(400, "type a question")
         if index is None:
             raise HTTPException(503, NO_INDEX)
+        active = effective_principals(cat, request.view_as)
         filters = SearchFilters(places=request.places, kinds=request.kinds, after=request.after,
                                 before=request.before, include_older_versions=request.include_older_versions)
         try:
-            answer = answer_question(cat, index, embedder, request.question, principals=principals,
+            answer = answer_question(cat, index, embedder, request.question, principals=active,
                                      decision=decision, writer=writer, filters=filters)
         except SearchUnavailable as e:
             raise HTTPException(503, str(e)) from None
@@ -394,10 +439,10 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
                         message=answer.message)
 
     @app.get("/api/questions/{trace_id}", response_model=QuestionTrace)
-    def question_route(trace_id: str, cat: Catalogue = Depends(catalogue)):
+    def question_route(trace_id: str, view_as: str | None = None, cat: Catalogue = Depends(catalogue)):
         """How a search or an answer was found, step by step; never one that showed a file the caller may not
         open."""
-        trace = question_trace(cat, trace_id, principals=principals)
+        trace = question_trace(cat, trace_id, principals=effective_principals(cat, view_as))
         if trace is None:
             raise HTTPException(404, "no such question")
         return trace
@@ -441,7 +486,9 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
             raise HTTPException(409, why_not_scanned(e)) from None
         except OSError as e:  # no such folder, or one that cannot be opened
             raise HTTPException(400, why_not_scanned(e)) from None
-        refresh_proposals(cat, datetime.now(UTC))
+        now = datetime.now(UTC)
+        refresh_proposals(cat, now)
+        run_relations(cat, now)
         return _scan_reply(report) | {"root": Inventory(cat).place_roots()[report.place_name]}
 
     @app.get("/api/places", response_model=list[PlaceTotals])

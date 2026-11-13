@@ -16,6 +16,8 @@ from ffdrive.db.catalogue import Catalogue
 from ffdrive.db.connection import ConnectionLost, DatabaseUnavailable
 from ffdrive.db.inventory import UnknownPlaceError
 from ffdrive.db.rules import load_rules
+from ffdrive.relations.access import AccessRefused, place_access, set_place_access
+from ffdrive.relations.relations import run_relations
 from ffdrive.storage.importance import AuditRefused, import_audit_log
 from ffdrive.storage.rules import RulesRefused, save_rules
 from ffdrive.storage.schedule import PlaceSchedule, ScheduleRefused, place_schedules, scan_due_places, set_schedule
@@ -41,6 +43,14 @@ class AuditImportReply(BaseModel):
     repeated: int
     unknown: int
     unknown_examples: list[str]
+
+
+class AccessBody(BaseModel):
+    viewers: list[str]
+
+
+class AccessReply(AccessBody):
+    name: str
 
 
 class ScheduleBody(BaseModel):
@@ -87,6 +97,19 @@ def settings_router(catalogue: Callable[[], Iterator[Catalogue]]) -> APIRouter:
             raise HTTPException(422, str(refused)) from None
         refresh_proposals(cat, datetime.now(UTC))
         return asdict(report)
+
+    @router.get("/access", response_model=list[AccessReply])
+    def access(cat: Catalogue = Depends(catalogue)):
+        return [{"name": name, "viewers": viewers} for name, viewers in place_access(cat)]
+
+    @router.put("/access/{name:path}", response_model=AccessReply)
+    def set_access(name: str, body: AccessBody, cat: Catalogue = Depends(catalogue)):
+        try:
+            return {"name": name, "viewers": set_place_access(cat, name, body.viewers)}
+        except AccessRefused as refused:
+            raise HTTPException(422, str(refused)) from None
+        except UnknownPlaceError as unknown:
+            raise HTTPException(404, str(unknown)) from None
 
     @router.get("/scans", response_model=list[ScheduleReply])
     def scans(cat: Catalogue = Depends(catalogue)):
@@ -141,7 +164,9 @@ class AutoScanRunner:
         except DatabaseUnavailable:
             return
         try:
-            scan_due_places(catalogue, datetime.now(UTC))
+            now = datetime.now(UTC)
+            if scan_due_places(catalogue, now):
+                run_relations(catalogue, now)
         except ConnectionLost:
             pass
         finally:

@@ -180,3 +180,26 @@ def test_auto_scan_columns_and_checks_are_added_by_018(test_database):
             conn.execute("UPDATE places SET scan_every_hours = 0 WHERE id = %s", (place,))
         with pytest.raises(psycopg.errors.CheckViolation):
             conn.execute("UPDATE places SET scan_when_full_percent = 100 WHERE id = %s", (place,))
+
+
+def test_relations_tables_and_relations_due_column_are_added_by_019(test_database):
+    with catalogue_before("019") as url, connect(url) as conn:
+        place = conn.execute("INSERT INTO places (name, kind, root) VALUES ('Team site', 'folder', '/t') "
+                             "RETURNING id").fetchone()[0]
+        f1 = conn.execute("INSERT INTO files (place_id, path, size_bytes) VALUES (%s, '/t/a.pdf', 1) RETURNING id",
+                          (place,)).fetchone()[0]
+        f2 = conn.execute("INSERT INTO files (place_id, path, size_bytes) VALUES (%s, '/t/b.pdf', 1) RETURNING id",
+                          (place,)).fetchone()[0]
+        applied = migrate(conn)
+        assert applied[0] == "019_relations.sql"
+        assert conn.execute("SELECT relations_due FROM files WHERE id = %s", (f1,)).fetchone() == (True,)
+        conn.execute("INSERT INTO relations (from_file, to_file, kind, strength, evidence, source, computed_at) "
+                     "VALUES (%s, %s, 'same_topic', 0.8, 'both cover Aurora', 'test-v1', now())", (f1, f2))
+        conn.execute("INSERT INTO relation_runs (source, started_at, finished_at, files_checked, added, updated, removed) "
+                     "VALUES ('test-v1', now(), now(), 2, 1, 0, 0)")
+        with pytest.raises(psycopg.errors.CheckViolation):
+            conn.execute("INSERT INTO relations (from_file, to_file, kind, strength, evidence, source, computed_at) "
+                         "VALUES (%s, %s, 'same_topic', 0.5, 'self', 'test-v1', now())", (f1, f1))
+        with pytest.raises(psycopg.errors.CheckViolation):
+            conn.execute("INSERT INTO relations (from_file, to_file, kind, strength, evidence, source, computed_at) "
+                         "VALUES (%s, %s, 'same_topic', 0.0, 'zero', 'test-v1', now())", (f1, f2))

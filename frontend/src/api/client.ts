@@ -45,9 +45,18 @@ export type DuplicateProposalsReply = Shapes["DuplicateProposalsReply"];
 export type SettingsBody = Shapes["SettingsBody"];
 export type SettingsReply = Shapes["SettingsReply"];
 export type AuditImportReply = Shapes["AuditImportReply"];
+export type AccessBody = Shapes["AccessBody"];
+export type AccessReply = Shapes["AccessReply"];
 export type ScheduleBody = Shapes["ScheduleBody"];
 export type ScheduleReply = Shapes["ScheduleReply"];
 export type LargeKind = keyof SettingsBody["large_bytes"];
+export type ViewerReply = Shapes["ViewerReply"];
+export type RelationFileReply = Shapes["RelationFileReply"];
+export type RelationSearchReply = Shapes["RelationSearchReply"];
+export type NodeReply = Shapes["NodeReply"];
+export type EdgeReply = Shapes["EdgeReply"];
+export type GraphReply = Shapes["GraphReply"];
+export type RelationRunReply = Shapes["RelationRunReply"];
 
 /** A failed call: the HTTP status (0 when the server cannot be reached) and the server's own message. */
 export class ApiError extends Error {
