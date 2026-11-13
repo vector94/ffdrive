@@ -1,0 +1,389 @@
+"""Slide-area localization per layout section, dark-theme-safe border trimming, and visual similarity helpers."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Literal
+
+import cv2
+import imagehash
+import numpy as np
+from PIL import Image
+
+from ffdrive.engines.video.sections.timeline import TimelineTensors
+
+BLANK_SHARE = 0.999
+BLANK_TOLERANCE = 16
+BORDER_DARK = 16
+DARK_CANVAS_MEDIAN = 28.0
+PURE_BLACK_BAR = 8
+BORDER_MIN_AREA = 0.25
+
+PIXEL_DELTA = 40
+LIVE_MIN_POINTS = 3
+LIVE_WIDEN = 8
+JOIN_DISTANCE = 10
+MIN_GROUP_SHARE = 0.05
+SLIDE_PROPORTIONS = (1.15, 2.05)
+FRAMED_PROPORTIONS = (1.2, 1.9)
+MIN_FRAME_SHARE = 0.15
+BORDER_PERSISTS = 0.85
+BORDER_COVERED = 0.7
+MIN_CONTENT_SHARE = 0.25
+EDGE_LOW, EDGE_HIGH = 20, 60
+SCENE_CHANGE = 0.5
+MIN_SLIDE_SHARE = 0.001
+BG_TOLERANCE = 16
+BG_SHARE = 0.9
+
+
+@dataclass(frozen=True)
+class SectionArea:
+    box: tuple[int, int, int, int]  # (x0, y0, x1, y1)
+    how: Literal["framed", "groups", "whole picture"]
+    share: float | None = None
+
+
+def is_blank(image_bgr: np.ndarray) -> bool:
+    """Whether a picture is a blank or waiting screen with almost every pixel near its median."""
+    if image_bgr is None or image_bgr.size == 0:
+        return True
+    grey = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2GRAY) if image_bgr.ndim == 3 else image_bgr
+    near_median = np.abs(grey.astype(np.int16) - int(np.median(grey))) <= BLANK_TOLERANCE
+    return bool(near_median.mean() >= BLANK_SHARE)
+
+
+def remove_black_borders_with_box(image_bgr: np.ndarray) -> tuple[np.ndarray, tuple[int, int, int, int]]:
+    """Strip outer black letterbox/pillarbox bars without slicing dark-theme slides or terminals.
+    Returns `(cropped_bgr, (x0, y0, x1, y1))`."""
+    if image_bgr is None or image_bgr.size == 0:
+        return image_bgr, (0, 0, 0, 0)
+    h, w = image_bgr.shape[:2]
+    grey = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2GRAY) if image_bgr.ndim == 3 else image_bgr
+    cy0, cy1 = h // 6, max(h // 6 + 1, h - h // 6)
+    cx0, cx1 = w // 6, max(w // 6 + 1, w - w // 6)
+    interior_med = float(np.median(grey[cy0:cy1, cx0:cx1]))
+
+    if interior_med > DARK_CANVAS_MEDIAN:
+        rows = np.flatnonzero(grey.max(axis=1) > BORDER_DARK)
+        cols = np.flatnonzero(grey.max(axis=0) > BORDER_DARK)
+        if rows.size == 0 or cols.size == 0:
+            return image_bgr, (0, 0, w, h)
+        y0, y1, x0, x1 = int(rows[0]), int(rows[-1]) + 1, int(cols[0]), int(cols[-1]) + 1
+    else:
+        if interior_med < PURE_BLACK_BAR + 8:
+            return image_bgr, (0, 0, w, h)
+        rows = np.flatnonzero((grey.max(axis=1) > PURE_BLACK_BAR) | (grey.std(axis=1) > 3.0))
+        cols = np.flatnonzero((grey.max(axis=0) > PURE_BLACK_BAR) | (grey.std(axis=0) > 3.0))
+        if rows.size == 0 or cols.size == 0:
+            return image_bgr, (0, 0, w, h)
+        top, bot = int(rows[0]), h - (int(rows[-1]) + 1)
+        left, right = int(cols[0]), w - (int(cols[-1]) + 1)
+        y0, y1 = (top, h - bot) if min(top, bot) >= 4 and abs(top - bot) <= max(12, h // 12) else (0, h)
+        x0, x1 = (left, w - right) if min(left, right) >= 4 and abs(left - right) <= max(12, w // 12) else (0, w)
+
+    if (y1 - y0) * (x1 - x0) < BORDER_MIN_AREA * grey.size:
+        return image_bgr, (0, 0, w, h)
+    return image_bgr[y0:y1, x0:x1], (x0, y0, x1, y1)
+
+
+def remove_black_borders(image_bgr: np.ndarray) -> np.ndarray:
+    return remove_black_borders_with_box(image_bgr)[0]
+
+
+def phash_int(image_bgr: np.ndarray) -> int:
+    """64-bit perceptual DCT hash of a BGR picture."""
+    rgb = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB)
+    return int(str(imagehash.phash(Image.fromarray(rgb))), 16)
+
+
+def hamming_dist(a: int, b: int) -> int:
+    return (a ^ b).bit_count()
+
+
+def compute_ssim(a_bgr: np.ndarray, b_bgr: np.ndarray, width: int = 320,
+                 valid_mask: np.ndarray | None = None) -> float:
+    """Windowed Structural Similarity Index, optionally restricted to `valid_mask`."""
+    if a_bgr is None or b_bgr is None or a_bgr.size == 0 or b_bgr.size == 0:
+        return 0.0
+    h = max(32, int(round(a_bgr.shape[0] * width / max(1, a_bgr.shape[1]))))
+    ga = cv2.resize(cv2.cvtColor(a_bgr, cv2.COLOR_BGR2GRAY) if a_bgr.ndim == 3 else a_bgr,
+                    (width, h), interpolation=cv2.INTER_AREA).astype(np.float32)
+    gb = cv2.resize(cv2.cvtColor(b_bgr, cv2.COLOR_BGR2GRAY) if b_bgr.ndim == 3 else b_bgr,
+                    (width, h), interpolation=cv2.INTER_AREA).astype(np.float32)
+
+    c1, c2 = (0.01 * 255.0) ** 2, (0.03 * 255.0) ** 2
+    mu1 = cv2.GaussianBlur(ga, (11, 11), 1.5)
+    mu2 = cv2.GaussianBlur(gb, (11, 11), 1.5)
+    mu1_sq, mu2_sq, mu1_mu2 = mu1 * mu1, mu2 * mu2, mu1 * mu2
+    sigma1_sq = cv2.GaussianBlur(ga * ga, (11, 11), 1.5) - mu1_sq
+    sigma2_sq = cv2.GaussianBlur(gb * gb, (11, 11), 1.5) - mu2_sq
+    sigma12 = cv2.GaussianBlur(ga * gb, (11, 11), 1.5) - mu1_mu2
+
+    denom = np.maximum((mu1_sq + mu2_sq + c1) * (sigma1_sq + sigma2_sq + c2), 1e-6)
+    s_map = ((2.0 * mu1_mu2 + c1) * (2.0 * sigma12 + c2)) / denom
+    if valid_mask is not None:
+        m_small = cv2.resize(valid_mask.astype(np.uint8), (width, h), interpolation=cv2.INTER_NEAREST) > 0
+        if int(m_small.sum()) >= 64:
+            return float(np.mean(s_map[m_small]))
+    return float(np.mean(s_map))
+
+
+def focus_sharpness(gray: np.ndarray) -> float:
+    """Laplacian variance focus sharpness measure."""
+    if gray is None or gray.size == 0:
+        return 0.0
+    return float(cv2.Laplacian(gray, cv2.CV_64F).var())
+
+
+def monotonic_edge_inclusion(earlier_bgr: np.ndarray, later_bgr: np.ndarray,
+                             valid_mask: np.ndarray | None = None) -> tuple[bool, float]:
+    """Whether earlier strokes persist inside a richer later frame (a build step or live-ink addition)."""
+    if earlier_bgr is None or later_bgr is None or earlier_bgr.size == 0 or later_bgr.size == 0:
+        return False, 0.0
+    h, w = earlier_bgr.shape[:2]
+    if later_bgr.shape[:2] != (h, w):
+        later_bgr = cv2.resize(later_bgr, (w, h), interpolation=cv2.INTER_AREA)
+    ga = cv2.cvtColor(earlier_bgr, cv2.COLOR_BGR2GRAY) if earlier_bgr.ndim == 3 else earlier_bgr
+    gb = cv2.cvtColor(later_bgr, cv2.COLOR_BGR2GRAY) if later_bgr.ndim == 3 else later_bgr
+    ea = cv2.Canny(ga, 35, 105) > 0
+    eb = cv2.Canny(gb, 35, 105) > 0
+    if valid_mask is not None:
+        m_bool = cv2.resize(valid_mask.astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST) > 0
+        ea &= m_bool
+        eb &= m_bool
+    n_ea, n_eb = int(ea.sum()), int(eb.sum())
+    if n_ea < 80:
+        return False, 0.0
+    eb_dil = cv2.dilate(eb.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+    containment = float((ea & eb_dil).sum() / n_ea)
+    return (containment >= 0.89 and n_eb > n_ea * 1.03), containment
+
+
+def split_static_by_structural_edges(frames: np.ndarray, blank_step: np.ndarray,
+                                     f0: int, f1: int) -> list[tuple[int, int]]:
+    """Split a static section when the outer meeting or window chrome switches layout."""
+    if f1 - f0 < 24:
+        return [(f0, f1)]
+    sub = frames[f0:f1]
+    nb = ~blank_step[f0:f1]
+    small = np.array([cv2.resize(f, (32, 18), interpolation=cv2.INTER_AREA) for f in sub], dtype=np.float32)
+    sm_mask = np.zeros((18, 32), dtype=bool)
+    sm_mask[:3, :] = sm_mask[-3:, :] = sm_mask[:, :4] = sm_mask[:, -4:] = True
+
+    win = 10
+    cuts = [0]
+    for t in range(win, len(sub) - win):
+        if t - cuts[-1] < 12:
+            continue
+        if int(nb[t - win : t].sum()) >= 7 and int(nb[t : t + win].sum()) >= 7:
+            vb = np.median(small[t - win : t][nb[t - win : t]][:, sm_mask], axis=0)
+            va = np.median(small[t : t + win][nb[t : t + win]][:, sm_mask], axis=0)
+            if float(np.mean(np.abs(vb - va))) > 38.0:
+                cuts.append(t)
+    cuts.append(len(sub))
+    return [(f0 + cuts[k], f0 + cuts[k + 1]) for k in range(len(cuts) - 1)]
+
+
+def _framed_slide(pictures: list[np.ndarray], steady_pairs: list[int],
+                  live: np.ndarray) -> tuple[tuple[int, int, int, int], float | None] | None:
+    """Find a slide rectangle framed by persistent borders (across slide changes, or on a single framed slide)."""
+    h, w = pictures[0].shape
+    widen = np.ones((3, 3), np.uint8)
+    edges = [cv2.dilate(cv2.Canny(p, EDGE_LOW, EDGE_HIGH), widen) > 0 for p in pictures]
+    content = np.zeros((h, w), np.int32)
+    for n in steady_pairs:
+        content += edges[n] ^ edges[n + 1]
+    content[live] = 0
+    total = int(content.sum())
+
+    seen = np.zeros((h, w), np.int32)
+    for picture in pictures:
+        framed = cv2.copyMakeBorder(picture, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0)
+        seen += cv2.dilate(cv2.Canny(framed, EDGE_LOW, EDGE_HIGH), widen)[1:-1, 1:-1] > 0
+    border = (seen >= BORDER_PERSISTS * len(pictures)).astype(np.uint8)
+
+    if total > 0:
+        contours, _ = cv2.findContours(border, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+        best: tuple[int, tuple[int, int, int, int], float] | None = None
+        for x, y, cw, ch in {cv2.boundingRect(c) for c in contours}:
+            if cw * ch < MIN_FRAME_SHARE * w * h or not FRAMED_PROPORTIONS[0] <= cw / ch <= FRAMED_PROPORTIONS[1]:
+                continue
+            edge = np.concatenate([border[y, x : x + cw], border[y + ch - 1, x : x + cw],
+                                   border[y : y + ch, x], border[y : y + ch, x + cw - 1]])
+            inside = int(content[y : y + ch, x : x + cw].sum())
+            if edge.mean() < BORDER_COVERED or inside < MIN_CONTENT_SHARE * total:
+                continue
+            if best is None or cw * ch < best[0]:
+                best = (cw * ch, (x, y, x + cw, y + ch), inside / total)
+        if best is not None:
+            x0, y0, x1, y1 = best[1]
+            return (0 if x0 <= 2 else x0, 0 if y0 <= 2 else y0, w if x1 >= w - 2 else x1, h if y1 >= h - 2 else y1), best[2]
+
+    # Single-slide or dark-theme framed window fallback: closed persistent border with clear inside/outside contrast
+    closed = cv2.morphologyEx(border * 255, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+    contours, _ = cv2.findContours(closed, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+    med_img = np.median(np.stack(pictures[:20]), axis=0).astype(np.float32)
+    best_static: tuple[float, tuple[int, int, int, int]] | None = None
+    pad = 6
+    for c in contours:
+        area = cv2.contourArea(c)
+        if not (0.22 * w * h <= area <= 0.93 * w * h):
+            continue
+        x, y, cw, ch = cv2.boundingRect(c)
+        if not (0.24 * w * h <= cw * ch <= 0.93 * w * h) or area / max(1, cw * ch) < 0.88:
+            continue
+        if not (SLIDE_PROPORTIONS[0] <= cw / max(1, ch) <= SLIDE_PROPORTIONS[1]):
+            continue
+        if float(live[y : y + ch, x : x + cw].mean()) >= 0.35:
+            continue
+        inside_s, outside_s = [], []
+        if y >= pad:
+            outside_s.append(med_img[y - pad : y, x : x + cw].ravel())
+            inside_s.append(med_img[y : y + pad, x : x + cw].ravel())
+        if h - (bh := y + ch) >= pad:
+            outside_s.append(med_img[bh : bh + pad, x : x + cw].ravel())
+            inside_s.append(med_img[bh - pad : bh, x : x + cw].ravel())
+        if x >= pad:
+            outside_s.append(med_img[y : y + ch, x - pad : x].ravel())
+            inside_s.append(med_img[y : y + ch, x : x + pad].ravel())
+        if w - (x + cw) >= pad:
+            outside_s.append(med_img[y : y + ch, x + cw : x + cw + pad].ravel())
+            inside_s.append(med_img[y : y + ch, x + cw - pad : x + cw].ravel())
+        if len(outside_s) >= 2:
+            contrast = abs(float(np.median(np.concatenate(inside_s))) - float(np.median(np.concatenate(outside_s))))
+            if contrast >= 22.0:
+                score = (cw * ch) * contrast
+                if best_static is None or score > best_static[0]:
+                    best_static = (score, (x, y, x + cw, y + ch))
+    if best_static is not None:
+        return best_static[1], None
+    return None
+
+
+def _slide_groups_box(slide: np.ndarray) -> tuple[int, int, int, int]:
+    joined = cv2.dilate(slide.astype(np.uint8), np.ones((2 * JOIN_DISTANCE + 1,) * 2, np.uint8))
+    count, labels = cv2.connectedComponents(joined)
+    sizes = np.bincount(labels[slide], minlength=count)
+    sizes[0] = 0
+    keep = sizes >= MIN_GROUP_SHARE * sizes.max()
+    ys, xs = np.nonzero(slide & keep[labels])
+    return int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
+
+
+def _grow_over_background(median: np.ndarray, live: np.ndarray,
+                          box: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
+    x0, y0, x1, y1 = box
+    h, w = median.shape
+    inside = median[y0:y1, x0:x1][~live[y0:y1, x0:x1]]
+    bg = int(np.bincount(inside.ravel(), minlength=256).argmax()) if inside.size else 255
+    looks_like_bg = (np.abs(median.astype(np.int16) - bg) <= BG_TOLERANCE) | live
+
+    def ok(line: np.ndarray) -> bool:
+        return line.size > 0 and float(line.mean()) >= BG_SHARE
+
+    grown = True
+    while grown:
+        grown = False
+        while x0 > 0 and ok(looks_like_bg[y0:y1, x0 - 1]):
+            x0 -= 1
+            grown = True
+        while x1 < w and ok(looks_like_bg[y0:y1, x1]):
+            x1 += 1
+            grown = True
+        while y0 > 0 and ok(looks_like_bg[y0 - 1, x0:x1]):
+            y0 -= 1
+            grown = True
+        while y1 < h and ok(looks_like_bg[y1, x0:x1]):
+            y1 += 1
+            grown = True
+    return x0, y0, x1, y1
+
+
+def locate_section_area(tt: TimelineTensors, orig_w: int, orig_h: int, sf0: int, sf1: int,
+                        non_static_cells: np.ndarray | None = None) -> SectionArea:
+    """Locate the slide area inside `[sf0, sf1)` directly from in-memory 640px timeline frames."""
+    orig_w, orig_h = max(1, orig_w), max(1, orig_h)
+    n_total = len(tt.frames)
+    lo = max(0, min(n_total - 1, sf0))
+    hi = max(lo + 1, min(n_total, sf1))
+    valid_indices = [idx for idx in range(lo, max(lo + 1, hi - 1)) if not tt.blank_step[idx]]
+    if not valid_indices:
+        return SectionArea((0, 0, orig_w, orig_h), "whole picture")
+
+    n_pts = min(30, len(valid_indices))
+    chosen = [valid_indices[int(i * len(valid_indices) / n_pts)] for i in range(n_pts)]
+    th, tw = tt.th, tt.tw
+
+    pix_ignore = None
+    if non_static_cells is not None and non_static_cells.any():
+        dil = cv2.dilate(non_static_cells.astype(np.uint8), np.ones((3, 3), np.uint8))
+        pix_ignore = cv2.resize(dil, (tw, th), interpolation=cv2.INTER_NEAREST) > 0
+
+    a_small: list[np.ndarray] = []
+    b_small: list[np.ndarray] = []
+    ref_bg = (np.median(tt.frames[chosen[:12]], axis=0).astype(np.uint8)
+              if pix_ignore is not None and len(chosen) >= 2 else None)
+    for idx in chosen:
+        nxt_idx = min(n_total - 1, idx + 1)
+        fa = tt.frames[idx]
+        fb = tt.frames[nxt_idx]
+        if pix_ignore is not None and ref_bg is not None:
+            fa = np.where(pix_ignore, ref_bg, fa)
+            fb = np.where(pix_ignore, ref_bg, fb)
+        a_small.append(fa)
+        b_small.append(fb)
+
+    moving = np.zeros((th, tw), np.int32)
+    for k in range(len(a_small) - 1):
+        d1 = np.abs(a_small[k].astype(np.int16) - b_small[k]) > PIXEL_DELTA
+        d2 = np.abs(b_small[k].astype(np.int16) - a_small[k + 1]) > PIXEL_DELTA
+        moving += d1 & d2
+    live = moving >= LIVE_MIN_POINTS
+    if live.any():
+        live = cv2.dilate(live.astype(np.uint8), np.ones((2 * LIVE_WIDEN + 1,) * 2, np.uint8)) > 0
+    if pix_ignore is not None:
+        live |= pix_ignore
+
+    changed = np.zeros((th, tw), bool)
+    steady_pairs: list[int] = []
+    for n, (prev, nxt) in enumerate(zip(a_small, a_small[1:])):
+        pair = np.abs(prev.astype(np.int16) - nxt) > PIXEL_DELTA
+        changed |= pair
+        if pair.mean() <= SCENE_CHANGE:
+            steady_pairs.append(n)
+    slide = changed & ~live
+
+    sx, sy = orig_w / float(tw), orig_h / float(th)
+
+    def to_orig(bx0: int, by0: int, bx1: int, by1: int) -> tuple[int, int, int, int]:
+        ox0 = 0 if bx0 <= 2 else min(orig_w - 1, int(round(bx0 * sx)))
+        oy0 = 0 if by0 <= 2 else min(orig_h - 1, int(round(by0 * sy)))
+        ox1 = orig_w if bx1 >= tw - 2 else max(ox0 + 1, min(orig_w, int(round(bx1 * sx))))
+        oy1 = orig_h if by1 >= th - 2 else max(oy0 + 1, min(orig_h, int(round(by1 * sy))))
+        return ox0, oy0, ox1, oy1
+
+    framed = _framed_slide(a_small, steady_pairs if slide.mean() >= MIN_SLIDE_SHARE else [], live)
+    if framed is not None:
+        (bx0, by0, bx1, by1), share = framed
+        box = to_orig(bx0, by0, bx1, by1)
+        how: Literal["framed", "groups", "whole picture"] = "framed"
+    elif slide.mean() >= MIN_SLIDE_SHARE:
+        bx0, by0, bx1, by1 = _slide_groups_box(slide)
+        median = np.median(np.stack(a_small), axis=0).astype(np.uint8)
+        bx0, by0, bx1, by1 = _grow_over_background(median, live, (bx0, by0, bx1, by1))
+        if (bx1 - bx0) * (by1 - by0) < MIN_FRAME_SHARE * tw * th:
+            return SectionArea((0, 0, orig_w, orig_h), "whole picture")
+        box = to_orig(bx0, by0, bx1, by1)
+        how, share = "groups", None
+    else:
+        return SectionArea((0, 0, orig_w, orig_h), "whole picture")
+
+    if non_static_cells is not None and non_static_cells.any():
+        gh, gw = non_static_cells.shape
+        gx0, gy0 = int(box[0] * gw / orig_w), int(box[1] * gh / orig_h)
+        gx1, gy1 = max(gx0 + 1, int(round(box[2] * gw / orig_w))), max(gy0 + 1, int(round(box[3] * gh / orig_h)))
+        if float(non_static_cells[gy0:gy1, gx0:gx1].mean()) >= 0.35:
+            return SectionArea((0, 0, orig_w, orig_h), "whole picture")
+
+    return SectionArea(box, how, share)
