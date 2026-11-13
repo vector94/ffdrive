@@ -15,9 +15,11 @@ from ffdrive.core.words import words_of
 from ffdrive.engines import Engines
 from ffdrive.engines.video.sections import create as create_sections
 from ffdrive.engines.video.sections.attention import (
+    CorpusIdfModel,
     compute_speech_screen_cross_attention,
     embed_texts_idf,
     scaled_dot_product_attention,
+    should_rescue_hold_by_cross_attention,
 )
 from ffdrive.engines.video.sections.builds import consolidate_spans
 from ffdrive.engines.video.sections.engine import SectionsEngine
@@ -219,3 +221,122 @@ def test_bidirectional_cross_attention_separates_spoken_topics():
     assert prof.s2v_weights[0, 0] > 0.85 and prof.s2v_weights[1, 1] > 0.85
     ctx_cos = float(np.dot(prof.span_spoken_ctx[0], prof.span_spoken_ctx[1]))
     assert ctx_cos < 0.20
+
+
+def test_dustbin_and_differential_attention_rejects_deck_header_and_off_slide_chatter():
+    deck_slides = [
+        "KUBERNETES ARCHITECTURE | Control plane API server",
+        "KUBERNETES ARCHITECTURE | Etcd quorum consensus",
+        "KUBERNETES ARCHITECTURE | Scheduler pod affinity",
+        "KUBERNETES ARCHITECTURE | Kubelet node lifecycle",
+        "KUBERNETES ARCHITECTURE | Ingress traffic splitting",
+        "KUBERNETES ARCHITECTURE | Cluster autoscaler",
+    ]
+    off_slide_speech = [
+        Sentence(10.0, 12.0, "In our Kubernetes architecture talk we will check cluster autoscaler next."),
+    ]
+    corpus = CorpusIdfModel.fit([s.text for s in off_slide_speech], deck_slides)
+    assert "kubernetes" in corpus.ubiquitous_words
+    assert "architecture" in corpus.ubiquitous_words
+
+    # Sharing only ubiquitous deck-header words ('Kubernetes architecture') routes attention to dustbin -> False
+    keep_noise, _ = should_rescue_hold_by_cross_attention(
+        10.2,
+        11.8,
+        "KUBERNETES ARCHITECTURE | Ingress traffic splitting",
+        off_slide_speech,
+        [deck_slides[3], deck_slides[5]],
+        corpus_model=corpus,
+    )
+    assert keep_noise is False
+
+    # Grounded speech matching novel slide words ('ingress traffic splitting') overcomes dustbin + neighbor baseline -> True
+    grounded_speech = [
+        Sentence(10.0, 12.0, "Here ingress traffic splitting routes canary requests safely."),
+    ]
+    corpus_g = CorpusIdfModel.fit([s.text for s in grounded_speech], deck_slides)
+    keep_good, score_good = should_rescue_hold_by_cross_attention(
+        10.2,
+        11.8,
+        "KUBERNETES ARCHITECTURE | Ingress traffic splitting",
+        grounded_speech,
+        [deck_slides[3], deck_slides[5]],
+        corpus_model=corpus_g,
+    )
+    assert keep_good is True and score_good >= 0.50
+
+
+def test_hard_cut_boundary_invariant_under_foote_self_attention(tmp_path):
+    slide_a = np.full((360, 640, 3), 248, dtype=np.uint8)
+    cv2.putText(slide_a, "STATIC OVERVIEW SLIDE", (50, 100), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (25, 25, 25), 2)
+    cv2.rectangle(slide_a, (50, 140), (580, 300), (60, 100, 190), 2)
+
+    fps = 10
+    frames: list[np.ndarray] = [slide_a] * (10 * fps)  # 0.0 - 10.0s static slide
+    # 10.0 - 25.0s: hard cut to slide with large embedded moving animation
+    rng = np.random.default_rng(7)
+    for k in range(15 * fps):
+        fr = np.full((360, 640, 3), 240, dtype=np.uint8)
+        cv2.putText(fr, "LIVE EMBEDDED SIMULATION", (40, 65), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (20, 20, 20), 2)
+        patch = rng.integers(30, 225, size=(210, 440, 3), dtype=np.uint8)
+        x_off = 80 + int(30 * np.sin(k * 0.35))
+        fr[105:315, x_off : x_off + 440] = patch
+        frames.append(fr)
+
+    vid = _encode_raw_frames(tmp_path / "hard_cut_embed.mp4", frames, fps=fps)
+    tl_frames, _, _ = decode_timeline_640(vid, 640, 360, 25.0, fps=2.0, max_dim=640)
+
+    reg_off = decode_regimes_viterbi(compute_timeline_tensors(tl_frames, fps=2.0, use_attention=False))
+    reg_on = decode_regimes_viterbi(compute_timeline_tensors(tl_frames, fps=2.0, use_attention=True))
+    assert reg_on == reg_off
+
+
+def test_inplace_build_upgrade_and_anti_sandwich_integrity(tmp_path):
+    ocr = Engines().ocr
+    fps = 10
+
+    # 1. Brief additive build at end of slide upgrades in-place (1 slide, no fragmentation)
+    base_s = np.full((360, 640, 3), 255, dtype=np.uint8)
+    cv2.putText(base_s, "PIPELINE OVERVIEW", (45, 90), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (15, 15, 15), 2)
+    cv2.putText(base_s, "1. Schema ingestion", (45, 175), cv2.FONT_HERSHEY_SIMPLEX, 0.85, (15, 15, 15), 2)
+
+    full_s = base_s.copy()
+    cv2.putText(full_s, "2. Contract validation", (45, 250), cv2.FONT_HERSHEY_SIMPLEX, 0.85, (15, 15, 15), 2)
+
+    vid_build = _encode_raw_frames(
+        tmp_path / "brief_build.mp4",
+        [base_s] * (6 * fps) + [full_s] * int(1.6 * fps),
+        fps=fps,
+    )
+    build_speech = [
+        Sentence(1.0, 5.0, "First we run schema ingestion from upstream sources."),
+        Sentence(6.0, 7.5, "Second contract validation enforces strict field types."),
+    ]
+    shown_build = list(
+        SectionsEngine(use_attention=True).capture(
+            vid_build, duration_s=7.6, work=tmp_path / "w_build", ocr=ocr,
+            progress=lambda *a: None, log=lambda *a: None, speech=build_speech,
+        ).shown
+    )
+    assert len(shown_build) == 1
+    assert "validation" in words_of(shown_build[0].text or "")
+
+    # 2. Anti-sandwich `A -> B -> A` guard: brief transient overlay/popup returning to `A` never clones `A` into 3 spans
+    popup_b = np.full((360, 640, 3), 255, dtype=np.uint8)
+    cv2.rectangle(popup_b, (60, 60), (580, 300), (30, 30, 30), -1)
+    cv2.putText(popup_b, "TRANSIENT ALERT MODAL", (95, 190), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (245, 245, 245), 2)
+
+    vid_aba = _encode_raw_frames(
+        tmp_path / "sandwich_aba.mp4",
+        [base_s] * (5 * fps) + [popup_b] * int(1.5 * fps) + [base_s] * (5 * fps),
+        fps=fps,
+    )
+    aba_speech = [Sentence(5.0, 6.5, "Look at this slide showing the transient alert modal popup.")]
+    shown_aba = list(
+        SectionsEngine(use_attention=True).capture(
+            vid_aba, duration_s=11.5, work=tmp_path / "w_aba", ocr=ocr,
+            progress=lambda *a: None, log=lambda *a: None, speech=aba_speech,
+        ).shown
+    )
+    assert len(shown_aba) == 1
+    assert "ingestion" in words_of(shown_aba[0].text or "")
