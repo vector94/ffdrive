@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 
 import psycopg
 from fastapi import Depends, FastAPI, Form, HTTPException, Query, Request, Response, UploadFile
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -40,6 +41,7 @@ from ffdrive.storage.savings import savings_report
 from ffdrive.storage.scan import scan_place, why_not_scanned
 from ffdrive.storage.tree import folder_files, place_trees
 from ffdrive.processing.versions import diff_versions, related_to, version_order
+from ffdrive.web.accounts import accounts_router, guard, unreadable_request
 from ffdrive.web.cleanup import CleanupRunner, cleanup_router
 from ffdrive.web.jobs import JobQueue, find_files
 from ffdrive.engines import Engines, configured
@@ -70,7 +72,8 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
     the passages found and why there is no answer; with no search index (engines.search_index), nothing keeps it in
     step and search answers 503. Whoever uses the app searches as `principals`, set when it starts; never from a
     request. "*" (open to everyone) is always among them. While the app runs, the clean-up marks that are due are
-    carried out every `cleanup_every_s` seconds."""
+    carried out every `cleanup_every_s` seconds. Every route but a few needs a signed-in account, and most of them
+    an admin's: the guard in web/accounts.py checks each request before its route runs."""
     principals = frozenset(principals) | {"*"}
     data_dir, out_dir = Path(data_dir).resolve(), Path(out_dir).resolve()
     engines = engines or configured()
@@ -98,7 +101,9 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
             if worker is not None:
                 worker.stop()
 
-    app = FastAPI(title="ffdrive", docs_url=None, redoc_url=None, lifespan=lifespan)
+    # The guard comes before everything else each route depends on, the routes of the routers included too.
+    app = FastAPI(title="ffdrive", docs_url=None, redoc_url=None, lifespan=lifespan, dependencies=[Depends(guard)])
+    app.state.database_url = url  # where the guard and the accounts' routes find the sessions and the accounts
     # Only this laptop's own names: a web page elsewhere could otherwise point its name at 127.0.0.1 (DNS rebinding).
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=LOCAL_NAMES)
 
@@ -121,6 +126,8 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
             cat.close()
 
     app.include_router(cleanup_router(catalogue, data_dir, engines.shrink))
+    app.include_router(accounts_router())
+    app.add_exception_handler(RequestValidationError, unreadable_request)  # never echoes what was sent
 
     @app.exception_handler(db.DatabaseUnavailable)
     def database_unavailable(request: Request, error: db.DatabaseUnavailable) -> JSONResponse:

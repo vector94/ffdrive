@@ -2,6 +2,7 @@ from fastapi.testclient import TestClient
 
 from conftest import place_with
 from fakes import speaking
+from signing_in import signed_in
 from ffdrive.storage.scan import scan_place
 from ffdrive.storage.tree import place_trees
 from ffdrive.web.app import create_app
@@ -46,7 +47,7 @@ def test_a_folders_own_files_come_largest_first_page_by_page_and_continue_where_
     assert (len(tree_names), built.tree.smaller_files) == (40, 5)
 
     app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "data" / "out", engines=speaking())
-    with TestClient(app, base_url="http://127.0.0.1") as client:
+    with signed_in(TestClient(app, base_url="http://127.0.0.1")) as client:
         first = client.get("/api/tree/files", params={"place": "Team site", "limit": 40})
         rest = client.get("/api/tree/files", params={"place": "Team site", "limit": 50, "offset": 40})
         docs = client.get("/api/tree/files", params={"place": "Team site", "path": "Docs"})
@@ -69,7 +70,7 @@ def test_api_tree_returns_nested_folder_hierarchy_for_each_scanned_place(db, sam
     empty = place_with(tmp_path / "empty")
 
     app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "data" / "out", engines=speaking())
-    with TestClient(app, base_url="http://127.0.0.1") as client:
+    with signed_in(TestClient(app, base_url="http://127.0.0.1")) as client:
         client.post("/api/scan", json={"path": str(team), "name": "Team site", "kind": "shared_site"})
         client.post("/api/scan", json={"path": str(empty), "name": "Empty share"})
         trees = {t["name"]: t for t in client.get("/api/tree").json()}

@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 from conftest import NOWHERE, place_with
 from decks import REV_A, REV_B, REV_C, make_deck, make_pdf_with_meta
 from fakes import speaking, use_engines
+from signing_in import signed_in
 from ffdrive.cli import main
 from ffdrive.engines.embeddings.hashing import HashEmbedder
 from ffdrive.engines.embeddings.interface import EmbedderUnavailable
@@ -141,7 +142,7 @@ def test_without_the_embedding_model_search_works_by_words(cat, tmp_path, os_tar
 def test_when_search_is_down_the_reply_says_how_to_start_it(db, tmp_path):
     app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "out",
                      engines=speaking(search_index=OpenSearchIndex.connect(NOWHERE)))
-    with TestClient(app, base_url="http://127.0.0.1") as client:
+    with signed_in(TestClient(app, base_url="http://127.0.0.1")) as client:
         reply = client.post("/api/search", json={"query": "launch"})
     assert reply.status_code == 503
     assert "docker compose up -d --wait opensearch" in reply.json()["detail"]
@@ -260,7 +261,7 @@ def test_documents_and_pictures_are_found_and_the_kind_filter_tells_them_apart(c
 
 
 def test_the_search_page_may_ask_for_documents_and_pictures(db, tmp_path):
-    with TestClient(create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "out", engines=speaking()),
-                    base_url="http://127.0.0.1") as client:
+    app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "out", engines=speaking())
+    with signed_in(TestClient(app, base_url="http://127.0.0.1")) as client:
         reply = client.post("/api/search", json={"query": "launch", "kinds": ["pdf", "pptx", "document", "image"]})
     assert reply.status_code == 503  # understood; search is off in this app, as no index was given

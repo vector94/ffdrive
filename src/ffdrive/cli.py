@@ -8,6 +8,7 @@ The heavy modules are imported inside the commands.
 from __future__ import annotations
 
 import argparse
+import getpass
 import hashlib
 import sys
 from pathlib import Path
@@ -24,6 +25,7 @@ from ffdrive.core.settings import load_settings
 from ffdrive.engines import Engines, configured
 
 MODEL_HELP = "speech-to-text model, such as tiny.en (default: the one ffdrive.toml sets, else the engine's own)"
+NO_ACCOUNTS = "No accounts yet: make the first admin with 'ffdrive add-user NAME --admin'"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -41,6 +43,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "app":
             return _app(args)
         catalogue = Catalogue.open(args.db)
+        if args.command == "add-user":
+            return _add_user(catalogue.connection, args.name, "admin" if args.admin else "user")
+        if args.command == "set-password":
+            return _set_password(catalogue.connection, args.name)
         if args.command == "duplicates":
             return _duplicates(catalogue)
         if args.command == "savings":
@@ -144,6 +150,14 @@ def _parser() -> argparse.ArgumentParser:
     commands.add_parser("index", help="give files processed before search their search pieces, and add search vectors "
                                       "to every piece without them (downloads the search model the first time)")
     cleanup_cli.add_parser(commands)
+    add_user = commands.add_parser("add-user", help="make an account for the app; it asks for the password twice")
+    add_user.add_argument("name", metavar="NAME")
+    add_user.add_argument("--admin", action="store_true",
+                          help="an admin, who manages the files and the accounts (default: a user, who searches, "
+                               "asks and reads)")
+    set_password = commands.add_parser("set-password", help="give an account a new password; it is signed out "
+                                                            "everywhere")
+    set_password.add_argument("name", metavar="NAME")
     app = commands.add_parser("app", help="open the app in your browser: add files, follow them, read the results")
     app.add_argument("--out", type=Path, help="folder for the packages (default: <data>/out)")
     app.add_argument("--port", type=int, default=8000)
@@ -459,18 +473,69 @@ def _index(catalogue: Catalogue, data_dir: Path) -> int:
     return 0
 
 
+def _add_user(conn, name: str, role: str) -> int:
+    """Make an account, asking for its password twice and never showing it. A name that cannot be used, or is taken,
+    is refused before the password is asked."""
+    from ffdrive.accounts import users
+
+    try:
+        name = users.clean_name(name)
+        if users.find_user(conn, name) is not None:
+            raise users.NameTaken(name)
+        user = users.add_user(conn, name, _new_password(), role)
+    except users.AccountRefused as refused:
+        print(refused, file=sys.stderr)
+        return 2
+    print(f"Added {user.name}, {'an admin' if user.role == 'admin' else 'a user'}.")
+    return 0
+
+
+def _set_password(conn, name: str) -> int:
+    """Give an account a new password, asked twice and never shown. The account is signed out everywhere."""
+    from ffdrive.accounts import sessions, users
+
+    try:
+        user = users.find_user(conn, name)
+        if user is None:
+            raise users.UnknownUser(name.strip())
+        password = _new_password()
+        with conn.transaction():
+            users.set_password(conn, user.name, password)
+            sessions.end_all(conn, user.id)
+    except users.AccountRefused as refused:
+        print(refused, file=sys.stderr)
+        return 2
+    print(f"{user.name} has a new password and is signed out everywhere.")
+    return 0
+
+
+def _new_password() -> str:
+    """A new password, typed twice without being shown. Refused as soon as it is too short, and when the two differ."""
+    from ffdrive.accounts import users
+
+    password = getpass.getpass("Password: ")
+    users.check_new_password(password)
+    if getpass.getpass("Password again: ") != password:
+        raise users.NotAccepted("the two passwords differ")
+    return password
+
+
 def _app(args: argparse.Namespace) -> int:
     import threading
     import webbrowser
 
     import uvicorn
 
+    from ffdrive.accounts.users import all_users
     from ffdrive.web.app import create_app
 
 
     url = f"http://127.0.0.1:{args.port}"
     web = create_app(data_dir=args.data, out_dir=args.out or args.data / "out", engines=_engines(args),
                      database_url=args.db, principals=frozenset(args.principal))
+    with db.connect(args.db) as conn:  # the app is of no use until someone can sign in
+        if not all_users(conn):
+            print(NO_ACCOUNTS, file=sys.stderr)
     if not args.no_browser:
         threading.Timer(1.5, webbrowser.open, (url,)).start()
     print(f"ffdrive is running at {url} (press Ctrl+C to stop)")

@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from conftest import place_with
 from decks import make_deck
 from fakes import speaking
+from signing_in import signed_in
 from ffdrive.processing.pdfs import add_pdf
 from ffdrive.storage.scan import scan_place
 from ffdrive.web.app import create_app
@@ -142,7 +143,7 @@ def test_the_own_data_count_includes_the_new_tables(cat):
 def client(db, tmp_path):
     app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "data" / "out", engines=speaking())
     with TestClient(app, base_url=LOCAL) as c:
-        yield c
+        yield signed_in(c)
 
 
 def test_health_says_how_to_start_search_when_it_is_down(client, monkeypatch):

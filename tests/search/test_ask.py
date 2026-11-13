@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from conftest import NOWHERE, place_with
 from decks import REV_B, REV_C, make_deck
 from fakes import speaking
+from signing_in import signed_in
 from ffdrive.search.ask import answer_question, question_trace
 from ffdrive.search.benchmark import run_benchmark
 from ffdrive.engines.embeddings.hashing import HashEmbedder
@@ -145,7 +146,7 @@ def test_when_ollama_is_down_passages_still_come_with_how_to_start_it(db, cat, t
     app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "out",
                      engines=speaking(embeddings=HashEmbedder(), answers=OllamaModels(url=NOWHERE),
                                       search_index=os_target))
-    with TestClient(app, base_url="http://127.0.0.1") as client:
+    with signed_in(TestClient(app, base_url="http://127.0.0.1")) as client:
         reply = client.post("/api/ask", json={"question": "What is the budget for quarter one?"})
     assert reply.status_code == 200
     body = reply.json()

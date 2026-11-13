@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import asdict
 from datetime import UTC, date, datetime, time
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -21,8 +21,10 @@ from ffdrive.cleanup.marks import Mark, Marks, describe
 from ffdrive.cleanup.propose import MarkRefused, admin_proposal, change_mark, mark_choices, refresh_proposals
 from ffdrive.cleanup.stats import cleanup_stats
 from ffdrive.core.db import DatabaseUnavailable
+from ffdrive.web.accounts import account_name
 
 Status = Literal["proposed", "approved", "done", "failed", "cancelled", "declined", "withdrawn", "restored"]
+Me = Annotated[str, Depends(account_name)]  # the admin signed in: clean-up records who did each step
 
 
 class MarkReply(BaseModel):
@@ -168,9 +170,9 @@ class CleanupStatsReply(BaseModel):
 
 def cleanup_router(catalogue: Callable[[], Iterator[Catalogue]], data_dir: Path,
                    shrink: Shrinker | None = None) -> APIRouter:
-    """The clean-up API. The page selects every proposal by default; this only does what the page asks for."""
+    """The clean-up API. The page selects every proposal by default; this only does what the page asks for. Each step
+    is recorded as the admin signed in who took it."""
     router = APIRouter(prefix="/api/cleanup")
-    me = getpass.getuser()
 
     @router.get("/stats", response_model=CleanupStatsReply)
     def stats(cat: Catalogue = Depends(catalogue)):
@@ -204,7 +206,7 @@ def cleanup_router(catalogue: Callable[[], Iterator[Catalogue]], data_dir: Path,
                 for p in found]
 
     @router.post("/marks/{mark_id}/change", response_model=MarkReply)
-    def change(mark_id: int, request: ChangeRequest, cat: Catalogue = Depends(catalogue)):
+    def change(mark_id: int, request: ChangeRequest, me: Me, cat: Catalogue = Depends(catalogue)):
         try:
             return _reply(change_mark(cat, mark_id, request.action, request.level, request.target, me,
                                       datetime.now(UTC)))
@@ -223,7 +225,7 @@ def cleanup_router(catalogue: Callable[[], Iterator[Catalogue]], data_dir: Path,
         return refresh_proposals(cat, datetime.now(UTC))._asdict()
 
     @router.post("/marks", response_model=MarkReply)
-    def mark(request: MarkRequest, cat: Catalogue = Depends(catalogue)):
+    def mark(request: MarkRequest, me: Me, cat: Catalogue = Depends(catalogue)):
         try:
             proposal = admin_proposal(cat, Path(request.path), request.action, request.level, request.target,
                                       datetime.now(UTC))
@@ -240,16 +242,16 @@ def cleanup_router(catalogue: Callable[[], Iterator[Catalogue]], data_dir: Path,
             raise HTTPException(404, f"no mark {missing.args[0]}") from None
 
     @router.post("/approve", response_model=list[MarkReply])
-    def approve_marks(request: ApproveRequest, cat: Catalogue = Depends(catalogue)):
+    def approve_marks(request: ApproveRequest, me: Me, cat: Catalogue = Depends(catalogue)):
         due = datetime.combine(request.due_on, time(0), UTC) if request.due_on else None
         return changed(lambda c, ids: approve(c, ids, me, datetime.now(UTC), due), request.ids, cat)
 
     @router.post("/decline", response_model=list[MarkReply])
-    def decline_marks(request: MarkIds, cat: Catalogue = Depends(catalogue)):
+    def decline_marks(request: MarkIds, me: Me, cat: Catalogue = Depends(catalogue)):
         return changed(lambda c, ids: decline(c, ids, me), request.ids, cat)
 
     @router.post("/cancel", response_model=list[MarkReply])
-    def cancel_marks(request: MarkIds, cat: Catalogue = Depends(catalogue)):
+    def cancel_marks(request: MarkIds, me: Me, cat: Catalogue = Depends(catalogue)):
         return changed(lambda c, ids: cancel(c, ids, me, datetime.now(UTC)), request.ids, cat)
 
     @router.get("/bin", response_model=BinReply)
@@ -268,11 +270,11 @@ def cleanup_router(catalogue: Callable[[], Iterator[Catalogue]], data_dir: Path,
             raise HTTPException(422, str(wrong)) from None
 
     @router.post("/restore", response_model=list[MarkReply])
-    def restore_marks(request: MarkIds, cat: Catalogue = Depends(catalogue)):
+    def restore_marks(request: MarkIds, me: Me, cat: Catalogue = Depends(catalogue)):
         return changed(lambda c, ids: restore(c, ids, me, datetime.now(UTC)), request.ids, cat)
 
     @router.post("/run", response_model=list[MarkReply])
-    def run(cat: Catalogue = Depends(catalogue)):
+    def run(me: Me, cat: Catalogue = Depends(catalogue)):
         try:
             return [_reply(mark) for mark in run_due(cat, data_dir, datetime.now(UTC), me, shrink=shrink)]
         except CleanupRefused as refused:

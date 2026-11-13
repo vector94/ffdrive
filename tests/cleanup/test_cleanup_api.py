@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from conftest import place_with
 from fakes import speaking
+from signing_in import signed_in
 from ffdrive.web.app import create_app
 
 LOCAL = "http://127.0.0.1"
@@ -20,9 +21,10 @@ def folders(samples, tmp_path):
     return team, home
 
 
-def app(tmp_path, every_s: float = 3600.0) -> TestClient:
-    return TestClient(create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "data" / "out",
-                                 engines=speaking(), cleanup_every_s=every_s), base_url=LOCAL)
+def app(tmp_path, every_s: float = 3600.0, name: str = "admin") -> TestClient:
+    """The app, with a browser signed in to the admin `name`."""
+    return signed_in(TestClient(create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "data" / "out",
+                                           engines=speaking(), cleanup_every_s=every_s), base_url=LOCAL), name)
 
 
 def scanned(client, folders):
@@ -202,3 +204,28 @@ def test_the_page_lists_the_bin_restores_from_it_and_sets_how_long_it_keeps_file
         assert client.get("/api/cleanup/bin").json()["files"] == []
         again = client.post("/api/cleanup/restore", json={"ids": [copy["id"]]})
         assert (again.status_code, again.json()["detail"]) == (409, f"mark {copy['id']} has nothing in the bin to restore")
+
+
+def test_each_step_taken_in_the_app_is_recorded_as_the_signed_in_admins(db, folders, tmp_path):
+    """Who did it is the account signed in, not the computer's user; the command line keeps that, having no sign-in."""
+    team, home = folders
+    with app(tmp_path, name="Ada") as client:
+        scanned(client, folders)  # ffdrive proposes deleting the copy and the empty file itself
+        proposed = {m["why"]: m for m in client.get("/api/cleanup/marks?status=proposed").json()}
+        copy, empty = proposed["copy"], proposed["empty"]
+        changed = client.post(f"/api/cleanup/marks/{copy['id']}/change", json={"action": "delete"}).json()
+        client.post("/api/cleanup/decline", json={"ids": [empty["id"]]})
+        own = client.post("/api/cleanup/marks", json={"path": str(home / "empty.txt"), "action": "delete"}).json()
+        [approved] = client.post("/api/cleanup/approve", json={"ids": [own["id"]]}).json()  # due in a week
+        client.post("/api/cleanup/cancel", json={"ids": [own["id"]]})
+        client.post("/api/cleanup/approve", json={"ids": [copy["id"]], "due_on": "2000-01-01"})
+        client.post("/api/cleanup/run")
+        client.post("/api/cleanup/restore", json={"ids": [copy["id"]]})
+        history = {mark["id"]: [(e["event"], e["by_whom"]) for e in
+                                client.get(f"/api/cleanup/marks/{mark['id']}/history").json()]
+                   for mark in (copy, empty, own)}
+    assert (changed["changed_by"], own["proposed_by"], approved["approved_by"]) == ("Ada", "Ada", "Ada")
+    assert history[copy["id"]] == [("proposed", "ffdrive"), ("changed", "Ada"), ("approved", "Ada"),
+                                   ("started", "Ada"), ("done", "Ada"), ("restored", "Ada")]
+    assert history[empty["id"]] == [("proposed", "ffdrive"), ("declined", "Ada")]
+    assert history[own["id"]] == [("proposed", "Ada"), ("approved", "Ada"), ("cancelled", "Ada")]

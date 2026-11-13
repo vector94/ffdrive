@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 
 from decks import make_deck, make_pptx
 from fakes import speaking, use_engines
+from signing_in import signed_in
 from ffdrive.engines.embeddings import embeddinggemma as gemma
 from ffdrive.cli import main
 from ffdrive.engines.embeddings.embeddinggemma import GemmaEmbedder
@@ -46,8 +47,8 @@ def finished_jobs(client, timeout=120):
 
 
 def app_with(embedder, tmp_path):
-    return TestClient(create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "out",
-                                 engines=speaking(embeddings=embedder)), base_url=LOCAL)
+    return signed_in(TestClient(create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "out",
+                                           engines=speaking(embeddings=embedder)), base_url=LOCAL))
 
 
 def test_embed_pending_writes_vectors_once_and_queues_the_pieces(cat, tmp_path):

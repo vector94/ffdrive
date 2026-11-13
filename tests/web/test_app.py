@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from conftest import place_with, unreachable
 from decks import make_bloated_pdf, make_deck, make_pdf_with_meta, make_pptx
 from fakes import speaking
+from signing_in import signed_in
 from ffdrive.core.db import connect
 from ffdrive.processing.documents import add_document
 from ffdrive.processing.library import page_picture
@@ -35,7 +36,7 @@ LOCAL = "http://127.0.0.1"  # the app answers only its own names, so its test cl
 def client(db, tmp_path):
     app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "data" / "out", engines=speaking(talk))
     with TestClient(app, base_url=LOCAL) as c:
-        yield c
+        yield signed_in(c)
 
 
 def test_every_request_closes_its_catalogue(client, monkeypatch):

@@ -1,3 +1,4 @@
+import getpass
 import subprocess
 import sys
 
@@ -6,6 +7,8 @@ import pytest
 
 from conftest import place_with, unreachable
 from decks import make_bloated_pdf, make_pptx
+from ffdrive.accounts import sessions
+from ffdrive.accounts.users import add_user, all_users, check
 from ffdrive.cli import main
 from ffdrive.core.readable import size as readable
 
@@ -310,3 +313,89 @@ def test_an_engine_that_does_not_exist_stops_the_command_line_with_the_names_the
     monkeypatch.setenv("FFDRIVE_SETTINGS", str(settings))
     assert main(["--data", str(tmp_path / "data"), "savings"]) == 2
     assert "no video engine called nope; there are: stretches" in capsys.readouterr().err
+
+
+NO_ACCOUNTS = "No accounts yet: make the first admin with 'ffdrive add-user NAME --admin'"
+
+
+def typed(monkeypatch, *answers: str) -> list[str]:
+    """getpass answers these in turn, never showing them; returns what it was asked, as it is asked."""
+    asked, replies = [], iter(answers)
+
+    def ask(prompt="Password: ", stream=None):
+        asked.append(prompt)
+        return next(replies)
+
+    monkeypatch.setattr(getpass, "getpass", ask)
+    return asked
+
+
+def test_add_user_asks_for_the_password_twice_and_never_shows_it(db, cat, monkeypatch, capsys):
+    asked = typed(monkeypatch, "correct horse", "correct horse")
+    assert main(["add-user", " Ada ", "--admin"]) == 0
+    out, err = capsys.readouterr()
+    assert len(asked) == 2 and "correct horse" not in out + err
+    assert out == "Added Ada, an admin.\n"
+    assert check(cat.connection, "Ada", "correct horse").role == "admin"
+    typed(monkeypatch, "battery staple", "battery staple")
+    assert main(["add-user", "Grace"]) == 0
+    assert capsys.readouterr().out == "Added Grace, a user.\n"
+    assert check(cat.connection, "Grace", "battery staple").role == "user"
+
+
+def test_add_user_exits_2_on_a_taken_name_a_short_password_or_two_passwords_that_differ(db, cat, monkeypatch, capsys):
+    add_user(cat.connection, "Ada", "correct horse", "admin")
+    asked = typed(monkeypatch)
+    assert main(["add-user", "Ada"]) == 2
+    assert capsys.readouterr().err == "a user called Ada already exists\n" and asked == []  # before any password
+    assert main(["add-user", "  "]) == 2
+    assert capsys.readouterr().err == "give the user a name\n" and asked == []
+    assert main(["add-user", "ffdrive", "--admin"]) == 2
+    assert capsys.readouterr().err == "the name ffdrive is kept for ffdrive itself\n" and asked == []
+    asked = typed(monkeypatch, "1234567")  # refused at once, without asking again
+    assert main(["add-user", "Grace"]) == 2
+    assert capsys.readouterr().err == "a password needs at least 8 characters\n" and len(asked) == 1
+    typed(monkeypatch, "correct horse", "correct horsf")
+    assert main(["add-user", "Grace"]) == 2
+    out, err = capsys.readouterr()
+    assert err == "the two passwords differ\n" and "correct hors" not in out + err
+    assert [user.name for user in all_users(cat.connection)] == ["Ada"]
+
+
+def test_set_password_changes_it_and_signs_the_account_out_everywhere(db, cat, monkeypatch, capsys):
+    ada = add_user(cat.connection, "Ada", "correct horse", "admin")
+    tokens = [sessions.start(cat.connection, ada.id) for _ in range(2)]
+    asked = typed(monkeypatch, "battery staple", "battery staple")
+    assert main(["set-password", "Ada"]) == 0
+    out, err = capsys.readouterr()
+    assert len(asked) == 2 and "battery staple" not in out + err
+    assert out == "Ada has a new password and is signed out everywhere.\n"
+    assert check(cat.connection, "Ada", "battery staple") == ada
+    assert check(cat.connection, "Ada", "correct horse") is None
+    assert [sessions.find(cat.connection, token) for token in tokens] == [None, None]
+
+
+def test_set_password_exits_2_for_a_name_no_one_has_a_short_password_or_two_that_differ(db, cat, monkeypatch,
+                                                                                       capsys):
+    add_user(cat.connection, "Ada", "correct horse", "admin")
+    asked = typed(monkeypatch)
+    assert main(["set-password", "Grace"]) == 2
+    assert capsys.readouterr().err == "no user called Grace\n" and asked == []
+    typed(monkeypatch, "short")
+    assert main(["set-password", "Ada"]) == 2
+    assert capsys.readouterr().err == "a password needs at least 8 characters\n"
+    typed(monkeypatch, "battery staple", "battery stapler")
+    assert main(["set-password", "Ada"]) == 2
+    assert capsys.readouterr().err == "the two passwords differ\n"
+    assert check(cat.connection, "Ada", "correct horse") is not None
+
+
+def test_the_app_says_how_to_make_the_first_admin_while_there_are_no_accounts(db, cat, tmp_path, monkeypatch, capsys):
+    import uvicorn
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: None)
+    command = ["--data", str(tmp_path / "data"), "app", "--no-browser"]
+    assert main(command) == 0
+    assert NO_ACCOUNTS in capsys.readouterr().err.splitlines()
+    add_user(cat.connection, "Ada", "correct horse", "admin")
+    assert main(command) == 0
+    assert NO_ACCOUNTS not in capsys.readouterr().err

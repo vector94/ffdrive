@@ -1,3 +1,4 @@
+import getpass
 import os
 import shutil
 import subprocess
@@ -12,6 +13,7 @@ from PIL import Image, ImageDraw
 from conftest import place_with
 from fakes import speaking
 from ffdrive.core.catalogue import Catalogue
+from ffdrive.core.db import connect
 from ffdrive.cleanup.carry import CleanupRefused, approve, cancel, decline, run_due
 from ffdrive.cleanup.groups import proposal_groups
 from ffdrive.cleanup.marks import Marks, Proposal
@@ -553,6 +555,9 @@ def test_the_command_line_proposes_then_needs_each_id_to_approve_and_carries_out
         main(["--data", data, "cleanup", "approve"])  # every id has to be given
     assert main(["--data", data, "cleanup", "approve", mark_id, "--on", "2000-01-01"]) == 0
     assert capsys.readouterr().out.splitlines()[0] == f"#{mark_id} approved, on 01 Jan 2000: delete, frees 2.6 KB"
+    with connect(db) as conn:  # no one signs in on the command line: it records the computer's user
+        approver = conn.execute("SELECT approved_by FROM cleanup_marks WHERE id = %s", (int(mark_id),)).fetchone()
+    assert approver == (getpass.getuser(),)
     assert main(["--data", data, "cleanup", "run"]) == 0
     assert capsys.readouterr().out.splitlines()[0] == f"#{mark_id} done: delete, frees 2.6 KB"
     assert not (home / "Roadmap (1).pdf").exists()

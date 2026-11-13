@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from conftest import place_with
 from fakes import speaking
+from signing_in import signed_in
 from ffdrive.processing.library import delete_results
 from ffdrive.core.models import Sentence
 from ffdrive.processing.pdfs import add_pdf
@@ -107,7 +108,7 @@ def test_deleting_a_recording_deletes_its_log(cat, tmp_path, samples, kick_off):
 
 def test_the_app_serves_the_latest_run_and_an_empty_one_for_older_recordings(db, cat, tmp_path, kick_off):
     app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "out", engines=speaking(fake_transcriber))
-    with TestClient(app, base_url=LOCAL) as client:
+    with signed_in(TestClient(app, base_url=LOCAL)) as client:
         entries = client.get(f"/api/items/{kick_off}/log").json()
         missing = client.get("/api/items/999999/log")
         cat.connection.execute("DELETE FROM process_log WHERE content_id = %s", (kick_off,))  # processed before the log
@@ -132,7 +133,7 @@ def test_a_partly_read_slide_is_flagged_in_the_log_the_document_and_the_library(
     [flag] = [e for e in cat.last_run_log(rec) if e.event == "partly read"]
     assert flag.message.startswith('00:52–01:00 slide') and "62% of what is drawn on it is not in its text" in flag.message
     app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "out", engines=speaking(fake_transcriber))
-    with TestClient(app, base_url=LOCAL) as client:
+    with signed_in(TestClient(app, base_url=LOCAL)) as client:
         shown = [s["slide"] for s in client.get(f"/api/items/{rec}").json()["sections"] if s["slide"]]
         row = next(item for item in client.get("/api/items").json() if item["id"] == rec)
     questions = next(slide for slide in shown if slide["source"] == {"picture": True})

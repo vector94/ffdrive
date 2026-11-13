@@ -4,6 +4,7 @@
 2. An engine imports only core (never the catalogue or the database), the families' interfaces, and its own folder.
 3. Outside engines/, code imports only the loader and the interfaces, never an engine's own folder.
 4. Nothing imports web or cli, except cli starting the app.
+5. accounts imports only core.
 """
 import ast
 import subprocess
@@ -99,6 +100,11 @@ def test_nothing_imports_web_or_cli_but_cli_starting_the_app():
             return not _under(imported, "ffdrive.cli") or module == "ffdrive.cli"
         return not (_under(imported, "ffdrive.web") or imported == "ffdrive.cli")
     assert _breaches(allowed) == []
+
+
+def test_accounts_import_only_core():
+    assert _breaches(lambda module, imported: not _under(module, "ffdrive.accounts")
+                     or _under(imported, "ffdrive.core") or _under(imported, "ffdrive.accounts")) == []
 
 
 def test_importing_the_command_line_loads_no_heavy_library():

@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from conftest import place_with
 from fakes import speaking
+from signing_in import signed_in
 from ffdrive.core import db as database
 from ffdrive.core.catalogue import APP_PLACE, Catalogue
 from ffdrive.processing.pdfs import add_pdf
@@ -26,7 +27,7 @@ SCHEMA = Path(__file__).parents[2] / "ui" / "openapi.json"
 def client(db, tmp_path):
     app = create_app(data_dir=tmp_path / "data", out_dir=tmp_path / "data" / "out", engines=speaking())
     with TestClient(app, base_url=LOCAL) as c:
-        yield c
+        yield signed_in(c)
 
 
 def another_pdf(path: Path) -> Path:
