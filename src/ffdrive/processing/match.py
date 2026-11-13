@@ -61,7 +61,9 @@ def find_or_add_slide(catalogue: Catalogue, recording_id: int, image_bgr: np.nda
         hit = MatchResult(slide_id, True, f"{origin}, {why}", distance, similarity)
         if why == "words wavered, pictures nearly identical":
             stored_p = slide.image_path if (slide.image_path and slide.image_path.exists()) else pic_getter()
-            diff_s = _bt_diff_share(image_bgr, stored_p, bt_tolerant=slide.page_number is not None)
+            diff_s = _bt_diff_share(
+                image_bgr, stored_p, bt_tolerant=slide.page_number is not None, color_sensitive=slide.page_number is None
+            )
             if slide.page_number is not None:
                 if best_deck_waver is None or diff_s < best_deck_waver[0]:
                     best_deck_waver = (diff_s, slide_id, hit)
@@ -141,6 +143,8 @@ def _slide_texts(slide: SlideRecord) -> tuple[str, ...]:
 def _why_same(image_bgr: np.ndarray, text: str, slide: SlideRecord, distance: int, *,
               stored_getter=None) -> str | None:
     """What shows the picture is this slide, or None when it is not."""
+    if slide.page_number is None and _recording_slides_visually_conflict(image_bgr, slide.image_path):
+        return None
     a_norm = _norm_math(text)
     b_texts = _slide_texts(slide)
     if any(same_words(a_norm, b_norm) is True for b_norm in b_texts):
@@ -149,7 +153,7 @@ def _why_same(image_bgr: np.ndarray, text: str, slide: SlideRecord, distance: in
         return "few words, close fingerprint" if distance <= SURE_DISTANCE else None
     if any(not numbers_conflict(a_norm, b_norm) for b_norm in b_texts):
         if slide.image_path is not None and slide.image_path.exists():
-            if _nearly_identical(image_bgr, slide.image_path):
+            if _nearly_identical(image_bgr, slide.image_path, color_sensitive=slide.page_number is None):
                 return "words wavered, pictures nearly identical"  # the reading wavered; the pictures decide
         elif stored_getter is not None and max(len(words_of(a_norm)), len(words_of(b_texts[0]))) >= 3:
             if _nearly_identical(image_bgr, stored_getter(), bt_tolerant=True):
@@ -157,8 +161,47 @@ def _why_same(image_bgr: np.ndarray, text: str, slide: SlideRecord, distance: in
     return None
 
 
-def _bt_diff_share(image_bgr: np.ndarray, stored: Path | None, *, bt_tolerant: bool = False) -> float:
-    """Share of pixels differing by more than `PIXEL_DELTA` (with optional 3x3 Birchfield-Tomasi subpixel tolerance)."""
+def _bt_3ch_map(a_bgr: np.ndarray, b_bgr: np.ndarray, k3: np.ndarray) -> np.ndarray:
+    """3-channel max Birchfield-Tomasi subpixel dissimilarity map (`uint8`)."""
+    dab = cv2.max(cv2.subtract(a_bgr, cv2.dilate(b_bgr, k3)), cv2.subtract(cv2.erode(b_bgr, k3), a_bgr))
+    dba = cv2.max(cv2.subtract(b_bgr, cv2.dilate(a_bgr, k3)), cv2.subtract(cv2.erode(a_bgr, k3), b_bgr))
+    both = cv2.max(dab, dba)
+    return both if both.ndim == 2 else np.max(both, axis=2)
+
+
+def _recording_slides_visually_conflict(image_bgr: np.ndarray, stored: Path | None) -> bool:
+    """Whether two recording snapshots (`page_number is None`) show different spotlighted regions or drawn cards."""
+    if stored is None or not stored.exists() or image_bgr is None or image_bgr.size == 0:
+        return False
+    other = cv2.imread(str(stored), cv2.IMREAD_COLOR)
+    if other is None or other.size == 0:
+        return False
+    a = cv2.resize(image_bgr, (320, 180), interpolation=cv2.INTER_AREA)
+    b = cv2.resize(other, (320, 180), interpolation=cv2.INTER_AREA)
+    k3 = np.ones((3, 3), np.uint8)
+    va = np.max(a, axis=2)
+    vb = np.max(b, axis=2)
+    gain_a = cv2.subtract(va, cv2.dilate(vb, k3)) > 26
+    gain_b = cv2.subtract(vb, cv2.dilate(va, k3)) > 26
+    ga_s = float(gain_a.mean())
+    gb_s = float(gain_b.mean())
+    if ga_s >= 0.012 and gb_s >= 0.012:
+        ya, xa = np.nonzero(gain_a)
+        yb, xb = np.nonzero(gain_b)
+        shift = float(np.hypot(xa.mean() / 320.0 - xb.mean() / 320.0, ya.mean() / 180.0 - yb.mean() / 180.0))
+        if shift >= 0.11:
+            return True
+    delta = 22 if min(float(np.median(va)), float(np.median(vb))) < 85.0 else 34
+    bt_s = float((_bt_3ch_map(a, b, k3) > delta).mean())
+    if bt_s >= 0.10:
+        return True
+    return bt_s >= 0.038 and max(ga_s, gb_s) >= 3.0 * max(0.002, min(ga_s, gb_s))
+
+
+def _bt_diff_share(
+    image_bgr: np.ndarray, stored: Path | None, *, bt_tolerant: bool = False, color_sensitive: bool = False
+) -> float:
+    """Share of pixels differing by more than `PIXEL_DELTA` (with optional 3x3 subpixel tolerance and BGR chroma)."""
     if stored is None or not stored.exists() or image_bgr.size == 0:
         return 1.0
     other = cv2.imread(str(stored), cv2.IMREAD_COLOR)
@@ -167,6 +210,12 @@ def _bt_diff_share(image_bgr: np.ndarray, stored: Path | None, *, bt_tolerant: b
     resized = other.shape != image_bgr.shape
     if resized:
         other = cv2.resize(other, (image_bgr.shape[1], image_bgr.shape[0]), interpolation=cv2.INTER_AREA)
+    if color_sensitive and image_bgr.ndim == 3 and other.ndim == 3:
+        med = min(float(np.median(image_bgr)), float(np.median(other)))
+        delta = 24 if med < 75.0 else PIXEL_DELTA
+        if not bt_tolerant and not resized:
+            return float((np.max(cv2.absdiff(image_bgr, other), axis=2) > delta).mean())
+        return float((_bt_3ch_map(image_bgr, other, np.ones((3, 3), np.uint8)) > delta).mean())
     a = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2GRAY)
     b = cv2.cvtColor(other, cv2.COLOR_BGR2GRAY)
     if not bt_tolerant and not resized:
@@ -178,10 +227,16 @@ def _bt_diff_share(image_bgr: np.ndarray, stored: Path | None, *, bt_tolerant: b
     return float((np.maximum(d_ab, d_ba) > PIXEL_DELTA).mean())
 
 
-def _nearly_identical(image_bgr: np.ndarray, stored: Path | None, *,
-                      max_diff_share: float = NEARLY_IDENTICAL, bt_tolerant: bool = False) -> bool:
+def _nearly_identical(
+    image_bgr: np.ndarray,
+    stored: Path | None,
+    *,
+    max_diff_share: float = NEARLY_IDENTICAL,
+    bt_tolerant: bool = False,
+    color_sensitive: bool = False,
+) -> bool:
     """Whether a picture is the stored picture of a slide up to a few pixels such as the mouse pointer."""
-    return _bt_diff_share(image_bgr, stored, bt_tolerant=bt_tolerant) < max_diff_share
+    return _bt_diff_share(image_bgr, stored, bt_tolerant=bt_tolerant, color_sensitive=color_sensitive) < max_diff_share
 
 
 def _rootsift_features(image_bgr: np.ndarray) -> tuple[tuple[int, int], np.ndarray | None, np.ndarray | None]:
@@ -284,8 +339,8 @@ def _subset_of_deck_page(warped_bgr: np.ndarray, stored: Path, fov_mask: np.ndar
     return not diff_ba.any() or float((~drawn_a)[diff_ba].mean()) >= 0.95
 
 
-def _valid_projected_quad(H: np.ndarray, sw: int, sh: int, fw: int, fh: int) -> tuple[np.ndarray, float] | None:
-    """Return `(Hn, oriented_area)` when `H` is orientation-preserving, non-wrapping, sane in aspect, and inside the frame."""
+def _valid_projected_quad(H: np.ndarray, sw: int, sh: int, fw: int, fh: int) -> tuple[np.ndarray, float, float] | None:
+    """Return `(Hn, oriented_area, vis_area)` when `H` is orientation-preserving, non-wrapping, sane in aspect, and inside the frame."""
     if abs(float(H[2, 2])) < 1e-6:
         return None
     Hn = H / float(H[2, 2])
@@ -318,7 +373,7 @@ def _valid_projected_quad(H: np.ndarray, sw: int, sh: int, fw: int, fh: int) -> 
     vis_area, _ = cv2.intersectConvexConvex(proj, frame_quad)
     if float(vis_area) < 0.75 * oriented_area:
         return None
-    return Hn, oriented_area
+    return Hn, oriented_area, float(vis_area)
 
 
 @dataclass(frozen=True)
@@ -415,6 +470,7 @@ def _match_geometrically(catalogue: Catalogue, image_bgr: np.ndarray, text: str,
         return None
     matcher = cv2.BFMatcher(cv2.NORM_L2)
     reader = ocr or configured().ocr
+    frame_edges: np.ndarray | None = None
 
     best_hit: tuple[int, float, int, MatchResult] | None = None
     for _, _, slide_id in shortlist[:10]:
@@ -444,16 +500,30 @@ def _match_geometrically(catalogue: Catalogue, image_bgr: np.ndarray, text: str,
         quad_ok = _valid_projected_quad(H, sw, sh, fw, fh)
         if quad_ok is None:
             continue
-        Hn, oriented_area = quad_ok
+        Hn, oriented_area, vis_area = quad_ok
+        if slide.page_number is None:
+            if not (0.80 * fw * fh <= oriented_area <= 1.25 * fw * fh) or vis_area < 0.82 * fw * fh:
+                continue
+            if frame_edges is None:
+                fg_map = np.max(image_bgr, axis=2) if image_bgr.ndim == 3 else image_bgr
+                frame_edges = cv2.Canny(fg_map, 35, 105) > 0
+            n_fe = int(frame_edges.sum())
+            if n_fe >= 200:
+                proj_mask = cv2.warpPerspective(np.ones((sh, sw), np.uint8), Hn, (fw, fh), flags=cv2.INTER_NEAREST)
+                proj_safe = cv2.dilate(proj_mask, np.ones((5, 5), np.uint8)) > 0
+                if int((frame_edges & ~proj_safe).sum()) >= max(120, int(0.06 * n_fe)):
+                    continue
         try:
             H_inv = np.linalg.inv(Hn)
         except np.linalg.LinAlgError:
             continue
         warped = cv2.warpPerspective(image_bgr, H_inv, (sw, sh), flags=cv2.INTER_LINEAR,
                                      borderMode=cv2.BORDER_REPLICATE)
+        if slide.page_number is None and _recording_slides_visually_conflict(warped, pic_path):
+            continue
         fov = cv2.warpPerspective(np.ones((fh, fw), np.uint8), H_inv, (sw, sh), flags=cv2.INTER_NEAREST) > 0
         warped_dist = hamming(phash_of(warped), slide.phash)
-        diff_share = _bt_diff_share(warped, pic_path, bt_tolerant=True)
+        diff_share = _bt_diff_share(warped, pic_path, bt_tolerant=True, color_sensitive=slide.page_number is None)
         b_texts = list(_slide_texts(slide))
         if any(same_words(_norm_math(text), bt) is True for bt in b_texts):
             cand_texts = [text]

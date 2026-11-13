@@ -179,10 +179,10 @@ def monotonic_edge_inclusion(earlier_bgr: np.ndarray, later_bgr: np.ndarray,
 
 
 def split_static_by_structural_edges(frames, blank_step: np.ndarray,
-                                     f0: int, f1: int) -> list[tuple[int, int]]:
+                                     f0: int, f1: int, *, fps: float = 2.0) -> list[tuple[int, int]]:
     """Split a static section at the exact transition step where outer meeting or window chrome switches layout."""
     n_len = f1 - f0
-    if n_len < 24:
+    if n_len < max(8, int(round(12.0 * fps))):
         return [(f0, f1)]
     nb = ~blank_step[f0:f1]
     small = np.empty((n_len, 18, 32), dtype=np.float32)
@@ -194,10 +194,12 @@ def split_static_by_structural_edges(frames, blank_step: np.ndarray,
     sm_mask = np.zeros((18, 32), dtype=bool)
     sm_mask[:3, :] = sm_mask[-3:, :] = sm_mask[:, :4] = sm_mask[:, -4:] = True
 
-    win = 10
+    win = max(4, int(round(5.0 * fps)))
+    min_nb = max(3, int(round(3.5 * fps)))
+    min_sep = max(4, int(round(6.0 * fps)))
     scores = np.zeros(n_len, dtype=np.float32)
     for t in range(win, n_len - win):
-        if int(nb[t - win : t].sum()) >= 7 and int(nb[t : t + win].sum()) >= 7:
+        if int(nb[t - win : t].sum()) >= min_nb and int(nb[t : t + win].sum()) >= min_nb:
             before = small[t - win : t][nb[t - win : t]][:, sm_mask]
             after = small[t : t + win][nb[t : t + win]][:, sm_mask]
             vb = np.median(before, axis=0)
@@ -211,7 +213,7 @@ def split_static_by_structural_edges(frames, blank_step: np.ndarray,
 
     cuts = [0]
     for t in range(win, n_len - win):
-        if scores[t] <= 0.0 or t - cuts[-1] < 12:
+        if scores[t] <= 0.0 or t - cuts[-1] < min_sep:
             continue
         lo, hi = max(win, t - win), min(n_len - win, t + win + 1)
         if scores[t] >= float(scores[lo:hi].max()):
@@ -410,8 +412,8 @@ def _framed_slide(pictures: list[np.ndarray], steady_pairs: list[int],
     return None
 
 
-def _slide_groups_box(slide: np.ndarray) -> tuple[int, int, int, int]:
-    joined = cv2.dilate(slide.astype(np.uint8), np.ones((2 * JOIN_DISTANCE + 1,) * 2, np.uint8))
+def _slide_groups_box(slide: np.ndarray, join_dist: int = JOIN_DISTANCE, px_scale: float = 1.0) -> tuple[int, int, int, int]:
+    joined = cv2.dilate(slide.astype(np.uint8), np.ones((2 * join_dist + 1,) * 2, np.uint8))
     count, labels = cv2.connectedComponents(joined)
     sizes = np.bincount(labels[slide], minlength=count)
     sizes[0] = 0
@@ -420,14 +422,18 @@ def _slide_groups_box(slide: np.ndarray) -> tuple[int, int, int, int]:
     mx0, my0, mx1, my1 = int(xs_m.min()), int(ys_m.min()), int(xs_m.max()) + 1, int(ys_m.max()) + 1
 
     keep = sizes >= MIN_GROUP_SHARE * sizes.max()
+    min_cluster_px = max(8, int(round(16 * px_scale * px_scale)))
+    tol_x = max(10, int(round(20 * px_scale)))
+    tol_y = max(8, int(round(16 * px_scale)))
+    tol_gap = max(16, int(round(32 * px_scale)))
     # Also retain smaller synchronized title/footer/edge text clusters aligned with the main slide span
     for k in range(1, count):
-        if keep[k] or sizes[k] < 16:
+        if keep[k] or sizes[k] < min_cluster_px:
             continue
         yk, xk = np.nonzero(slide & (labels == k))
         kx0, ky0, kx1, ky1 = int(xk.min()), int(yk.min()), int(xk.max()) + 1, int(yk.max()) + 1
-        x_aligned = kx0 >= mx0 - 20 and kx1 <= mx1 + 20
-        y_aligned = ky0 >= my0 - 16 and ky1 <= my1 + 16 and min(abs(kx0 - mx1), abs(mx0 - kx1)) <= 32
+        x_aligned = kx0 >= mx0 - tol_x and kx1 <= mx1 + tol_x
+        y_aligned = ky0 >= my0 - tol_y and ky1 <= my1 + tol_y and min(abs(kx0 - mx1), abs(mx0 - kx1)) <= tol_gap
         if x_aligned or y_aligned:
             keep[k] = True
 
@@ -628,6 +634,9 @@ def locate_section_area(tt: TimelineTensors, orig_w: int, orig_h: int, sf0: int,
         a_small.append(fa)
         b_small.append(fb)
 
+    px_scale = max(0.5, tw / 640.0)
+    live_widen = max(4, int(round(LIVE_WIDEN * px_scale)))
+    join_dist = max(5, int(round(JOIN_DISTANCE * px_scale)))
     moving = np.zeros((th, tw), np.int32)
     for k in range(len(a_small)):
         d_short = _max_ch_diff(a_small[k], b_small[k]) > PIXEL_DELTA
@@ -635,7 +644,7 @@ def locate_section_area(tt: TimelineTensors, orig_w: int, orig_h: int, sf0: int,
             moving += d_short
     live = moving >= max(LIVE_MIN_POINTS, int(round(0.18 * len(a_small))))
     if live.any():
-        live = cv2.dilate(live.astype(np.uint8), np.ones((2 * LIVE_WIDEN + 1,) * 2, np.uint8)) > 0
+        live = cv2.dilate(live.astype(np.uint8), np.ones((2 * live_widen + 1,) * 2, np.uint8)) > 0
     if pix_ignore is not None:
         live |= pix_ignore
 
@@ -667,7 +676,7 @@ def locate_section_area(tt: TimelineTensors, orig_w: int, orig_h: int, sf0: int,
         box = to_orig(bx0, by0, bx1, by1)
         how: Literal["framed", "groups", "whole picture"] = "framed"
     elif slide.mean() >= MIN_SLIDE_SHARE:
-        bx0, by0, bx1, by1 = _slide_groups_box(slide)
+        bx0, by0, bx1, by1 = _slide_groups_box(slide, join_dist, px_scale)
         bx0, by0, bx1, by1 = _grow_over_background(med_bgr, live, (bx0, by0, bx1, by1))
         bx0, by0, bx1, by1 = _refine_slide_box_outward(med_bgr, slide, live, (bx0, by0, bx1, by1), sx, sy)
         bw, bh = bx1 - bx0, by1 - by0

@@ -14,8 +14,6 @@ import numpy as np
 
 from ffdrive.engines.video.sections.area import focus_sharpness, phash_int
 from ffdrive.engines.video.sections.session import (
-    TIMELINE_FPS,
-    TIMELINE_STEP_S,
     VideoSession,
     cells_differ,
     refine_boundary_pts,
@@ -111,7 +109,7 @@ def select_sharpest_timestamp(tt: TimelineTensors, st_s: float, seen_s: float, e
     n_f = len(tt.frames)
     has_pre = len(tt.focus_scores) == n_f
     for ct in cand_ts:
-        fi = max(0, min(n_f - 1, int(round(ct * TIMELINE_FPS))))
+        fi = max(0, min(n_f - 1, int(round(ct * tt.fps))))
         foc = float(tt.focus_scores[fi]) if has_pre else focus_sharpness(tt.frames[fi])
         if foc >= best_focus * 0.97:
             best_focus = max(best_focus, foc)
@@ -126,9 +124,10 @@ def is_continuous_interaction_gap(tt: TimelineTensors, gap_start_s: float, gap_e
     if dur < 2.2:
         return False
     m_steps = tt.cell_score.shape[0]
-    s0 = max(0, min(m_steps - 1, int(math.floor(gap_start_s * TIMELINE_FPS))))
-    s1 = max(s0 + 1, min(m_steps, int(math.ceil(gap_end_s * TIMELINE_FPS))))
-    if s1 - s0 < 4:
+    s0 = max(0, min(m_steps - 1, int(math.floor(gap_start_s * tt.fps))))
+    s1 = max(s0 + 1, min(m_steps, int(math.ceil(gap_end_s * tt.fps))))
+    min_gap_steps = max(2, int(round(2.0 * tt.fps)))
+    if s1 - s0 < min_gap_steps:
         return False
 
     k3 = np.ones((3, 3), np.uint8)
@@ -150,20 +149,77 @@ def is_continuous_interaction_gap(tt: TimelineTensors, gap_start_s: float, gap_e
         else:
             cur_consec = 0
 
-    return max_consec >= 4 or (dur >= 12.0 and non_cut_active >= 8 and max_consec >= 3)
+    c_hi = max(2, int(round(2.0 * tt.fps)))
+    c_lo = max(2, int(round(1.5 * tt.fps)))
+    act_12s = max(4, int(round(4.0 * tt.fps)))
+    return max_consec >= c_hi or (dur >= 12.0 and non_cut_active >= act_12s and max_consec >= c_lo)
+
+
+def blinking_cursor_mask(tt: TimelineTensors, f0: int, f1: int, outside_crop: np.ndarray) -> np.ndarray:
+    """Detect localized (<= 1.5% grid) periodic `A -> B -> A` blinking cursors without masking non-repeating scrubs."""
+    gh, gw = outside_crop.shape
+    s_hi = min(len(tt.cell_max), max(f0, f1 - 1))
+    if s_hi - f0 < 4:
+        return np.zeros((gh, gw), dtype=bool)
+    valid_canvas = ~(outside_crop | tt.caption_band_mask)
+    cand = ((tt.cell_max[f0:s_hi] > tt.px_delta).sum(axis=0) >= 3) & valid_canvas
+    if not cand.any():
+        return np.zeros((gh, gw), dtype=bool)
+
+    max_step_cells = max(24, int(0.025 * gh * gw))
+    frame_cache: dict[int, np.ndarray] = {}
+
+    def _get_fr(idx: int) -> np.ndarray:
+        fr = frame_cache.get(idx)
+        if fr is None:
+            if len(frame_cache) >= 6:
+                frame_cache.pop(next(iter(frame_cache)))
+            fr = tt.frames[idx]
+            frame_cache[idx] = fr
+        return fr
+
+    returns = np.zeros((gh, gw), dtype=np.int32)
+    cand_ys, cand_xs = np.nonzero(cand)
+    for s in range(f0 + 1, s_hi):
+        step_chg = tt.cell_max[s] > tt.px_delta
+        if not bool(step_chg[cand].any()):
+            continue
+        if int((step_chg & valid_canvas).sum()) > max_step_cells:
+            continue
+        fi = s + 1
+        f_now = _get_fr(fi)
+        f_p2 = _get_fr(fi - 2)
+        f_p3 = _get_fr(fi - 3) if fi - 3 >= f0 else None
+        for cy, cx in zip(cand_ys.tolist(), cand_xs.tolist()):
+            if not step_chg[cy, cx]:
+                continue
+            y0, x0 = cy * 8, cx * 8
+            p_now = f_now[y0 : y0 + 8, x0 : x0 + 8]
+            if int(np.max(cv2.absdiff(p_now, f_p2[y0 : y0 + 8, x0 : x0 + 8]))) <= 12 or (
+                f_p3 is not None and int(np.max(cv2.absdiff(p_now, f_p3[y0 : y0 + 8, x0 : x0 + 8]))) <= 12
+            ):
+                returns[cy, cx] += 1
+
+    blinking = returns >= 2
+    n_blink = int(blinking.sum())
+    if n_blink == 0 or n_blink > max(24, int(0.015 * gh * gw)):
+        return np.zeros((gh, gw), dtype=bool)
+    return cv2.dilate(blinking.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
 
 
 def extract_settled_stretches(session: VideoSession, tt: TimelineTensors, f0: int, f1: int,
                               r_start_s: float, r_end_s: float, outside_crop: np.ndarray,
                               min_stretch_s: float) -> list[tuple[float, float, float]]:
     """Find stretches `(start_s, end_s, last_seen_s)` inside `[f0, f1)` where the unmasked slide stays still."""
-    min_steps = max(2, int(round(min_stretch_s / TIMELINE_STEP_S)))
+    step_s = tt.step_s
+    min_steps = max(2, int(round(min_stretch_s / step_s)))
+    eff_outside = outside_crop | blinking_cursor_mask(tt, f0, f1, outside_crop)
 
     def joint_mask(fa: int, fb: int) -> np.ndarray:
         oa = tt.overlay_mask[min(len(tt.overlay_mask) - 1, fa)]
         ob = tt.overlay_mask[min(len(tt.overlay_mask) - 1, fb)]
         osc_u = cv2.dilate((oa | ob | tt.caption_band_mask).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
-        return outside_crop | osc_u
+        return eff_outside | osc_u
 
     ref_idx = f0
     ref_seen_idx = f0
@@ -173,11 +229,11 @@ def extract_settled_stretches(session: VideoSession, tt: TimelineTensors, f0: in
     stretches: list[tuple[float, float, float]] = []
 
     def prev_end_before(cut_s: float, exit_m: np.ndarray) -> float:
-        if cut_s - (ref_seen_idx * TIMELINE_STEP_S) > 1.5:
-            exit_coarse = (ref_seen_idx + 1) * TIMELINE_STEP_S
+        if cut_s - (ref_seen_idx * step_s) > 1.5:
+            exit_coarse = (ref_seen_idx + 1) * step_s
             refined = refine_boundary_pts(
                 session, exit_coarse, exit_m, tt.tw, tt.th, tt.thresh,
-                direction="exit", px_delta=tt.px_delta, max_end_s=r_end_s,
+                direction="exit", px_delta=tt.px_delta, max_end_s=r_end_s, step_s=step_s,
             )
             return max(cur_start_s, min(cut_s, refined))
         return cut_s
@@ -186,11 +242,11 @@ def extract_settled_stretches(session: VideoSession, tt: TimelineTensors, f0: in
         nonlocal cur_start_s, ref_idx, ref_seen_idx
         cut_m = joint_mask(ref_idx, c_idx)
         raw_cut = refine_boundary_pts(
-            session, c_idx * TIMELINE_STEP_S, cut_m, tt.tw, tt.th, tt.thresh,
-            px_delta=tt.px_delta, max_end_s=r_end_s,
+            session, c_idx * step_s, cut_m, tt.tw, tt.th, tt.thresh,
+            px_delta=tt.px_delta, max_end_s=r_end_s, step_s=step_s,
         )
         cut_s = max(cur_start_s, min(r_end_s, raw_cut))
-        stretches.append((cur_start_s, prev_end_before(cut_s, cut_m), ref_seen_idx * TIMELINE_STEP_S))
+        stretches.append((cur_start_s, prev_end_before(cut_s, cut_m), ref_seen_idx * step_s))
         cur_start_s = cut_s
         ref_idx, ref_seen_idx = c_idx, c_seen
 
@@ -216,34 +272,34 @@ def extract_settled_stretches(session: VideoSession, tt: TimelineTensors, f0: in
                 confirm_cut(cand_idx, cand_seen_idx)
                 cand_idx = None
 
-    if cand_idx is not None and (r_end_s - cand_idx * TIMELINE_STEP_S) >= min_stretch_s - 0.25:
+    if cand_idx is not None and (r_end_s - cand_idx * step_s) >= min_stretch_s - 0.25:
         confirm_cut(cand_idx, cand_seen_idx)
 
     final_end = r_end_s
-    if r_end_s - (ref_seen_idx * TIMELINE_STEP_S) >= 2.2 and is_continuous_interaction_gap(
-        tt, ref_seen_idx * TIMELINE_STEP_S, r_end_s, outside_crop
-    ):
+    if r_end_s - (ref_seen_idx * step_s) >= 2.2:
         final_end = prev_end_before(r_end_s, joint_mask(ref_idx, min(max(f0, f1 - 1), ref_seen_idx + 1)))
-    stretches.append((cur_start_s, final_end, ref_seen_idx * TIMELINE_STEP_S))
+    stretches.append((cur_start_s, final_end, ref_seen_idx * step_s))
     return stretches
 
 
 def recover_gap_subholds(session: VideoSession, tt: TimelineTensors, gap_start_s: float, gap_end_s: float,
                          outside_crop: np.ndarray, min_hold_s: float = 2.0) -> list[tuple[float, float, float]]:
     """Recover settled intermediate holds (`>= min_hold_s`) inside a multi-click gap between longer stretches."""
-    min_steps = max(4, int(round(min_hold_s / TIMELINE_STEP_S)))
+    step_s = tt.step_s
+    min_steps = max(2, int(round(min_hold_s / step_s)))
     n_frames = len(tt.frames)
-    s0 = max(0, min(n_frames - 1, int(math.ceil(gap_start_s * TIMELINE_FPS))))
-    s1 = max(s0, min(n_frames, int(math.floor(gap_end_s * TIMELINE_FPS)) + 1))
+    s0 = max(0, min(n_frames - 1, int(math.ceil(gap_start_s * tt.fps))))
+    s1 = max(s0, min(n_frames, int(math.floor(gap_end_s * tt.fps)) + 1))
     if s1 - s0 < min_steps:
         return []
 
     k3 = np.ones((3, 3), np.uint8)
+    eff_outside = outside_crop | blinking_cursor_mask(tt, s0, s1, outside_crop)
 
     def jmask(fa: int, fb: int) -> np.ndarray:
         oa = tt.overlay_mask[min(len(tt.overlay_mask) - 1, fa)]
         ob = tt.overlay_mask[min(len(tt.overlay_mask) - 1, fb)]
-        return outside_crop | (cv2.dilate((oa | ob | tt.caption_band_mask).astype(np.uint8), k3) > 0)
+        return eff_outside | (cv2.dilate((oa | ob | tt.caption_band_mask).astype(np.uint8), k3) > 0)
 
     holds: list[tuple[int, int]] = []
     run_start = s0
@@ -258,13 +314,13 @@ def recover_gap_subholds(session: VideoSession, tt: TimelineTensors, gap_start_s
     out: list[tuple[float, float, float]] = []
     for h0, h1 in holds:
         hs = (gap_start_s if h0 == s0 else max(gap_start_s, refine_boundary_pts(
-            session, h0 * TIMELINE_STEP_S, jmask(max(0, h0 - 1), h0), tt.tw, tt.th, tt.thresh,
-            px_delta=tt.px_delta, max_end_s=gap_end_s,
+            session, h0 * step_s, jmask(max(0, h0 - 1), h0), tt.tw, tt.th, tt.thresh,
+            px_delta=tt.px_delta, max_end_s=gap_end_s, step_s=step_s,
         )))
         he = (gap_end_s if h1 == s1 - 1 else min(gap_end_s, refine_boundary_pts(
-            session, (h1 + 1) * TIMELINE_STEP_S, jmask(h1, min(n_frames - 1, h1 + 1)), tt.tw, tt.th, tt.thresh,
-            direction="exit", px_delta=tt.px_delta, max_end_s=gap_end_s,
+            session, (h1 + 1) * step_s, jmask(h1, min(n_frames - 1, h1 + 1)), tt.tw, tt.th, tt.thresh,
+            direction="exit", px_delta=tt.px_delta, max_end_s=gap_end_s, step_s=step_s,
         )))
         if he - hs >= min_hold_s - 0.15:
-            out.append((hs, he, h1 * TIMELINE_STEP_S))
+            out.append((hs, he, h1 * step_s))
     return out

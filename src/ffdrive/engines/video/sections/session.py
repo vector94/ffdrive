@@ -274,22 +274,23 @@ class VideoSession:
         return raw_frames[keep_idx], [pts_raw[k] for k in keep_idx]
 
 
-def _scaled_640_dims(orig_w: int, orig_h: int) -> tuple[int, int]:
+def _scaled_640_dims(orig_w: int, orig_h: int, max_dim: int = 640) -> tuple[int, int]:
     orig_w, orig_h = max(1, orig_w), max(1, orig_h)
+    target = max(64, int(round(max_dim / 8)) * 8)
     if orig_w >= orig_h:
-        tw = 640
-        th = max(64, int(round(orig_h * 640 / orig_w / 8)) * 8)
+        tw = target
+        th = max(64, int(round(orig_h * target / orig_w / 8)) * 8)
     else:
-        th = 640
-        tw = max(64, int(round(orig_w * 640 / orig_h / 8)) * 8)
+        th = target
+        tw = max(64, int(round(orig_w * target / orig_h / 8)) * 8)
     return tw, th
 
 
 def stream_timeline_640(video: Path, orig_w: int, orig_h: int, duration_s: float, work: Path,
-                        fps: float = TIMELINE_FPS, *, stream_index: int = 0,
+                        fps: float = TIMELINE_FPS, *, max_dim: int = 640, stream_index: int = 0,
                         expected_video_s: float | None = None) -> TimelineFrames:
-    """Stream `video` at 640px `yuv420p` and `fps` directly to a temporary disk file (`O(1)` memory)."""
-    tw, th = _scaled_640_dims(orig_w, orig_h)
+    """Stream `video` at `max_dim` `yuv420p` and `fps` directly to a temporary disk file (`O(1)` memory)."""
+    tw, th = _scaled_640_dims(orig_w, orig_h, max_dim)
     cap_dur = max(0.05, float(duration_s))
     record_bytes = (tw * th * 3) // 2
     work.mkdir(parents=True, exist_ok=True)
@@ -345,10 +346,10 @@ def stream_timeline_640(video: Path, orig_w: int, orig_h: int, duration_s: float
 
 
 def decode_timeline_640(video: Path, orig_w: int, orig_h: int, duration_s: float,
-                        fps: float = TIMELINE_FPS, *, stream_index: int = 0,
+                        fps: float = TIMELINE_FPS, *, max_dim: int = 640, stream_index: int = 0,
                         expected_video_s: float | None = None) -> tuple[np.ndarray, int, int]:
-    """Decode the recording at 640px greyscale and `fps` into an in-memory `(N, th, tw)` array."""
-    tw, th = _scaled_640_dims(orig_w, orig_h)
+    """Decode the recording at `max_dim` greyscale and `fps` into an in-memory `(N, th, tw)` array."""
+    tw, th = _scaled_640_dims(orig_w, orig_h, max_dim)
     cap_dur = max(0.05, float(duration_s))
     expected_n = max(2, int(np.ceil(cap_dur * fps)) + 2)
     buf = np.empty((expected_n, th, tw), dtype=np.uint8)
@@ -425,13 +426,13 @@ def cells_differ(a_gray: np.ndarray, b_gray: np.ndarray, mask_cells: np.ndarray,
 
 def refine_boundary_pts(session: VideoSession, coarse_s: float, mask_cells: np.ndarray, tw: int, th: int,
                         thresh: float, *, direction: str = "enter", px_delta: int = 32,
-                        max_end_s: float | None = None) -> float:
-    """Resolve a coarse 0.5 s timeline step to the exact native packet PTS where the picture changed."""
+                        max_end_s: float | None = None, step_s: float = TIMELINE_STEP_S) -> float:
+    """Resolve a coarse timeline step to the exact native packet PTS where the picture changed."""
     upper_s = min(session.duration_s, max_end_s) if max_end_s is not None else session.duration_s
     if coarse_s <= 0.05 or coarse_s >= upper_s - 0.05:
         return round(min(upper_s, max(0.0, coarse_s)), 3)
-    lo_s = max(0.0, coarse_s - 0.75)
-    hi_s = min(upper_s, coarse_s + 0.55)
+    lo_s = max(0.0, coarse_s - max(0.75, 1.5 * step_s))
+    hi_s = min(upper_s, coarse_s + max(0.55, 1.1 * step_s))
 
     i0 = int(np.searchsorted(session.packet_pts, lo_s, side="left"))
     i1 = int(np.searchsorted(session.packet_pts, hi_s, side="right"))

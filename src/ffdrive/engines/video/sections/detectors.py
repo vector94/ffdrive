@@ -14,7 +14,7 @@ import numpy as np
 from ffdrive.core.words import words_of
 from ffdrive.engines.ocr.interface import OcrEngine
 from ffdrive.engines.video.sections.area import compute_ssim
-from ffdrive.engines.video.sections.session import TIMELINE_FPS, TIMELINE_STEP_S, VideoSession
+from ffdrive.engines.video.sections.session import VideoSession
 from ffdrive.engines.video.sections.timeline import TimelineTensors
 
 _OCR_WORKERS = min(4, max(2, (os.cpu_count() or 4) // 2))
@@ -100,26 +100,33 @@ def mouth_roi_motion(frames_bgr: list[np.ndarray], lms: np.ndarray) -> float:
 
 def detect_scene_text_boxes(gray_or_bgr: np.ndarray,
                             stationary_cells: np.ndarray | None = None) -> list[tuple[int, int, int, int]]:
-    """Localize horizontal text-line or lower-third card boxes on a <= 640px frame via Sobel stroke morphology."""
+    """Localize horizontal text-line or lower-third card boxes on a timeline frame via Sobel stroke morphology."""
     if gray_or_bgr is None or gray_or_bgr.size == 0:
         return []
     h, w = gray_or_bgr.shape[:2]
     if h < 16 or w < 32:
         return []
+    px_s = max(0.5, w / 640.0)
     gray = cv2.cvtColor(gray_or_bgr, cv2.COLOR_BGR2GRAY) if gray_or_bgr.ndim == 3 else gray_or_bgr
     gx = np.abs(cv2.Sobel(gray, cv2.CV_16S, 1, 0, ksize=3))
     stroke = (gx >= 90).astype(np.uint8) * 255
     if stationary_cells is not None:
         stat_px = cv2.resize(stationary_cells.astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST) > 0
         stroke = np.where(stat_px, stroke, 0).astype(np.uint8)
-    closed = cv2.morphologyEx(stroke, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (15, 3)))
-    opened = cv2.morphologyEx(closed, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (7, 2)))
-    merged = cv2.dilate(opened, cv2.getStructuringElement(cv2.MORPH_RECT, (9, 5)))
+    kw_close, kh_close = max(7, int(round(15 * px_s))), max(2, int(round(3 * px_s)))
+    kw_open, kh_open = max(4, int(round(7 * px_s))), max(2, int(round(2 * px_s)))
+    kw_dil, kh_dil = max(5, int(round(9 * px_s))), max(3, int(round(5 * px_s)))
+    closed = cv2.morphologyEx(stroke, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (kw_close, kh_close)))
+    opened = cv2.morphologyEx(closed, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (kw_open, kh_open)))
+    merged = cv2.dilate(opened, cv2.getStructuringElement(cv2.MORPH_RECT, (kw_dil, kh_dil)))
     n_lbl, _, stats, _ = cv2.connectedComponentsWithStats(merged, connectivity=8)
+    min_bw = max(16, int(round(28 * px_s)))
+    min_bh = max(4, int(round(6 * px_s)))
+    min_area = max(50, int(round(140 * px_s * px_s)))
     boxes: list[tuple[int, int, int, int]] = []
     for lbl in range(1, n_lbl):
         bx, by, bw, bh, area = stats[lbl]
-        if bw >= 28 and 6 <= bh <= int(0.48 * h) and bw >= 1.5 * bh and area >= 140:
+        if bw >= min_bw and min_bh <= bh <= int(0.48 * h) and bw >= 1.5 * bh and area >= min_area:
             patch = gray[by : by + bh, bx : bx + bw]
             if int(np.percentile(patch, 92)) - int(np.percentile(patch, 8)) >= 65:
                 boxes.append((int(bx), int(by), int(bx + bw), int(by + bh)))
@@ -137,10 +144,11 @@ def polarity_read(ocr: OcrEngine, image_bgr: np.ndarray) -> str:
     with _OCR_SEMAPHORE:
         txt = ocr.read(work)
         if float(np.median(work)) < 85.0:
-            inv_gray = 255 - np.max(work, axis=2)
-            inv_txt = ocr.read(cv2.cvtColor(inv_gray, cv2.COLOR_GRAY2BGR))
-            if len(words_of(inv_txt)) > len(words_of(txt)):
-                return inv_txt
+            if len(words_of(txt)) <= 2:
+                inv_gray = 255 - np.max(work, axis=2)
+                inv_txt = ocr.read(cv2.cvtColor(inv_gray, cv2.COLOR_GRAY2BGR))
+                if len(words_of(inv_txt)) > len(words_of(txt)):
+                    return inv_txt
         else:
             band_h = max(28, work.shape[0] // 7)
             top_band = work[:band_h]
@@ -192,28 +200,30 @@ def extract_camera_overlay_cards(session: VideoSession, tt: TimelineTensors, sta
     dur = end_s - start_s
     if dur < 4.0:
         return []
-    f0 = max(0, int(round(start_s * TIMELINE_FPS)))
-    f1 = min(len(tt.frames), int(round(end_s * TIMELINE_FPS)))
-    if f1 - f0 < 6:
+    f0 = max(0, int(round(start_s * tt.fps)))
+    f1 = min(len(tt.frames), int(round(end_s * tt.fps)))
+    d_step = max(1, int(round(1.0 * tt.fps)))
+    if f1 - f0 < 3 * d_step:
         return []
 
     gh, gw = tt.blk_ptp.shape[1], tt.blk_ptp.shape[2]
-    step_idx = max(5, int(round((f1 - f0) / 120)))
-    step_s = step_idx * TIMELINE_STEP_S
+    step_idx = max(max(2, int(round(2.5 * tt.fps))), int(round((f1 - f0) / 120)))
+    step_s = step_idx * tt.step_s
+    min_card_w = max(32, int(round(64 * tt.tw / 640.0)))
     raw_hits: list[tuple[float, tuple[int, int, int, int]]] = []
 
-    for idx in range(f0 + 2, f1 - 2, step_idx):
+    for idx in range(f0 + d_step, f1 - d_step, step_idx):
         diff_win = np.maximum(
-            np.abs(tt.frames[idx].astype(np.int16) - tt.frames[idx - 2].astype(np.int16)),
-            np.abs(tt.frames[idx + 2].astype(np.int16) - tt.frames[idx].astype(np.int16)),
+            np.abs(tt.frames[idx].astype(np.int16) - tt.frames[idx - d_step].astype(np.int16)),
+            np.abs(tt.frames[idx + d_step].astype(np.int16) - tt.frames[idx].astype(np.int16)),
         )
         stat_cells = diff_win[: gh * 8, : gw * 8].reshape(gh, 8, gw, 8).transpose(0, 2, 1, 3).max(axis=(2, 3)) <= 22
         boxes = detect_scene_text_boxes(tt.frames[idx], stat_cells)
         if boxes:
             ux0, uy0 = min(b[0] for b in boxes), min(b[1] for b in boxes)
             ux1, uy1 = max(b[2] for b in boxes), max(b[3] for b in boxes)
-            if (uy1 - uy0) <= int(0.45 * tt.th) and (len(boxes) >= 2 or (ux1 - ux0) >= 64):
-                raw_hits.append((idx * TIMELINE_STEP_S, (ux0, uy0, ux1, uy1)))
+            if (uy1 - uy0) <= int(0.45 * tt.th) and (len(boxes) >= 2 or (ux1 - ux0) >= min_card_w):
+                raw_hits.append((idx * tt.step_s, (ux0, uy0, ux1, uy1)))
 
     if not raw_hits:
         return []
@@ -245,7 +255,7 @@ def extract_camera_overlay_cards(session: VideoSession, tt: TimelineTensors, sta
         grp_win_start = len(windows)
         prev_gray_patch: np.ndarray | None = None
         for idx_sub, (sub_t, (bx0, by0, bx1, by1)) in enumerate(sub_items):
-            fi = min(len(tt.frames) - 1, int(round(sub_t * TIMELINE_FPS)))
+            fi = min(len(tt.frames) - 1, int(round(sub_t * tt.fps)))
             g_patch = tt.frames[fi, by0:by1, bx0:bx1]
             c_end_ext = (min(end_s, grp[-1][0] + step_s * 0.5)
                          if idx_sub == len(sub_items) - 1 else sub_items[idx_sub + 1][0])

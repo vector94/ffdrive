@@ -70,3 +70,26 @@ def test_text_keeps_only_the_words_it_reads_with_confidence(monkeypatch):
             "block_num": [1, 1, 1, 1, 2, 3, 3], "par_num": [1] * 7, "line_num": [1] * 7}
     monkeypatch.setattr(pytesseract, "image_to_data", lambda *a, **kw: data)
     assert ocr_text(np.zeros((10, 10, 3), np.uint8)) == "Ethernet IEEE 802.3\nDrafted on"
+
+
+def test_dark_mode_low_res_diagram_and_white_overlay_card_are_read_accurately():
+    dark = np.full((360, 640, 3), (20, 14, 11), dtype=np.uint8)
+    cv2.rectangle(dark, (28, 70), (300, 300), (210, 190, 30), 2)
+    cv2.putText(dark, "EXECUTION TRACING", (44, 130), FONT, 0.62, (235, 220, 70), 2)
+    cv2.putText(dark, "Prompt tools output", (44, 185), FONT, 0.52, (190, 200, 205), 1)
+    cv2.rectangle(dark, (332, 70), (612, 300), (75, 65, 85), 1)
+    cv2.putText(dark, "EVALUATION TESTING", (348, 130), FONT, 0.60, (125, 118, 138), 2)
+
+    plain_words = set(words_of(ocr_text(dark)))
+    close_words = set(words_of(read_closely(dark).text))
+    assert {"execution", "tracing", "evaluation", "testing"} <= plain_words
+    assert {"execution", "tracing", "evaluation", "testing"} <= close_words
+
+    # Dark studio background with a bright white lower-third broadcast card holding black text
+    studio = np.full((360, 640, 3), 28, dtype=np.uint8)
+    cv2.rectangle(studio, (36, 236), (596, 336), (245, 245, 245), -1)
+    cv2.putText(studio, "Dr. Anna Lindqvist", (56, 278), FONT, 0.95, (10, 10, 10), 2)
+    cv2.putText(studio, "Radio Unit 4490 Lead", (56, 318), FONT, 0.85, (20, 20, 20), 2)
+    assert {"lindqvist", "4490"} <= set(words_of(ocr_text(studio)))
+    assert {"lindqvist", "4490"} <= set(words_of(read_closely(studio).text))
+

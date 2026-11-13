@@ -768,3 +768,193 @@ def test_pointer_only_cursor_gaps_merge_into_single_slide(tmp_path):
     assert len(shown) == 1
     assert shown[0].start_s <= 0.5 and shown[0].end_s >= 11.0
     assert {"layer", "cake"} <= set(words_of(shown[0].text or ""))
+
+
+def test_sections_options_validation_and_toml_wiring():
+    default_eng = create_sections({})
+    assert (
+        default_eng.timeline_fps,
+        default_eng.timeline_width,
+        default_eng.min_stretch_s,
+        default_eng.min_subhold_s,
+        default_eng.occlusion_bridge_s,
+        default_eng.merge_builds,
+    ) == (2.0, 640, 3.0, 2.0, 6.0, True)
+
+    custom_opts = {
+        "timeline_fps": 4.0,
+        "timeline_width": 960,
+        "min_stretch_s": 2.5,
+        "min_subhold_s": 1.5,
+        "occlusion_bridge_s": 4.0,
+        "merge_builds": False,
+    }
+    custom_eng = Engines(Settings({**DEFAULT_ENGINES, "video": "sections"}, {"video": {"sections": custom_opts}})).video
+    assert isinstance(custom_eng, SectionsEngine)
+    assert (
+        custom_eng.timeline_fps,
+        custom_eng.timeline_width,
+        custom_eng.min_stretch_s,
+        custom_eng.min_subhold_s,
+        custom_eng.occlusion_bridge_s,
+        custom_eng.merge_builds,
+    ) == (4.0, 960, 2.5, 1.5, 4.0, False)
+
+    bad_cases = [
+        {"unknown_knob": 1},
+        {"timeline_fps": 0.2},
+        {"timeline_fps": 12.0},
+        {"timeline_fps": True},
+        {"timeline_width": 200},
+        {"timeline_width": 1600},
+        {"timeline_width": 640.5},
+        {"timeline_width": False},
+        {"min_stretch_s": 0.0},
+        {"min_subhold_s": -1.0},
+        {"occlusion_bridge_s": -0.5},
+        {"merge_builds": 1},
+        {"merge_builds": "false"},
+    ]
+    for bad in bad_cases:
+        with pytest.raises(ValueError):
+            create_sections(bad)
+
+
+def test_configurable_merge_builds_occlusion_bridge_and_high_detail_preset(tmp_path):
+    f1 = np.full((720, 1280, 3), 255, dtype=np.uint8)
+    cv2.putText(f1, "Architecture Overview", (80, 160), cv2.FONT_HERSHEY_SIMPLEX, 1.8, (0, 0, 0), 3)
+    f2 = f1.copy()
+    cv2.putText(f2, "1. Distributed consensus layer", (80, 300), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (0, 0, 0), 2)
+    f_blank = np.zeros((720, 1280, 3), dtype=np.uint8)
+    vid = _concat_segments(tmp_path, "cfg_build_occ", [(f1, 4), (f2, 4), (f_blank, 2), (f2, 5)])
+    ocr = Engines().ocr
+
+    # 1. merge_builds=False keeps progressive build steps distinct, while occlusion_bridge_s=6.0 stitches f2 across blank
+    unmerged = list(
+        SectionsEngine(merge_builds=False, occlusion_bridge_s=6.0).capture(
+            vid, duration_s=15.0, work=tmp_path / "w_unmerged", ocr=ocr, progress=lambda *a: None, log=lambda *a: None
+        ).shown
+    )
+    assert len(unmerged) == 2
+    assert "consensus" not in words_of(unmerged[0].text or "")
+    assert "consensus" in words_of(unmerged[1].text or "")
+    assert unmerged[1].start_s <= 4.5 and unmerged[1].end_s >= 14.5
+
+    # 2. occlusion_bridge_s=0.0 disables stitching across the 2s blank interruption
+    unbridged = list(
+        SectionsEngine(merge_builds=False, occlusion_bridge_s=0.0).capture(
+            vid, duration_s=15.0, work=tmp_path / "w_unbridged", ocr=ocr, progress=lambda *a: None, log=lambda *a: None
+        ).shown
+    )
+    assert len(unbridged) == 3
+
+    # 3. High-detail scan preset (4.0 fps, 960px) scales windows and dimensions cleanly
+    frames_960, tw, th = decode_timeline_640(vid, 1280, 720, 15.0, fps=4.0, max_dim=960)
+    assert (tw, th) == (960, 544) and frames_960.shape[1:] == (544, 960)  # both dimensions divisible by 8
+    high_detail = list(
+        SectionsEngine(timeline_fps=4.0, timeline_width=960, merge_builds=True, occlusion_bridge_s=6.0).capture(
+            vid, duration_s=15.0, work=tmp_path / "w_hi", ocr=ocr, progress=lambda *a: None, log=lambda *a: None
+        ).shown
+    )
+    assert len(high_detail) == 1
+    assert "consensus" in words_of(high_detail[0].text or "")
+
+
+def test_spotlight_cards_blinking_cursor_and_zoom_out_superset_edge_cases(tmp_path):
+    from ffdrive.engines.video.sections.builds import consolidate_spans
+    from ffdrive.engines.video.sections.stretches import FrameStash, make_candidate
+
+    ocr = Engines().ocr
+
+    # 1. 4-card visual deixis spotlight sequence: keeps 4 highlighted cards distinct while folding intra-card pill blinks
+    titles = ("TRACING", "TESTING", "EXPERIMENTS", "MONITORING")
+    colors = ((220, 200, 35), (210, 55, 175), (30, 145, 235), (120, 215, 45))
+
+    def card_frame(active_idx: int, pill_row: int = 0) -> np.ndarray:
+        canvas = np.full((360, 640, 3), (18, 12, 10), dtype=np.uint8)
+        cv2.putText(canvas, "OBSERVABILITY LAYER", (185, 44), cv2.FONT_HERSHEY_SIMPLEX, 0.72, (215, 215, 220), 2)
+        for idx, (title, bgr) in enumerate(zip(titles, colors)):
+            x0 = 20 + idx * 154
+            x1 = x0 + 142
+            if idx == active_idx:
+                cv2.rectangle(canvas, (x0, 80), (x1, 320), tuple(int(c * 0.25) for c in bgr), -1)
+                cv2.rectangle(canvas, (x0, 80), (x1, 320), bgr, 3)
+                py = 172 + pill_row * 44
+                cv2.rectangle(canvas, (x0 + 8, py), (x1 - 8, py + 30), tuple(int(c * 0.45) for c in bgr), -1)
+                txt_col = (240, 240, 245)
+            else:
+                cv2.rectangle(canvas, (x0, 80), (x1, 320), (42, 38, 48), 1)
+                txt_col = (118, 114, 126)
+            cv2.putText(canvas, title, (x0 + 10, 132), cv2.FONT_HERSHEY_SIMPLEX, 0.48, txt_col, 1)
+            cv2.putText(canvas, "Step trace", (x0 + 12, 193), cv2.FONT_HERSHEY_SIMPLEX, 0.44, txt_col, 1)
+            cv2.putText(canvas, "Token rate", (x0 + 12, 237), cv2.FONT_HERSHEY_SIMPLEX, 0.44, txt_col, 1)
+        return canvas
+
+    spotlight_seq = [
+        (card_frame(0, 0), 3.5),
+        (card_frame(0, 1), 3.5),
+        (card_frame(1, 0), 4.0),
+        (card_frame(2, 0), 3.5),
+        (card_frame(2, 1), 3.5),
+        (card_frame(3, 0), 4.0),
+    ]
+    spot_vid = _concat_segments(tmp_path, "spotlight_4cards", spotlight_seq)
+    shown_spot = list(
+        SectionsEngine(merge_builds=True).capture(
+            spot_vid, duration_s=22.0, work=tmp_path / "w_spot", ocr=ocr, progress=lambda *a: None, log=lambda *a: None
+        ).shown
+    )
+    assert len(shown_spot) == 4
+    assert [round(s.start_s) for s in shown_spot] == [0, 7, 11, 18]
+
+    # 2. 1 Hz blinking cursor on a completed progressive bullet build does not drop the final bullet plateau
+    b1 = np.full((720, 1280, 3), (20, 15, 12), dtype=np.uint8)
+    cv2.putText(b1, "PROMPT TEMPLATES", (80, 150), cv2.FONT_HERSHEY_SIMPLEX, 1.6, (235, 235, 240), 3)
+    cv2.putText(b1, "1. Structured prompt inputs", (80, 290), cv2.FONT_HERSHEY_SIMPLEX, 1.15, (210, 215, 225), 2)
+    b2_off = b1.copy()
+    cv2.putText(b2_off, "2. Maintainable pipeline code", (80, 395), cv2.FONT_HERSHEY_SIMPLEX, 1.15, (140, 235, 195), 2)
+    b2_on = b2_off.copy()
+    cv2.rectangle(b2_on, (672, 362), (690, 402), (140, 235, 195), -1)
+
+    blink_seq: list[tuple[np.ndarray, float]] = [(b1, 4.0)]
+    for step_i in range(10):
+        blink_seq.append((b2_on if step_i % 2 == 0 else b2_off, 0.5))
+    blink_vid = _concat_segments(tmp_path, "blink_cursor", blink_seq)
+    shown_blink = list(
+        SectionsEngine(merge_builds=True).capture(
+            blink_vid, duration_s=9.0, work=tmp_path / "w_blink", ocr=ocr, progress=lambda *a: None, log=lambda *a: None
+        ).shown
+    )
+    assert len(shown_blink) == 1
+    assert "maintainable" in words_of(shown_blink[0].text or "")
+
+    # 3. Short mid-zoom sub-crop folds forward into its immediately following zoomed-out superset when merge_builds=True
+    full = np.full((540, 960, 3), (18, 14, 12), dtype=np.uint8)
+    cv2.putText(full, "THE HONEST TAKE", (48, 72), cv2.FONT_HERSHEY_SIMPLEX, 1.3, (235, 235, 240), 3)
+    card_specs = (
+        ("HEAVY ABSTRACTIONS", "Debugging framework layers", "Overhead on simple calls"),
+        ("API CHURN", "Shifted under production teams", "Weeks of early refactoring"),
+        ("BLACK BOX PIPELINES", "Observability afterthought", "Cannot improve blind runs"),
+    )
+    for idx, (heading, line1, line2) in enumerate(card_specs):
+        x0 = 48 + idx * 296
+        cv2.rectangle(full, (x0, 110), (x0 + 272, 285), (85, 80, 105), 2)
+        cv2.putText(full, heading, (x0 + 14, 156), cv2.FONT_HERSHEY_SIMPLEX, 0.58, (220, 180, 90), 2)
+        cv2.putText(full, line1, (x0 + 14, 212), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (190, 190, 200), 1)
+        cv2.putText(full, line2, (x0 + 14, 252), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (190, 190, 200), 1)
+    cv2.rectangle(full, (48, 325), (912, 495), (55, 120, 95), 2)
+    cv2.putText(full, "SIMPLE TASK? SKIP IT. COMPLEX AGENT? THIS IS YOUR STACK.",
+                (76, 420), cv2.FONT_HERSHEY_SIMPLEX, 0.72, (140, 235, 195), 2)
+    subcrop = cv2.resize(full[18:342, 360:936], (960, 540), interpolation=cv2.INTER_LINEAR)
+
+    stash = FrameStash(tmp_path / "w_zoom")
+    try:
+        c_sub = make_candidate(stash, "slide", 0.0, 4.5, (0, 0, 960, 540), subcrop, ocr.read(subcrop))
+        c_full = make_candidate(stash, "slide", 4.5, 16.0, (0, 0, 960, 540), full, ocr.read(full))
+        assert len(consolidate_spans([c_sub, c_full], merge_builds=False)) == 2
+        folded = consolidate_spans([c_sub, c_full], merge_builds=True)
+        assert len(folded) == 1 and folded[0].start_s == 0.0 and folded[0].end_s == 16.0
+        assert "complex" in words_of(folded[0].text)
+    finally:
+        stash.cleanup()
+

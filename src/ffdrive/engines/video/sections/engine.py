@@ -36,7 +36,6 @@ from ffdrive.engines.video.sections.dynamic import (
 )
 from ffdrive.engines.video.sections.session import (
     TIMELINE_FPS,
-    TIMELINE_STEP_S,
     VideoSession,
     refine_boundary_pts,
     stream_timeline_640,
@@ -44,6 +43,7 @@ from ffdrive.engines.video.sections.session import (
 from ffdrive.engines.video.sections.stretches import (
     FrameStash,
     SpanCandidate,
+    blinking_cursor_mask,
     extract_settled_stretches,
     is_continuous_interaction_gap,
     make_candidate,
@@ -72,8 +72,22 @@ class _MonotonicProgress:
 
 
 class SectionsEngine:
-    def __init__(self, *, min_stretch_s: float = 3.0):
-        self.min_stretch_s = min_stretch_s
+    def __init__(
+        self,
+        *,
+        timeline_fps: float = TIMELINE_FPS,
+        timeline_width: int = 640,
+        min_stretch_s: float = 3.0,
+        min_subhold_s: float = 2.0,
+        occlusion_bridge_s: float = 6.0,
+        merge_builds: bool = True,
+    ):
+        self.timeline_fps = float(timeline_fps)
+        self.timeline_width = int(timeline_width)
+        self.min_stretch_s = float(min_stretch_s)
+        self.min_subhold_s = float(min_subhold_s)
+        self.occlusion_bridge_s = float(occlusion_bridge_s)
+        self.merge_builds = bool(merge_builds)
 
     def capture(self, video: Path, *, duration_s: float, work: Path, ocr: OcrEngine,
                 progress: Progress, log: Log) -> VideoCapture:
@@ -87,11 +101,11 @@ class SectionsEngine:
 
             tell(0.03, "scanning the timeline")
             with stream_timeline_640(
-                video, orig_w, orig_h, eff_dur, work, fps=TIMELINE_FPS,
+                video, orig_w, orig_h, eff_dur, work, fps=self.timeline_fps, max_dim=self.timeline_width,
                 stream_index=session.stream_index, expected_video_s=session.stream_duration_s,
             ) as frames:
                 tell(0.08, "measuring visual changes")
-                tt = compute_timeline_tensors(frames, keyframe_pts=session.keyframe_pts)
+                tt = compute_timeline_tensors(frames, keyframe_pts=session.keyframe_pts, fps=self.timeline_fps)
                 tell(0.14, "finding visual sections")
                 regime_runs = decode_regimes_viterbi(tt)
 
@@ -105,12 +119,12 @@ class SectionsEngine:
                     m_b0 = _boundary_mask(tt, f0)
                     m_b1 = _boundary_mask(tt, f1)
                     seg_start = (0.0 if r_idx == 0 else refine_boundary_pts(
-                        session, f0 * TIMELINE_STEP_S, m_b0, tt.tw, tt.th, tt.thresh,
-                        px_delta=tt.px_delta, max_end_s=eff_dur,
+                        session, f0 * tt.step_s, m_b0, tt.tw, tt.th, tt.thresh,
+                        px_delta=tt.px_delta, max_end_s=eff_dur, step_s=tt.step_s,
                     ))
                     seg_end = (eff_dur if r_idx == len(regime_runs) - 1 else refine_boundary_pts(
-                        session, f1 * TIMELINE_STEP_S, m_b1, tt.tw, tt.th, tt.thresh,
-                        px_delta=tt.px_delta, max_end_s=eff_dur,
+                        session, f1 * tt.step_s, m_b1, tt.tw, tt.th, tt.thresh,
+                        px_delta=tt.px_delta, max_end_s=eff_dur, step_s=tt.step_s,
                     ))
                     if seg_end - seg_start < 0.4:
                         continue
@@ -119,12 +133,13 @@ class SectionsEngine:
                         collected.append(SpanCandidate("blank", seg_start, seg_end, (0, 0, orig_w, orig_h)))
                     elif regime == "dynamic":
                         collected.extend(analyze_dynamic_segment(
-                            session, tt, stash, ocr, f0, f1, seg_start, seg_end, self.min_stretch_s,
+                            session, tt, stash, ocr, f0, f1, seg_start, seg_end,
+                            self.min_stretch_s, self.min_subhold_s,
                         ))
                     else:
                         _capture_static_section(
                             session, tt, stash, ocr, f0, f1, seg_start, seg_end, eff_dur,
-                            self.min_stretch_s, r_idx, n_regimes, tell,
+                            self.min_stretch_s, self.min_subhold_s, r_idx, n_regimes, tell,
                             logged_areas, collected, pending_slides,
                         )
 
@@ -182,6 +197,8 @@ class SectionsEngine:
                 consolidated = consolidate_spans(
                     merged_blanks,
                     on_join=lambda earlier, later: join_events.append((earlier.start_s, earlier.end_s, later.start_s)),
+                    occlusion_bridge_s=self.occlusion_bridge_s,
+                    merge_builds=self.merge_builds,
                 )
 
                 # 4. Merge adjacent verified camera runs
@@ -252,7 +269,7 @@ def _boundary_mask(tt: TimelineTensors, idx: int) -> np.ndarray:
 def _capture_static_section(
     session: VideoSession, tt: TimelineTensors, stash: FrameStash, ocr: OcrEngine,
     f0: int, f1: int, seg_start: float, seg_end: float, eff_dur: float,
-    min_stretch_s: float, r_idx: int, n_regimes: int, tell: _MonotonicProgress,
+    min_stretch_s: float, min_subhold_s: float, r_idx: int, n_regimes: int, tell: _MonotonicProgress,
     logged_areas: list[tuple[SectionArea, float, float]],
     collected: list[SpanCandidate],
     pending_slides: list[tuple[int, Path, bool]],
@@ -261,16 +278,16 @@ def _capture_static_section(
     orig_w, orig_h = session.width, session.height
     gh, gw = tt.overlay_mask.shape[1], tt.overlay_mask.shape[2]
     n_tf = len(tt.frames)
-    chrome_subs = split_static_by_structural_edges(tt.frames, tt.blank_step, f0, f1)
+    chrome_subs = split_static_by_structural_edges(tt.frames, tt.blank_step, f0, f1, fps=tt.fps)
 
     for cs_idx, (sf0, sf1) in enumerate(chrome_subs):
         sub_start = seg_start if cs_idx == 0 else refine_boundary_pts(
-            session, sf0 * TIMELINE_STEP_S, _boundary_mask(tt, sf0), tt.tw, tt.th, tt.thresh,
-            px_delta=tt.px_delta, max_end_s=eff_dur,
+            session, sf0 * tt.step_s, _boundary_mask(tt, sf0), tt.tw, tt.th, tt.thresh,
+            px_delta=tt.px_delta, max_end_s=eff_dur, step_s=tt.step_s,
         )
         sub_end = seg_end if cs_idx == len(chrome_subs) - 1 else refine_boundary_pts(
-            session, sf1 * TIMELINE_STEP_S, _boundary_mask(tt, sf1), tt.tw, tt.th, tt.thresh,
-            px_delta=tt.px_delta, max_end_s=eff_dur,
+            session, sf1 * tt.step_s, _boundary_mask(tt, sf1), tt.tw, tt.th, tt.thresh,
+            px_delta=tt.px_delta, max_end_s=eff_dur, step_s=tt.step_s,
         )
         if sub_end - sub_start < 0.5:
             continue
@@ -289,6 +306,7 @@ def _capture_static_section(
         cy1 = max(cy0 + 1, int(round(cbox[3] * gh / orig_h)))
         outside_crop = np.ones((gh, gw), dtype=bool)
         outside_crop[cy0:cy1, cx0:cx1] = False
+        outside_crop = outside_crop | blinking_cursor_mask(tt, sf0, sf1, outside_crop)
 
         tx0 = max(0, min(tt.tw - 1, int(round(cbox[0] * tt.tw / orig_w))))
         ty0 = max(0, min(tt.th - 1, int(round(cbox[1] * tt.th / orig_h))))
@@ -296,7 +314,7 @@ def _capture_static_section(
         ty1 = max(ty0 + 1, min(tt.th, int(round(cbox[3] * tt.th / orig_h))))
 
         def tl_crop_at(ts_val: float) -> np.ndarray:
-            fi = max(0, min(n_tf - 1, int(round(ts_val * TIMELINE_FPS))))
+            fi = max(0, min(n_tf - 1, int(round(ts_val * tt.fps))))
             return tt.frames[fi][ty0:ty1, tx0:tx1]
 
         stretches = extract_settled_stretches(session, tt, sf0, sf1, sub_start, sub_end, outside_crop, min_stretch_s)
@@ -316,6 +334,45 @@ def _capture_static_section(
                     pending_slides.append((len(collected), stash.save_temp_ocr(clean_ocr), True))
             collected.append(cand)
 
+        def emit_gap_holds_or_demo(g0: float, g1: float, is_demo: bool, *, tail_build_only: bool = False) -> bool:
+            gdur = g1 - g0
+            eff_hold = min(min_subhold_s, 1.5) if (tail_build_only and min_stretch_s > 1.5) else min_subhold_s
+            min_gap_req = max(2.2, eff_hold + 0.5) if (is_demo or tail_build_only) else max(2.5, 2.0 * min_subhold_s + 0.5)
+            if min_stretch_s > eff_hold and gdur >= min_gap_req:
+                holds = recover_gap_subholds(session, tt, g0, g1, outside_crop, eff_hold)
+                hold_cov = sum(he - hs for hs, he, _ in holds) / max(0.1, gdur)
+                if holds and (not is_demo or hold_cov >= 0.45 or tail_build_only):
+                    cand_holds: list[tuple[float, float, np.ndarray]] = []
+                    for hs, he, hseen in holds:
+                        h_bgr = session.frame_at(select_sharpest_timestamp(tt, hs, hseen, he))
+                        if h_bgr is None:
+                            continue
+                        h_crop = h_bgr[y0:y1, x0:x1].copy()
+                        if is_blank(h_crop):
+                            continue
+                        if tail_build_only:
+                            if prev_slide_crop is None:
+                                continue
+                            ok_tb, cont_tb = monotonic_edge_inclusion(prev_slide_crop, h_crop)
+                            if not (ok_tb and cont_tb >= 0.90):
+                                continue
+                        cand_holds.append((hs, he, h_crop))
+                    if cand_holds:
+                        cur_g = g0
+                        for hs, he, h_crop in cand_holds:
+                            if is_demo and hs - cur_g >= 3.0 and is_continuous_interaction_gap(tt, cur_g, hs, outside_crop):
+                                collected.append(emit_demo_or_speaker(session, stash, cur_g, hs, cbox, ocr))
+                            emit_slide(hs, he, h_crop)
+                            cur_g = he
+                        if is_demo and g1 - cur_g >= 3.0 and is_continuous_interaction_gap(tt, cur_g, g1, outside_crop):
+                            collected.append(emit_demo_or_speaker(session, stash, cur_g, g1, cbox, ocr))
+                        return True
+            if is_demo:
+                collected.append(emit_demo_or_speaker(session, stash, g0, g1, cbox, ocr))
+                return True
+            return False
+
+        sub_collected_start = len(collected)
         prev_stretch_end = sub_start
         prev_slide_crop: np.ndarray | None = None
 
@@ -339,7 +396,7 @@ def _capture_static_section(
                                   if st_s - prev_stretch_end >= 2.2
                                   and is_continuous_interaction_gap(tt, prev_stretch_end, st_s, outside_crop)
                                   else st_s)
-                        collected.append(emit_demo_or_speaker(session, stash, demo_s, en_s, cbox, ocr))
+                        emit_gap_holds_or_demo(demo_s, en_s, True)
                     prev_stretch_end = en_s
                     prev_slide_crop = None
                     continue
@@ -374,15 +431,8 @@ def _capture_static_section(
                 else:
                     should_emit_demo = is_continuous_interaction_gap(tt, prev_stretch_end, st_s, outside_crop)
 
-                if should_emit_demo:
-                    collected.append(emit_demo_or_speaker(session, stash, prev_stretch_end, st_s, cbox, ocr))
-                elif st_s - prev_stretch_end >= 4.5 and min_stretch_s > 2.0 and prev_slide_crop is not None:
-                    for hs, he, hseen in recover_gap_subholds(session, tt, prev_stretch_end, st_s, outside_crop, 2.0):
-                        h_bgr = session.frame_at(select_sharpest_timestamp(tt, hs, hseen, he))
-                        if h_bgr is not None:
-                            h_crop = h_bgr[y0:y1, x0:x1].copy()
-                            if not is_blank(h_crop):
-                                emit_slide(hs, he, h_crop)
+                if st_s - prev_stretch_end >= 2.2:
+                    emit_gap_holds_or_demo(prev_stretch_end, st_s, should_emit_demo)
 
             if is_blank(cropped):
                 collected.append(SpanCandidate("blank", st_s, en_s, cbox))
@@ -404,10 +454,11 @@ def _capture_static_section(
             prev_slide_crop = cropped
             prev_stretch_end = en_s
 
-        if sub_end - prev_stretch_end >= 2.2 and is_continuous_interaction_gap(
-            tt, prev_stretch_end, sub_end, outside_crop
-        ):
-            collected.append(emit_demo_or_speaker(session, stash, prev_stretch_end, sub_end, cbox, ocr))
+        if sub_end - prev_stretch_end >= 2.2:
+            tail_demo = is_continuous_interaction_gap(tt, prev_stretch_end, sub_end, outside_crop)
+            if not emit_gap_holds_or_demo(prev_stretch_end, sub_end, tail_demo, tail_build_only=True):
+                if len(collected) > sub_collected_start and collected[-1].end_s == prev_stretch_end:
+                    collected[-1].end_s = sub_end
 
 
 def _is_linear_dissolve_frame(prev_bgr: np.ndarray, next_bgr: np.ndarray, mid_bgr: np.ndarray) -> bool:

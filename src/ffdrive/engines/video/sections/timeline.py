@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
-from ffdrive.engines.video.sections.session import TIMELINE_FPS, TIMELINE_STEP_S, TimelineFrames
+from ffdrive.engines.video.sections.session import TIMELINE_FPS, TimelineFrames
 
 MIN_BT_THRESH = 16.0
 MIN_PX_DELTA = 24
@@ -38,6 +38,11 @@ class TimelineTensors:
     phase_dx: np.ndarray = field(default_factory=lambda: np.zeros(1, dtype=np.float32))
     phase_dy: np.ndarray = field(default_factory=lambda: np.zeros(1, dtype=np.float32))
     phase_conf: np.ndarray = field(default_factory=lambda: np.zeros(1, dtype=np.float32))
+    fps: float = TIMELINE_FPS
+
+    @property
+    def step_s(self) -> float:
+        return 1.0 / self.fps
 
     def bgr_frame(self, idx: int) -> np.ndarray:
         """3-channel BGR timeline frame at `idx` (`yuv420p` when streamed, else grey-to-BGR)."""
@@ -65,29 +70,34 @@ def _detect_spectral_widget_overlays(
     d_act: np.ndarray,
     first_act: np.ndarray,
     last_act: np.ndarray,
+    fps: float = TIMELINE_FPS,
 ) -> np.ndarray:
     """Find persistent clocks, tickers, and fixed webcams via online Welch Hann-windowed periodograms (`O(1)` RAM)."""
     n, th, tw = frames.shape
     gh, gw = max(1, th // 8), max(1, tw // 8)
-    if n < 12 or th < 8 or tw < 8:
+    min_n = max(8, int(round(6.0 * fps)))
+    if n < min_n or th < 8 or tw < 8:
         return np.zeros((gh, gw), dtype=bool)
 
     h8, w8 = gh * 8, gw * 8
     m_steps = n - 1
-    min_span = min(40, int(0.55 * m_steps))
-    cand_mask = (d_act >= max(8, min(24, int(0.22 * n)))) & ((last_act - first_act) >= min_span)
+    step_s = 1.0 / fps
+    min_span = min(max(8, int(round(20.0 * fps))), int(0.55 * m_steps))
+    min_ticks = max(8, min(24, int(0.44 * (n / fps))))
+    cand_mask = (d_act >= min_ticks) & ((last_act - first_act) >= min_span)
     cand_ys, cand_xs = np.nonzero(cand_mask)
     if cand_ys.size == 0 or cand_ys.size > int(0.35 * h8 * w8):
         return np.zeros((gh, gw), dtype=bool)
 
-    win_len = min(n, 64)
-    stride = max(16, win_len // 2)
+    target_win = max(16, int(round(32.0 * fps / 2.0)) * 2)
+    win_len = min(n, target_win)
+    stride = max(max(8, int(round(8.0 * fps))), win_len // 2)
     starts = [0] if n <= win_len else list(range(0, n - win_len + 1, stride))
     if n > win_len and starts[-1] != n - win_len:
         starts.append(n - win_len)
 
-    hann = np.hanning(win_len).astype(np.float32)[:, None] if n > 64 else np.ones((win_len, 1), dtype=np.float32)
-    freqs = np.fft.rfftfreq(win_len, d=TIMELINE_STEP_S)
+    hann = np.hanning(win_len).astype(np.float32)[:, None] if n > target_win else np.ones((win_len, 1), dtype=np.float32)
+    freqs = np.fft.rfftfreq(win_len, d=step_s)
     hf_bins = freqs >= 0.25
 
     hf_acc = np.zeros(cand_ys.size, dtype=np.float32)
@@ -122,10 +132,13 @@ def _detect_spectral_widget_overlays(
     med_ptp = np.median(blk_ptp[::med_sample_stride], axis=0) > 18
     text_widget = cv2.morphologyEx(med_ptp.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((1, 3), np.uint8))
     n_lbl, labels, stats, _ = cv2.connectedComponentsWithStats(text_widget, connectivity=8)
+    px_scale = max(1.0, tw / 640.0)
+    max_cw = int(round(14 * px_scale))
+    max_ch = int(round(5 * px_scale))
     expanded = seed_cells.copy()
     for lbl in range(1, n_lbl):
         _, _, cw, ch, area = stats[lbl]
-        if area <= int(0.03 * gh * gw) and cw <= 14 and ch <= 5:
+        if area <= int(0.03 * gh * gw) and cw <= max_cw and ch <= max_ch:
             comp = labels == lbl
             if (comp & seed_cells).any():
                 expanded |= comp
@@ -133,12 +146,13 @@ def _detect_spectral_widget_overlays(
 
 
 def _detect_burned_in_caption_or_status_bands(
-    n: int, th: int, tw: int, cell_score: np.ndarray, thresh: float
+    n: int, th: int, tw: int, cell_score: np.ndarray, thresh: float, fps: float = TIMELINE_FPS
 ) -> np.ndarray:
     """Find narrow top (<= 11%) or bottom (>= 86%) caption/status strips changing far faster than a still canvas."""
     gh, gw = max(1, th // 8), max(1, tw // 8)
     band_mask = np.zeros((gh, gw), dtype=bool)
-    if n < 16 or cell_score.shape[0] < 15 or gh < 6:
+    min_n = max(8, int(round(8.0 * fps)))
+    if n < min_n or cell_score.shape[0] < min_n - 1 or gh < 6:
         return band_mask
 
     gate = np.float16(max(10.0, thresh * 0.65))
@@ -159,41 +173,45 @@ def _detect_burned_in_caption_or_status_bands(
     if float(np.median(core_freq)) > 0.025 or core_p90 > 0.12:
         return band_mask
 
-    ref_rate = max(0.06, core_p90 * 3.5)
+    ref_rate = max(0.06 * (2.0 / fps), core_p90 * 3.5)
+    min_active = max(2, int(round(3 * (tw * th) / (640.0 * 360.0))))
     for r0, r1 in ((0, top_rows), (bot_start, gh)):
         active_cells = act_freq[r0:r1, :] >= ref_rate
-        if int(active_cells.sum()) >= 3:
+        if int(active_cells.sum()) >= min_active:
             band_mask[r0:r1, :] |= cv2.dilate(active_cells.astype(np.uint8), np.ones((2, 5), np.uint8)) > 0
     return band_mask
 
 
 def _extract_temporal_masks(cell_score: np.ndarray, thresh: float, n: int, gh: int, gw: int,
-                            spectral_overlay: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+                            spectral_overlay: np.ndarray | None = None,
+                            fps: float = TIMELINE_FPS) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Separate discrete scene-cut impulses, sustained motion (>= 2.5 s), and persistent localized overlays."""
     m_steps = n - 1
     changed = cell_score >= np.float16(thresh)
     ch_share = changed.mean(axis=(1, 2))
     cut_impulse = np.zeros(m_steps, dtype=bool)
+    half_w = max(2, int(round(1.0 * fps)))
     for t in range(m_steps):
-        nbr = ch_share[max(0, t - 2) : min(m_steps, t + 3)]
+        nbr = ch_share[max(0, t - half_w) : min(m_steps, t + half_w + 1)]
         if ch_share[t] >= 0.35 and (float(np.median(nbr)) < 0.22 or float(nbr.min()) < 0.04):
             cut_impulse[t] = True
 
     act = changed & (~cut_impulse[:, None, None])
     closed = act.copy()
-    if m_steps >= 3:
-        closed[1:-1] |= act[:-2] & act[2:]
-    if m_steps >= 4:
-        gap2 = act[:-3] & act[3:]
-        closed[1:-2] |= gap2
-        closed[2:-1] |= gap2
+    max_gap = max(1, int(round(1.0 * fps)))
+    for g in range(1, max_gap + 1):
+        if m_steps >= g + 2:
+            bridged = act[: -g - 1] & act[g + 1 :]
+            for k in range(1, g + 1):
+                closed[k : m_steps - g - 1 + k] |= bridged
 
     motion_mask = np.zeros((n, gh, gw), dtype=bool)
     overlay_mask = np.zeros((n, gh, gw), dtype=bool)
     if spectral_overlay is not None and spectral_overlay.any():
         overlay_mask[:] = spectral_overlay[None, :, :]
 
-    min_ov_len = min(40, max(16, int(0.35 * m_steps)))
+    min_mot_len = max(2, int(round(2.5 * fps)))
+    min_ov_len = min(max(8, int(round(20.0 * fps))), max(max(4, int(round(8.0 * fps))), int(0.35 * m_steps)))
     cand_ys, cand_xs = np.nonzero(act.sum(axis=0) >= 3)
     for y, x in zip(cand_ys, cand_xs):
         col = closed[:, y, x]
@@ -207,9 +225,9 @@ def _extract_temporal_masks(cell_score: np.ndarray, thresh: float, n: int, gh: i
                 r1 += 1
             r_len = r1 - t
             r_act = int(act[t:r1, y, x].sum())
-            if r_len >= 5 and r_act >= 3:
+            if r_len >= min_mot_len and r_act >= 3:
                 motion_mask[t : r1 + 1, y, x] = True
-            if r_len >= min_ov_len and r_act >= max(8, r_len // 2):
+            if r_len >= min_ov_len and r_act >= max(8, int(r_len / fps)):
                 overlay_mask[t : r1 + 1, y, x] = True
             t = r1
 
@@ -229,6 +247,7 @@ def _blank_steps_outside_overlays(
     blank_step = np.zeros(n, dtype=bool)
     k7 = np.ones((7, 7), np.uint8)
     min_bg_cells = max(1, int(0.60 * gh * gw))
+    max_ptp_cells = max(8, int(round(24 * (tw * th) / (640.0 * 360.0))))
     for c0 in range(0, n, _STREAM_CHUNK):
         c1 = min(n, c0 + _STREAM_CHUNK)
         sub_f = frames[c0:c1]
@@ -245,7 +264,7 @@ def _blank_steps_outside_overlays(
                 continue
             med_i = int(np.median(bg_pixels))
             if (float((np.abs(bg_pixels.astype(np.int16) - med_i) <= 14).mean()) >= 0.985
-                    and int((blk_ptp[i][bg_cells] > 25).sum()) <= 24):
+                    and int((blk_ptp[i][bg_cells] > 25).sum()) <= max_ptp_cells):
                 blank_step[i] = True
     return blank_step
 
@@ -258,9 +277,14 @@ def _phase_roi(frame_gray: np.ndarray, py0: int, py1: int, px0: int, px1: int) -
 
 
 def compute_timeline_tensors(
-    frames: np.ndarray | TimelineFrames, keyframe_pts: np.ndarray | None = None
+    frames: np.ndarray | TimelineFrames,
+    keyframe_pts: np.ndarray | None = None,
+    *,
+    fps: float = TIMELINE_FPS,
 ) -> TimelineTensors:
     """Compute streaming `uint8` Birchfield-Tomasi dissimilarity, phase correlation, and Welch overlay masks."""
+    fps = float(fps)
+    step_s = 1.0 / fps
     if isinstance(frames, np.ndarray) and frames.ndim == 3 and (frames.shape[1] < 8 or frames.shape[2] < 8):
         pad_h = max(8, frames.shape[1])
         pad_w = max(8, frames.shape[2])
@@ -303,7 +327,7 @@ def compute_timeline_tensors(
             thresh=MIN_BT_THRESH, px_delta=MIN_PX_DELTA, tw=tw, th=th,
             caption_band_mask=np.zeros((gh, gw), dtype=bool), focus_scores=focus_scores,
             phase_dx=np.zeros(1, dtype=np.float32), phase_dy=np.zeros(1, dtype=np.float32),
-            phase_conf=np.zeros(1, dtype=np.float32),
+            phase_conf=np.zeros(1, dtype=np.float32), fps=fps,
         )
 
     m_steps = n - 1
@@ -372,9 +396,9 @@ def compute_timeline_tensors(
                     phase_conf[c0 + k] = float(resp)
                 prev_p = cur_p
 
-    spectral_ov = _detect_spectral_widget_overlays(frames, blk_ptp, d_act, first_act, last_act)
+    spectral_ov = _detect_spectral_widget_overlays(frames, blk_ptp, d_act, first_act, last_act, fps=fps)
 
-    _, _, ov_init = _extract_temporal_masks(cell_score, MIN_BT_THRESH, n, gh, gw, spectral_overlay=spectral_ov)
+    _, _, ov_init = _extract_temporal_masks(cell_score, MIN_BT_THRESH, n, gh, gw, spectral_overlay=spectral_ov, fps=fps)
     ov_any = cv2.dilate(ov_init.any(axis=0).astype(np.uint8), k3) > 0
     bg_mask = ~ov_any if int((~ov_any).sum()) >= max(1, int(0.40 * gh * gw)) else np.ones((gh, gw), dtype=bool)
 
@@ -386,11 +410,12 @@ def compute_timeline_tensors(
 
     kf_bt_noise = 0.0
     kf_px_noise = 0.0
+    kf_rad = max(2, int(round(1.0 * fps)))
     if keyframe_pts is not None and len(keyframe_pts) >= 2:
         for t_kf in keyframe_pts:
-            if 1.0 <= t_kf <= (n - 2) * TIMELINE_STEP_S:
-                center = int(round(t_kf * TIMELINE_FPS))
-                for s_idx in range(max(0, center - 2), min(m_steps, center + 2)):
+            if 1.0 <= t_kf <= (n - 2) * step_s:
+                center = int(round(t_kf * fps))
+                for s_idx in range(max(0, center - kf_rad), min(m_steps, center + kf_rad)):
                     bg_top = float(cell_score[s_idx, bg_mask].max())
                     if 6.0 <= bg_top <= 30.0:
                         kf_bt_noise = max(kf_bt_noise, bg_top)
@@ -399,9 +424,9 @@ def compute_timeline_tensors(
     thresh = max(MIN_BT_THRESH, quiet_noise * 1.6 + 11.0, kf_bt_noise * 1.15 + 1.5)
     px_delta = max(MIN_PX_DELTA, int(round(quiet_max_px * 1.8 + 16.0)), int(round(kf_px_noise * 1.25 + 6.0)))
 
-    caption_band = _detect_burned_in_caption_or_status_bands(n, th, tw, cell_score, thresh)
+    caption_band = _detect_burned_in_caption_or_status_bands(n, th, tw, cell_score, thresh, fps=fps)
     cut_impulse, motion_mask, overlay_mask = _extract_temporal_masks(
-        cell_score, thresh, n, gh, gw, spectral_overlay=spectral_ov | caption_band,
+        cell_score, thresh, n, gh, gw, spectral_overlay=spectral_ov | caption_band, fps=fps,
     )
     blank_step = _blank_steps_outside_overlays(frames, blk_ptp, overlay_mask)
 
@@ -410,14 +435,14 @@ def compute_timeline_tensors(
         motion_mask=motion_mask, overlay_mask=overlay_mask, blk_ptp=blk_ptp, sharp_share=sharp_share,
         hpp_comb=hpp_comb, scc_score=scc_score, blank_step=blank_step, thresh=thresh, px_delta=px_delta,
         tw=tw, th=th, caption_band_mask=caption_band, focus_scores=focus_scores,
-        phase_dx=phase_dx, phase_dy=phase_dy, phase_conf=phase_conf,
+        phase_dx=phase_dx, phase_dy=phase_dy, phase_conf=phase_conf, fps=fps,
     )
 
 
 def decode_regimes_viterbi(tt: TimelineTensors) -> list[tuple[int, int, str]]:
     """Decode timeline steps into `{blank, static, dynamic}` visual sections without chattering."""
     n, gh, gw = tt.motion_mask.shape
-    if n <= 4:
+    if n <= max(2, int(round(2.0 * tt.fps))):
         return [(0, n, "blank" if bool(tt.blank_step.all()) else "static")]
 
     is_dyn = np.zeros(n, dtype=bool)
@@ -453,7 +478,7 @@ def decode_regimes_viterbi(tt: TimelineTensors) -> list[tuple[int, int, str]]:
         else:
             cost_emit[t] = [3.0, 0.0, 0.68]
 
-    trans = np.array([[0.0, 1.8, 2.2], [1.8, 0.0, 4.4], [2.2, 4.4, 0.0]], dtype=np.float64)
+    trans = np.array([[0.0, 1.8, 2.2], [1.8, 0.0, 4.4], [2.2, 4.4, 0.0]], dtype=np.float64) * (tt.fps / 2.0)
     dp = np.zeros((n, 3), dtype=np.float64)
     back = np.zeros((n, 3), dtype=np.int32)
     dp[0] = cost_emit[0]
@@ -488,20 +513,26 @@ def compute_motion_share(tt: TimelineTensors, duration_s: float, speaker_interva
     m_steps = tt.cell_score.shape[0]
     k3 = np.ones((3, 3), np.uint8)
     gate = np.float16(tt.thresh)
+    step_s = tt.step_s
+    min_mov_cells = max(2, int(round(2 * (tt.tw * tt.th) / (640.0 * 360.0))))
     moving_step = np.zeros(m_steps, dtype=bool)
     for s in range(m_steps):
         if tt.blank_step[s] or tt.cut_impulse[s]:
             continue
-        t_mid = (s + 0.5) * TIMELINE_STEP_S
+        t_mid = (s + 0.5) * step_s
         if any(a - 0.25 <= t_mid <= b + 0.25 for a, b in speaker_intervals):
             continue
         ov_dil = cv2.dilate((tt.overlay_mask[s] | tt.caption_band_mask).astype(np.uint8), k3) > 0
-        if int(((tt.cell_score[s] >= gate) & (~ov_dil)).sum()) >= 2:
+        if int(((tt.cell_score[s] >= gate) & (~ov_dil)).sum()) >= min_mov_cells:
             moving_step[s] = True
 
     raw_moving = moving_step.copy()
-    if m_steps >= 3:
-        moving_step[1:-1] |= moving_step[:-2] & moving_step[2:]
+    max_gap = max(1, int(round(0.5 * tt.fps)))
+    for g in range(1, max_gap + 1):
+        if m_steps >= g + 2:
+            bridged = raw_moving[: -g - 1] & raw_moving[g + 1 :]
+            for k in range(1, g + 1):
+                moving_step[k : m_steps - g - 1 + k] |= bridged
 
     motion_s = 0.0
     i = 0
@@ -512,7 +543,7 @@ def compute_motion_share(tt: TimelineTensors, duration_s: float, speaker_interva
         j = i + 1
         while j < m_steps and moving_step[j]:
             j += 1
-        run_s = (j - i) * TIMELINE_STEP_S
+        run_s = (j - i) * step_s
         if run_s >= MOTION_RUN_S and int(raw_moving[i:j].sum()) >= 0.80 * (j - i):
             motion_s += run_s
         i = j

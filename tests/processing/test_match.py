@@ -231,3 +231,63 @@ def test_shifted_crop_diagram_with_corner_page_number_matches_exact_build_page_n
     assert find_or_add_slide(cat, rec, obs_other, ocr_text(obs_other),
                              slides_dir=tmp_path / "slides", data_dir=tmp_path / "data").found is False
 
+
+def test_spotlighted_cards_and_zoomed_out_overviews_stay_distinct_in_recordings(cat, tmp_path):
+    rec = cat.add_source("recording", tmp_path / "explainer.mp4", 1, "f" * 64)
+    slides_dir = tmp_path / "slides"
+
+    # 1. Visual deixis: 4 identical-text pillar cards highlighted one by one must stay 4 distinct slides
+    titles = ("TRACING", "TESTING", "EXPERIMENTS", "MONITORING")
+    colors = ((220, 200, 35), (210, 55, 175), (30, 145, 235), (120, 215, 45))
+
+    def render_spotlight(active_idx: int) -> np.ndarray:
+        canvas = np.full((360, 640, 3), (18, 12, 10), dtype=np.uint8)
+        cv2.putText(canvas, "OBSERVABILITY LAYER", (190, 46), cv2.FONT_HERSHEY_SIMPLEX, 0.75, (210, 210, 215), 2)
+        for idx, (title, bgr) in enumerate(zip(titles, colors)):
+            x0 = 20 + idx * 154
+            x1 = x0 + 142
+            if idx == active_idx:
+                cv2.rectangle(canvas, (x0, 82), (x1, 318), tuple(int(c * 0.28) for c in bgr), -1)
+                cv2.rectangle(canvas, (x0, 82), (x1, 318), bgr, 3)
+                txt_col = (240, 240, 245)
+            else:
+                cv2.rectangle(canvas, (x0, 82), (x1, 318), (42, 38, 48), 1)
+                txt_col = (118, 114, 126)
+            cv2.putText(canvas, title, (x0 + 10, 134), cv2.FONT_HERSHEY_SIMPLEX, 0.48, txt_col, 1)
+            cv2.putText(canvas, "Step trace", (x0 + 10, 192), cv2.FONT_HERSHEY_SIMPLEX, 0.44, txt_col, 1)
+            cv2.putText(canvas, "Token metrics", (x0 + 10, 238), cv2.FONT_HERSHEY_SIMPLEX, 0.44, txt_col, 1)
+        return canvas
+
+    shared_text = "OBSERVABILITY LAYER TRACING TESTING EXPERIMENTS MONITORING Step trace Token metrics"
+    card_ids = []
+    for k in range(4):
+        res = find_or_add_slide(cat, rec, render_spotlight(k), shared_text, slides_dir=slides_dir, data_dir=tmp_path)
+        assert res.found is False
+        card_ids.append(res.slide_id)
+    assert len(set(card_ids)) == 4
+
+    # Returning to Card 2 with a tiny pointer dot still matches Card 2
+    card2_ptr = render_spotlight(1)
+    cv2.circle(card2_ptr, (240, 260), 4, (255, 255, 255), -1)
+    again = find_or_add_slide(cat, rec, card2_ptr, shared_text, slides_dir=slides_dir, data_dir=tmp_path)
+    assert again == MatchResult(slide_id=card_ids[1], found=True)
+
+    # 2. A zoomed-out full diagram must not collapse into an earlier partial/zoomed-in sub-crop of the same scene
+    full = np.full((540, 960, 3), (18, 14, 12), dtype=np.uint8)
+    cv2.putText(full, "THE HONEST TAKE", (48, 72), cv2.FONT_HERSHEY_SIMPLEX, 1.3, (235, 235, 240), 3)
+    for idx, heading in enumerate(("HEAVY ABSTRACTIONS", "API CHURN", "BLACK BOX PIPELINES")):
+        x0 = 48 + idx * 296
+        cv2.rectangle(full, (x0, 110), (x0 + 272, 285), (75, 70, 90), 2)
+        cv2.putText(full, heading, (x0 + 14, 156), cv2.FONT_HERSHEY_SIMPLEX, 0.58, (220, 180, 90), 2)
+        cv2.putText(full, "Production framework overhead", (x0 + 14, 212), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (185, 185, 195), 1)
+        cv2.putText(full, "Refactoring across releases", (x0 + 14, 252), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (185, 185, 195), 1)
+    cv2.rectangle(full, (48, 325), (912, 495), (55, 120, 95), 2)
+    cv2.putText(full, "SIMPLE TASK? SKIP IT. COMPLEX AGENT? THIS IS YOUR STACK.",
+                (76, 420), cv2.FONT_HERSHEY_SIMPLEX, 0.72, (140, 235, 195), 2)
+
+    subcrop = cv2.resize(full[18:342, 360:936], (960, 540), interpolation=cv2.INTER_LINEAR)
+    r_sub = find_or_add_slide(cat, rec, subcrop, ocr_text(subcrop), slides_dir=slides_dir, data_dir=tmp_path)
+    r_full = find_or_add_slide(cat, rec, full, ocr_text(full), slides_dir=slides_dir, data_dir=tmp_path)
+    assert r_sub.found is False and r_full.found is False and r_full.slide_id != r_sub.slide_id
+
+
