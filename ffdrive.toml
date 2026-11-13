@@ -28,3 +28,12 @@ shrink = "standard"
 # use_llm = true                   # plan the talk with Ollama's language model, when Ollama has it
 # llm_model = "llama3.1:8b"
 # url = "http://127.0.0.1:11434"   # else FFDRIVE_OLLAMA_URL, else this laptop's Ollama
+#
+# [options.video.agentic]
+# use_vlm = true                   # ask Ollama's vision-language model on ambiguous moments, when Ollama has it
+# vlm_model = "gemma4:e4b-it-qat"  # local multimodal model in Ollama
+# url = "http://127.0.0.1:11434"   # else FFDRIVE_OLLAMA_URL, else this laptop's Ollama
+# max_vlm_calls = 12               # compute budget per recording (0 = deterministic vision rules only)
+# read_diagrams = true             # read diagrams, charts and low-OCR frames with the vision model
+# rescue_spoken_gaps = true        # zoom into spoken visual pointers ("as shown in this chart") missed by stillness
+# min_stretch_s = 3.0              # seconds a screen stays still to be captured deterministically
