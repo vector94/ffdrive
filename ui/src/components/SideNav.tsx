@@ -2,16 +2,16 @@ import { HardDrive, Library, MessageCircle, Search, Settings, Shrink, Users } fr
 import { ADMIN_VIEWS } from "../lib/route";
 
 const VIEWS = [
-  { view: "ask", label: "Ask", Icon: MessageCircle },
   { view: "library", label: "Library", Icon: Library },
   { view: "search", label: "Search", Icon: Search },
+  { view: "ask", label: "Ask", Icon: MessageCircle },
   { view: "storage", label: "Storage", Icon: HardDrive },
   { view: "cleanup", label: "Clean-up", Icon: Shrink },
   { view: "users", label: "Users", Icon: Users },
   { view: "settings", label: "Settings", Icon: Settings },
 ] as const;
 
-/** The views that work today, and only those: an admin sees them all, a user only Library and Search. */
+/** The views that work today, and only those: an admin sees them all, a user only Library, Search and Ask. */
 export function SideNav({ current, admin }: { current: (typeof VIEWS)[number]["view"]; admin: boolean }) {
   return (
     <nav aria-label="Views" className="border-b border-line bg-surface lg:w-52 lg:shrink-0 lg:border-r lg:border-b-0">

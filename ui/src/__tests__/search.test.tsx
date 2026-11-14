@@ -54,13 +54,13 @@ afterEach(() => {
   window.location.hash = "";
 });
 
-test("the menu has Search between Library and Storage", async () => {
+test("the menu has Search between Library and Ask", async () => {
   server({ "GET /api/me": ADMIN, "GET /api/health": HEALTHY, "GET /api/jobs": [], "GET /api/items": [],
     "GET /api/savings": SAVINGS });
   render(<App />);
   const menu = await screen.findByRole("navigation", { name: "Views" });
   expect(within(menu).getAllByRole("link").map((link) => link.textContent))
-    .toEqual(["Ask", "Library", "Search", "Storage", "Clean-up", "Users", "Settings"]);
+    .toEqual(["Library", "Search", "Ask", "Storage", "Clean-up", "Users", "Settings"]);
 });
 
 test("a question shows a cited answer whose source opens the moment in the recording", async () => {

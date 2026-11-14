@@ -32,12 +32,15 @@ function server(role: "admin" | "user", replies: unknown[]) {
   return { asked };
 }
 
-test("a user lands on Ask, asks, follows up with the conversation so far, and can start again", async () => {
+test("a user opens Ask from the menu, asks, follows up with the conversation so far, and can start again", async () => {
   const { asked } = server("user", [ANSWER, FOLLOW_UP]);
   const user = userEvent.setup();
   render(<App />);
-  expect(await screen.findByRole("heading", { level: 1, name: "Ask" })).toBeInTheDocument();
+  const menu = await screen.findByRole("navigation", { name: "Views" });
+  await user.click(within(menu).getByRole("link", { name: "Ask" }));
+  const heading = await screen.findByRole("heading", { level: 1, name: "Ask" });
   expect(window.location.hash).toBe("#/ask");
+  await waitFor(() => expect(heading).toHaveFocus()); // a new page: the keyboard is on its heading, then one types
 
   await user.type(screen.getByLabelText("Ask a question"), "When does the launch move?{Enter}");
   expect(await screen.findByText(/moves to the second quarter/)).toBeInTheDocument();
@@ -70,13 +73,14 @@ test("an answer's sources are numbered 1, 2 in the order it cites them, not by t
   expect(within(answer).getByRole("link", { name: "[2] Talk.mp4, 00:00:00" })).toBeInTheDocument();
 });
 
-test("Ask comes first in the menu, and small talk gets the assistant's own reply with nothing to trace", async () => {
+test("Ask comes after Search in the menu, and small talk gets the assistant's own reply with nothing to trace", async () => {
   server("admin", [HELLO]);
   window.location.hash = "#/ask";
   const user = userEvent.setup();
   render(<App />);
   const menu = await screen.findByRole("navigation", { name: "Views" });
-  expect(within(menu).getAllByRole("link")[0]).toHaveTextContent("Ask");
+  expect(within(menu).getAllByRole("link").map((link) => link.textContent).slice(0, 3))
+    .toEqual(["Library", "Search", "Ask"]);
 
   await user.type(await screen.findByLabelText("Ask a question"), "hello{Enter}");
   expect(await screen.findByText(/Hello! Ask me anything/)).toBeInTheDocument();

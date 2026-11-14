@@ -26,21 +26,14 @@ export default function App() {
   const account = useAccount(recoveries); // who is signed in: asked first, and again after an outage
   const me = account.me;
   // Signing in is a page of its own; nowhere yet while the server has not said who is signed in.
-  // A user, who searches and reads, starts in Ask when the address names no page. Shown as Ask at once, so arriving
-  // there is the first page, not a move to another one; the address follows.
-  const lands = me?.role === "user" && route.view === "library" && !window.location.hash.replace(/^#\/?/, "");
-  const shown: Route = lands ? { view: "ask" } : route;
-  useEffect(() => {
-    if (lands) window.location.hash = "#/ask";
-  }, [lands]);
-  const where = me === undefined ? null : me === null ? "sign-in" : shown.view === "item" ? `item-${shown.id}` : shown.view;
+  const where = me === undefined ? null : me === null ? "sign-in" : route.view === "item" ? `item-${route.id}` : route.view;
   const main = useRef<HTMLElement>(null);
   useFocusOnArrival(main, where);
   return (
     <div className="flex min-h-screen flex-col">
       <TopBar health={health} me={me ?? null} onSignOut={account.signOut} />
       <div className="flex flex-1 flex-col lg:flex-row">
-        {me && <SideNav admin={me.role === "admin"} current={shown.view === "item" ? "library" : shown.view} />}
+        {me && <SideNav admin={me.role === "admin"} current={route.view === "item" ? "library" : route.view} />}
         <main ref={main} key={recoveries} tabIndex={-1} className="min-w-0 flex-1 px-4 py-6 outline-none md:px-8 md:py-8">
           <HealthNotice health={health} />
           {me === undefined ? (
@@ -49,7 +42,7 @@ export default function App() {
             <LoginView onSignedIn={account.signedIn} />
           ) : (
             <CrashGuard key={where}>
-              <View route={shown} me={me} health={health.data} />
+              <View route={route} me={me} health={health.data} />
             </CrashGuard>
           )}
         </main>
