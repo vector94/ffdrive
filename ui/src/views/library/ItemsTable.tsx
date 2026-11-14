@@ -139,6 +139,9 @@ function Row({ item, admin, asking, deleting, refused, onAsk, onKeep, onDelete, 
               {`${count(item.partly_read_slides)} ${item.partly_read_slides === 1 ? "slide" : "slides"} only partly read`}
             </div>
           )}
+          {recording && item.size_after === null && (
+            <div className="mt-1 text-xs text-muted">Not processed yet: nothing in it can be searched or asked about</div>
+          )}
           {item.kind === "recording" && item.motion_warning && (
             <div className="mt-1 flex items-center gap-1 text-xs text-warn">
               <Activity aria-hidden="true" className="size-3.5" />

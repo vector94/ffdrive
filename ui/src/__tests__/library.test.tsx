@@ -34,14 +34,14 @@ test("the library comes 50 at a time with its total", async () => {
   expect(fetch).toHaveBeenCalledWith("/api/items?limit=50&offset=50", expect.anything());
 });
 
-test("a quick upload shows as 'Quick upload' under From", async () => {
+test("a file added in the app is named by the scanned place it is in, else as added in the app", async () => {
   serve(library({
     "/api/items": { body: [pdf(1), recording(2, { places: ["Added in the app", "Team site"] })], total: 2 },
   }));
   render(<LibraryView admin />);
   const [, first, second] = await screen.findAllByRole("row");
-  expect(within(first).getByText("Quick upload")).toBeInTheDocument();
-  expect(within(second).getByText("Team site, Quick upload")).toBeInTheDocument();
+  expect(within(first).getByText("Added in the app")).toBeInTheDocument();
+  expect(within(second).getByText("Team site")).toBeInTheDocument();
 });
 
 test("each file's type is named, and files read page by page show their pages", async () => {
@@ -376,4 +376,14 @@ test("a typed path that does not exist says so", async () => {
   await user.type(input, "/Users/me/notes.xyz");
   await user.tab();
   expect(await screen.findByText("ffdrive cannot read this kind of file.")).toBeInTheDocument();
+});
+
+test("a recording not processed yet says so under its name, and one processed does not", async () => {
+  serve(library({
+    "/api/items": { body: [recording(1, { size_after: null, duration_s: null }), recording(2)], total: 2 },
+  }));
+  render(<LibraryView admin />);
+  const [, waiting, processed] = await screen.findAllByRole("row");
+  expect(within(waiting).getByText(/Not processed yet/)).toBeInTheDocument();
+  expect(within(processed).queryByText(/Not processed yet/)).toBeNull();
 });

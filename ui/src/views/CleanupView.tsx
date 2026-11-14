@@ -194,8 +194,9 @@ export function CleanupView() {
                 onClick={() => approveAndRun(selected.map((m) => m.id))}>
                 Approve &amp; carry out now
               </button>
+              <label htmlFor="ask-again" className="text-sm text-muted">When declined, ask again</label>
               <select
-                aria-label="When declined, ask again"
+                id="ask-again"
                 disabled={busy || !selected.length}
                 value={askAgainDays}
                 onChange={(e) => setAskAgainDays(e.target.value)}

@@ -14,10 +14,17 @@ export function size(bytes: number): string {
 /** The app's own place: files added in the app, by upload or path, which are not part of scanned storage. */
 export const APP_PLACE = "Added in the app";
 
-/** Where a file is, in plain words: its scanned places, then "Quick upload" for a file added in the app. */
+/** Where a file is, in plain words: the scanned places it is in; "Added in the app" only for a file in none of them.
+ * A file added in the app that is also in a scanned place is named by that place, where it really is. */
 export function placesText(places: string[]): string {
   const scanned = places.filter((place) => place !== APP_PLACE);
-  return [...scanned, ...(places.includes(APP_PLACE) ? ["Quick upload"] : [])].join(", ");
+  return scanned.length ? scanned.join(", ") : places.includes(APP_PLACE) ? APP_PLACE : "";
+}
+
+/** Where a passage's file is, for a line under its name: "in" its scanned places, or "Added in the app". */
+export function whereText(places: string[]): string {
+  const where = placesText(places);
+  return where && where !== APP_PLACE ? `in ${where}` : where;
 }
 
 /** A time as mm:ss, or h:mm:ss from one hour. */

@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import {
   getJson, messageOf, sendJson, type MeReply, type NewUserBody, type PasswordBody, type Role, type UserReply,
 } from "../api/client";
@@ -17,6 +17,7 @@ const HINT = "At least 8 characters.";
  * always an admin. */
 export function UsersView({ me }: { me: MeReply }) {
   const users = usePolling((signal) => getJson<UserReply[]>("/api/users", { signal }).then((r) => r.data), 0, false);
+  const [changed, setChanged] = useState(0); // accounts changed in the list since: the add form's note is old news
   return (
     <div className="max-w-4xl">
       <h1 tabIndex={-1} className="text-[22px] font-semibold tracking-tight">Users</h1>
@@ -24,22 +25,27 @@ export function UsersView({ me }: { me: MeReply }) {
         Everyone who can sign in. A user searches, asks and reads every file; an admin also adds and manages files,
         storage, clean-up and accounts.
       </p>
-      <AddUser onAdded={users.reload} />
-      <Accounts me={me} users={users.data} error={users.error} onChanged={users.reload} />
+      <AddUser onAdded={users.reload} changed={changed} />
+      <Accounts me={me} users={users.data} error={users.error} onChanged={() => {
+        setChanged((n) => n + 1);
+        users.reload();
+      }} />
     </div>
   );
 }
 
 type Note = { text: string; problem: boolean } | null;
 
-/** A new account: its name, a first password and its role, a user unless chosen otherwise. */
-function AddUser({ onAdded }: { onAdded: () => void }) {
+/** A new account: its name, a first password and its role, a user unless chosen otherwise. Its note goes once an
+ * account in the list changes, so it never says "Added" next to a newer "Removed". */
+function AddUser({ onAdded, changed }: { onAdded: () => void; changed: number }) {
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState<Role>("user");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<Note>(null);
   const ids = { name: useId(), password: useId(), hint: useId(), role: useId() };
+  useEffect(() => setNote(null), [changed]);
 
   async function add(event: FormEvent) {
     event.preventDefault();

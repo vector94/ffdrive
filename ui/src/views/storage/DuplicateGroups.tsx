@@ -170,6 +170,8 @@ function NearDuplicateCard({ pair, roots }: { pair: NearDuplicateReply; roots: M
   const revBadge = pair.older_revision || pair.newer_revision
     ? `Rev ${pair.older_revision ?? "?"} → Rev ${pair.newer_revision ?? "?"}`
     : `${percent(pair.similarity)} slide overlap`;
+  // the heading shows the document number and the revisions already: the line under it says only what changed
+  const changes = pair.summary.split("; ").filter((part) => !/^(Rev |Document )/.test(part)).join("; ");
   return (
     <li className="rounded-md border border-line bg-surface px-4 py-3">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
@@ -179,7 +181,7 @@ function NearDuplicateCard({ pair, roots }: { pair: NearDuplicateReply; roots: M
           <span className="rounded bg-cobalt-soft px-2 py-px text-xs font-semibold text-cobalt">{revBadge}</span>
         </div>
       </div>
-      <p className="mt-1 text-sm text-muted">{pair.summary}</p>
+      <p className="mt-1 text-sm text-muted">{changes ? `Slides: ${changes}` : pair.summary}</p>
       <div className="mt-2 grid gap-1 text-sm">
         <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-baseline gap-x-2">
           <span>

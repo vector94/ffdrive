@@ -189,9 +189,11 @@ function Connections({ graph, byId, onPick }: {
       <h3 className="font-semibold">{`Connections of ${focus.name}`}</h3>
       {!own.length ? <p className="text-muted">No connections worked out for this file yet.</p> : (
         <ul className="mt-2 grid gap-1.5 text-sm">
-          {own.map((edge) => {
+          {own.filter((edge, i) => !own.slice(0, i).some((earlier) => reverses(earlier, edge))).map((edge) => {
             const other = byId.get(edge.from_file === graph.focus ? edge.to_file : edge.from_file)!;
-            const direction = !edge.directed ? "" : edge.from_file === graph.focus ? " → " : " ← ";
+            // the same link both ways, such as two versions mentioning the same document, is one row
+            const both = own.some((another) => reverses(another, edge));
+            const direction = !edge.directed ? "" : both ? " ↔ " : edge.from_file === graph.focus ? " → " : " ← ";
             return (
               <li key={`${edge.from_file}-${edge.to_file}-${edge.kind}`} className="flex flex-wrap gap-x-2">
                 <span className="font-medium">{`${RELATIONS[edge.kind]?.label ?? edge.kind}${direction}`}</span>
@@ -229,4 +231,9 @@ function shortened(from: Point, to: Point, startGap: number, endGap: number): [P
   return [{ x: from.x + ux * startGap, y: from.y + uy * startGap }, { x: to.x - ux * endGap, y: to.y - uy * endGap }];
 }
 
-const short = (name: string) => (name.length > 22 ? `${name.slice(0, 20)}…` : name);
+// the start and the end of a long name: versions such as "…final.pptx" and "…final2.pptx" differ only at the end
+const short = (name: string) => (name.length > 24 ? `${name.slice(0, 10)}…${name.slice(-13)}` : name);
+
+/** Whether `one` is `other` the other way round: the same kind of link between the same two files. */
+const reverses = (one: GraphEdgeReply, other: GraphEdgeReply) =>
+  one !== other && one.kind === other.kind && one.from_file === other.to_file && one.to_file === other.from_file;

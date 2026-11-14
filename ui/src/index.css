@@ -36,4 +36,10 @@
     outline: 2px solid var(--color-cobalt);
     outline-offset: 2px;
   }
+
+  /* A page's heading takes the keyboard on arrival only so that it is read out first; it is not a control, so it
+     shows no box, which would look like a field to type in. */
+  h1[tabindex="-1"]:focus {
+    outline: none;
+  }
 }

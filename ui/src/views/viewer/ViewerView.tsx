@@ -3,7 +3,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ApiError, getJson, type Document, type LogEntry, type PdfDocument, type RecordingDocument } from "../../api/client";
 import { Failure } from "../../components/Failure";
 import { TabList } from "../../components/Tabs";
-import { clock, day, pagesText, placesText, size } from "../../lib/format";
+import { APP_PLACE, clock, day, pagesText, placesText, size } from "../../lib/format";
 import { timeParam } from "../../lib/route";
 import { scrollIntoContainer } from "../../lib/scroll";
 import { usePolling } from "../../lib/usePolling";
@@ -73,7 +73,7 @@ function Header({ doc }: { doc: Document }) {
       <Back />
       <h1 tabIndex={-1} className="mt-2 text-[22px] font-semibold tracking-tight break-all">{doc.name}</h1>
       <p className="mt-1 flex flex-wrap gap-x-5 gap-y-1 text-sm text-muted tabular-nums">
-        {from && <span>{from === "Quick upload" ? from : `From ${from}`}</span>}
+        {from && <span>{from === APP_PLACE ? from : `From ${from}`}</span>}
         {item.kind === "recording"
           ? item.duration_s !== null && <span>{clock(item.duration_s)}</span>
           : <span>{pagesText(item.kind, item.pages)}</span>}

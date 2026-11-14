@@ -153,7 +153,14 @@ export function SearchView({ q, health, admin = true }: { q: string | null; heal
       setText(q);
       void run(q);
     }
-  }, [q]); // a new address runs its search; the choices apply to the next one
+  }, [q]); // a new address runs its search
+
+  const ranWith = useRef(choices); // the filters the search on screen was run with
+  useEffect(() => {
+    if (ranWith.current === choices) return;
+    ranWith.current = choices;
+    if (asked.trim()) void run(asked); // a changed filter applies at once: the passages always match the filters shown
+  }, [choices]);
 
   useChanges(() => {
     places.reload();
@@ -341,7 +348,8 @@ function CleanExportBar({ choices }: { choices: Choices }) {
           {`${count(s.items)} ${s.items === 1 ? "file" : "files"} · ${count(s.passages)} ${s.passages === 1 ? "passage" : "passages"} · `
             + `${count(s.unique_slides)} unique ${s.unique_slides === 1 ? "slide" : "slides"}`}
           {s.deduplicated_slide_uses > 0 && ` (${count(s.deduplicated_slide_uses)} repeated slide uses deduplicated)`}
-          {s.deduplicated_file_copies > 0 && ` · ${count(s.deduplicated_file_copies)} duplicate copies collapsed`}
+          {s.deduplicated_file_copies > 0
+            && ` · ${count(s.deduplicated_file_copies)} duplicate ${s.deduplicated_file_copies === 1 ? "copy" : "copies"} collapsed`}
         </p>
       </div>
       <div className="flex flex-wrap gap-2">

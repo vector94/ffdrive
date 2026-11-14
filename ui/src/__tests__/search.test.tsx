@@ -151,15 +151,13 @@ test("the Files choice asks for documents, decks and PDFs together, or for pictu
   const sent = () => fetch.mock.calls.filter(([url]) => String(url).endsWith("/api/search"))
     .map(([, init]) => JSON.parse(String(init?.body)).kinds);
   await waitFor(() => expect(sent()).toEqual([undefined])); // all files
-  await user.selectOptions(screen.getByRole("combobox", { name: "Files" }), "documents");
-  await user.click(screen.getByRole("button", { name: "Search" }));
+  await user.selectOptions(screen.getByRole("combobox", { name: "Files" }), "documents"); // the search runs again at once
   await waitFor(() => expect(sent()).toEqual([undefined, ["pdf", "pptx", "document"]]));
   await user.selectOptions(screen.getByRole("combobox", { name: "Files" }), "pictures");
-  await user.click(screen.getByRole("button", { name: "Search" }));
   await waitFor(() => expect(sent()).toEqual([undefined, ["pdf", "pptx", "document"], ["image"]]));
 });
 
-test("choosing a place narrows the search to it", async () => {
+test("choosing a place narrows the search on screen to it at once", async () => {
   const place = { name: "Team site", root: "/team", kind: "shared_site", files: 2, bytes: 5_000, by_kind: {},
     empty: 0, unreadable: 0, flagged: [] };
   const fetch = server({ "POST /api/search": searched(), "GET /api/places": [place] });
@@ -167,7 +165,6 @@ test("choosing a place narrows the search to it", async () => {
   window.location.hash = "#/search?q=launch"; // searching again for the same words runs at once
   render(<SearchView q="launch" health={HEALTHY} />);
   await user.selectOptions(await screen.findByRole("combobox", { name: "Place" }), "Team site");
-  await user.click(screen.getByRole("button", { name: "Search" }));
   const sent = () => fetch.mock.calls.filter(([url]) => String(url).endsWith("/api/search"))
     .map(([, init]) => JSON.parse(String(init?.body)).places);
   await waitFor(() => expect(sent()).toEqual([undefined, ["Team site"]])); // every place, then the one chosen

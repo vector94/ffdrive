@@ -73,6 +73,18 @@ test("an answer's sources are numbered 1, 2 in the order it cites them, not by t
   expect(within(answer).getByRole("link", { name: "[2] Talk.mp4, 00:00:00" })).toBeInTheDocument();
 });
 
+test("a question after small talk stands on its own: the greeting is not sent as the conversation", async () => {
+  const { asked } = server("user", [HELLO, ANSWER]);
+  window.location.hash = "#/ask";
+  const user = userEvent.setup();
+  render(<App />);
+  await user.type(await screen.findByLabelText("Ask a question"), "hello{Enter}");
+  expect(await screen.findByText(/Hello! Ask me anything/)).toBeInTheDocument();
+  await user.type(screen.getByLabelText("Ask a question"), "When does the launch move?{Enter}");
+  expect(await screen.findByText(/moves to the second quarter/)).toBeInTheDocument();
+  expect(asked).toEqual([{ question: "hello", history: [] }, { question: "When does the launch move?", history: [] }]);
+});
+
 test("Ask comes after Search in the menu, and small talk gets the assistant's own reply with nothing to trace", async () => {
   server("admin", [HELLO]);
   window.location.hash = "#/ask";

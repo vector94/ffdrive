@@ -37,7 +37,7 @@ export function Filmstrip({ sections, selected, onSelect }: {
               <span className={`mt-1 block text-xs tabular-nums ${here ? "font-semibold" : ""}`}>
                 {`${clock(section.start)}–${clock(section.end)}`}
               </span>
-              <span className="block text-xs leading-4 text-muted">{sectionLabel(section)}</span>
+              <span className="line-clamp-2 text-xs leading-4 text-muted">{sectionLabel(section)}</span>
               {section.slide?.partly_read && (
                 <span className="mt-0.5 flex items-center gap-1 text-xs text-warn">
                   <ScanText aria-hidden="true" className="size-3" />

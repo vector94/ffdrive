@@ -71,7 +71,7 @@ test("a slide shown twice appears twice in the filmstrip", async () => {
   render(<ViewerView admin id={7} t={null} />);
   const strip = await filmstrip();
   expect(within(strip).getAllByText("PDF: Roadmap.pdf, page 2")).toHaveLength(2);
-  expect(within(strip).getByText("New picture")).toBeInTheDocument();
+  expect(within(strip).getByText("Ethernet IEEE 802.3")).toBeInTheDocument(); // a slide only the recording shows: its title
   expect(within(strip).getByText("Speaker only")).toBeInTheDocument();
 });
 
@@ -163,15 +163,16 @@ test("a slide from a document or a picture names its kind", () => {
   expect(shown({ pdf: "chart.png", kind: "image", page: 1 })).toBe("Picture: chart.png, page 1");
   expect(shown({ pdf: "Roadmap.pdf", kind: "pdf", page: 2 })).toBe("PDF: Roadmap.pdf, page 2");
   expect(shown({ pdf: "Radio.pptx", kind: "pptx", page: 4 })).toBe("PowerPoint: Radio.pptx, slide 4");
+  expect(shown({})).toBe("Slide from the recording"); // seen only in the recording, with no text read from it
 });
 
-test("a quick upload's header says so plainly", async () => {
+test("a file added in the app says so plainly in its header", async () => {
   serve((url) => url.pathname === "/api/items/7"
     ? { body: { ...LECTURE, item: { ...LECTURE.item, places: ["Added in the app"] } } }
     : url.pathname === "/api/items/7/log" ? { body: LOG } : undefined);
   render(<ViewerView admin id={7} t={null} />);
   const header = (await screen.findByRole("heading", { level: 1, name: "Lecture.mp4" })).closest("header")!;
-  expect(header).toHaveTextContent("Quick upload");
+  expect(header).toHaveTextContent("Added in the app");
   expect(header).not.toHaveTextContent("From");
 });
 
@@ -185,10 +186,10 @@ test("a recording where nothing was found still shows its Check panel", async ()
   expect(await screen.findByText(/slide area 224, 78 to 733, 461/)).toBeInTheDocument(); // why, when it matters most
 });
 
-test("a section where nothing was said says so", async () => {
+test("a section with nothing said linked to it says so", async () => {
   serve(lecture());
   render(<ViewerView admin id={7} t={0} />);
-  expect(await screen.findByText("Nothing was said while this was on screen.")).toBeInTheDocument();
+  expect(await screen.findByText("Nothing said is linked to this section.")).toBeInTheDocument();
 });
 
 test("a new time in the address moves the open recording there", async () => {

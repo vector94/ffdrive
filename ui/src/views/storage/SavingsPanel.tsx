@@ -96,8 +96,9 @@ function Report({ savings }: { savings: SavingsReply }) {
           <h3 className="font-medium">Processing cost vs the storage it could save</h3>
           <p className="mt-1 text-muted">
             {`${compute.processed_files} ${compute.processed_files === 1 ? "file" : "files"} processed in `
-              + `${compute.processing_seconds.toFixed(1)}s (${compute.estimated_total_seconds.toFixed(1)}s estimated across all recordings) · `
-              + `one-time compute ~EUR ${compute.compute_cost_eur.toFixed(4)} vs ~EUR ${compute.annual_storage_saved_eur.toFixed(4)}/year in enterprise cloud storage it could save.`}
+              + `${duration(compute.processing_seconds)} (about ${duration(compute.estimated_total_seconds)} for all the recordings) · `
+              + `one-time compute about ${euros(compute.compute_cost_eur)}, against about `
+              + `${euros(compute.annual_storage_saved_eur)} a year of enterprise cloud storage it could save.`}
           </p>
         </div>
       )}
@@ -136,4 +137,16 @@ function Bar({ label, bytes, width, tone }: { label: string; bytes: number; widt
       <span className="text-right tabular-nums">{size(bytes)}</span>
     </div>
   );
+}
+
+/** A time in plain words: seconds under two minutes, else minutes, else hours and minutes. */
+function duration(seconds: number): string {
+  if (seconds < 120) return `${Math.round(seconds)} s`;
+  const minutes = Math.round(seconds / 60);
+  return minutes < 120 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+}
+
+/** Euros to the cent, or "under €0.01". */
+function euros(amount: number): string {
+  return amount < 0.005 ? "under €0.01" : `€${amount.toFixed(2)}`;
 }

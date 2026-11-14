@@ -446,7 +446,7 @@ test("savings panel renders what was freed, three what-if scenarios, and process
   expect(screen.getByText("Maximum shrinkage")).toBeInTheDocument();
   expect(screen.getByText("80.4%")).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "Processing cost vs the storage it could save" })).toBeInTheDocument();
-  expect(screen.getByText(/3 files processed in 18\.4s/)).toBeInTheDocument();
+  expect(screen.getByText(/3 files processed in 18 s \(about 24 s for all the recordings\) · one-time compute about under €0\.01, against about €0\.19 a year/)).toBeInTheDocument();
 });
 
 test("video sub-clips and near-duplicate revised decks are surfaced with 4-gate status and revision badges", async () => {

@@ -15,7 +15,7 @@ export function Transcript({ sections, selected, onSelect }: {
     <>
     {quiet && (
       <p className="mb-2 rounded border border-line bg-surface px-2 py-1.5 text-sm text-muted">
-        Nothing was said while this was on screen.
+        Nothing said is linked to this section.
       </p>
     )}
     <ol className="grid gap-0.5">

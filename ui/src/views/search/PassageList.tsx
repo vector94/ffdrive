@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { SearchHit } from "../../api/client";
+import { whereText } from "../../lib/format";
 
 /** The passages found, best first: the file, where it is, and the passage with the words typed marked. */
 export function PassageList({ title, hits, query, onShowOnMap }: {
@@ -22,7 +23,7 @@ export function PassageList({ title, hits, query, onShowOnMap }: {
                   <a href={hit.link} className="font-medium text-cobalt hover:underline">{hit.name}</a>
                   <span className="text-sm text-muted">{hit.where}</span>
                   {hit.older_version && <span className="text-sm font-medium text-warn">{hit.older_version}</span>}
-                  {hit.places.length > 0 && <span className="text-sm text-muted">in {hit.places.join(", ")}</span>}
+                  {hit.places.length > 0 && <span className="text-sm text-muted">{whereText(hit.places)}</span>}
                 </p>
                 {typeof hit.file_id === "number" && onShowOnMap && (
                   <button type="button" onClick={() => onShowOnMap(hit.file_id!)}
