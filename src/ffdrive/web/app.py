@@ -58,6 +58,7 @@ from ffdrive.web.cleanup import CleanupRunner, cleanup_router
 from ffdrive.web.jobs import JobQueue, find_files
 from ffdrive.web.scans import AutoScanRunner, scans_router
 from ffdrive.web.settings import settings_router
+from ffdrive.web.export import export_router
 from ffdrive.web.video_settings import video_settings_router
 from ffdrive.engines import Engines, configured
 from ffdrive.web.schemas import (AddReply, AskReply, AskRequest, BrowseReply, DeleteReply, DemoPersonaReply,
@@ -179,6 +180,7 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
     app.include_router(settings_router(catalogue))
     app.include_router(scans_router(catalogue))
     app.include_router(video_settings_router(jobs, resolved_settings_path))  # admin-only: not open to users
+    app.include_router(export_router(catalogue, data_dir, jobs, active_principals))  # admin-only too
     app.add_exception_handler(RequestValidationError, unreadable_request)  # never echoes what was sent
 
     @app.exception_handler(db.DatabaseUnavailable)

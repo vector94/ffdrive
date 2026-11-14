@@ -25,6 +25,8 @@ dependencies = [
     "olefile>=0.47",
     "pyahocorasick>=2.1",  # finds every file's name and number in each text at once (storage/relations.py)
     "fastcdc>=1.7.0",  # cuts repeated text into chunks for precise compression (extraction/chapters.py)
+    "markdown-it-py>=4.3.0",  # reads Markdown's headings and blocks (extraction/text.py)
+    "pyyaml>=6.0.3",  # writes each exported document's front matter (export/pack.py)
 ]
 
 [project.scripts]

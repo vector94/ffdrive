@@ -146,6 +146,31 @@ def may_view(catalogue: Catalogue, file_id: int, principals: Iterable[str]) -> b
         {"id": file_id, "allowed": _allowed(principals)}).fetchone() is not None
 
 
+def visible_files(catalogue: Catalogue, principals: Iterable[str]) -> dict[int, tuple]:
+    """Every file someone with these principals may view, by id: (path, place, its root, size, modified)."""
+    return _visible_files(catalogue, _allowed(principals))
+
+
+def relations_touching(catalogue: Catalogue, ids: set[int]) -> list[tuple[int, int, str, float, str]]:
+    """Every relation of these files: (from, to, kind, strength, evidence), the strongest first."""
+    if not ids:
+        return []
+    return catalogue.connection.execute(
+        "SELECT from_file, to_file, kind, strength, evidence FROM relations "
+        "WHERE from_file = ANY(%s) OR to_file = ANY(%s) ORDER BY strength DESC, id",
+        (list(ids), list(ids))).fetchall()
+
+
+def relations_among(catalogue: Catalogue, ids: set[int]) -> list[tuple]:
+    """The relations between these files only: (from, to, kind, strength, evidence, source), the strongest first."""
+    if not ids:
+        return []
+    return catalogue.connection.execute(
+        "SELECT from_file, to_file, kind, strength, evidence, source FROM relations "
+        "WHERE from_file = ANY(%s) AND to_file = ANY(%s) ORDER BY strength DESC, id",
+        (list(ids), list(ids))).fetchall()
+
+
 def _visible_files(catalogue: Catalogue, allowed: list[str]) -> dict[int, tuple]:
     rows = catalogue.connection.execute(
         "SELECT f.id, f.path, p.name, p.root, f.size_bytes, f.modified_at "
