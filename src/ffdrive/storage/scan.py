@@ -37,13 +37,15 @@ except ImportError:  # Windows has none to look a file's owner up in
 
 _REVISION = re.compile(
     r"(?<![a-z0-9])rev(?:ision)?\.?(?:[ ._-]+(\d{1,3}(?:\.\d{1,3})+|[a-z0-9]{1,3})|([a-z]|\d{1,3}))(?![a-z0-9])"
-    r"|[ _-]v(\d+(?:\.\d+)?)(?![a-z0-9])|(?<![a-z0-9])(r\d+[a-z])(?![a-z0-9])",
+    r"|[ _-]v(\d+(?:\.\d+)?)(?![a-z0-9])|(?<![a-z0-9])(r\d+[a-z])(?![a-z0-9])"
+    r"|(?<![a-z0-9])(p[a-z]\d{1,2})(?![a-z0-9])",  # a preliminary revision on its own, such as PA1 or PB12
     re.IGNORECASE)
 
 # A document number in Ericsson's decimal form, such as "1/155 19-FGC 101 0490": in a file name "_" stands for "/" and
 # for spaces. Written in full or not at all: a product name such as "RBS-6000" is no document number.
+# A sub-document of a number, such as "1/1551-CSA 113 7720-01", is a document of its own: its "-01" is kept.
 _DOC_NUMBER = re.compile(r"(?<![\d/])(?:(\d{1,4})[/_])?(\d{3}(?:[ _]?\d{1,2})?)-([A-Z]{3})[ _](\d{3})(?:[ _](\d{1,4}))?"
-                         r"(?!\d)")
+                         r"(?:-(\d{1,3}))?(?!\d)")
 _FOOTER_REVISION = re.compile(
     r"\bUen\s*(?:[,|]\s*)?(?:Rev(?:ision)?\.?\s*)?(P[A-Z]\d+|R\d+[A-Z]{1,2}|[A-Z]{1,2})"
     r"(?=\s*(?:\||,|\d{4}-\d{2}-\d{2}|$))",
@@ -103,16 +105,17 @@ def doc_number_from_name_or_meta(name: str, subject: str | None = None) -> str |
     """The document number a file's name or a property field gives, written the usual way, or None.
 
     Ericsson's decimal form counts anywhere in the name or the field, such as "1_155 19-FGC 101 0490 Rev B.pdf"
-    ("1/155 19-FGC 101 0490"); the language suffix ("Uen") is left out. A short code such as "ERS-4490" counts only
-    when it is the whole field, never in a name, where it is more often a product's name.
+    ("1/155 19-FGC 101 0490"); the language suffix ("Uen") is left out, and a sub-document's number keeps its own
+    ending, such as "1/1551-CSA 113 7720-01". A short code such as "ERS-4490" counts only when it is the whole field,
+    never in a name, where it is more often a product's name.
     """
     texts = (Path(name).stem, _OOXML_ESCAPE.sub(" ", subject)) if subject else (Path(name).stem,)
     for text in texts:
         match = _DOC_NUMBER.search(text)
         if match:
-            prefix, decimal, letters, first, second = match.groups()
+            prefix, decimal, letters, first, second, part = match.groups()
             return (f"{prefix + '/' if prefix else ''}{decimal.replace('_', ' ')}-{letters} {first}"
-                    f"{' ' + second if second else ''}")
+                    f"{' ' + second if second else ''}{'-' + part if part else ''}")
     code = (subject or "").strip()
     return code if _CODE.fullmatch(code) else None
 

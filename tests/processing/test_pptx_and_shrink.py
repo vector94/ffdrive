@@ -134,6 +134,9 @@ def test_without_any_date_the_date_is_unknown():
     ("155 19-FGC 101 0490 Uen.pptx", None, "155 19-FGC 101 0490"),
     ("1551-FGC_101_0490.pdf", None, "1551-FGC 101 0490"),
     ("Roadmap.pdf", "1/155 19-FGC 101 0490 Uen", "1/155 19-FGC 101 0490"),
+    ("Spec 02.pdf", "Platform (1/1551-CSA 113 7720-02 Rev A)", "1/1551-CSA 113 7720-02"),  # a sub-document
+    ("1_1551-CSA 113 7720-01 rev B.pdf", None, "1/1551-CSA 113 7720-01"),
+    ("1551-FGC 101 0490-2026 plan.pdf", None, "1551-FGC 101 0490"),  # a year after the number is no sub-document
     ("Roadmap.pdf", "ERS-4490", "ERS-4490"),
     ("Roadmap.pdf", " ERS-4490 ", "ERS-4490"),
     ("Roadmap.pdf", "ERS-4490 roadmap", None),   # a code inside a sentence is not written as a number

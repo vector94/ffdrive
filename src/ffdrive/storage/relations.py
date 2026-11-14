@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass, replace
 from datetime import datetime
+from itertools import combinations
 from pathlib import Path
+
+import ahocorasick
 
 from ffdrive.core.catalogue import Catalogue
 from ffdrive.core.readable import clock
@@ -15,6 +19,10 @@ from ffdrive.storage.near_duplicates import find_near_duplicates
 KINDS = ("same_content", "version_of", "shares_slides", "mentions", "part_of")
 DIRECTED = ("version_of", "mentions", "part_of")
 SOURCE = "ffdrive"
+MIN_NUMBER = 4  # a document number shorter than this names nothing for certain
+MIN_STEM = 6  # nor does a shorter name
+MIN_FULL_STEM = 3  # written with its extension, a name may be shorter: "rf_io.pdf", never "a.pdf"
+MAX_NAMED = 3  # a name more documents than this share names none of them
 
 
 @dataclass(frozen=True)
@@ -52,12 +60,10 @@ def find_relations(catalogue: Catalogue) -> list[Relation]:
     """Read-only scan of all links among active files in scanned places."""
     found: dict[tuple[int, int, str], Relation] = {}
 
-    for group in find_duplicates(catalogue):
-        keep_id = group.keep.id
+    for group in find_duplicates(catalogue):  # every copy is the same content as every other, not only the kept one
         evidence = "identical file bytes" if group.match == "same bytes" else "identical content"
-        for copy in group.copies:
-            if copy.id != keep_id:
-                _keep(found, Relation(keep_id, copy.id, "same_content", 1.0, evidence))
+        for one, other in combinations(group.copies, 2):
+            _keep(found, Relation(one.id, other.id, "same_content", 1.0, evidence))
 
     for newer_id, older_id, newer_rev, older_rev in _version_file_pairs(catalogue):
         evidence = (
@@ -69,24 +75,8 @@ def find_relations(catalogue: Catalogue) -> list[Relation]:
         )
         _keep(found, Relation(newer_id, older_id, "version_of", 0.9, evidence))
 
-    for a_id, b_id, shared, min_total in _shared_slide_file_pairs(catalogue):
-        strength = min(0.95, max(0.25, round(shared / min_total, 2)))
-        noun = "slide" if shared == 1 else "slides"
-        _keep(found, Relation(a_id, b_id, "shares_slides", strength, f"{shared} shared {noun}"))
-
-    candidates = _mention_candidates(catalogue)
-    for from_id, _, _, text in candidates:
-        if not text:
-            continue
-        haystack = text.lower()
-        for to_id, name, doc_number, _ in candidates:
-            if from_id == to_id:
-                continue
-            stem = Path(name).stem
-            if doc_number and len(doc_number) >= 4 and doc_number.lower() in haystack:
-                _keep(found, Relation(from_id, to_id, "mentions", 0.75, f"mentions document {doc_number}"))
-            elif len(stem) >= 6 and stem.lower() in haystack:
-                _keep(found, Relation(from_id, to_id, "mentions", 0.55, f"mentions {name}"))
+    _shared_slides(catalogue, found)
+    _mentions(catalogue, found)
 
     for child_id, parent_id, parent_name, matched_share, offset_s, end_s in _subclip_file_pairs(catalogue):
         strength = max(0.05, min(1.0, round(float(matched_share), 2)))
@@ -157,40 +147,136 @@ def _version_file_pairs(catalogue: Catalogue) -> list[tuple[int, int, str | None
     ).fetchall()
 
 
-def _shared_slide_file_pairs(catalogue: Catalogue) -> list[tuple[int, int, int, int]]:
-    return catalogue.connection.execute(
-        "WITH content_slides AS ("
-        "  SELECT DISTINCT origin_content_id AS content_id, id AS slide_id FROM slides WHERE origin_content_id IS NOT NULL "
-        "  UNION "
-        "  SELECT DISTINCT content_id, slide_id FROM spans WHERE slide_id IS NOT NULL"
-        "), counts AS ("
-        "  SELECT content_id, count(*) AS total FROM content_slides GROUP BY content_id"
-        ") "
-        "SELECT LEAST(fa.id, fb.id), GREATEST(fa.id, fb.id), count(DISTINCT a.slide_id)::int, "
-        "  GREATEST(LEAST(ca.total, cb.total), 1)::int "
-        "FROM content_slides a "
-        "JOIN content_slides b ON b.slide_id = a.slide_id AND a.content_id < b.content_id "
-        "JOIN counts ca ON ca.content_id = a.content_id "
-        "JOIN counts cb ON cb.content_id = b.content_id "
-        "JOIN files fa ON fa.content_id = a.content_id AND fa.state = 'active' "
-        "JOIN places pa ON pa.id = fa.place_id AND pa.kind <> 'app' "
-        "JOIN files fb ON fb.content_id = b.content_id AND fb.state = 'active' "
-        "JOIN places pb ON pb.id = fb.place_id AND pb.kind <> 'app' "
-        "WHERE fa.id <> fb.id "
-        "GROUP BY LEAST(fa.id, fb.id), GREATEST(fa.id, fb.id), ca.total, cb.total "
-        "ORDER BY 1, 2"
-    ).fetchall()
+def _shared_slides(catalogue: Catalogue, found: dict[tuple[int, int, str], Relation]) -> None:
+    """Files holding the same slides, by the rule the viewer's Related tab uses (slide_holders): a recording and the
+    deck or PDF it shows, two recordings showing the same slides, and two decks or PDFs with a slide drawn alike and
+    saying the same words. Two files of one document, copies or versions of it, are related as such and never
+    also as sharing slides, as the Related tab lists them apart. Its strength is the share of the smaller file's
+    slides they share, and every file of each content takes part."""
+    from ffdrive.processing.versions import SlideMemory, documents_of, slide_count, slide_holders  # heavy modules
+
+    shared: dict[tuple[int, int], int] = {}  # (content, content) -> how many slides they share
+    memory = SlideMemory(catalogue)  # each slide and each file's words are read once for the whole run
+    for content_id in _contents_with_slides(catalogue):
+        for other, slides in slide_holders(catalogue, content_id, memory).items():
+            pair = (min(content_id, other), max(content_id, other))
+            shared[pair] = max(shared.get(pair, 0), len(slides))
+    document = documents_of(catalogue, {content_id for pair in shared for content_id in pair})
+    shared = {pair: number for pair, number in shared.items() if document[pair[0]] != document[pair[1]]}
+    contents = {content_id for pair in shared for content_id in pair}
+    counts = {content_id: slide_count(catalogue, content_id) for content_id in contents}
+    files = _place_files_of(catalogue, contents)
+    for (one, other), number in shared.items():
+        strength = min(0.95, max(0.25, round(number / max(1, min(counts[one], counts[other])), 2)))
+        evidence = f"{number} shared {'slide' if number == 1 else 'slides'}"
+        for one_file in files.get(one, []):
+            for other_file in files.get(other, []):
+                _keep(found, Relation(one_file, other_file, "shares_slides", strength, evidence))
 
 
-def _mention_candidates(catalogue: Catalogue) -> list[tuple[int, str, str | None, str]]:
+def _mentions(catalogue: Catalogue, found: dict[tuple[int, int, str], Relation]) -> None:
+    """A file mentions another when the words of its pages, slides or speech hold the other's document number, its
+    name written in full, or its name without the extension, as a whole: never inside a longer word, name or number
+    (_terms says which names count). A name shared by more than MAX_NAMED documents names none of them for
+    certain, so it counts for none: "index.html", "Notes.txt". A file never mentions a file of its own document
+    (copies and versions of it), nor one only by a name or number they share, such as its own title on its cover:
+    that is the file naming itself."""
+    from ffdrive.processing.versions import documents_of  # here: processing modules are heavy
+
+    candidates = _mention_candidates(catalogue)
+    document = documents_of(catalogue, {content_id for _, _, _, content_id, _ in candidates if content_id is not None})
+    document_of = {file_id: document.get(content_id, f"file:{file_id}") for file_id, _, _, content_id, _ in candidates}
+    terms: dict[str, list[tuple[int, str, float]]] = defaultdict(list)  # lower case -> (file, evidence, strength)
+    for file_id, name, doc_number, _, _ in candidates:
+        for term, evidence, strength in _terms(name, doc_number):
+            terms[term].append((file_id, evidence, strength))
+    numbers = {doc_number.lower() for _, _, doc_number, _, _ in candidates if doc_number}
+    terms = {term: named for term, named in terms.items()  # a document number names one document, in all versions
+             if term in numbers or len({document_of[file_id] for file_id, _, _ in named}) <= MAX_NAMED}
+    if not terms:
+        return
+    automaton = ahocorasick.Automaton()  # every name and number at once, in one pass over each text
+    for term in terms:
+        automaton.add_word(term, term)
+    automaton.make_automaton()
+    said: dict[int | None, set[str]] = {}  # the terms each content's words hold, worked out once for its copies
+    for from_id, name, doc_number, content_id, text in candidates:
+        if not text:
+            continue
+        if content_id not in said:
+            said[content_id] = _named(automaton, text.lower())
+        own = {term for term, _, _ in _terms(name, doc_number)}
+        for term in said[content_id] - own:
+            for to_id, evidence, strength in terms[term]:
+                if document_of[to_id] != document_of[from_id]:
+                    _keep(found, Relation(from_id, to_id, "mentions", strength, evidence))
+
+
+def _named(automaton: ahocorasick.Automaton, text: str) -> set[str]:
+    """The terms a text names as a whole: not inside a longer word, name or number ("0490" in "0490-01", "plan" in
+    "planning"), and not inside a longer term found at the same place, so "roadmap.pdf" names the PDF alone and
+    never also every other file called "roadmap", and "1/155 19-FGC 101 0490" names that number before
+    "155 19-FGC 101 0490". A path before a name is fine: "docs/Roadmap.pdf" names Roadmap.pdf."""
+    spans = []
+    for end, term in automaton.iter(text):
+        start = end - len(term) + 1
+        before = text[start - 1] if start > 0 else " "
+        after = text[end + 1:end + 3]
+        if not (before.isalnum() or before == "_") and not (after[:1].isalnum() or after[:1] == "_"
+                                                             or (after[:1] == "-" and after[1:2].isdigit())):
+            spans.append((start, end, term))
+    named, reach = set(), -1
+    for start, end, term in sorted(spans, key=lambda span: (span[0], -span[1])):  # at each place, the longest first
+        if end > reach:
+            named.add(term)
+            reach = max(reach, end)
+    return named
+
+
+def _terms(name: str, doc_number: str | None) -> list[tuple[str, str, float]]:
+    """What another file's words name a file by, in lower case, each with its evidence and strength: its document
+    number (MIN_NUMBER characters or more); its name written in full, extension included, which names it even when
+    short (rf_io.pdf), with a name of MIN_FULL_STEM characters or more before the extension; and its name without the
+    extension, which needs MIN_STEM characters, as a short word is more often just a word."""
+    found = []
+    if doc_number and len(doc_number) >= MIN_NUMBER:
+        found.append((doc_number.lower(), f"mentions document {doc_number}", 0.75))
+    stem = Path(name).stem
+    if Path(name).suffix and len(stem) >= MIN_FULL_STEM:
+        found.append((name.lower(), f"mentions {name}", 0.55))
+    if len(stem) >= MIN_STEM:
+        found.append((stem.lower(), f"mentions {name}", 0.55))
+    return found
+
+
+def _contents_with_slides(catalogue: Catalogue) -> list[int]:
+    """The contents holding slides, their own or other files' slides they show, by id."""
+    return [row[0] for row in catalogue.connection.execute(
+        "SELECT origin_content_id FROM slides WHERE origin_content_id IS NOT NULL "
+        "UNION SELECT content_id FROM spans WHERE slide_id IS NOT NULL ORDER BY 1")]
+
+
+def _place_files_of(catalogue: Catalogue, content_ids: set[int]) -> dict[int, list[int]]:
+    """The active files in scanned places that hold each of these contents, by content."""
+    files: dict[int, list[int]] = {}
+    for content_id, file_id in catalogue.connection.execute(
+            "SELECT f.content_id, f.id FROM files f JOIN places p ON p.id = f.place_id "
+            "WHERE p.kind <> 'app' AND f.state = 'active' AND f.content_id = ANY(%s) ORDER BY f.id",
+            (sorted(content_ids),)):
+        files.setdefault(content_id, []).append(file_id)
+    return files
+
+
+def _mention_candidates(catalogue: Catalogue) -> list[tuple[int, str, str | None, int | None, str]]:
+    """Every active file in a scanned place: (id, name, document number, content id, the words of its pieces). The
+    words are what is on its pages and slides and what is said in it, never the header each piece starts with, which
+    names the file itself."""
     return catalogue.connection.execute(
-        "SELECT f.id, regexp_replace(f.path, '^.*/', ''), f.doc_number, "
-        "  coalesce((SELECT string_agg(p.resolved_text, ' ' ORDER BY p.ordinal) "
+        "SELECT f.id, regexp_replace(f.path, '^.*/', ''), f.doc_number, f.content_id, "
+        "  coalesce((SELECT string_agg(p.slide_text || ' ' || p.spoken_text, ' ' ORDER BY p.ordinal) "
         "            FROM pieces p WHERE p.content_id = f.content_id), '') "
         "FROM files f JOIN places pl ON pl.id = f.place_id "
-        "WHERE pl.kind <> 'app' AND f.state = 'active' "
-        "ORDER BY f.id"
-    ).fetchall()
+        "WHERE pl.kind <> 'app' AND f.state = 'active' ORDER BY f.id").fetchall()
 
 
 def _subclip_file_pairs(catalogue: Catalogue) -> list[tuple[int, int, str, float, float, float]]:
