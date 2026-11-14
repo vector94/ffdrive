@@ -22,18 +22,34 @@ from ffdrive.storage.scan import revision_from_name, scan_place
 def test_a_quick_scan_reads_only_what_was_saved_since_the_last_scan(cat, tmp_path):
     folder = place_with(tmp_path / "team", notes="minutes")
     (folder / "old.txt").write_text("gone soon")
+    (folder / "plan.txt").write_text("plan")
     scan_place(cat, folder, name="Team site")
     # as if the last scan began two hours from now: every file here was saved before it
     cat.connection.execute("UPDATE places SET scanned_at = now() + interval '2 hours'")
-    (folder / "notes.txt").write_text("minutes, revised")
+    notes = folder / "notes.txt"
+    os.utime(notes, (notes.stat().st_atime + 60, notes.stat().st_mtime))  # read, never changed
+    (folder / "plan.txt").write_text("plan, revised")  # its size and modified time change: read again
     (folder / "old.txt").unlink()
     (folder / "new.txt").write_text("agenda")
     report = scan_place(cat, folder, name="Team site", quick=True)
-    assert (report.files, report.new, report.removed, report.unchanged) == (2, 1, 1, 1)
-    row = next(f for f in Inventory(cat).files() if f.path.name == "notes.txt")
-    assert row.size_bytes == len("minutes")  # taken as recorded, by its times alone
-    assert scan_place(cat, folder, name="Team site").changed == 1  # a scan by hand reads every file
-    assert next(f for f in Inventory(cat).files() if f.path.name == "notes.txt").size_bytes == len("minutes, revised")
+    assert (report.files, report.new, report.changed, report.removed, report.unchanged) == (3, 1, 1, 1, 1)
+    assert {f.path.name: f.size_bytes for f in Inventory(cat).files()}["plan.txt"] == len("plan, revised")
+    assert scan_place(cat, folder, name="Team site").changed == 0  # a scan by hand finds nothing more
+
+
+def test_pieces_headers_follow_a_revision_a_scan_reads_anew(cat, samples, tmp_path):
+    from ffdrive.search.pieces import rebuild_pieces
+
+    folder = place_with(tmp_path / "team")
+    pdf = folder / "Roadmap rev B.pdf"
+    pdf.write_bytes(samples.pdf.read_bytes())
+    content_id = cat.get_slide(add_pdf(cat, pdf)[0]).origin_source_id
+    scan_place(cat, folder, name="Team site")
+    cat.connection.execute("UPDATE files SET revision = NULL, date_source = 'unknown'")  # as migration 020 leaves it
+    rebuild_pieces(cat, content_id)
+    assert not any("Rev B" in piece.resolved_text for piece in cat.pieces_of(content_id))
+    scan_place(cat, folder, name="Team site")
+    assert all("Rev B" in piece.resolved_text for piece in cat.pieces_of(content_id))
 
 
 def test_a_scan_lists_every_file_with_its_details(cat, samples, tmp_path):

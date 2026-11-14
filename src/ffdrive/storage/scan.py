@@ -40,15 +40,18 @@ except ImportError:  # Windows has none to look a file's owner up in
 
 _REVISION = re.compile(
     r"(?<![a-z0-9])rev(?:ision)?\.?(?:[ ._-]+(\d{1,3}(?:\.\d{1,3})+|[a-z0-9]{1,3})|([a-z]|\d{1,3}))(?![a-z0-9])"
-    r"|[ _-]v(\d+(?:\.\d+)?)(?![a-z0-9])|(?<![a-z0-9])(r\d+[a-z])(?![a-z0-9])"
-    r"|(?<![a-z0-9])(p[a-z]\d{1,2})(?![a-z0-9])",  # a preliminary revision on its own, such as PA1 or PB12
+    r"|[ _-]v(\d+(?:\.\d+)?)(?![a-z0-9])|(?<![a-z0-9])(r\d+[a-z])(?![a-z0-9])",
     re.IGNORECASE)
+# A preliminary revision written on its own in a name, such as "_PA1": only in the name of a file with a document
+# number, as "PS5" in "Setup PS5.pdf" is more often a product's name.
+_PRELIMINARY = re.compile(r"(?<![A-Za-z0-9])(P[A-Z]\d{1,2})(?![A-Za-z0-9])")
 
 # A document number in Ericsson's decimal form, such as "1/155 19-FGC 101 0490": in a file name "_" stands for "/" and
 # for spaces. Written in full or not at all: a product name such as "RBS-6000" is no document number.
-# A sub-document of a number, such as "1/1551-CSA 113 7720-01", is a document of its own: its "-01" is kept.
-_DOC_NUMBER = re.compile(r"(?<![\d/])(?:(\d{1,4})[/_])?(\d{3}(?:[ _]?\d{1,2})?)-([A-Z]{3})[ _](\d{3})(?:[ _](\d{1,4}))?"
-                         r"(?:-(\d{1,3}))?(?!\d)")
+# A sub-document of a number, such as "1/1551-CSA 113 7720-01" or "…-R1", is a document of its own: its ending is
+# kept. A date written after a number, such as "2026-01-20", is neither a part of the number nor a sub-document.
+_DOC_NUMBER = re.compile(r"(?<![\d/])(?:(\d{1,4})[/_])?(\d{3}(?:[ _]?\d{1,2})?)-([A-Z]{3})[ _](\d{3})"
+                         r"(?:[ _](\d{1,4})(?!-\d{2}-\d{2}))?(?:-([A-Z]?\d{1,3})(?![-\d]))?(?!\d)")
 _FOOTER_REVISION = re.compile(
     r"\bUen\s*(?:[,|]\s*)?(?:Rev(?:ision)?\.?\s*)?(P[A-Z]\d+|R\d+[A-Z]{1,2}|[A-Z]{1,2})"
     r"(?=\s*(?:\||,|\d{4}-\d{2}-\d{2}|$))",
@@ -216,6 +219,9 @@ def scan_place(catalogue: Catalogue, root: Path, *, name: str, kind: PlaceKind |
 
         rebuild_version_links(catalogue)
         queue_contents(catalogue, gone | {c for _, known, details in files for c in _copy_changes(known, details)})
+        from ffdrive.search.pieces import refresh_headers  # here: pieces uses the modules that use this one
+
+        refresh_headers(catalogue, {c for _, known, details in files for c in _dating_changes(known, details)})
     return _report(place_id, name, files, unopened, removed, unchanged)
 
 
@@ -241,11 +247,22 @@ def _is_flag_file(path: Path) -> bool:
 
 
 def _saved_before(known: FileRow | None, st: os.stat_result, moment: datetime) -> bool:
-    """Whether a file the last scan recorded was last edited or saved before `moment`. A file new to the place, seen
-    removed, binned, or behind a folder that could not be opened is always looked at."""
-    if known is None or known.state in ("removed", "binned") or known.note == BEHIND_A_FOLDER:
+    """Whether a file the last scan recorded was last edited or saved before `moment`, with its size and modified time
+    as recorded. A file new to the place, seen removed, binned, behind a folder that could not be opened, that could
+    not be read, or that must be dated again is always looked at."""
+    if (known is None or known.state in ("removed", "binned", "unreadable") or known.note == BEHIND_A_FOLDER
+            or known.date_source == "unknown"):
+        return False
+    if (known.size_bytes, known.modified_at) != (st.st_size, _utc(st.st_mtime)):
         return False
     return _utc(max(st.st_mtime, st.st_ctime)) < moment
+
+
+def _dating_changes(known: FileRow | None, details: dict) -> set[int]:
+    """The content whose pieces' headers name this file's document number, revision or date, when one changed."""
+    before = (known.doc_number, known.revision, known.doc_date, known.date_source) if known is not None else None
+    after = (details.get("doc_number"), details.get("revision"), details.get("doc_date"), details.get("date_source"))
+    return {details["content_id"]} if before is not None and before != after and details.get("content_id") else set()
 
 
 def _copy_changes(known: FileRow | None, details: dict) -> set[int]:
@@ -367,9 +384,11 @@ def _dated(path: Path, inside: _Inside, details: dict[str, Any]) -> dict[str, An
     where that date came from."""
     numbers = (doc_number_from_name_or_meta(path.name, field) for field in (*inside.fields, None))
     doc_date, date_source = resolve_doc_date(inside.date, path.name, details["modified_at"])
-    rev = details.get("revision") or revision_from_name(path.name) or revision_from_fields(inside.fields)
-    return {"revision": rev, "doc_number": next((n for n in numbers if n), None), "doc_date": doc_date,
-            "date_source": date_source}
+    number = next((n for n in numbers if n), None)
+    preliminary = _PRELIMINARY.search(Path(path.name).stem) if number else None  # "…_PA1.pdf", with a number
+    rev = (details.get("revision") or revision_from_name(path.name) or (preliminary[1] if preliminary else None)
+           or revision_from_fields(inside.fields))
+    return {"revision": rev, "doc_number": number, "doc_date": doc_date, "date_source": date_source}
 
 
 def _common_details(st: os.stat_result) -> dict[str, Any]:
