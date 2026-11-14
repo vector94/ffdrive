@@ -25,7 +25,8 @@ APP_PLACE = "Added in the app"  # where files added through the app or `ffdrive 
 
 TABLES = ("places", "contents", "files", "content_versions", "slides", "spans", "sentences", "steps", "process_log",
           "pieces", "piece_vectors", "outbox", "question_log", "figures", "cleanup_marks", "cleanup_history",
-          "cleanup_bin", "settings", "recording_signatures", "recording_subclips", "file_openings", "relations")
+          "cleanup_bin", "settings", "recording_signatures", "recording_subclips", "file_openings", "relations",
+          "content_chapters", "content_units", "chunk_store", "compressed_files", "compressed_chunks")
 
 _PIECE = ("SELECT id, content_id, ordinal, slide_id, page_number, start_s, end_s, speaker, slide_text, spoken_text, "
           "resolved_text, exact_codes, source_date, date_source, superseded_in, successor_id FROM pieces")
@@ -290,6 +291,12 @@ class Catalogue:
         return {row[0] for row in self._conn.execute(
             "SELECT id FROM contents WHERE motion_warning AND (%s::bigint IS NULL OR id = %s)",
             (content_id, content_id))}
+
+    def kept_shas(self) -> set[str]:
+        """The SHA-256 of every content a file present holds, or the library holds."""
+        return {row[0] for row in self._conn.execute(
+            "SELECT c.sha256 FROM contents c WHERE c.added_for_processing OR EXISTS ("
+            "  SELECT 1 FROM files f WHERE f.content_id = c.id AND f.state = ANY(%s))", (list(PRESENT_STATES),))}
 
     def in_library(self, content_ids: list[int]) -> set[int]:
         """Those of these contents that were added for processing, so the library can open them."""

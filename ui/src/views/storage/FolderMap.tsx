@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { getJson, messageOf, type ContentKind, type FileLeafReply, type FolderNodeReply,
-  type PlaceTreeReply } from "../../api/client";
+import { getJson, messageOf, sendJson, type ContentKind, type FileLeafReply, type FolderNodeReply,
+  type MarkImportantReply, type PlaceTreeReply } from "../../api/client";
 import { Failure } from "../../components/Failure";
 import { Section } from "../../components/Section";
 import { count, size } from "../../lib/format";
@@ -54,16 +54,27 @@ interface BreakdownEntry {
   drillTo: FocusTarget | null;
   subtitle: string;
   loadMore?: boolean; // smaller files not listed yet; a click fetches one more page
+  mark?: Mark; // what the administrator marks important with this row's button
+}
+
+/** A file or folder of a place to mark important, with how many of its files are marked already. */
+interface Mark {
+  place: string;
+  path: string; // relative to the place's folder; "" the place itself
+  important: number;
+  files: number;
 }
 
 export function FolderMap({
   trees,
   error,
   preferredPlace,
+  onMarked,
 }: {
   trees: PlaceTreeReply[] | undefined;
   error: unknown;
   preferredPlace?: string;
+  onMarked: () => void; // a file or folder was marked important or unmarked
 }) {
   const [focus, setFocus] = useState<FocusTarget>({ place: ALL_PLACES, path: "" });
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
@@ -144,6 +155,25 @@ export function FolderMap({
     setHoveredKey(null);
   }
 
+  const [marking, setMarking] = useState(false);
+  const [said, setSaid] = useState<{ text: string; problem: boolean } | null>(null);
+
+  async function markImportant(mark: Mark, name: string, important: boolean) {
+    setMarking(true);
+    setSaid(null);
+    try {
+      const reply = await sendJson<MarkImportantReply>("PUT", "/api/important",
+        { place: mark.place, path: mark.path, important });
+      const what = mark.files === 1 && reply.files === 1 ? name : `${count(reply.files)} files in ${name}`;
+      setSaid({ text: `${what} ${important ? "marked important" : "no longer marked important"}.`, problem: false });
+      onMarked();
+    } catch (failure) {
+      setSaid({ text: messageOf(failure), problem: true });
+    } finally {
+      setMarking(false);
+    }
+  }
+
   return (
     <Section
       title="Space map"
@@ -183,7 +213,8 @@ export function FolderMap({
             </div>
           )}
 
-          <nav aria-label="Folder path" className="mb-4 flex flex-wrap items-center gap-1 text-sm">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <nav aria-label="Folder path" className="flex flex-wrap items-center gap-1 text-sm">
             {breadcrumbs.map((crumb, idx) => {
               const last = idx === breadcrumbs.length - 1;
               return (
@@ -204,6 +235,18 @@ export function FolderMap({
               );
             })}
           </nav>
+          {current && resolvedFocus.place !== ALL_PLACES && current.files > 0 && (
+            <MarkButton isFolder busy={marking} onMark={(mark, name, important) => void markImportant(mark, name,
+              important)} name={breadcrumbs.at(-1)?.label ?? resolvedFocus.place}
+              mark={{ place: resolvedFocus.place, path: current.path, important: current.important_files,
+                files: current.files }} />
+          )}
+          </div>
+          {said && (
+            <p role={said.problem ? "alert" : "status"} className={`mb-3 text-sm ${said.problem ? "text-bad" : ""}`}>
+              {said.text}
+            </p>
+          )}
 
           {!current || current.bytes === 0 ? (
             <p className="py-6 text-sm text-muted">
@@ -236,6 +279,8 @@ export function FolderMap({
                 onLoadMore={loadMore}
                 loadingMore={loadingMore}
                 moreError={moreError}
+                marking={marking}
+                onMark={(mark, name, important) => void markImportant(mark, name, important)}
               />
             </div>
           )}
@@ -380,6 +425,8 @@ function BreakdownList({
   onLoadMore,
   loadingMore,
   moreError,
+  marking,
+  onMark,
 }: {
   entries: BreakdownEntry[];
   totalBytes: number;
@@ -390,6 +437,8 @@ function BreakdownList({
   onLoadMore: () => void;
   loadingMore: boolean;
   moreError: string | null;
+  marking: boolean;
+  onMark: (mark: Mark, name: string, important: boolean) => void;
 }) {
   return (
     <div className="min-w-0">
@@ -440,13 +489,13 @@ function BreakdownList({
               key={entry.key}
               onMouseEnter={() => onHover(entry.key)}
               onMouseLeave={() => onHover(null)}
-              className={active ? "bg-cobalt-soft/55" : ""}
+              className={`flex items-stretch gap-1 ${active ? "bg-cobalt-soft/55" : ""}`}
             >
               {entry.drillTo ? (
                 <button
                   type="button"
                   onClick={() => onDrill(entry.drillTo!)}
-                  className="block w-full px-2 py-2.5 text-left hover:bg-cobalt-soft/45"
+                  className="block min-w-0 flex-1 px-2 py-2.5 text-left hover:bg-cobalt-soft/45"
                 >
                   {content}
                 </button>
@@ -455,12 +504,16 @@ function BreakdownList({
                   type="button"
                   onClick={onLoadMore}
                   disabled={loadingMore}
-                  className="block w-full px-2 py-2.5 text-left hover:bg-cobalt-soft/45 disabled:opacity-60"
+                  className="block min-w-0 flex-1 px-2 py-2.5 text-left hover:bg-cobalt-soft/45 disabled:opacity-60"
                 >
                   {content}
                 </button>
               ) : (
-                <div className="px-2 py-2.5">{content}</div>
+                <div className="min-w-0 flex-1 px-2 py-2.5">{content}</div>
+              )}
+              {entry.mark && (
+                <MarkButton mark={entry.mark} name={entry.name} isFolder={entry.isFolder} busy={marking}
+                  onMark={onMark} />
               )}
             </li>
           );
@@ -498,6 +551,7 @@ function resolveView(
       path: "",
       bytes: orderedPlaces.reduce((s, n) => s + n.bytes, 0),
       files: orderedPlaces.reduce((s, n) => s + n.files, 0),
+      important_files: orderedPlaces.reduce((s, n) => s + n.important_files, 0),
       by_kind: byKind,
       folders: orderedPlaces,
       items: [],
@@ -629,11 +683,13 @@ function buildBreakdown(
       isFolder: c.isFolder,
       drillTo: c.drillTo,
       subtitle: c.subtitle,
+      mark: c.mark,
     }));
   for (const item of extra) {
     listed.push({ key: `file:${focus.place}:${item.path}`, name: item.name, bytes: item.bytes, files: 1,
       kind: item.kind, isFolder: false, drillTo: null,
-      subtitle: `${KIND_META[item.kind].label}${item.important ? " · Important" : ""}` });
+      subtitle: `${KIND_META[item.kind].label}${item.important ? " · Important" : ""}`,
+      mark: { place: focus.place, path: item.path, important: item.important ? 1 : 0, files: 1 } });
   }
   listed.sort((a, b) => b.bytes - a.bytes || a.name.localeCompare(b.name));
   const leftFiles = root.smaller_files - extra.length;
@@ -670,6 +726,7 @@ function immediateChildren(
     subtitle: string;
     folderNode?: FolderNodeReply;
     folderPlace?: string;
+    mark?: Mark;
   }[] = [];
 
   for (const sub of node.folders) {
@@ -683,9 +740,10 @@ function immediateChildren(
       kind: dominantKind(sub.by_kind),
       isFolder: true,
       drillTo: { place: targetPlace, path: targetPath },
-      subtitle: `${ inAllOverview ? "Place" : "Folder" } · ${countFilesLabel(sub.files)}`,
+      subtitle: `${ inAllOverview ? "Place" : "Folder" } · ${countFilesLabel(sub.files)}${markedText(sub)}`,
       folderNode: sub,
       folderPlace: targetPlace,
+      mark: { place: targetPlace, path: targetPath, important: sub.important_files, files: sub.files },
     });
   }
 
@@ -699,6 +757,8 @@ function immediateChildren(
       isFolder: false,
       drillTo: null,
       subtitle: `${KIND_META[item.kind].label}${item.important ? " · Important" : ""}`,
+      mark: nodePlace === ALL_PLACES ? undefined
+        : { place: nodePlace, path: item.path, important: item.important ? 1 : 0, files: 1 },
     });
   }
 
@@ -789,6 +849,32 @@ function halfRing(cx: number, cy: number, innerR: number, outerR: number, a0: nu
 function shareText(part: number, whole: number): string {
   if (whole <= 0) return "0.0%";
   return `${((part / whole) * 100).toFixed(1)}%`;
+}
+
+/** How many of a folder's files are marked important, when any are. */
+function markedText(folder: FolderNodeReply): string {
+  if (!folder.important_files) return "";
+  return folder.important_files === folder.files ? " · All important" : ` · ${count(folder.important_files)} important`;
+}
+
+/** Marks a file or every file of a folder important, or takes the mark off when all of them have it. */
+function MarkButton({ mark, name, isFolder, busy, onMark }: {
+  mark: Mark;
+  name: string;
+  isFolder: boolean;
+  busy: boolean;
+  onMark: (mark: Mark, name: string, important: boolean) => void;
+}) {
+  const all = mark.files > 0 && mark.important === mark.files;
+  const text = all ? (isFolder ? "Unmark all" : "Unmark") : (isFolder ? "Mark all important" : "Mark important");
+  return (
+    <button type="button" disabled={busy} onClick={() => onMark(mark, name, !all)}
+      aria-label={`${all ? "Unmark" : "Mark"} ${name}${isFolder ? " and everything in it" : ""} as important`}
+      className="shrink-0 self-center rounded px-2 py-1 text-xs font-medium text-cobalt hover:bg-cobalt-soft
+        disabled:opacity-60">
+      {text}
+    </button>
+  );
 }
 
 function countFilesLabel(n: number): string {

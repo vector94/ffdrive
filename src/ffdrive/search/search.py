@@ -159,7 +159,7 @@ def first_visible_files(catalogue: Catalogue, content_ids: set[int], allowed: li
     rows = catalogue.connection.execute(
         "SELECT DISTINCT ON (f.content_id) f.content_id, f.id "
         "FROM files f JOIN places p ON p.id = f.place_id "
-        "WHERE p.kind <> 'app' AND f.state = 'active' AND p.acl_principals && %s::text[] "
+        "WHERE p.kind <> 'app' AND f.state IN ('active', 'compressed') AND p.acl_principals && %s::text[] "
         "AND f.content_id = ANY(%s) "
         "ORDER BY f.content_id, f.id",
         (allowed, sorted(content_ids)),

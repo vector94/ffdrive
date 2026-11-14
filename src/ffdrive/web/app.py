@@ -37,9 +37,10 @@ from ffdrive.search.search import SearchFilters, SearchUnavailable, search_piece
 from ffdrive.search.outbox import IndexWorker
 from ffdrive.storage.browse import BrowseRefused, browse_path, inspect_path
 from ffdrive.storage.duplicates import find_duplicates
-from ffdrive.storage.importance import record_opening
+from ffdrive.storage.importance import record_file_opening, record_opening
 from ffdrive.storage.near_duplicates import NearDuplicatePair, find_near_duplicates
-from ffdrive.storage.relation_map import NotVisible, find_files as find_map_files, neighbourhood
+from ffdrive.extraction.preview import NotExtractable, extracted_file, preview_of, preview_picture
+from ffdrive.storage.relation_map import NotVisible, find_files as find_map_files, may_view, neighbourhood
 from ffdrive.storage.relations import run_relations
 from ffdrive.processing.subclips import SubclipRecord, list_subclips, refresh_subclips
 from ffdrive.storage.inventory import Inventory, PlaceRefused, ScanRunningError, UnknownPlaceError
@@ -50,18 +51,20 @@ from ffdrive.core.models import PRESENT_STATES, DuplicateGroup, FileRow, PlaceKi
 from ffdrive.processing.package import AUDIO, find_package
 from ffdrive.storage.savings import savings_report
 from ffdrive.storage.scan import scan_place, why_not_scanned
-from ffdrive.storage.tree import folder_files, place_trees
+from ffdrive.storage.tree import folder_files, mark_important, place_trees
 from ffdrive.processing.versions import diff_versions, related_to, version_order
-from ffdrive.web.accounts import accounts_router, guard, public_page, unreadable_request
+from ffdrive.web.accounts import account_name, accounts_router, guard, public_page, unreadable_request
 from ffdrive.web.cleanup import CleanupRunner, cleanup_router
 from ffdrive.web.jobs import JobQueue, find_files
 from ffdrive.web.scans import AutoScanRunner, scans_router
 from ffdrive.web.settings import settings_router
+from ffdrive.web.export import export_router
 from ffdrive.web.video_settings import video_settings_router
 from ffdrive.engines import Engines, configured
 from ffdrive.web.schemas import (AddReply, AskReply, AskRequest, BrowseReply, DeleteReply, DemoPersonaReply,
-                                 DemoPersonaRequest, Document, DuplicateGroupReply, ExportSummaryReply, FileHitsReply,
-                                 FileLeafReply, ForgetReply, Health, JobReply, LibraryItem, LogEntry,
+                                 DemoPersonaRequest, Document, DuplicateGroupReply, ExportSummaryReply,
+                                 ExtractableReply, FileHitsReply, FileLeafReply, FilePreviewReply, ForgetReply, Health,
+                                 MarkImportantReply, MarkImportantRequest, JobReply, LibraryItem, LogEntry,
                                  NearDuplicateReply, PathInspectReply, PersonaOptionReply, PlaceTotals, PlaceTreeReply,
                                  QuestionTrace, RelatedReply, RelationGraphReply, RelationsRunReply, SavingsReply,
                                  ScanReply, SearchHitReply, SearchReply, SearchRequest, SubclipReply, UploadReply,
@@ -178,6 +181,7 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
     app.include_router(settings_router(catalogue))
     app.include_router(scans_router(catalogue))
     app.include_router(video_settings_router(jobs, resolved_settings_path))  # admin-only: not open to users
+    app.include_router(export_router(catalogue, data_dir, jobs, active_principals))  # admin-only too
     app.add_exception_handler(RequestValidationError, unreadable_request)  # never echoes what was sent
 
     @app.exception_handler(db.DatabaseUnavailable)
@@ -484,6 +488,60 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
             "edges": [asdict(edge) for edge in graph.edges],
         }
 
+    def viewable(cat: Catalogue, file_id: int) -> FileRow:
+        """A file of a scanned place the map's viewer may view; 404 for any other, the same either way, so nobody
+        learns of a file they may not view."""
+        row = Inventory(cat).file_by_id(file_id)
+        if row is None or not may_view(cat, file_id, active_principals()):
+            raise HTTPException(404, f"no file {file_id} you may view")
+        return row
+
+    @app.get("/api/files/{file_id}/preview", response_model=FilePreviewReply)
+    def file_preview(file_id: int, cat: Catalogue = Depends(catalogue)):
+        """A file's first pages and opening text, before it is downloaded."""
+        row = viewable(cat, file_id)
+        try:
+            preview = preview_of(cat, row, data_dir)
+        except NotExtractable as refused:
+            raise HTTPException(409, refused.reason) from None
+        root = Path(Inventory(cat).place_roots()[row.place_name])
+        in_library = row.content_id is not None and bool(cat.in_library([row.content_id]))
+        return {"file_id": row.id, "name": row.path.name, "place": row.place_name,
+                "path": row.path.relative_to(root).as_posix(), "kind": content_kind(row.path),
+                "size_bytes": row.size_bytes, "modified_at": row.modified_at} | asdict(preview) | {
+                "library_link": f"#/library/{row.content_id}" if in_library else None}
+
+    @app.get("/api/files/{file_id}/pages/{page}")
+    def file_page(file_id: int, page: int, cat: Catalogue = Depends(catalogue)):
+        row = viewable(cat, file_id)
+        try:
+            return FileResponse(preview_picture(cat, row, page, data_dir), media_type="image/png")
+        except NotExtractable as refused:
+            raise HTTPException(404, refused.reason) from None
+
+    @app.get("/api/files/{file_id}/extractable", response_model=ExtractableReply)
+    def file_extractable(file_id: int, cat: Catalogue = Depends(catalogue)):
+        """Whether the file can be downloaded now: asked before the download, so a refusal is shown on the page and
+        never saved under the file's name."""
+        row = viewable(cat, file_id)
+        try:
+            extracted_file(cat, row, data_dir)
+        except NotExtractable as refused:
+            raise HTTPException(409, refused.reason) from None
+        return {"extractable": True}
+
+    @app.get("/api/files/{file_id}/download")
+    def file_download(file_id: int, cat: Catalogue = Depends(catalogue)):
+        """The file itself, to save, or for a compressed file a copy rebuilt and checked, under the original's name;
+        counted as an opening, for its importance."""
+        row = viewable(cat, file_id)
+        try:
+            path = extracted_file(cat, row, data_dir)
+        except NotExtractable as refused:
+            raise HTTPException(409, refused.reason) from None
+        record_file_opening(cat, row.id, datetime.now(UTC))
+        return FileResponse(path, filename=row.path.name)
+
     @app.post("/api/relations/run", response_model=RelationsRunReply)
     def relation_run_route(cat: Catalogue = Depends(catalogue)):
         return asdict(run_relations(cat, datetime.now(UTC)))
@@ -612,6 +670,43 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
         refresh_proposals(cat, now)
         run_relations(cat, now)
         return {"forgotten": name, "files": removed}
+
+    @app.put("/api/important", response_model=MarkImportantReply)
+    def mark_important_route(request: MarkImportantRequest, who: str = Depends(account_name),
+                             cat: Catalogue = Depends(catalogue)):
+        """The admin marks, or unmarks, as important a file or a whole folder on the space map; the clean-up proposals
+        follow at once."""
+        try:
+            there, changed = mark_important(cat, request.place, request.path, request.important)
+        except (UnknownPlaceError, LookupError) as missing:
+            raise HTTPException(404, str(missing)) from None
+        if changed:
+            now = datetime.now(UTC)
+            if request.important:
+                from ffdrive.cleanup.marks import Marks
+
+                marks = Marks(cat)
+                open_by_file = marks.open_marks()
+                with cat.transaction():
+                    for row in Inventory(cat).files(PRESENT_STATES):
+                        if not row.important:
+                            continue
+                        existing = open_by_file.get(row.id)
+                        if existing is None:
+                            continue
+                        if existing.status == "proposed":
+                            marks.set_status(existing.id, "withdrawn", who, {"reason": "marked important"})
+                        elif existing.status == "approved":
+                            marks.set_status(
+                                existing.id,
+                                "cancelled",
+                                who,
+                                {"reason": "marked important"},
+                                finished_at=now,
+                                outcome="cancelled because the file was marked important",
+                            )
+            refresh_proposals(cat, now)
+        return {"files": there, "changed": changed}
 
     @app.get("/api/duplicates", response_model=list[DuplicateGroupReply])
     def duplicates(response: Response, limit: int | None = Query(None, ge=1), offset: int = Query(0, ge=0),

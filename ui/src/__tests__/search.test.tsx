@@ -60,7 +60,7 @@ test("the menu has Search between Library and Ask", async () => {
   render(<App />);
   const menu = await screen.findByRole("navigation", { name: "Views" });
   expect(within(menu).getAllByRole("link").map((link) => link.textContent))
-    .toEqual(["Library", "Search", "Ask", "Storage", "Clean-up", "Users", "Settings"]);
+    .toEqual(["Library", "Search", "Ask", "Storage", "Clean-up", "Export", "Users", "Settings"]);
 });
 
 test("a question shows a cited answer whose source opens the moment in the recording", async () => {
@@ -306,6 +306,53 @@ test("the Map tab finds a file by its name", async () => {
   await user.click(hitBtn);
   expect(await screen.findByRole("group", { name: "Files related to Launch Plan.pdf, up to two steps away" }))
     .toBeInTheDocument();
+});
+
+/** The map's file search with one file found, Launch Plan.pdf, in the centre of GRAPH_2. */
+function launchPlan(url: URL) {
+  if (url.pathname === "/api/places") return { body: [] };
+  if (url.pathname === "/api/relations/files") {
+    return { body: { query: "", hits: [{ file_id: 11, name: "Launch Plan.pdf", place: "Team site",
+      path: "Launch Plan.pdf", kind: "pdf", size_bytes: 400_000, modified_at: "2026-01-14T00:00:00Z",
+      matched_in: "name", snippet: null }] } };
+  }
+  if (url.pathname === "/api/relations/graph") return { body: GRAPH_2 };
+  return undefined;
+}
+
+const PREVIEW = { file_id: 11, name: "Launch Plan.pdf", place: "Team site", path: "Launch Plan.pdf", kind: "pdf",
+  size_bytes: 400_000, modified_at: "2026-01-14T00:00:00Z", pages: 6, pictures: 2,
+  text: "Launch plan for the second quarter", note: null, library_link: null };
+
+test("the file in the centre of the map is previewed, with its pages and a download", async () => {
+  serve((url) => url.pathname === "/api/files/11/preview" ? { body: PREVIEW } : launchPlan(url));
+  const user = userEvent.setup();
+  render(<SearchView q={null} health={HEALTHY} />);
+  await user.click(screen.getByRole("tab", { name: "Map" })); // the only file found goes in the centre
+  const preview = await screen.findByRole("complementary", { name: "Preview" });
+  expect(await within(preview).findByText("Launch plan for the second quarter")).toBeInTheDocument();
+  expect(within(preview).getByText("6 pages")).toBeInTheDocument();
+  expect(within(preview).getAllByRole("img").map((img) => img.getAttribute("src"))).toEqual([
+    "/api/files/11/pages/1", "/api/files/11/pages/2"]);
+  expect(within(preview).getByRole("link", { name: "Download" })).toHaveAttribute("href", "/api/files/11/download");
+});
+
+test("a download the server refuses says why on the page, and nothing is saved", async () => {
+  const fetch = serve((url) => {
+    if (url.pathname === "/api/files/11/preview") return { body: { ...PREVIEW, pictures: 0 } };
+    if (url.pathname === "/api/files/11/extractable") {
+      return { status: 409, body: { detail: "it changed since the last scan: scan its place again" } };
+    }
+    return launchPlan(url);
+  });
+  const user = userEvent.setup();
+  render(<SearchView q={null} health={HEALTHY} />);
+  await user.click(screen.getByRole("tab", { name: "Map" }));
+  const preview = await screen.findByRole("complementary", { name: "Preview" });
+  await user.click(await within(preview).findByRole("link", { name: "Download" }));
+  expect(await within(preview).findByText(/It cannot be downloaded: it changed since the last scan/))
+    .toBeInTheDocument();
+  expect(fetch.mock.calls.some(([input]) => String(input).includes("/download"))).toBe(false);
 });
 
 test("only an admin sees Work out relations again", async () => {

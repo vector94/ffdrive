@@ -112,30 +112,61 @@ def _split(start: float, end: float, said: list[dict]) -> list[tuple[float, floa
 
 
 def _write(catalogue: Catalogue, content_id: int, kind: str, drafts: list[_Draft]) -> list[int]:
-    conn = catalogue.connection
+    return [catalogue.connection.execute(
+        "INSERT INTO pieces (content_id, ordinal, slide_id, page_number, start_s, end_s, speaker, slide_text, "
+        "spoken_text, resolved_text, exact_codes, source_date, date_source) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+        (content_id, ordinal, draft.slide_id, draft.page_number, draft.start_s, draft.end_s, draft.speaker,
+         draft.slide_text, draft.spoken_text, *dated)).fetchone()[0]
+        for ordinal, (draft, dated) in enumerate(zip(drafts, _dated(catalogue, content_id, kind, drafts)), start=1)]
+
+
+def _dated(catalogue: Catalogue, content_id: int, kind: str,
+           drafts: list[_Draft]) -> list[tuple[str, list[str], object, str]]:
+    """Each draft's resolved text (its header, then its words), exact codes, own date and that date's source, from
+    the content's files as the catalogue records them now."""
     name = catalogue.source(content_id).path.name
     revision, doc_date, date_source = catalogue.document_dates(content_id).get(content_id, (None, None, "unknown"))
-    row = conn.execute("SELECT doc_number FROM files WHERE content_id = %s AND doc_number IS NOT NULL ORDER BY id "
-                       "LIMIT 1", (content_id,)).fetchone()
+    row = catalogue.connection.execute("SELECT doc_number FROM files WHERE content_id = %s AND doc_number IS NOT NULL "
+                                       "ORDER BY id LIMIT 1", (content_id,)).fetchone()
     number = row[0] if row else None
     doc_number = number.lower() if number else None
     subject = next((first for d in drafts if (first := _first_line(d.slide_text))), Path(name).stem)
     carried: list[str] = []  # a recording's codes said earlier, carried until a piece names its own
-    ids = []
-    for ordinal, draft in enumerate(drafts, start=1):
+    dated = []
+    for draft in drafts:
         own = codes_of(f"{draft.slide_text}\n{draft.spoken_text}")
         codes = sorted(set(own) | set(codes_of(subject)) | ({doc_number} if doc_number else set()))
         header = _header(name, number, revision, doc_date, date_source, draft.slide_text, subject, carried)
-        resolved = "\n".join(part for part in (header, draft.slide_text, draft.spoken_text) if part)
-        ids.append(conn.execute(
-            "INSERT INTO pieces (content_id, ordinal, slide_id, page_number, start_s, end_s, speaker, slide_text, "
-            "spoken_text, resolved_text, exact_codes, source_date, date_source) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
-            (content_id, ordinal, draft.slide_id, draft.page_number, draft.start_s, draft.end_s, draft.speaker,
-             draft.slide_text, draft.spoken_text, resolved, codes, doc_date, date_source)).fetchone()[0])
+        dated.append(("\n".join(part for part in (header, draft.slide_text, draft.spoken_text) if part), codes,
+                      doc_date, date_source))
         if kind == "recording" and own:
             carried = own
-    return ids
+    return dated
+
+
+def refresh_headers(catalogue: Catalogue, content_ids: set[int]) -> int:
+    """Write the headers, codes and dates of these contents' pieces again, after their files' document number,
+    revision or date changed, and queue the contents whose pieces changed for the index. The pieces keep their ids,
+    and so their search vectors. Returns how many pieces changed."""
+    changed: set[int] = set()
+    pieces_changed = 0
+    for content_id in sorted(content_ids):
+        pieces = catalogue.pieces_of(content_id)
+        if not pieces:  # never processed: it has no pieces to change
+            continue
+        drafts = [_Draft(p.slide_id, p.page_number, p.start_s, p.end_s, p.speaker, p.slide_text, p.spoken_text)
+                  for p in pieces]
+        kind = catalogue.connection.execute("SELECT kind FROM contents WHERE id = %s", (content_id,)).fetchone()[0]
+        for piece, dated in zip(pieces, _dated(catalogue, content_id, kind, drafts)):
+            if dated != (piece.resolved_text, list(piece.exact_codes), piece.source_date, piece.date_source):
+                catalogue.connection.execute(
+                    "UPDATE pieces SET resolved_text = %s, exact_codes = %s, source_date = %s, date_source = %s "
+                    "WHERE id = %s", (*dated, piece.id))
+                changed.add(content_id)
+                pieces_changed += 1
+    queue_contents(catalogue, changed)
+    return pieces_changed
 
 
 def _header(name: str, number: str | None, revision: str | None, doc_date, date_source: str, slide_text: str,

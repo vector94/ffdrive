@@ -97,6 +97,8 @@ def describe(action: str, level: str | None, target: int | None) -> str:
     """A thing to do, in plain words, such as "delete", "shrink to 720p" or "keep only the text and slides"."""
     if action == "delete":
         return "delete"
+    if action == "compress":
+        return "keep what repeats once, and rebuild it when opened"
     if level == "C":
         return f"shrink to {target}p" if target else "shrink one size"
     return KEEP_ONLY[level]

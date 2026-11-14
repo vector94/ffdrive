@@ -78,6 +78,19 @@ class FolderNodeReply(BaseModel):
     items: list[FileLeafReply]  # the largest files directly in it
     smaller_files: int  # the files directly in it that are left out of items, as one
     smaller_bytes: int
+    important_files: int  # of its files, those marked important, subfolders included
+
+
+class MarkImportantRequest(BaseModel):
+    """Mark, or unmark, as important a file of a place, or every file in a folder of it and below."""
+    place: str
+    path: str  # relative to the place's folder; "" the whole place
+    important: bool
+
+
+class MarkImportantReply(BaseModel):
+    files: int  # the files at that path
+    changed: int  # those whose mark changed
 
 
 class PlaceTreeReply(BaseModel):
@@ -157,7 +170,7 @@ class FileSavingReply(BaseModel):
     place_name: str
     before_bytes: int
     after_bytes: int
-    cause: Literal["duplicate", "smaller version", "kept"]
+    cause: Literal["duplicate", "smaller version", "compressed", "kept"]
 
 
 class ScenarioSavingReply(BaseModel):
@@ -593,6 +606,26 @@ class GraphEdgeReply(BaseModel):
     strength: float
     evidence: str
     directed: bool
+
+
+class ExtractableReply(BaseModel):
+    extractable: bool  # always true: a file that cannot be downloaded answers 409 with why
+
+
+class FilePreviewReply(BaseModel):
+    """What the Search page shows of a file before it is downloaded."""
+    file_id: int
+    name: str
+    place: str
+    path: str  # within its place
+    kind: ContentKind
+    size_bytes: int
+    modified_at: datetime | None
+    pages: int | None  # its pages or slides; None for a kind that has none
+    pictures: int  # how many of its first pages have a picture, at /api/files/{file_id}/pages/{n}
+    text: str  # its opening text
+    note: str | None  # what the preview cannot show, and why
+    library_link: str | None  # where it opens in the Library, once processed
 
 
 class RelationGraphReply(BaseModel):

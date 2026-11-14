@@ -258,3 +258,40 @@ def test_running_again_changes_nothing_and_a_removed_copy_loses_its_links(cat, t
     dropped = run_relations(cat, now)
     assert dropped.removed == 1
     assert cat.connection.execute("SELECT count(*) FROM relations").fetchone()[0] == 0
+
+
+def test_sub_documents_whole_names_copies_and_slides_drawn_alike_are_related_as_they_are(cat, tmp_path):
+    team, home, archive = (tmp_path / name for name in ("team", "home", "archive"))
+    for folder in (team, home, archive):
+        folder.mkdir()
+    pdfs = [make_deck(team / "1_155 19-FGC 101 0490-01 rev A.pdf", ["1/155 19-FGC 101 0490-01 Radio budget"]),
+            make_deck(team / "1_155 19-FGC 101 0490-01 rev B.pdf", ["1/155 19-FGC 101 0490-01 Radio budget, revised"]),
+            make_deck(team / "1_155 19-FGC 101 0490-02 rev A.pdf", ["1/155 19-FGC 101 0490-02 Cooling"]),
+            make_deck(team / "Planning notes.pdf", ["Planning notes", "Agenda", "Actions",  # past the pages a number
+                                                    "Read 1/155 19-FGC 101 0490-02, Roadmap.pdf, not Roadmapping"]),
+            # is read from (storage/scan.py), so this one is mentioned, never the notes' own
+            make_deck(team / "Roadmap.pdf", ["Roadmap for the radio units"]),
+            make_deck(team / "Aurora intro.pdf", ["Aurora overview of the radio units", "Budget lines"]),
+            make_deck(team / "Aurora review.pdf", ["Aurora overview of the radio units", "Timeline and risks"])]
+    for copy in (home / "Roadmap.pdf", archive / "Roadmap.pdf"):
+        copy.write_bytes((team / "Roadmap.pdf").read_bytes())
+    for path in pdfs:
+        add_pdf(cat, path)
+    for folder, name in ((team, "Team"), (home, "Home"), (archive, "Archive")):
+        scan_place(cat, folder, name=name)
+    run_relations(cat, datetime(2026, 11, 13, 12, 0, tzinfo=UTC))
+    found = {(kind, a, b) for kind, a, b in cat.connection.execute(
+        "SELECT r.kind, pa.name || ':' || regexp_replace(fa.path, '^.*/', ''), "
+        "pb.name || ':' || regexp_replace(fb.path, '^.*/', '') FROM relations r "
+        "JOIN files fa ON fa.id = r.from_file JOIN places pa ON pa.id = fa.place_id "
+        "JOIN files fb ON fb.id = r.to_file JOIN places pb ON pb.id = fb.place_id")}
+    roadmaps = {"Team:Roadmap.pdf", "Home:Roadmap.pdf", "Archive:Roadmap.pdf"}
+    assert {frozenset((a, b)) for kind, a, b in found if kind == "same_content"} == {  # every pair of copies
+        frozenset((a, b)) for a in roadmaps for b in roadmaps if a != b}
+    assert {(a, b) for kind, a, b in found if kind == "version_of"} == {
+        ("Team:1_155 19-FGC 101 0490-01 rev B.pdf", "Team:1_155 19-FGC 101 0490-01 rev A.pdf")}
+    assert {(a, b) for kind, a, b in found if kind == "mentions"} == {
+        ("Team:Planning notes.pdf", "Team:1_155 19-FGC 101 0490-02 rev A.pdf"),
+        *(("Team:Planning notes.pdf", roadmap) for roadmap in roadmaps)}
+    assert {frozenset((a, b)) for kind, a, b in found if kind == "shares_slides"} == {
+        frozenset(("Team:Aurora intro.pdf", "Team:Aurora review.pdf"))}

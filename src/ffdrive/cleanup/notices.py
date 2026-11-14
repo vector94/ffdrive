@@ -106,7 +106,7 @@ def _build_notice(owner: str, marks: list[Mark], days: dict[str, int]) -> OwnerN
         for m in ordered
     ]
     downgrades = sum(1 for m in ordered if m.action == "downgrade")
-    deletions = len(ordered) - downgrades
+    deletions = sum(1 for m in ordered if m.action == "delete")
     freed_bytes = sum(m.freed_bytes for m in ordered)
     freed_estimated = any(m.freed_estimated for m in ordered) and freed_bytes > 0
     dues = [m.due_at for m in ordered if m.due_at is not None]

@@ -11,6 +11,7 @@ import { ADMIN_VIEWS, useRoute, type Route } from "./lib/route";
 import { AskView } from "./views/AskView";
 import { usePolling } from "./lib/usePolling";
 import { CleanupView } from "./views/CleanupView";
+import { ExportView } from "./views/ExportView";
 import { LibraryView } from "./views/LibraryView";
 import { LoginView } from "./views/LoginView";
 import { SearchView } from "./views/SearchView";
@@ -52,7 +53,7 @@ export default function App() {
 }
 
 const ADMIN_TITLES: Partial<Record<Route["view"], string>> = {
-  storage: "Storage", cleanup: "Clean-up", users: "Users", settings: "Settings",
+  storage: "Storage", cleanup: "Clean-up", export: "Export", users: "Users", settings: "Settings",
 };
 
 /** The view the address names, as the account signed in may see it. The server refuses a user an admin's view
@@ -76,6 +77,8 @@ function View({ route, me, health }: { route: Route; me: MeReply; health: Health
       return <SearchView q={route.q} health={health} admin={admin} />;
     case "cleanup":
       return <CleanupView />;
+    case "export":
+      return <ExportView />;
     case "users":
       return <UsersView me={me} />;
     case "settings":

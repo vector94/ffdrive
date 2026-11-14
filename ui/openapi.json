@@ -83,8 +83,40 @@
         "title": "AddRequest",
         "type": "object"
       },
+      "ApproveAndRunRequest": {
+        "properties": {
+          "copies": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/CopyDecision"
+            },
+            "title": "Copies",
+            "type": "array"
+          },
+          "ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "title": "ApproveAndRunRequest",
+        "type": "object"
+      },
       "ApproveRequest": {
         "properties": {
+          "copies": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/CopyDecision"
+            },
+            "title": "Copies",
+            "type": "array"
+          },
           "due_on": {
             "anyOf": [
               {
@@ -625,7 +657,8 @@
           "action": {
             "enum": [
               "delete",
-              "downgrade"
+              "downgrade",
+              "compress"
             ],
             "title": "Action",
             "type": "string"
@@ -784,6 +817,63 @@
         "title": "CleanupStatsReply",
         "type": "object"
       },
+      "CompressedReply": {
+        "description": "A file precise compression replaced by its flag file.",
+        "properties": {
+          "compressed_at": {
+            "format": "date-time",
+            "title": "Compressed At",
+            "type": "string"
+          },
+          "file_id": {
+            "title": "File Id",
+            "type": "integer"
+          },
+          "flag_bytes": {
+            "title": "Flag Bytes",
+            "type": "integer"
+          },
+          "flag_name": {
+            "title": "Flag Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "place_name": {
+            "title": "Place Name",
+            "type": "string"
+          },
+          "rebuild_problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rebuild Problem"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "file_id",
+          "path",
+          "place_name",
+          "flag_name",
+          "size_bytes",
+          "flag_bytes",
+          "compressed_at",
+          "rebuild_problem"
+        ],
+        "title": "CompressedReply",
+        "type": "object"
+      },
       "ComputeCostReply": {
         "properties": {
           "annual_storage_saved_eur": {
@@ -815,6 +905,25 @@
           "annual_storage_saved_eur"
         ],
         "title": "ComputeCostReply",
+        "type": "object"
+      },
+      "CopyDecision": {
+        "description": "For one copy of a group of duplicates shown on the Clean-up page: whether the administrator keeps it.",
+        "properties": {
+          "file_id": {
+            "title": "File Id",
+            "type": "integer"
+          },
+          "keep": {
+            "title": "Keep",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "file_id",
+          "keep"
+        ],
+        "title": "CopyDecision",
         "type": "object"
       },
       "CopyReply": {
@@ -1132,6 +1241,21 @@
             "title": "Freed Bytes",
             "type": "integer"
           },
+          "keep_bytes": {
+            "title": "Keep Bytes",
+            "type": "integer"
+          },
+          "keep_file_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keep File Id"
+          },
           "keep_path": {
             "title": "Keep Path",
             "type": "string"
@@ -1154,6 +1278,8 @@
         },
         "required": [
           "keep_path",
+          "keep_file_id",
+          "keep_bytes",
           "keep_place",
           "size_bytes",
           "files",
@@ -1161,6 +1287,286 @@
           "freed_bytes"
         ],
         "title": "DuplicateProposalsReply",
+        "type": "object"
+      },
+      "ExportDocumentReply": {
+        "description": "A document the export holds: a file and its copies, how the export reached it, and how much of it was read.",
+        "properties": {
+          "characters": {
+            "title": "Characters",
+            "type": "integer"
+          },
+          "copies": {
+            "title": "Copies",
+            "type": "integer"
+          },
+          "file_id": {
+            "title": "File Id",
+            "type": "integer"
+          },
+          "how": {
+            "title": "How",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "recording",
+              "pdf",
+              "pptx",
+              "document",
+              "image",
+              "other"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "parts": {
+            "title": "Parts",
+            "type": "integer"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "place": {
+            "title": "Place",
+            "type": "string"
+          },
+          "reached_by": {
+            "anyOf": [
+              {
+                "enum": [
+                  "same_content",
+                  "version_of",
+                  "shares_slides",
+                  "mentions",
+                  "part_of"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reached By"
+          },
+          "reached_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reached From"
+          },
+          "step": {
+            "title": "Step",
+            "type": "integer"
+          },
+          "text": {
+            "enum": [
+              "read",
+              "as is",
+              "not read",
+              "no text",
+              "cannot be read"
+            ],
+            "title": "Text",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "why": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Why"
+          }
+        },
+        "required": [
+          "id",
+          "file_id",
+          "name",
+          "title",
+          "kind",
+          "place",
+          "path",
+          "copies",
+          "step",
+          "reached_from",
+          "reached_by",
+          "how",
+          "text",
+          "why",
+          "parts",
+          "characters"
+        ],
+        "title": "ExportDocumentReply",
+        "type": "object"
+      },
+      "ExportLeftReply": {
+        "description": "An older version left out, with the newer one in the export.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "newer": {
+            "title": "Newer",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "place": {
+            "title": "Place",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "place",
+          "path",
+          "newer"
+        ],
+        "title": "ExportLeftReply",
+        "type": "object"
+      },
+      "ExportLinkReply": {
+        "properties": {
+          "directed": {
+            "title": "Directed",
+            "type": "boolean"
+          },
+          "evidence": {
+            "title": "Evidence",
+            "type": "string"
+          },
+          "from_doc": {
+            "title": "From Doc",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "same_content",
+              "version_of",
+              "shares_slides",
+              "mentions",
+              "part_of"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "strength": {
+            "title": "Strength",
+            "type": "number"
+          },
+          "to_doc": {
+            "title": "To Doc",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from_doc",
+          "to_doc",
+          "kind",
+          "directed",
+          "strength",
+          "evidence"
+        ],
+        "title": "ExportLinkReply",
+        "type": "object"
+      },
+      "ExportPlanReply": {
+        "description": "What an export would hold, before it is downloaded.",
+        "properties": {
+          "characters": {
+            "title": "Characters",
+            "type": "integer"
+          },
+          "cut": {
+            "title": "Cut",
+            "type": "integer"
+          },
+          "documents": {
+            "items": {
+              "$ref": "#/components/schemas/ExportDocumentReply"
+            },
+            "title": "Documents",
+            "type": "array"
+          },
+          "file_name": {
+            "title": "File Name",
+            "type": "string"
+          },
+          "left_out": {
+            "items": {
+              "$ref": "#/components/schemas/ExportLeftReply"
+            },
+            "title": "Left Out",
+            "type": "array"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/components/schemas/ExportLinkReply"
+            },
+            "title": "Links",
+            "type": "array"
+          },
+          "viewer": {
+            "title": "Viewer",
+            "type": "string"
+          }
+        },
+        "required": [
+          "viewer",
+          "documents",
+          "links",
+          "left_out",
+          "cut",
+          "characters",
+          "file_name"
+        ],
+        "title": "ExportPlanReply",
+        "type": "object"
+      },
+      "ExportReadReply": {
+        "properties": {
+          "queued": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Queued",
+            "type": "array"
+          }
+        },
+        "required": [
+          "queued"
+        ],
+        "title": "ExportReadReply",
         "type": "object"
       },
       "ExportSummaryReply": {
@@ -1199,6 +1605,19 @@
           "superseded_passages_skipped"
         ],
         "title": "ExportSummaryReply",
+        "type": "object"
+      },
+      "ExtractableReply": {
+        "properties": {
+          "extractable": {
+            "title": "Extractable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "extractable"
+        ],
+        "title": "ExtractableReply",
         "type": "object"
       },
       "FileHitReply": {
@@ -1345,6 +1764,112 @@
         "title": "FileLeafReply",
         "type": "object"
       },
+      "FilePreviewReply": {
+        "description": "What the Search page shows of a file before it is downloaded.",
+        "properties": {
+          "file_id": {
+            "title": "File Id",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "recording",
+              "pdf",
+              "pptx",
+              "document",
+              "image",
+              "other"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "library_link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Library Link"
+          },
+          "modified_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modified At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "pages": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pages"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "pictures": {
+            "title": "Pictures",
+            "type": "integer"
+          },
+          "place": {
+            "title": "Place",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_id",
+          "name",
+          "place",
+          "path",
+          "kind",
+          "size_bytes",
+          "modified_at",
+          "pages",
+          "pictures",
+          "text",
+          "note",
+          "library_link"
+        ],
+        "title": "FilePreviewReply",
+        "type": "object"
+      },
       "FileSavingReply": {
         "properties": {
           "after_bytes": {
@@ -1359,6 +1884,7 @@
             "enum": [
               "duplicate",
               "smaller version",
+              "compressed",
               "kept"
             ],
             "title": "Cause",
@@ -1443,6 +1969,10 @@
             "title": "Folders",
             "type": "array"
           },
+          "important_files": {
+            "title": "Important Files",
+            "type": "integer"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/FileLeafReply"
@@ -1476,7 +2006,8 @@
           "folders",
           "items",
           "smaller_files",
-          "smaller_bytes"
+          "smaller_bytes",
+          "important_files"
         ],
         "title": "FolderNodeReply",
         "type": "object"
@@ -2473,13 +3004,56 @@
         "title": "MarkIds",
         "type": "object"
       },
+      "MarkImportantReply": {
+        "properties": {
+          "changed": {
+            "title": "Changed",
+            "type": "integer"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "files",
+          "changed"
+        ],
+        "title": "MarkImportantReply",
+        "type": "object"
+      },
+      "MarkImportantRequest": {
+        "description": "Mark, or unmark, as important a file of a place, or every file in a folder of it and below.",
+        "properties": {
+          "important": {
+            "title": "Important",
+            "type": "boolean"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "place": {
+            "title": "Place",
+            "type": "string"
+          }
+        },
+        "required": [
+          "place",
+          "path",
+          "important"
+        ],
+        "title": "MarkImportantRequest",
+        "type": "object"
+      },
       "MarkReply": {
         "description": "A clean-up mark: what to do to a file and why, its effects and the space it frees, and how far it has got.",
         "properties": {
           "action": {
             "enum": [
               "delete",
-              "downgrade"
+              "downgrade",
+              "compress"
             ],
             "title": "Action",
             "type": "string"
@@ -2557,6 +3131,17 @@
           "effects": {
             "title": "Effects",
             "type": "string"
+          },
+          "file_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Id"
           },
           "finished_at": {
             "anyOf": [
@@ -2704,7 +3289,9 @@
               "large",
               "unchanged",
               "admin",
-              "leaver"
+              "leaver",
+              "repeated",
+              "all_copies"
             ],
             "title": "Why",
             "type": "string"
@@ -2712,6 +3299,7 @@
         },
         "required": [
           "id",
+          "file_id",
           "path",
           "place_name",
           "action",
@@ -2967,7 +3555,8 @@
           "action": {
             "enum": [
               "delete",
-              "downgrade"
+              "downgrade",
+              "compress"
             ],
             "title": "Action",
             "type": "string"
@@ -3591,6 +4180,14 @@
             "title": "Empty",
             "type": "array"
           },
+          "repeated": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/MarkReply"
+            },
+            "title": "Repeated",
+            "type": "array"
+          },
           "subclips": {
             "default": [],
             "items": {
@@ -4034,12 +4631,27 @@
             "title": "Leave Alone From",
             "type": "number"
           },
+          "precise_after_days": {
+            "default": 365,
+            "title": "Precise After Days",
+            "type": "integer"
+          },
+          "precise_min_share": {
+            "default": 0.25,
+            "title": "Precise Min Share",
+            "type": "number"
+          },
           "protected_places": {
             "items": {
               "type": "string"
             },
             "title": "Protected Places",
             "type": "array"
+          },
+          "rebuilt_max_bytes": {
+            "default": 2000000000,
+            "title": "Rebuilt Max Bytes",
+            "type": "integer"
           },
           "unchanged_days": {
             "title": "Unchanged Days",
@@ -4108,6 +4720,28 @@
             ],
             "title": "Leave Alone From"
           },
+          "precise_after_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Precise After Days"
+          },
+          "precise_min_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Precise Min Share"
+          },
           "protected_places": {
             "anyOf": [
               {
@@ -4121,6 +4755,17 @@
               }
             ],
             "title": "Protected Places"
+          },
+          "rebuilt_max_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rebuilt Max Bytes"
           },
           "unchanged_days": {
             "anyOf": [
@@ -5815,7 +6460,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/MarkIds"
+                "$ref": "#/components/schemas/ApproveAndRunRequest"
               }
             }
           },
@@ -5946,6 +6591,69 @@
           }
         },
         "summary": "Cancel Marks"
+      }
+    },
+    "/api/cleanup/compressed": {
+      "get": {
+        "description": "The files precise compression replaced, those that cannot be rebuilt first.",
+        "operationId": "compressed_files_api_cleanup_compressed_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CompressedReply"
+                  },
+                  "title": "Response Compressed Files Api Cleanup Compressed Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Compressed Files"
+      }
+    },
+    "/api/cleanup/compressed/{file_id}/put-back": {
+      "post": {
+        "description": "Rebuild a compressed file in its place, for good, and remove its flag file.",
+        "operationId": "put_file_back_api_cleanup_compressed__file_id__put_back_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompressedReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put File Back"
       }
     },
     "/api/cleanup/decline": {
@@ -6851,6 +7559,303 @@
         "summary": "Export Route"
       }
     },
+    "/api/export/pack": {
+      "get": {
+        "description": "The export as a zip file, made for this download and deleted once sent.",
+        "operationId": "pack_api_export_pack_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "seed",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "integer"
+              },
+              "title": "Seed",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "steps",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "title": "Steps",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "default": [
+                "same_content",
+                "version_of",
+                "shares_slides",
+                "mentions",
+                "part_of"
+              ],
+              "items": {
+                "enum": [
+                  "same_content",
+                  "version_of",
+                  "shares_slides",
+                  "mentions",
+                  "part_of"
+                ],
+                "type": "string"
+              },
+              "title": "Kind",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_strength",
+            "required": false,
+            "schema": {
+              "default": 0.0,
+              "title": "Min Strength",
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "newest_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Newest Only",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Pack"
+      }
+    },
+    "/api/export/plan": {
+      "get": {
+        "operationId": "plan_api_export_plan_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "seed",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "integer"
+              },
+              "title": "Seed",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "steps",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "title": "Steps",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "default": [
+                "same_content",
+                "version_of",
+                "shares_slides",
+                "mentions",
+                "part_of"
+              ],
+              "items": {
+                "enum": [
+                  "same_content",
+                  "version_of",
+                  "shares_slides",
+                  "mentions",
+                  "part_of"
+                ],
+                "type": "string"
+              },
+              "title": "Kind",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_strength",
+            "required": false,
+            "schema": {
+              "default": 0.0,
+              "title": "Min Strength",
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "newest_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Newest Only",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportPlanReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Plan"
+      }
+    },
+    "/api/export/read": {
+      "post": {
+        "description": "Add the documents whose text is not read yet to the library, so the next export holds their text.",
+        "operationId": "read_api_export_read_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "seed",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "integer"
+              },
+              "title": "Seed",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "steps",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "title": "Steps",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "default": [
+                "same_content",
+                "version_of",
+                "shares_slides",
+                "mentions",
+                "part_of"
+              ],
+              "items": {
+                "enum": [
+                  "same_content",
+                  "version_of",
+                  "shares_slides",
+                  "mentions",
+                  "part_of"
+                ],
+                "type": "string"
+              },
+              "title": "Kind",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_strength",
+            "required": false,
+            "schema": {
+              "default": 0.0,
+              "title": "Min Strength",
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "newest_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Newest Only",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportReadReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read"
+      }
+    },
     "/api/export/summary": {
       "get": {
         "operationId": "export_summary_route_api_export_summary_get",
@@ -6934,6 +7939,170 @@
           }
         },
         "summary": "Export Summary Route"
+      }
+    },
+    "/api/files/{file_id}/download": {
+      "get": {
+        "description": "The file itself, to save, or for a compressed file a copy rebuilt and checked, under the original's name;\ncounted as an opening, for its importance.",
+        "operationId": "file_download_api_files__file_id__download_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "File Download"
+      }
+    },
+    "/api/files/{file_id}/extractable": {
+      "get": {
+        "description": "Whether the file can be downloaded now: asked before the download, so a refusal is shown on the page and\nnever saved under the file's name.",
+        "operationId": "file_extractable_api_files__file_id__extractable_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtractableReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "File Extractable"
+      }
+    },
+    "/api/files/{file_id}/pages/{page}": {
+      "get": {
+        "operationId": "file_page_api_files__file_id__pages__page__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "page",
+            "required": true,
+            "schema": {
+              "title": "Page",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "File Page"
+      }
+    },
+    "/api/files/{file_id}/preview": {
+      "get": {
+        "description": "A file's first pages and opening text, before it is downloaded.",
+        "operationId": "file_preview_api_files__file_id__preview_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FilePreviewReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "File Preview"
       }
     },
     "/api/fs/browse": {
@@ -7033,6 +8202,45 @@
           }
         },
         "summary": "Health"
+      }
+    },
+    "/api/important": {
+      "put": {
+        "description": "The admin marks, or unmarks, as important a file or a whole folder on the space map; the clean-up proposals\nfollow at once.",
+        "operationId": "mark_important_route_api_important_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarkImportantRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarkImportantReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mark Important Route"
       }
     },
     "/api/items": {

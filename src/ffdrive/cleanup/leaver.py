@@ -132,7 +132,7 @@ def leaver_report(catalogue: Catalogue, *, owner: str | None = None, place: str 
 
     by_content: dict[tuple[str, str], list[FileRow]] = defaultdict(list)
     for row in all_present:
-        if row.state == "active" and row.content_id is not None:
+        if row.state in PRESENT_STATES and row.content_id is not None:
             key = (row.content_method, row.content_sha256) if row.content_sha256 is not None else (METHODS["bytes"], row.sha256)
             by_content[key].append(row)
 
@@ -166,7 +166,7 @@ def leaver_report(catalogue: Catalogue, *, owner: str | None = None, place: str 
                     reason="an empty file in the departing user's files",
                     already_marked=row.id in open_marks,
                 ))
-        elif row.state == "active":
+        elif row.state in PRESENT_STATES:
             if is_protected_important(row, rules) or row.id in kept_inside_ids or row.content_id is None:
                 only_copies.append(LeaverOnlyCopy(
                     file_id=row.id, path=row.path, place_name=row.place_name, size_bytes=row.size_bytes,

@@ -427,24 +427,62 @@ def _shown_in(catalogue: Catalogue, query: str, content_id: int) -> list[ShownIn
 
 
 def _shared(catalogue: Catalogue, content_id: int, listed: set[int]) -> list[SharedWith]:
-    """The other files holding some of this file's slides: the same slide shown by another recording, or a slide
-    drawn alike with the same words in another file. Files already listed as versions, recordings or decks are left
-    out."""
+    """The other files holding some of this file's slides (slide_holders). Files already listed as versions,
+    recordings or decks are left out, and so is every file of this file's own document (documents_of), as the
+    relation run leaves them out."""
+    shared = []
+    holders = slide_holders(catalogue, content_id)
+    document = documents_of(catalogue, {content_id, *holders})
+    for other, slides in holders.items():
+        if other not in listed and document[other] != document[content_id]:
+            kind, name = _kind_and_name(catalogue, other)
+            shared.append(SharedWith(other, name, kind, len(slides)))
+    return sorted(shared, key=lambda s: (-s.slides, s.name.lower(), s.content_id))
+
+
+def _slides_shown_by(catalogue: Catalogue, content_id: int) -> list[int]:
+    """The slides of other files a recording shows."""
+    return [row[0] for row in catalogue.connection.execute(
+        "SELECT DISTINCT slide_id FROM spans WHERE content_id = %s AND slide_id IS NOT NULL", (content_id,))]
+
+
+def slide_count(catalogue: Catalogue, content_id: int) -> int:
+    """How many slides a content holds: its own, and those of other files it shows."""
+    return len(set(catalogue.slides_of_source(content_id)) | set(_slides_shown_by(catalogue, content_id)))
+
+
+class SlideMemory:
+    """Slides, and each file's slide words with its template left out, read once and kept for every slide_holders
+    call of one relation run, as a deck's slides are compared again from every file that matches it."""
+
+    def __init__(self, catalogue: Catalogue):
+        self._catalogue = catalogue
+        self._slides: dict[int, SlideRecord] = {}
+        self._said: dict[int, dict[int, str]] = {}  # file -> its slides' words, its template left out
+
+    def slide(self, slide_id: int) -> SlideRecord:
+        if slide_id not in self._slides:
+            self._slides[slide_id] = self._catalogue.get_slide(slide_id)
+        return self._slides[slide_id]
+
+    def words(self, slide: SlideRecord) -> str:
+        if slide.origin_source_id not in self._said:
+            self._said[slide.origin_source_id] = without_template(
+                [self.slide(i) for i in self._catalogue.slides_of_source(slide.origin_source_id)])
+        return self._said[slide.origin_source_id].get(slide.id, _shown(slide))
+
+
+def slide_holders(catalogue: Catalogue, content_id: int, memory: SlideMemory | None = None) -> dict[int, set[int]]:
+    """The other contents holding some of this content's slides, each with those slides: the same slide shown by
+    another recording, or a slide drawn alike (SHARED_DISTANCE) with the same words in another file, its template
+    left out. The viewer's Related tab and the relation run both use it, so they always agree."""
     from ffdrive.core.words import same_words
 
-    own = catalogue.slides_of_source(content_id) + [row[0] for row in catalogue.connection.execute(
-        "SELECT DISTINCT slide_id FROM spans WHERE content_id = %s AND slide_id IS NOT NULL", (content_id,))]
+    memory = memory or SlideMemory(catalogue)
+    own = catalogue.slides_of_source(content_id) + _slides_shown_by(catalogue, content_id)
     holders: dict[int, set[int]] = defaultdict(set)  # other file -> its slides that are also this file's
-    said: dict[int, dict[int, str]] = {}  # file -> its slides' words, its template left out
-
-    def words(slide: SlideRecord) -> str:
-        if slide.origin_source_id not in said:
-            said[slide.origin_source_id] = without_template(
-                [catalogue.get_slide(i) for i in catalogue.slides_of_source(slide.origin_source_id)])
-        return said[slide.origin_source_id].get(slide.id, _shown(slide))
-
     for slide_id in dict.fromkeys(own):
-        slide = catalogue.get_slide(slide_id)
+        slide = memory.slide(slide_id)
         for (other,) in catalogue.connection.execute(
                 "SELECT DISTINCT content_id FROM spans WHERE slide_id = %s AND content_id <> %s",
                 (slide_id, content_id)):
@@ -452,12 +490,32 @@ def _shared(catalogue: Catalogue, content_id: int, listed: set[int]) -> list[Sha
         for match_id, _ in catalogue.find_slides_by_fingerprint(slide.phash, SHARED_DISTANCE):
             if match_id == slide_id:
                 continue
-            match = catalogue.get_slide(match_id)
-            if match.origin_source_id != content_id and same_words(words(slide), words(match)):
+            match = memory.slide(match_id)
+            if match.origin_source_id != content_id and same_words(memory.words(slide), memory.words(match)):
                 holders[match.origin_source_id].add(slide_id)
-    shared = []
-    for other, slides in holders.items():
-        if other not in listed:
-            kind, name = _kind_and_name(catalogue, other)
-            shared.append(SharedWith(other, name, kind, len(slides)))
-    return sorted(shared, key=lambda s: (-s.slides, s.name.lower(), s.content_id))
+    return dict(holders)
+
+
+def documents_of(catalogue: Catalogue, contents: set[int]) -> dict[int, str]:
+    """Which document each content is: copies stored differently are one document (the same content fingerprint, by
+    the same key duplicate detection uses), and so are all the versions linked to each other, however far apart.
+    The relation run and the Related tab both use it."""
+    links = catalogue.connection.execute("SELECT newer_id, older_id FROM content_versions").fetchall()
+    wanted = contents | {content_id for link in links for content_id in link}
+    keys = dict(catalogue.connection.execute(  # the key duplicate detection compares (storage/duplicates.py)
+        "SELECT id, CASE WHEN content_sha256 IS NULL THEN 'bytes:' || sha256 "
+        "ELSE content_method || ':' || content_sha256 END FROM contents WHERE id = ANY(%s)", (sorted(wanted),)))
+    parent: dict[str, str] = {}
+
+    def root(key: str) -> str:
+        path = []
+        while parent.setdefault(key, key) != key:
+            path.append(key)
+            key = parent[key]
+        for step in path:  # each key on the way now points to the root at once
+            parent[step] = key
+        return key
+
+    for newer, older in links:
+        parent[root(keys[newer])] = root(keys[older])
+    return {content_id: root(keys[content_id]) for content_id in contents}

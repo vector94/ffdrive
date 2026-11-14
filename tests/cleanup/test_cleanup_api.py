@@ -285,3 +285,48 @@ def test_ask_again_days_go_from_1_to_3650(db, folders, tmp_path):
         first_id = client.get("/api/cleanup/marks?status=proposed").json()[0]["id"]
         assert client.post("/api/cleanup/decline", json={"ids": [first_id], "ask_again_days": 0}).status_code == 422
         assert client.post("/api/cleanup/decline", json={"ids": [first_id], "ask_again_days": 3651}).status_code == 422
+
+
+def test_the_admin_keeps_several_copies_or_deletes_every_one_when_approving(db, folders, tmp_path):
+    with app(tmp_path) as client:
+        scanned(client, folders)
+        [group] = client.get("/api/cleanup/proposals").json()["duplicates"]
+        [copy] = group["copies"]
+        assert group["keep_path"].endswith("team/Roadmap.pdf") and group["keep_bytes"] == copy["size_bytes"]
+        both = [{"file_id": group["keep_file_id"], "keep": True}, {"file_id": copy["file_id"], "keep": True}]
+        assert client.post("/api/cleanup/approve", json={"ids": [], "copies": both}).json() == []
+        declined = client.get("/api/cleanup/marks?status=declined").json()  # kept: not proposed again
+        assert [m["path"].rsplit("/", 1)[1] for m in declined] == ["Roadmap (1).pdf"]
+        none = [{"file_id": group["keep_file_id"], "keep": False}, {"file_id": copy["file_id"], "keep": False}]
+        approved = client.post("/api/cleanup/approve", json={"ids": [], "copies": none}).json()
+        assert sorted((m["why"], m["keep_path"], m["status"]) for m in approved) == [
+            ("all_copies", None, "approved")] * 2  # the admin's own decision: every copy goes
+
+
+def test_approving_and_carrying_out_at_once_applies_the_choices_on_the_copies(db, folders, tmp_path):
+    with app(tmp_path) as client:
+        scanned(client, folders)
+        [group] = client.get("/api/cleanup/proposals").json()["duplicates"]
+        [copy] = group["copies"]
+        choices = [{"file_id": group["keep_file_id"], "keep": False}, {"file_id": copy["file_id"], "keep": True}]
+        [done] = client.post("/api/cleanup/approve-and-run", json={"ids": [], "copies": choices}).json()
+        assert (done["path"], done["status"]) == (group["keep_path"], "done")  # the copy kept, the other one gone
+
+
+def test_a_folder_or_a_file_on_the_space_map_is_marked_important_and_unmarked(db, folders, tmp_path):
+    with app(tmp_path) as client:
+        scanned(client, folders)
+        mark = {"place": "Personal drive", "path": "", "important": True}
+        assert client.put("/api/important", json=mark).json() == {"files": 2, "changed": 2}
+        assert sorted(f["path"].rsplit("/", 1)[1] for f in client.get("/api/cleanup/important").json()) == [
+            "Roadmap (1).pdf", "empty.txt"]
+        proposed = {m["path"].rsplit("/", 1)[1] for m in client.get("/api/cleanup/marks?status=proposed").json()}
+        assert not proposed & {"Roadmap (1).pdf", "empty.txt"}  # the proposals followed: important files stay
+        [home] = [p for p in client.get("/api/tree").json() if p["name"] == "Personal drive"]
+        assert home["tree"]["important_files"] == 2 and all(item["important"] for item in home["tree"]["items"])
+
+        unmark = {"place": "Personal drive", "path": "empty.txt", "important": False}
+        assert client.put("/api/important", json=unmark).json() == {"files": 1, "changed": 1}
+        assert [f["path"].rsplit("/", 1)[1] for f in client.get("/api/cleanup/important").json()] == ["Roadmap (1).pdf"]
+        assert client.put("/api/important", json=unmark | {"path": "nothing.txt"}).status_code == 404
+        assert client.put("/api/important", json=unmark | {"place": "Nowhere"}).status_code == 404

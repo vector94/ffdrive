@@ -292,7 +292,7 @@ def _build(
     file_rows = conn.execute(
         "SELECT f.content_id, pl.name, pl.kind, f.path, f.owner, f.author, f.doc_number, f.created_at, f.modified_at, "
         "f.title FROM files f JOIN places pl ON pl.id = f.place_id "
-        "WHERE f.content_id = ANY(%s) AND f.state = 'active' AND pl.name = ANY(%s) "
+        "WHERE f.content_id = ANY(%s) AND f.state IN ('active', 'compressed') AND pl.name = ANY(%s) "
         "ORDER BY (pl.kind = 'app'), pl.name, f.path",
         (sorted(open_contents), sorted(open_places)),
     ).fetchall()
@@ -544,7 +544,7 @@ def _names(conn, content_ids: set[int], open_places: set[str]) -> dict[int, tupl
     """Each content's file name and revision, from a copy in a place the viewer may open, a scanned place first."""
     rows = conn.execute(
         "SELECT DISTINCT ON (f.content_id) f.content_id, f.path, f.revision FROM files f "
-        "JOIN places pl ON pl.id = f.place_id WHERE f.content_id = ANY(%s) AND f.state = 'active' "
+        "JOIN places pl ON pl.id = f.place_id WHERE f.content_id = ANY(%s) AND f.state IN ('active', 'compressed') "
         "AND pl.name = ANY(%s) ORDER BY f.content_id, (pl.kind = 'app'), pl.name, f.path",
         (sorted(content_ids), sorted(open_places)))
     return {cid: (Path(path).name, revision) for cid, path, revision in rows}

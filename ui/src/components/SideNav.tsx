@@ -1,4 +1,4 @@
-import { HardDrive, Library, MessageCircle, Search, Settings, Shrink, Users } from "lucide-react";
+import { FileOutput, HardDrive, Library, MessageCircle, Search, Settings, Shrink, Users } from "lucide-react";
 import { ADMIN_VIEWS } from "../lib/route";
 
 const VIEWS = [
@@ -7,6 +7,7 @@ const VIEWS = [
   { view: "ask", label: "Ask", Icon: MessageCircle },
   { view: "storage", label: "Storage", Icon: HardDrive },
   { view: "cleanup", label: "Clean-up", Icon: Shrink },
+  { view: "export", label: "Export", Icon: FileOutput },
   { view: "users", label: "Users", Icon: Users },
   { view: "settings", label: "Settings", Icon: Settings },
 ] as const;

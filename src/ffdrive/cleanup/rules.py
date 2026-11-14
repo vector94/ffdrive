@@ -21,6 +21,9 @@ from ffdrive.storage.large import LARGE_BYTES
 
 DEFAULT_UNCHANGED_DAYS = 365
 DEFAULT_LEAVE_ALONE_FROM = 0.5
+DEFAULT_PRECISE_AFTER_DAYS = 365
+DEFAULT_PRECISE_MIN_SHARE = 0.25
+DEFAULT_REBUILT_MAX_BYTES = 2_000_000_000
 
 
 @dataclass(frozen=True)
@@ -33,6 +36,9 @@ class CleanupRules:
     auto_approve_subclips: bool = True
     changed_by: str | None = None
     changed_at: datetime | None = None
+    precise_after_days: int = DEFAULT_PRECISE_AFTER_DAYS  # precise compression: only files not saved for this long
+    precise_min_share: float = DEFAULT_PRECISE_MIN_SHARE  # and only when at least this share repeats in other files
+    rebuilt_max_bytes: int = DEFAULT_REBUILT_MAX_BYTES  # what the copies rebuilt for opening compressed files may take
 
 
 @dataclass(frozen=True)
@@ -59,17 +65,28 @@ def cleanup_rules(catalogue: Catalogue) -> CleanupRules:
         auto_approve_subclips=bool(raw.get("auto_approve_subclips", True)),
         changed_by=str(raw_by) if raw_by is not None else None,
         changed_at=datetime.fromisoformat(raw_at) if raw_at is not None else None,
+        precise_after_days=int(raw.get("precise_after_days", DEFAULT_PRECISE_AFTER_DAYS)),
+        precise_min_share=float(raw.get("precise_min_share", DEFAULT_PRECISE_MIN_SHARE)),
+        rebuilt_max_bytes=int(raw.get("rebuilt_max_bytes", DEFAULT_REBUILT_MAX_BYTES)),
     )
 
 
 def validate_rules(*, unchanged_days: int, leave_alone_from: float, large_bytes: dict[str, int],
                    protected_places: list[str] | tuple[str, ...],
                    important_globs: list[str] | tuple[str, ...],
-                   auto_approve_subclips: bool = True) -> CleanupRules:
+                   auto_approve_subclips: bool = True, precise_after_days: int = DEFAULT_PRECISE_AFTER_DAYS,
+                   precise_min_share: float = DEFAULT_PRECISE_MIN_SHARE,
+                   rebuilt_max_bytes: int = DEFAULT_REBUILT_MAX_BYTES) -> CleanupRules:
     if not (1 <= unchanged_days <= 36500):
         raise ValueError("unchanged_days must be between 1 and 36500 days")
     if not (0.0 <= leave_alone_from <= 1.0):
         raise ValueError("leave_alone_from must be between 0 and 1")
+    if not (1 <= precise_after_days <= 36500):
+        raise ValueError("precise_after_days must be between 1 and 36500 days")
+    if not (0.0 < precise_min_share <= 1.0):
+        raise ValueError("precise_min_share must be more than 0 and at most 1")
+    if rebuilt_max_bytes < 1:
+        raise ValueError("rebuilt_max_bytes must be at least 1 byte")
     merged_large = dict(LARGE_BYTES)
     for kind, value in large_bytes.items():
         if kind not in LARGE_BYTES:
@@ -86,6 +103,9 @@ def validate_rules(*, unchanged_days: int, leave_alone_from: float, large_bytes:
         protected_places=places,
         important_globs=globs,
         auto_approve_subclips=bool(auto_approve_subclips),
+        precise_after_days=int(precise_after_days),
+        precise_min_share=float(precise_min_share),
+        rebuilt_max_bytes=int(rebuilt_max_bytes),
     )
 
 
@@ -94,6 +114,9 @@ def set_cleanup_rules(catalogue: Catalogue, *, unchanged_days: int | None = None
                       protected_places: list[str] | None = None,
                       important_globs: list[str] | None = None,
                       auto_approve_subclips: bool | None = None,
+                      precise_after_days: int | None = None,
+                      precise_min_share: float | None = None,
+                      rebuilt_max_bytes: int | None = None,
                       changed_by: str | None = None,
                       changed_at: datetime | None = None) -> CleanupRules:
     current = cleanup_rules(catalogue)
@@ -107,6 +130,9 @@ def set_cleanup_rules(catalogue: Catalogue, *, unchanged_days: int | None = None
             auto_approve_subclips=(
                 current.auto_approve_subclips if auto_approve_subclips is None else auto_approve_subclips
             ),
+            precise_after_days=current.precise_after_days if precise_after_days is None else precise_after_days,
+            precise_min_share=current.precise_min_share if precise_min_share is None else precise_min_share,
+            rebuilt_max_bytes=current.rebuilt_max_bytes if rebuilt_max_bytes is None else rebuilt_max_bytes,
         ),
         changed_by=changed_by,
         changed_at=changed_at,
@@ -118,6 +144,9 @@ def set_cleanup_rules(catalogue: Catalogue, *, unchanged_days: int | None = None
         "protected_places": list(updated.protected_places),
         "important_globs": list(updated.important_globs),
         "auto_approve_subclips": updated.auto_approve_subclips,
+        "precise_after_days": updated.precise_after_days,
+        "precise_min_share": updated.precise_min_share,
+        "rebuilt_max_bytes": updated.rebuilt_max_bytes,
         "changed_by": updated.changed_by,
         "changed_at": updated.changed_at.isoformat() if updated.changed_at is not None else None,
     }

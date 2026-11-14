@@ -20,8 +20,13 @@ from ffdrive.cleanup.groups import proposal_groups
 from ffdrive.cleanup.leaver import LeaverReport, leaver_report, leaver_targets, propose_leaver_cleanup
 from ffdrive.cleanup.marks import Mark, Marks, describe
 from ffdrive.cleanup.notices import keep_original, owner_notices
-from ffdrive.cleanup.propose import MarkRefused, admin_proposal, change_mark, mark_choices, refresh_proposals
-from ffdrive.cleanup.rules import important_files, mark_file_important
+from ffdrive.cleanup.propose import (MarkRefused, admin_proposal, change_mark, copy_decisions, mark_choices,
+                                     refresh_proposals)
+from ffdrive.cleanup.compressed import compressed, compressed_in
+from ffdrive.cleanup.precise import PutBackRefused, put_back
+from ffdrive.cleanup.rules import cleanup_rules, important_files, mark_file_important
+from ffdrive.extraction.rebuilt import prune_rebuilt
+from ffdrive.storage.inventory import Inventory
 from ffdrive.cleanup.stats import cleanup_stats
 from ffdrive.core.db import DatabaseUnavailable
 from ffdrive.web.accounts import account_name
@@ -34,9 +39,10 @@ Me = Annotated[str, Depends(account_name)]  # the admin signed in: clean-up reco
 class MarkReply(BaseModel):
     """A clean-up mark: what to do to a file and why, its effects and the space it frees, and how far it has got."""
     id: int
+    file_id: int | None  # None: its place was forgotten
     path: str
     place_name: str
-    action: Literal["delete", "downgrade"]
+    action: Literal["delete", "downgrade", "compress"]
     level: Literal["A", "B", "C"] | None
     target: int | None
     what: str  # what it does in plain words, such as "shrink to 720p"; people never see the level's name
@@ -44,7 +50,7 @@ class MarkReply(BaseModel):
     keep_offset_s: float | None = None
     keep_end_s: float | None = None
     size_bytes: int  # the file's size when it was marked
-    why: Literal["copy", "subclip", "empty", "large", "unchanged", "admin", "leaver"]
+    why: Literal["copy", "subclip", "empty", "large", "unchanged", "admin", "leaver", "repeated", "all_copies"]
     reason: str
     effects: str
     freed_bytes: int
@@ -64,7 +70,7 @@ class MarkReply(BaseModel):
 
 class ChoiceReply(BaseModel):
     """One thing a proposal can be changed to. Deleting the only copy is never among them (N1.1)."""
-    action: Literal["delete", "downgrade"]
+    action: Literal["delete", "downgrade", "compress"]
     level: Literal["A", "B", "C"] | None
     target: int | None
     what: str
@@ -83,6 +89,8 @@ class ChangeRequest(BaseModel):
 class DuplicateProposalsReply(BaseModel):
     """A group of exact copies: the one kept, and the others, proposed for deletion."""
     keep_path: str
+    keep_file_id: int | None  # the copy kept, shown with the others so the administrator may choose another
+    keep_bytes: int
     keep_place: str | None  # None: the copy kept is no longer in a scanned place
     size_bytes: int
     files: int
@@ -97,6 +105,19 @@ class ProposalsReply(BaseModel):
     subclips: list[MarkReply] = []
     downgrades: list[MarkReply]
     empty: list[MarkReply]
+    repeated: list[MarkReply] = []  # precise compression: the largest saving first
+
+
+class CompressedReply(BaseModel):
+    """A file precise compression replaced by its flag file."""
+    file_id: int
+    path: str  # where the file was, and is put back to
+    place_name: str
+    flag_name: str
+    size_bytes: int  # the original's
+    flag_bytes: int
+    compressed_at: datetime
+    rebuild_problem: str | None  # why it cannot be rebuilt, as the last scan found; None: it can
 
 
 class RefreshReply(BaseModel):
@@ -109,9 +130,20 @@ class MarkIds(BaseModel):
     ids: list[int]
 
 
+class CopyDecision(BaseModel):
+    """For one copy of a group of duplicates shown on the Clean-up page: whether the administrator keeps it."""
+    file_id: int
+    keep: bool
+
+
 class ApproveRequest(MarkIds):
     due_on: date | None = None  # left out: a deletion waits 7 days, a downgrade 30
     now: bool = False  # True: due right now, so clean-up can carry them out at once
+    copies: list[CopyDecision] = []  # every copy of the duplicate groups shown, and whether it is kept
+
+
+class ApproveAndRunRequest(MarkIds):
+    copies: list[CopyDecision] = []  # as for approving: applied, then carried out with the rest at once
 
 
 class DeclineRequest(MarkIds):
@@ -122,7 +154,7 @@ class NoticeItemReply(BaseModel):
     mark_id: int
     path: str
     place_name: str
-    action: Literal["delete", "downgrade"]
+    action: Literal["delete", "downgrade", "compress"]
     what: str
     effects: str
     keep_path: str | None
@@ -311,13 +343,39 @@ def cleanup_router(catalogue: Callable[[], Iterator[Catalogue]], data_dir: Path,
     @router.get("/proposals", response_model=ProposalsReply)
     def proposals(cat: Catalogue = Depends(catalogue)):
         groups = proposal_groups(cat)
-        return {"duplicates": [{"keep_path": str(group.keep_path), "keep_place": group.keep_place,
+        return {"duplicates": [{"keep_path": str(group.keep_path), "keep_file_id": group.keep_file_id,
+                                "keep_bytes": group.keep_bytes, "keep_place": group.keep_place,
                                 "size_bytes": group.size_bytes, "files": group.files,
                                 "copies": [_reply(mark) for mark in group.copies], "freed_bytes": group.freed_bytes}
                                for group in groups.duplicates],
                 "subclips": [_reply(mark) for mark in groups.subclips],
                 "downgrades": [_reply(mark) for mark in groups.downgrades],
-                "empty": [_reply(mark) for mark in groups.empty]}
+                "empty": [_reply(mark) for mark in groups.empty],
+                "repeated": [_reply(mark) for mark in groups.repeated]}
+
+    @router.get("/compressed", response_model=list[CompressedReply])
+    def compressed_files(cat: Catalogue = Depends(catalogue)):
+        """The files precise compression replaced, those that cannot be rebuilt first."""
+        names = {place_id: name for name, place_id in Inventory(cat).place_ids().items()}
+        kept = sorted(compressed_in(cat), key=lambda c: (c.rebuild_problem is None, str(c.path)))
+        return [{"file_id": c.file_id, "path": str(c.path), "place_name": names.get(c.place_id, ""),
+                 "flag_name": c.flag_path.name, "size_bytes": c.size_bytes, "flag_bytes": c.flag_bytes,
+                 "compressed_at": c.compressed_at, "rebuild_problem": c.rebuild_problem} for c in kept]
+
+    @router.post("/compressed/{file_id}/put-back", response_model=CompressedReply)
+    def put_file_back(file_id: int, me: Me, cat: Catalogue = Depends(catalogue)):
+        """Rebuild a compressed file in its place, for good, and remove its flag file."""
+        kept = compressed(cat, file_id)
+        if kept is None:
+            raise HTTPException(404, f"no compressed file {file_id}")
+        try:
+            put_back(cat, file_id, me, datetime.now(UTC))
+        except PutBackRefused as refused:
+            raise HTTPException(409, str(refused)) from None
+        names = {place_id: name for name, place_id in Inventory(cat).place_ids().items()}
+        return {"file_id": file_id, "path": str(kept.path), "place_name": names.get(kept.place_id, ""),
+                "flag_name": kept.flag_path.name, "size_bytes": kept.size_bytes, "flag_bytes": kept.flag_bytes,
+                "compressed_at": kept.compressed_at, "rebuild_problem": None}
 
     @router.get("/marks/{mark_id}/choices", response_model=list[ChoiceReply])
     def choices(mark_id: int, cat: Catalogue = Depends(catalogue)):
@@ -373,12 +431,22 @@ def cleanup_router(catalogue: Callable[[], Iterator[Catalogue]], data_dir: Path,
     def approve_marks(request: ApproveRequest, me: Me, cat: Catalogue = Depends(catalogue)):
         now = datetime.now(UTC)
         due = now if request.now else (datetime.combine(request.due_on, time(0), UTC) if request.due_on else None)
-        return changed(lambda c, ids: approve(c, ids, me, now, due), request.ids, cat)
+        try:  # the administrator's choices on the groups of duplicates are applied only now, as approved
+            copies = copy_decisions(cat, {c.file_id: c.keep for c in request.copies}, me, now) \
+                if request.copies else []
+        except MarkRefused as refused:
+            raise HTTPException(409, refused.reason) from None
+        return changed(lambda c, ids: approve(c, ids, me, now, due), [*request.ids, *copies], cat)
 
     @router.post("/approve-and-run", response_model=list[MarkReply])
-    def approve_and_run(request: MarkIds, me: Me, cat: Catalogue = Depends(catalogue)):
+    def approve_and_run(request: ApproveAndRunRequest, me: Me, cat: Catalogue = Depends(catalogue)):
         now = datetime.now(UTC)
-        changed(lambda c, ids: approve(c, ids, me, now, now), request.ids, cat)
+        try:
+            copies = copy_decisions(cat, {c.file_id: c.keep for c in request.copies}, me, now) \
+                if request.copies else []
+        except MarkRefused as refused:
+            raise HTTPException(409, refused.reason) from None
+        changed(lambda c, ids: approve(c, ids, me, now, now), [*request.ids, *copies], cat)
         try:
             return [_reply(mark) for mark in run_due(cat, data_dir, now, me, shrink=shrink)]
         except CleanupRefused as refused:
@@ -504,7 +572,8 @@ def cleanup_router(catalogue: Callable[[], Iterator[Catalogue]], data_dir: Path,
 
 
 def _reply(mark: Mark) -> dict:
-    return {"id": mark.id, "path": str(mark.path), "place_name": mark.place_name, "action": mark.action,
+    return {"id": mark.id, "file_id": mark.file_id, "path": str(mark.path), "place_name": mark.place_name,
+            "action": mark.action,
             "level": mark.level, "target": mark.target, "what": mark.what,
             "keep_path": str(mark.keep_path) if mark.keep_path else None,
             "keep_offset_s": mark.keep_offset_s, "keep_end_s": mark.keep_end_s,
@@ -604,6 +673,7 @@ class CleanupRunner:
             return
         try:
             run_due(catalogue, self.data_dir, datetime.now(UTC), getpass.getuser(), shrink=self.shrink)
+            prune_rebuilt(self.data_dir, cleanup_rules(catalogue).rebuilt_max_bytes)  # copies rebuilt for opening
         except (CleanupRefused, psycopg.OperationalError):  # another run is going on, or the database stopped midway
             pass
         finally:

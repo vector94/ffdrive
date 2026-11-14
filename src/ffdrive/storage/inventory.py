@@ -96,6 +96,10 @@ class Inventory:
         """The folder a scanned place scans, written as it was when the place was made."""
         return Path(self._conn.execute("SELECT root FROM places WHERE id = %s", (place_id,)).fetchone()[0])
 
+    def scanned_at(self, place_id: int) -> datetime | None:
+        """When the place's last finished scan began; None before its first."""
+        return self._conn.execute("SELECT scanned_at FROM places WHERE id = %s", (place_id,)).fetchone()[0]
+
     def known_file(self, place_id: int, path: Path) -> FileRow | None:
         """What was last recorded at this path of the place, in any state, or None."""
         row = self._conn.execute(_FILE + " WHERE f.place_id = %s AND f.path = %s", (place_id, str(path))).fetchone()
@@ -105,6 +109,21 @@ class Inventory:
         """The file with this id, in any state; None when there is none."""
         row = self._conn.execute(_FILE + " WHERE f.id = %s", (file_id,)).fetchone()
         return _file_row(row) if row else None
+
+    def files_by_ids(self, file_ids: set[int]) -> dict[int, FileRow]:
+        """The files with these ids, in any state, by id."""
+        rows = self._conn.execute(_FILE + " WHERE f.id = ANY(%s)", (sorted(file_ids),)).fetchall()
+        return {row.id: row for row in map(_file_row, rows)}
+
+    def set_compressed(self, file_id: int, compressed: bool) -> None:
+        """A file replaced by its flag file, or put back in its place: its content stays the same, so search and
+        relations go on as before."""
+        self._conn.execute("UPDATE files SET state = %s, note = NULL WHERE id = %s",
+                           ("compressed" if compressed else "active", file_id))
+
+    def place_ids(self) -> dict[str, int]:
+        """Each scanned place's id, by name."""
+        return dict(self._conn.execute("SELECT name, id FROM places WHERE kind <> 'app'").fetchall())
 
     def files_under(self, place_id: int, folder: Path, states: tuple[str, ...] = ("active",)) -> list[FileRow]:
         """What the place recorded inside this folder and its subfolders, in these states, by path."""
@@ -170,6 +189,20 @@ class Inventory:
             raise KeyError(file_id)
         return found
 
+    def set_important_under(self, place_name: str, path: Path, important: bool) -> tuple[int, int]:
+        """Mark, or unmark, as important the file at `path` in a scanned place, or every file present in the folder
+        at `path` and below; unmarking drops their notes. Returns how many files are there, and how many changed."""
+        prefix = os.path.join(path, "")
+        where = ("FROM files f JOIN places p ON p.id = f.place_id WHERE p.name = %s AND p.kind <> 'app' "
+                 "AND f.state = ANY(%s) AND (f.path = %s OR starts_with(f.path, %s))")
+        params = (place_name, list(PRESENT_STATES), str(path), prefix)
+        there = self._conn.execute("SELECT count(*) " + where, params).fetchone()[0]
+        changed = self._conn.execute(
+            "UPDATE files SET important = %s, important_note = CASE WHEN %s THEN important_note END "
+            "WHERE id IN (SELECT f.id " + where + " AND f.important <> %s)",
+            (important, important, *params, important)).rowcount
+        return there, changed
+
     def place_access_list(self) -> list[tuple[str, str, list[str]]]:
         """Every place (scanned places alphabetically first, then the app's own place) and its acl_principals."""
         rows = self._conn.execute(
@@ -197,8 +230,9 @@ class Inventory:
              revision, doc_number, doc_date, date_source)).fetchone()[0]
 
     def mark_missing(self, place_id: int, seen: set[Path]) -> int:
-        """End a scan: every file of the place not in `seen` becomes removed, and the place notes the time. A file
-        clean-up moved to the bin stays binned: it is not gone, and can be restored.
+        """End a scan: every file of the place not in `seen` becomes removed, and the place notes when the scan began
+        (now() inside a transaction is when it began), so a file saved while it ran is read at the next quick scan. A
+        file clean-up moved to the bin stays binned: it is not gone, and can be restored.
 
         Returns how many files became removed. A file removed at an earlier scan is not counted again.
         """
@@ -304,8 +338,8 @@ class Inventory:
 
     def copies_of(self, content_id: int) -> list[FileRow]:
         """The files in the scanned places that hold this content, by place and path."""
-        rows = self._conn.execute(_FILE + " WHERE p.kind <> 'app' AND f.state = 'active' AND f.content_id = %s "
-                                  "ORDER BY p.name, f.path", (content_id,)).fetchall()
+        rows = self._conn.execute(_FILE + " WHERE p.kind <> 'app' AND f.state IN ('active', 'compressed') "
+                                  "AND f.content_id = %s ORDER BY p.name, f.path", (content_id,)).fetchall()
         return [_file_row(row) for row in rows]
 
     def files(self, states: tuple[str, ...] = ("active",)) -> list[FileRow]:

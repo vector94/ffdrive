@@ -25,6 +25,9 @@ class RulesReply(BaseModel):
     protected_places: list[str]
     important_globs: list[str]
     auto_approve_subclips: bool = True
+    precise_after_days: int = 365  # precise compression: only files not saved for this many days
+    precise_min_share: float = 0.25  # and only when at least this share of the file repeats in other files
+    rebuilt_max_bytes: int = 2_000_000_000  # what copies rebuilt for opening compressed files may take
     changed_by: str | None = None
     changed_at: datetime | None = None
 
@@ -36,6 +39,9 @@ class RulesRequest(BaseModel):
     protected_places: list[str] | None = None
     important_globs: list[str] | None = None
     auto_approve_subclips: bool | None = None
+    precise_after_days: int | None = None
+    precise_min_share: float | None = None
+    rebuilt_max_bytes: int | None = None
 
 
 class RulesPreviewReply(BaseModel):
@@ -85,6 +91,9 @@ def _rules_reply(rules: CleanupRules) -> dict:
         "protected_places": list(rules.protected_places),
         "important_globs": list(rules.important_globs),
         "auto_approve_subclips": rules.auto_approve_subclips,
+        "precise_after_days": rules.precise_after_days,
+        "precise_min_share": rules.precise_min_share,
+        "rebuilt_max_bytes": rules.rebuilt_max_bytes,
         "changed_by": rules.changed_by,
         "changed_at": rules.changed_at,
     }
@@ -117,6 +126,9 @@ def settings_router(catalogue: Callable[[], Iterator[Catalogue]]) -> APIRouter:
                 protected_places=request.protected_places,
                 important_globs=request.important_globs,
                 auto_approve_subclips=request.auto_approve_subclips,
+                precise_after_days=request.precise_after_days,
+                precise_min_share=request.precise_min_share,
+                rebuilt_max_bytes=request.rebuilt_max_bytes,
                 changed_by=me,
                 changed_at=now,
             )
@@ -148,6 +160,12 @@ def settings_router(catalogue: Callable[[], Iterator[Catalogue]]) -> APIRouter:
                     if request.auto_approve_subclips is None
                     else request.auto_approve_subclips
                 ),
+                precise_after_days=(current.precise_after_days if request.precise_after_days is None
+                                    else request.precise_after_days),
+                precise_min_share=(current.precise_min_share if request.precise_min_share is None
+                                   else request.precise_min_share),
+                rebuilt_max_bytes=(current.rebuilt_max_bytes if request.rebuilt_max_bytes is None
+                                   else request.rebuilt_max_bytes),
             )
         except ValueError as wrong:
             raise HTTPException(422, str(wrong)) from None

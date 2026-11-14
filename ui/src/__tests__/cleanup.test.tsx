@@ -5,7 +5,7 @@ import { CleanupView } from "../views/CleanupView";
 import { serve } from "./serve";
 
 const mark = (id: number, extra: object = {}) => ({
-  id, path: `/home/Deck ${id} (1).pdf`, place_name: "Personal drive", action: "delete", level: null, target: null,
+  id, file_id: 100 + id, path: `/home/Deck ${id} (1).pdf`, place_name: "Personal drive", action: "delete", level: null, target: null,
   what: "delete", keep_path: `/team/Deck ${id}.pdf`, size_bytes: 1_200_000, why: "copy",
   reason: `an exact copy of Deck ${id}.pdf in Team site`,
   effects: `Nothing is lost: /team/Deck ${id}.pdf stays.`, freed_bytes: 1_200_000, freed_estimated: false,
@@ -17,9 +17,20 @@ type Copy = ReturnType<typeof mark>;
 
 /** A duplicate group: the copy kept and the copies proposed for deletion. */
 const group = (keep: string, copies: Copy[], extra: object = {}) => ({
-  keep_path: `/team/${keep}`, keep_place: "Team site", size_bytes: 1_200_000, files: 1 + copies.length, copies,
+  keep_path: `/team/${keep}`, keep_file_id: 1000 + copies[0].id, keep_bytes: 1_200_000, keep_place: "Team site",
+  size_bytes: 1_200_000, files: 1 + copies.length, copies,
   freed_bytes: copies.reduce((sum, copy) => sum + copy.freed_bytes, 0), ...extra,
 });
+
+/** Opens every closed group tab, so its files show. */
+async function openTabs(user: ReturnType<typeof userEvent.setup>) {
+  for (const tab of await screen.findAllByRole("button", { expanded: false })) await user.click(tab);
+}
+
+const shrink720 = (id: number) => mark(id, {
+  path: `/team/Talk ${id}.mp4`, action: "downgrade", level: "C", target: 720, what: "shrink to 720p", why: "large",
+  keep_path: null, reason: "large: 3.2 GB", effects: "The picture is scaled down from 1080p to 720p.",
+  freed_estimated: true });
 
 const proposals = (extra: object = {}) => ({ duplicates: [], downgrades: [], empty: [], ...extra });
 
@@ -42,32 +53,66 @@ test("every proposal starts selected, estimated storage freed updates live, and 
         action: "downgrade", level: "C", target: 720, what: "shrink to 720p", why: "large",
         reason: "large: 3.2 GB", effects: "The picture is scaled down from 1080p to 720p.", freed_estimated: true })],
     }) };
-    if (url.pathname === "/api/cleanup/approve") return { body: JSON.parse(String(init?.body)).ids.map((id: number) => mark(id)) };
+    if (url.pathname === "/api/cleanup/approve") {
+      const body = JSON.parse(String(init?.body));
+      const deleted = (body.copies ?? []).filter((copy: { keep: boolean }) => !copy.keep);
+      return { body: [...body.ids, ...deleted.map((copy: { file_id: number }) => copy.file_id)].map((id) => mark(id)) };
+    }
     return undefined;
   });
   const user = userEvent.setup();
   render(<CleanupView />);
-  const boxes = await screen.findAllByRole("checkbox");
-  expect(boxes.every((box) => (box as HTMLInputElement).checked)).toBe(true);
+  await openTabs(user);
+  expect(await screen.findByRole("checkbox", { name: "Select Deck 1.pdf" })).not.toBeChecked(); // kept by default
+  expect(screen.getByRole("checkbox", { name: "Select Deck 1 (1).pdf" })).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "Select Deck 3 (1).pdf" })).toBeChecked(); // the downgrade
 
   const summary = screen.getByRole("heading", { name: "Estimated storage freed" }).closest("section")!;
   expect(within(summary).getByText("About 3.6 MB across 3 files, 24.0% of scanned storage")).toBeInTheDocument();
   expect(within(summary).getByText("about 11.4 MB")).toBeInTheDocument();
-  expect(screen.getByText("3 of 3 selected, freeing about 3.6 MB")).toBeInTheDocument();
+  expect(screen.getByText("3 of 5 files to clean up, freeing about 3.6 MB")).toBeInTheDocument();
   expect(screen.getByText("Why: large: 3.2 GB.")).toBeInTheDocument();
 
-  await user.click(screen.getByRole("checkbox", { name: "Select Deck 2 (1).pdf" }));
+  await user.click(screen.getByRole("checkbox", { name: "Select Deck 2 (1).pdf" })); // two copies of Deck 2 kept
   expect(within(summary).getByText("About 2.4 MB across 2 files, 16.0% of scanned storage")).toBeInTheDocument();
   expect(within(summary).getByText("about 12.6 MB")).toBeInTheDocument();
-  expect(screen.getByText("2 of 3 selected, freeing about 2.4 MB")).toBeInTheDocument();
+  expect(screen.getByText("2 of 5 files to clean up, freeing about 2.4 MB")).toBeInTheDocument();
+  expect(fetch.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false); // nothing saved before approving
 
-  await user.click(screen.getByRole("button", { name: "Approve selected" }));
+  await user.click(screen.getByRole("button", { name: "Approve" }));
   await waitFor(() => expect(screen.getByText("2 marks approved.")).toBeInTheDocument());
   const sent = fetch.mock.calls.find(([input]) => String(input).endsWith("/api/cleanup/approve"));
-  expect(JSON.parse(String(sent?.[1]?.body))).toEqual({ ids: [1, 3] });
+  expect(JSON.parse(String(sent?.[1]?.body))).toEqual({ ids: [3], copies: [
+    { file_id: 1001, keep: true }, { file_id: 101, keep: false }, { file_id: 1002, keep: true },
+    { file_id: 102, keep: true }] });
 });
 
-test("proposals show in a duplicate group with its kept file, a downgrade group and empty files, in the server's order",
+test("ffdrive leaves its copy to keep unticked; ticking every copy warns that nothing of the file is kept", async () => {
+  const fetch = serve((url) => {
+    if (url.pathname === "/api/cleanup/stats") return { body: stats() };
+    if (url.pathname === "/api/cleanup/marks") return { body: [] };
+    if (url.pathname === "/api/cleanup/proposals") return { body: proposals({ duplicates: [
+      group("Deck 1.pdf", [mark(1), mark(2, { path: "/home/Deck 1 (2).pdf" })])] }) };
+    if (url.pathname === "/api/cleanup/approve") return { body: [mark(1), mark(2)] };
+    return undefined;
+  });
+  const user = userEvent.setup();
+  render(<CleanupView />);
+  await openTabs(user);
+  const boxes = await screen.findAllByRole("checkbox");
+  expect(boxes.map((box) => [box.getAttribute("aria-label"), (box as HTMLInputElement).checked])).toEqual([
+    ["Select Deck 1.pdf", false], ["Select Deck 1 (1).pdf", true], ["Select Deck 1 (2).pdf", true]]);
+  expect(screen.getByText(/cleaning up 2 of 3/)).toBeInTheDocument();
+  await user.click(screen.getByRole("checkbox", { name: "Select Deck 1.pdf" }));
+  expect(screen.getByText(/every copy of this file is deleted when you approve/)).toBeInTheDocument();
+  expect(screen.getByText("3 of 3 files to clean up, freeing 3.6 MB")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Approve" }));
+  const sent = fetch.mock.calls.find(([input]) => String(input).endsWith("/api/cleanup/approve"));
+  expect(JSON.parse(String(sent?.[1]?.body))).toEqual({ ids: [], copies: [
+    { file_id: 1001, keep: false }, { file_id: 101, keep: false }, { file_id: 102, keep: false }] });
+});
+
+test("each group is a closed tab saying what it holds; opened, it shows its files, in the server's order",
   async () => {
     serve((url) => {
       if (url.pathname === "/api/cleanup/stats") return { body: stats() };
@@ -84,29 +129,41 @@ test("proposals show in a duplicate group with its kept file, a downgrade group 
             what: "shrink to 1440p", why: "large", keep_path: null }),
           mark(5, { path: "/team/Small.png", action: "downgrade", level: "C", target: 1440, size_bytes: 6_000_000,
             what: "shrink to 1440p", why: "large", keep_path: null }),
+          mark(8, { path: "/team/Townhall.mp4", action: "downgrade", level: "C", target: 720,
+            size_bytes: 3_200_000_000, what: "shrink to 720p", why: "large", keep_path: null }),
         ],
         empty: [mark(6, { path: "/team/empty.txt", size_bytes: 0, freed_bytes: 0, why: "empty", keep_path: null,
           reason: "an empty file" })],
       }) };
       return undefined;
     });
+    const user = userEvent.setup();
     render(<CleanupView />);
     const duplicates = (await screen.findByRole("heading", { name: "Duplicates" })).closest("section")!;
     const groups = within(duplicates).getAllByRole("heading", { level: 4 }).map((h) => h.textContent);
     expect(groups).toEqual(["Talk.mp4: 3 identical files", "Deck 3.pdf: 2 identical files"]);
-    expect(within(duplicates).getByText("Kept: /team/Talk.mp4 · Team site")).toBeInTheDocument();
-    expect(within(duplicates).getByText("900.0 MB each, deleting the copies frees 1.8 GB")).toBeInTheDocument();
-    expect(within(duplicates).getAllByRole("checkbox").map((box) => box.getAttribute("aria-label"))).toEqual([
-      "Select Talk (1).mp4", "Select Talk (2).mp4", "Select Deck 3 (1).pdf"]);
-
+    expect(within(duplicates).getByText("900.0 MB each · cleaning up 2 of 3, freeing 1.8 GB")).toBeInTheDocument();
+    expect(within(duplicates).queryAllByRole("checkbox")).toHaveLength(0); // closed: only the tab and its line
     const downgrades = screen.getByRole("heading", { name: "Downgrades" }).closest("section")!;
     expect(within(downgrades).getAllByRole("heading", { level: 4 }).map((h) => h.textContent)).toEqual([
-      "Big.png", "Small.png"]);
+      "Larger than 1 GB", "Smaller than 10 MB"]);
+    expect(within(downgrades).getByText("2 files · 2 selected, freeing 2.4 MB")).toBeInTheDocument();
+
+    await openTabs(user);
+    const keptRow = within(duplicates).getByRole("heading", { level: 5, name: "Talk.mp4" }).closest("li")!;
+    expect(within(keptRow).getByText("Kept by default")).toBeInTheDocument();
+    expect(within(keptRow).getByText("Team site · /team/Talk.mp4 · 1.2 MB")).toBeInTheDocument();
+    expect(within(keptRow).getByRole("checkbox", { name: "Select Talk.mp4" })).not.toBeChecked();
+    expect(within(duplicates).getAllByRole("checkbox").map((box) => box.getAttribute("aria-label"))).toEqual([
+      "Select Talk.mp4", "Select Talk (1).mp4", "Select Talk (2).mp4", "Select Deck 3.pdf", "Select Deck 3 (1).pdf"]);
+
+    expect(within(downgrades).getAllByRole("heading", { level: 5 }).map((h) => h.textContent)).toEqual([
+      "Townhall.mp4", "Big.png", "Small.png"]);
     expect(within(downgrades).getByText("Personal drive · 8.0 MB · Proposed")).toBeInTheDocument();
 
     const empty = screen.getByRole("heading", { name: "Empty files" }).closest("section")!;
     expect(within(empty).getByRole("checkbox", { name: "Select empty.txt" })).toBeChecked();
-    expect(screen.getByText("6 of 6 selected, freeing 1.8 GB")).toBeInTheDocument();
+    expect(screen.getByText("7 of 9 files to clean up, freeing 1.8 GB")).toBeInTheDocument();
   });
 
 test("an approved mark shows its day and counts in estimated storage freed; carried-out and failed marks show properly", async () => {
@@ -185,6 +242,7 @@ test("the admin changes a proposal: the choices show what each frees, none delet
     });
     const user = userEvent.setup();
     render(<CleanupView />);
+    await openTabs(user);
     await user.click(await screen.findByRole("button", { name: "Change Talk.mp4" }));
     const form = (await screen.findByRole("group", { name: "Change what happens to Talk.mp4" }));
     expect(within(form).getByRole("radio", { name: /^Shrink to 720p \(now\), frees about 500\.0 MB/ })).toBeChecked();
@@ -263,8 +321,7 @@ test("approve and carry out now, owner notices keep original, and departing pers
     if (url.pathname === "/api/cleanup/proposals") return { body: proposals({ duplicates: [group("Deck 1.pdf", [mark(1)])] }) };
     if (url.pathname === "/api/cleanup/approve-and-run") {
       return { body: [mark(1, { status: "done", outcome: "deleted; /team/Deck 1.pdf stays" })] };
-    }
-    if (url.pathname === "/api/cleanup/notices") {
+    }    if (url.pathname === "/api/cleanup/notices") {
       return {
         body: [
           {
@@ -367,7 +424,9 @@ test("approve and carry out now, owner notices keep original, and departing pers
 
   await user.click(await screen.findByRole("button", { name: "Approve & carry out now" }));
   await waitFor(() => expect(screen.getByText("1 carried out right away.")).toBeInTheDocument());
-  expect(fetch.mock.calls.some(([input]) => String(input).endsWith("/api/cleanup/approve-and-run"))).toBe(true);
+  const ran = fetch.mock.calls.find(([input]) => String(input).endsWith("/api/cleanup/approve-and-run"));
+  expect(JSON.parse(String(ran?.[1]?.body))).toEqual({ ids: [], copies: [
+    { file_id: 1001, keep: true }, { file_id: 101, keep: false }] });
 
   const noticesSection = screen.getByRole("heading", { name: "Owner notices" }).closest("section")!;
   expect(within(noticesSection).getByText("Owner: anna")).toBeInTheDocument();
@@ -403,8 +462,11 @@ test("verified video sub-clips show their parent time window in proposals and wa
     if (url.pathname === "/api/cleanup/proposals") return { body: proposals({ subclips: [sub] }) };
     return undefined;
   });
+  const user = userEvent.setup();
   render(<CleanupView />);
   expect(await screen.findByRole("heading", { name: "Video sub-clips" })).toBeInTheDocument();
+  expect(screen.getByText("1 file · 1 selected, freeing 250.0 MB")).toBeInTheDocument();
+  await openTabs(user);
   expect(screen.getByText("Parent window: 10:00–40:00 in Master_60m.mp4")).toBeInTheDocument();
 });
 
@@ -414,7 +476,7 @@ test("declining with ask again sends the number of days", async () => {
     if (url.pathname === "/api/cleanup/marks") {
       return { body: [mark(9, { status: "declined", ask_again_at: "2026-12-13T10:00:00Z" })] };
     }
-    if (url.pathname === "/api/cleanup/proposals") return { body: proposals({ duplicates: [group("Deck 1.pdf", [mark(1)])] }) };
+    if (url.pathname === "/api/cleanup/proposals") return { body: proposals({ downgrades: [shrink720(1)] }) };
     if (url.pathname === "/api/cleanup/decline") {
       return { body: [mark(1, { status: "declined", ask_again_at: "2026-12-13T10:00:00Z" })] };
     }
@@ -435,7 +497,7 @@ test("declining as before sends only the ids", async () => {
   const fetch = serve((url) => {
     if (url.pathname === "/api/cleanup/stats") return { body: stats() };
     if (url.pathname === "/api/cleanup/marks") return { body: [] };
-    if (url.pathname === "/api/cleanup/proposals") return { body: proposals({ duplicates: [group("Deck 1.pdf", [mark(1)])] }) };
+    if (url.pathname === "/api/cleanup/proposals") return { body: proposals({ downgrades: [shrink720(1)] }) };
     if (url.pathname === "/api/cleanup/decline") return { body: [mark(1, { status: "declined" })] };
     return undefined;
   });

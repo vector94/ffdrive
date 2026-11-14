@@ -11,7 +11,7 @@ import stat
 import zipfile
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree
@@ -19,7 +19,10 @@ from xml.etree import ElementTree
 import pymupdf
 
 from ffdrive.core.catalogue import Catalogue
+from ffdrive.cleanup import compressed
 from ffdrive.cleanup.bin import POINTER_SUFFIX
+from ffdrive.reconstruct.reconstruct import SUFFIX as FLAG_SUFFIX
+from ffdrive.reconstruct.reconstruct import RebuildError, read_manifest
 from ffdrive.storage.content import CURRENT_METHODS, content_fingerprint
 from ffdrive.storage.inventory import Inventory, PlaceRefused
 from ffdrive.core.kinds import LOCKED_OR_OLD_DECK, NOT_A_DECK, OLD_OFFICE, content_kind
@@ -39,11 +42,16 @@ _REVISION = re.compile(
     r"(?<![a-z0-9])rev(?:ision)?\.?(?:[ ._-]+(\d{1,3}(?:\.\d{1,3})+|[a-z0-9]{1,3})|([a-z]|\d{1,3}))(?![a-z0-9])"
     r"|[ _-]v(\d+(?:\.\d+)?)(?![a-z0-9])|(?<![a-z0-9])(r\d+[a-z])(?![a-z0-9])",
     re.IGNORECASE)
+# A preliminary revision written on its own in a name, such as "_PA1": only in the name of a file with a document
+# number, as "PS5" in "Setup PS5.pdf" is more often a product's name.
+_PRELIMINARY = re.compile(r"(?<![A-Za-z0-9])(P[A-Z]\d{1,2})(?![A-Za-z0-9])")
 
 # A document number in Ericsson's decimal form, such as "1/155 19-FGC 101 0490": in a file name "_" stands for "/" and
 # for spaces. Written in full or not at all: a product name such as "RBS-6000" is no document number.
-_DOC_NUMBER = re.compile(r"(?<![\d/])(?:(\d{1,4})[/_])?(\d{3}(?:[ _]?\d{1,2})?)-([A-Z]{3})[ _](\d{3})(?:[ _](\d{1,4}))?"
-                         r"(?!\d)")
+# A sub-document of a number, such as "1/1551-CSA 113 7720-01" or "…-R1", is a document of its own: its ending is
+# kept. A date written after a number, such as "2026-01-20", is neither a part of the number nor a sub-document.
+_DOC_NUMBER = re.compile(r"(?<![\d/])(?:(\d{1,4})[/_])?(\d{3}(?:[ _]?\d{1,2})?)-([A-Z]{3})[ _](\d{3})"
+                         r"(?:[ _](\d{1,4})(?!-\d{2}-\d{2}))?(?:-([A-Z]?\d{1,3})(?![-\d]))?(?!\d)")
 _FOOTER_REVISION = re.compile(
     r"\bUen\s*(?:[,|]\s*)?(?:Rev(?:ision)?\.?\s*)?(P[A-Z]\d+|R\d+[A-Z]{1,2}|[A-Z]{1,2})"
     r"(?=\s*(?:\||,|\d{4}-\d{2}-\d{2}|$))",
@@ -57,6 +65,10 @@ _MAX_PROPERTIES_BYTES = 1 << 20  # a deck's properties are a few hundred bytes; 
 _XML = {"dc": "http://purl.org/dc/elements/1.1/", "dcterms": "http://purl.org/dc/terms/"}
 
 BEHIND_A_FOLDER = "its folder cannot be opened"  # a file seen earlier inside a folder that can no longer be opened
+ALL_STATES = ("active", "removed", "empty", "unreadable", "binned", "compressed")
+# A quick scan reads again every file saved this long before the last scan began, or later: a shared drive's clock
+# can differ from this laptop's, and FAT keeps times only to 2 seconds.
+CLOCK_MARGIN = timedelta(hours=1)
 
 _Found = tuple[Path, FileRow | None, dict[str, Any]]  # a file, what the last scan recorded there, what is recorded now
 
@@ -99,16 +111,17 @@ def doc_number_from_name_or_meta(name: str, subject: str | None = None) -> str |
     """The document number a file's name or a property field gives, written the usual way, or None.
 
     Ericsson's decimal form counts anywhere in the name or the field, such as "1_155 19-FGC 101 0490 Rev B.pdf"
-    ("1/155 19-FGC 101 0490"); the language suffix ("Uen") is left out. A short code such as "ERS-4490" counts only
-    when it is the whole field, never in a name, where it is more often a product's name.
+    ("1/155 19-FGC 101 0490"); the language suffix ("Uen") is left out, and a sub-document's number keeps its own
+    ending, such as "1/1551-CSA 113 7720-01". A short code such as "ERS-4490" counts only when it is the whole field,
+    never in a name, where it is more often a product's name.
     """
     texts = (Path(name).stem, _OOXML_ESCAPE.sub(" ", subject)) if subject else (Path(name).stem,)
     for text in texts:
         match = _DOC_NUMBER.search(text)
         if match:
-            prefix, decimal, letters, first, second = match.groups()
+            prefix, decimal, letters, first, second, part = match.groups()
             return (f"{prefix + '/' if prefix else ''}{decimal.replace('_', ' ')}-{letters} {first}"
-                    f"{' ' + second if second else ''}")
+                    f"{' ' + second if second else ''}{'-' + part if part else ''}")
     code = (subject or "").strip()
     return code if _CODE.fullmatch(code) else None
 
@@ -124,7 +137,8 @@ def document_details(path: Path, kind: str) -> dict[str, Any]:
     return {"revision": revision_from_name(path.name)} | _dated(path, inside, details)
 
 
-def scan_place(catalogue: Catalogue, root: Path, *, name: str, kind: PlaceKind | None = None) -> ScanReport:
+def scan_place(catalogue: Catalogue, root: Path, *, name: str, kind: PlaceKind | None = None,
+               quick: bool = False) -> ScanReport:
     """Record every file in the folder and its subfolders as the place `name`, in one transaction.
 
     A new place takes the kind given, or "folder"; a known place keeps its kind unless one is given. A known place is
@@ -135,6 +149,12 @@ def scan_place(catalogue: Catalogue, root: Path, *, name: str, kind: PlaceKind |
     missing one raises NotADirectoryError. A place the catalogue refuses raises a PlaceRefused (see
     Inventory.ensure_place), and so does a scan asked for while another one runs, in this process or another
     (ScanRunningError): it never waits.
+
+    A quick scan, as the app's timed and drive-full scans are, compares two times only: when the last scan of the
+    place began, and when each file was last edited or saved. A file the last scan recorded and not edited or saved
+    since (less CLOCK_MARGIN) is taken as recorded: it is not read, and its row is not written again. A file's last
+    edit or save is the later of its modified time, which a copy or a restore can set back, and its status-change
+    time, which every write moves forward and nothing sets back. A scan by hand looks at every file.
     """
     root = Path(root)
     if not root.is_dir():
@@ -143,20 +163,51 @@ def scan_place(catalogue: Catalogue, root: Path, *, name: str, kind: PlaceKind |
     inventory = Inventory(catalogue)
     files: list[_Found] = []
     unopened: list[tuple[Path, str]] = []
+    unchanged = 0
     with catalogue.transaction():
         inventory.take_scan_lock()  # first, so a second scan is refused before it waits on anything
         place_id = inventory.ensure_place(name, kind, root)
         root = inventory.root_of(place_id)  # the same folder, as first written, so each file keeps its path
+        last_scan = inventory.scanned_at(place_id) if quick else None  # None: every file is looked at
+        recorded = {row.path: row for row in inventory.files_under(place_id, root, ALL_STATES)}  # one query
+        own_flags = compressed.flag_paths_under(catalogue, root)
+        walked: set[Path] = set()
         for path, st in _walk(root, unopened):
-            known = inventory.known_file(place_id, path)
+            if path in own_flags:  # a flag file precise compression wrote: ffdrive's own
+                continue
+            if path.name.endswith(FLAG_SUFFIX) and _is_flag_file(path):
+                continue  # a flag file whose record is gone: it still rebuilds its file, and is no file of the place
+            walked.add(path)
+            known = recorded.get(path)
+            if known is not None and known.state == "compressed":  # the original, or a file of its name, is back
+                _original_back(catalogue, known)
+            if last_scan is not None and _saved_before(known, st, last_scan - CLOCK_MARGIN):
+                files.append((path, known, _as_recorded(known)))
+                unchanged += 1
+                continue
             details = _look_at(path, st, known, inventory)
             inventory.record_file(place_id, path, **details)
             files.append((path, known, details))
+        behind = set()
         for folder, _ in unopened:  # what was seen in it is probably still there: unreadable, not removed
             for row in inventory.files_under(place_id, folder, PRESENT_STATES):
+                behind.add(row.path)
+                if row.state == "compressed":  # its flag file cannot be seen, so it stays as it is, never dropped
+                    files.append((row.path, row, _as_recorded(row)))
+                    continue
                 details = _as_recorded(row) | {"state": "unreadable", "note": BEHIND_A_FOLDER}
                 inventory.record_file(place_id, row.path, **details)
                 files.append((row.path, row, details))
+        for row in recorded.values():  # a compressed file is still there while its flag file is
+            if row.state == "compressed" and row.path not in walked and row.path not in behind:
+                kept = compressed.compressed(catalogue, row.id)
+                if kept is not None and kept.flag_path.is_file():
+                    files.append((row.path, row, _as_recorded(row)))
+                elif kept is not None:
+                    compressed.remove_compressed(catalogue, row.id)  # its flag file went: the file is removed
+        from ffdrive.cleanup.precise import check_place  # here: clean-up uses this module
+
+        check_place(catalogue, place_id, thorough=not quick)  # a scan by hand reads every chunk again
         seen = {path for path, _, _ in files}
         gone = {row[0] for row in catalogue.connection.execute(  # the contents whose copy here is about to go
             "SELECT content_id FROM files WHERE place_id = %s AND state NOT IN ('removed', 'binned') "
@@ -168,7 +219,54 @@ def scan_place(catalogue: Catalogue, root: Path, *, name: str, kind: PlaceKind |
 
         rebuild_version_links(catalogue)
         queue_contents(catalogue, gone | {c for _, known, details in files for c in _copy_changes(known, details)})
-    return _report(place_id, name, files, unopened, removed)
+        from ffdrive.search.pieces import refresh_headers  # here: pieces uses the modules that use this one
+
+        refresh_headers(catalogue, {c for _, known, details in files for c in _dating_changes(known, details)})
+    return _report(place_id, name, files, unopened, removed, unchanged)
+
+
+def _original_back(catalogue: Catalogue, row: FileRow) -> None:
+    """A file is at a compressed file's path again. When it is the original, its flag file stands for nothing more:
+    the flag file and its record go, and the chunks only it took are deleted at the next clean-up run. Any other file
+    is a new one: the flag file stays, rebuilding the earlier file, and still keeps its chunks."""
+    kept = compressed.compressed(catalogue, row.id)
+    if kept is None:
+        return
+    try:
+        same_as_original = kept.flag_path.is_file() and sha256_of(row.path) == kept.sha256
+    except OSError:
+        same_as_original = False
+    if same_as_original:
+        kept.flag_path.unlink(missing_ok=True)
+    compressed.remove_compressed(catalogue, row.id)
+
+
+def _is_flag_file(path: Path) -> bool:
+    """Whether a file named like a flag file is one ffdrive wrote."""
+    try:
+        read_manifest(path)
+    except (OSError, RebuildError, zipfile.BadZipFile, KeyError, ValueError):
+        return False
+    return True
+
+
+def _saved_before(known: FileRow | None, st: os.stat_result, moment: datetime) -> bool:
+    """Whether a file the last scan recorded was last edited or saved before `moment`, with its size and modified time
+    as recorded. A file new to the place, seen removed, binned, compressed, behind a folder that could not be opened,
+    that could not be read, or that must be dated again is always looked at."""
+    if (known is None or known.state in ("removed", "binned", "unreadable", "compressed")
+            or known.note == BEHIND_A_FOLDER or known.date_source == "unknown"):
+        return False
+    if (known.size_bytes, known.modified_at) != (st.st_size, _utc(st.st_mtime)):
+        return False
+    return _utc(max(st.st_mtime, st.st_ctime)) < moment
+
+
+def _dating_changes(known: FileRow | None, details: dict) -> set[int]:
+    """The content whose pieces' headers name this file's document number, revision or date, when one changed."""
+    before = (known.doc_number, known.revision, known.doc_date, known.date_source) if known is not None else None
+    after = (details.get("doc_number"), details.get("revision"), details.get("doc_date"), details.get("date_source"))
+    return {details["content_id"]} if before is not None and before != after and details.get("content_id") else set()
 
 
 def _copy_changes(known: FileRow | None, details: dict) -> set[int]:
@@ -290,9 +388,11 @@ def _dated(path: Path, inside: _Inside, details: dict[str, Any]) -> dict[str, An
     where that date came from."""
     numbers = (doc_number_from_name_or_meta(path.name, field) for field in (*inside.fields, None))
     doc_date, date_source = resolve_doc_date(inside.date, path.name, details["modified_at"])
-    rev = details.get("revision") or revision_from_name(path.name) or revision_from_fields(inside.fields)
-    return {"revision": rev, "doc_number": next((n for n in numbers if n), None), "doc_date": doc_date,
-            "date_source": date_source}
+    number = next((n for n in numbers if n), None)
+    preliminary = _PRELIMINARY.search(Path(path.name).stem) if number else None  # "…_PA1.pdf", with a number
+    rev = (details.get("revision") or revision_from_name(path.name) or (preliminary[1] if preliminary else None)
+           or revision_from_fields(inside.fields))
+    return {"revision": rev, "doc_number": number, "doc_date": doc_date, "date_source": date_source}
 
 
 def _common_details(st: os.stat_result) -> dict[str, Any]:
@@ -437,7 +537,7 @@ def _utc(seconds: float) -> datetime:
 
 
 def _report(place_id: int, name: str, files: list[_Found], unopened: list[tuple[Path, str]],
-            removed: int) -> ScanReport:
+            removed: int, unchanged: int) -> ScanReport:
     """The totals of a scan: every file present counts, in whatever state. A file is new if the last scan did not
     see it, changed if its content or state differ."""
     new = changed = 0
@@ -454,4 +554,4 @@ def _report(place_id: int, name: str, files: list[_Found], unopened: list[tuple[
     return ScanReport(place_id=place_id, place_name=name, files=len(files), new=new, changed=changed, removed=removed,
                       empty=states.count("empty"), unreadable=states.count("unreadable"),
                       total_bytes=sum(size for _, size in by_kind.values()), by_kind=by_kind,
-                      unopened_folders=unopened)
+                      unopened_folders=unopened, unchanged=unchanged)

@@ -32,6 +32,7 @@ function Report({ savings }: { savings: SavingsReply }) {
   const estimated = savings.would_free_estimated ?? false;
   const left = Math.max(0, places - could);
   const [nowWidth, leftWidth] = barWidths(places, left);
+  const compressed = savings.by_cause["precise compression"] ?? 0; // carried out, so a part of what is freed
   const repeated = savings.by_cause["repeated slides"] ?? 0; // kept once in ffdrive's own data; never counted as freed
   const scenarios = savings.scenarios ?? [];
   const compute = savings.compute;
@@ -41,6 +42,12 @@ function Report({ savings }: { savings: SavingsReply }) {
         <Bar label="Now" bytes={places} width={nowWidth} tone="bg-muted/45" />
         <Bar label="After the proposals" bytes={left} width={leftWidth} tone="bg-cobalt" />
         <p className="mt-2 text-lg font-semibold tabular-nums">{freedSentence(freed, inBin, purged)}</p>
+        {compressed > 0 && (
+          <p className="text-sm tabular-nums">
+            {`${size(compressed)} of it is precise compression: repeated chapters of old files kept once, the files `
+              + "rebuilt when opened."}
+          </p>
+        )}
         <p className="text-sm tabular-nums">{proposalsSentence(open, could, places, estimated)}</p>
         {open > 0 && (
           <p className="text-sm">
@@ -113,6 +120,10 @@ function freedSentence(freed: number, inBin: number, purged: number): string {
   if (inBin > 0 && purged > 0) {
     return `Clean-up has freed ${size(freed)} from the scanned places: ${size(inBin)} of it waits in the bin, `
       + `where it can still be restored, and ${size(purged)} is gone for good.`;
+  }
+  if (inBin > 0 && inBin < freed) {
+    return `Clean-up has freed ${size(freed)} from the scanned places: ${size(inBin)} of it waits in the bin, `
+      + "where it can still be restored.";
   }
   if (inBin > 0) {
     return `Clean-up has freed ${size(freed)} from the scanned places. It waits in the bin, where it can still be restored.`;

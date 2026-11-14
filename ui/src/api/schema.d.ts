@@ -127,6 +127,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cleanup/compressed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Compressed Files
+         * @description The files precise compression replaced, those that cannot be rebuilt first.
+         */
+        get: operations["compressed_files_api_cleanup_compressed_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cleanup/compressed/{file_id}/put-back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Put File Back
+         * @description Rebuild a compressed file in its place, for good, and remove its flag file.
+         */
+        post: operations["put_file_back_api_cleanup_compressed__file_id__put_back_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cleanup/decline": {
         parameters: {
             query?: never;
@@ -469,6 +509,63 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/export/pack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Pack
+         * @description The export as a zip file, made for this download and deleted once sent.
+         */
+        get: operations["pack_api_export_pack_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/export/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Plan */
+        get: operations["plan_api_export_plan_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/export/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read
+         * @description Add the documents whose text is not read yet to the library, so the next export holds their text.
+         */
+        post: operations["read_api_export_read_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/export/summary": {
         parameters: {
             query?: never;
@@ -478,6 +575,85 @@ export interface paths {
         };
         /** Export Summary Route */
         get: operations["export_summary_route_api_export_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/files/{file_id}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * File Download
+         * @description The file itself, to save, or for a compressed file a copy rebuilt and checked, under the original's name;
+         *     counted as an opening, for its importance.
+         */
+        get: operations["file_download_api_files__file_id__download_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/files/{file_id}/extractable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * File Extractable
+         * @description Whether the file can be downloaded now: asked before the download, so a refusal is shown on the page and
+         *     never saved under the file's name.
+         */
+        get: operations["file_extractable_api_files__file_id__extractable_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/files/{file_id}/pages/{page}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** File Page */
+        get: operations["file_page_api_files__file_id__pages__page__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/files/{file_id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * File Preview
+         * @description A file's first pages and opening text, before it is downloaded.
+         */
+        get: operations["file_preview_api_files__file_id__preview_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -534,6 +710,27 @@ export interface paths {
          */
         get: operations["health_api_health_get"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/important": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Mark Important Route
+         * @description The admin marks, or unmarks, as important a file or a whole folder on the space map; the clean-up proposals
+         *     follow at once.
+         */
+        put: operations["mark_important_route_api_important_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1256,8 +1453,23 @@ export interface components {
             /** Path */
             path: string;
         };
+        /** ApproveAndRunRequest */
+        ApproveAndRunRequest: {
+            /**
+             * Copies
+             * @default []
+             */
+            copies: components["schemas"]["CopyDecision"][];
+            /** Ids */
+            ids: number[];
+        };
         /** ApproveRequest */
         ApproveRequest: {
+            /**
+             * Copies
+             * @default []
+             */
+            copies: components["schemas"]["CopyDecision"][];
             /** Due On */
             due_on?: string | null;
             /** Ids */
@@ -1438,7 +1650,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "delete" | "downgrade";
+            action: "delete" | "downgrade" | "compress";
             /** Current */
             current: boolean;
             /** Effects */
@@ -1489,6 +1701,31 @@ export interface components {
             /** Scanned Files */
             scanned_files: number;
         };
+        /**
+         * CompressedReply
+         * @description A file precise compression replaced by its flag file.
+         */
+        CompressedReply: {
+            /**
+             * Compressed At
+             * Format: date-time
+             */
+            compressed_at: string;
+            /** File Id */
+            file_id: number;
+            /** Flag Bytes */
+            flag_bytes: number;
+            /** Flag Name */
+            flag_name: string;
+            /** Path */
+            path: string;
+            /** Place Name */
+            place_name: string;
+            /** Rebuild Problem */
+            rebuild_problem: string | null;
+            /** Size Bytes */
+            size_bytes: number;
+        };
         /** ComputeCostReply */
         ComputeCostReply: {
             /** Annual Storage Saved Eur */
@@ -1501,6 +1738,16 @@ export interface components {
             processed_files: number;
             /** Processing Seconds */
             processing_seconds: number;
+        };
+        /**
+         * CopyDecision
+         * @description For one copy of a group of duplicates shown on the Clean-up page: whether the administrator keeps it.
+         */
+        CopyDecision: {
+            /** File Id */
+            file_id: number;
+            /** Keep */
+            keep: boolean;
         };
         /**
          * CopyReply
@@ -1620,12 +1867,119 @@ export interface components {
             files: number;
             /** Freed Bytes */
             freed_bytes: number;
+            /** Keep Bytes */
+            keep_bytes: number;
+            /** Keep File Id */
+            keep_file_id: number | null;
             /** Keep Path */
             keep_path: string;
             /** Keep Place */
             keep_place: string | null;
             /** Size Bytes */
             size_bytes: number;
+        };
+        /**
+         * ExportDocumentReply
+         * @description A document the export holds: a file and its copies, how the export reached it, and how much of it was read.
+         */
+        ExportDocumentReply: {
+            /** Characters */
+            characters: number;
+            /** Copies */
+            copies: number;
+            /** File Id */
+            file_id: number;
+            /** How */
+            how: string;
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "recording" | "pdf" | "pptx" | "document" | "image" | "other";
+            /** Name */
+            name: string;
+            /** Parts */
+            parts: number;
+            /** Path */
+            path: string;
+            /** Place */
+            place: string;
+            /** Reached By */
+            reached_by: ("same_content" | "version_of" | "shares_slides" | "mentions" | "part_of") | null;
+            /** Reached From */
+            reached_from: string | null;
+            /** Step */
+            step: number;
+            /**
+             * Text
+             * @enum {string}
+             */
+            text: "read" | "as is" | "not read" | "no text" | "cannot be read";
+            /** Title */
+            title: string;
+            /** Why */
+            why: string | null;
+        };
+        /**
+         * ExportLeftReply
+         * @description An older version left out, with the newer one in the export.
+         */
+        ExportLeftReply: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Newer */
+            newer: string;
+            /** Path */
+            path: string;
+            /** Place */
+            place: string;
+        };
+        /** ExportLinkReply */
+        ExportLinkReply: {
+            /** Directed */
+            directed: boolean;
+            /** Evidence */
+            evidence: string;
+            /** From Doc */
+            from_doc: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "same_content" | "version_of" | "shares_slides" | "mentions" | "part_of";
+            /** Strength */
+            strength: number;
+            /** To Doc */
+            to_doc: string;
+        };
+        /**
+         * ExportPlanReply
+         * @description What an export would hold, before it is downloaded.
+         */
+        ExportPlanReply: {
+            /** Characters */
+            characters: number;
+            /** Cut */
+            cut: number;
+            /** Documents */
+            documents: components["schemas"]["ExportDocumentReply"][];
+            /** File Name */
+            file_name: string;
+            /** Left Out */
+            left_out: components["schemas"]["ExportLeftReply"][];
+            /** Links */
+            links: components["schemas"]["ExportLinkReply"][];
+            /** Viewer */
+            viewer: string;
+        };
+        /** ExportReadReply */
+        ExportReadReply: {
+            /** Queued */
+            queued: string[];
         };
         /** ExportSummaryReply */
         ExportSummaryReply: {
@@ -1641,6 +1995,11 @@ export interface components {
             superseded_passages_skipped: number;
             /** Unique Slides */
             unique_slides: number;
+        };
+        /** ExtractableReply */
+        ExtractableReply: {
+            /** Extractable */
+            extractable: boolean;
         };
         /** FileHitReply */
         FileHitReply: {
@@ -1698,6 +2057,39 @@ export interface components {
             /** Path */
             path: string;
         };
+        /**
+         * FilePreviewReply
+         * @description What the Search page shows of a file before it is downloaded.
+         */
+        FilePreviewReply: {
+            /** File Id */
+            file_id: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "recording" | "pdf" | "pptx" | "document" | "image" | "other";
+            /** Library Link */
+            library_link: string | null;
+            /** Modified At */
+            modified_at: string | null;
+            /** Name */
+            name: string;
+            /** Note */
+            note: string | null;
+            /** Pages */
+            pages: number | null;
+            /** Path */
+            path: string;
+            /** Pictures */
+            pictures: number;
+            /** Place */
+            place: string;
+            /** Size Bytes */
+            size_bytes: number;
+            /** Text */
+            text: string;
+        };
         /** FileSavingReply */
         FileSavingReply: {
             /** After Bytes */
@@ -1708,7 +2100,7 @@ export interface components {
              * Cause
              * @enum {string}
              */
-            cause: "duplicate" | "smaller version" | "kept";
+            cause: "duplicate" | "smaller version" | "compressed" | "kept";
             /** Path */
             path: string;
             /** Place Name */
@@ -1744,6 +2136,8 @@ export interface components {
             files: number;
             /** Folders */
             folders: components["schemas"]["FolderNodeReply"][];
+            /** Important Files */
+            important_files: number;
             /** Items */
             items: components["schemas"]["FileLeafReply"][];
             /** Name */
@@ -2126,6 +2520,25 @@ export interface components {
             /** Ids */
             ids: number[];
         };
+        /** MarkImportantReply */
+        MarkImportantReply: {
+            /** Changed */
+            changed: number;
+            /** Files */
+            files: number;
+        };
+        /**
+         * MarkImportantRequest
+         * @description Mark, or unmark, as important a file of a place, or every file in a folder of it and below.
+         */
+        MarkImportantRequest: {
+            /** Important */
+            important: boolean;
+            /** Path */
+            path: string;
+            /** Place */
+            place: string;
+        };
         /**
          * MarkReply
          * @description A clean-up mark: what to do to a file and why, its effects and the space it frees, and how far it has got.
@@ -2135,7 +2548,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "delete" | "downgrade";
+            action: "delete" | "downgrade" | "compress";
             /** Approved At */
             approved_at: string | null;
             /** Approved By */
@@ -2150,6 +2563,8 @@ export interface components {
             due_at: string | null;
             /** Effects */
             effects: string;
+            /** File Id */
+            file_id: number | null;
             /** Finished At */
             finished_at: string | null;
             /** Freed Bytes */
@@ -2196,7 +2611,7 @@ export interface components {
              * Why
              * @enum {string}
              */
-            why: "copy" | "subclip" | "empty" | "large" | "unchanged" | "admin" | "leaver";
+            why: "copy" | "subclip" | "empty" | "large" | "unchanged" | "admin" | "leaver" | "repeated" | "all_copies";
         };
         /** MarkRequest */
         MarkRequest: {
@@ -2281,7 +2696,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "delete" | "downgrade";
+            action: "delete" | "downgrade" | "compress";
             /** Due At */
             due_at: string | null;
             /** Effects */
@@ -2527,6 +2942,11 @@ export interface components {
             /** Empty */
             empty: components["schemas"]["MarkReply"][];
             /**
+             * Repeated
+             * @default []
+             */
+            repeated: components["schemas"]["MarkReply"][];
+            /**
              * Subclips
              * @default []
              */
@@ -2682,8 +3102,23 @@ export interface components {
             };
             /** Leave Alone From */
             leave_alone_from: number;
+            /**
+             * Precise After Days
+             * @default 365
+             */
+            precise_after_days: number;
+            /**
+             * Precise Min Share
+             * @default 0.25
+             */
+            precise_min_share: number;
             /** Protected Places */
             protected_places: string[];
+            /**
+             * Rebuilt Max Bytes
+             * @default 2000000000
+             */
+            rebuilt_max_bytes: number;
             /** Unchanged Days */
             unchanged_days: number;
         };
@@ -2699,8 +3134,14 @@ export interface components {
             } | null;
             /** Leave Alone From */
             leave_alone_from?: number | null;
+            /** Precise After Days */
+            precise_after_days?: number | null;
+            /** Precise Min Share */
+            precise_min_share?: number | null;
             /** Protected Places */
             protected_places?: string[] | null;
+            /** Rebuilt Max Bytes */
+            rebuilt_max_bytes?: number | null;
             /** Unchanged Days */
             unchanged_days?: number | null;
         };
@@ -3402,7 +3843,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["MarkIds"];
+                "application/json": components["schemas"]["ApproveAndRunRequest"];
             };
         };
         responses: {
@@ -3499,6 +3940,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MarkReply"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    compressed_files_api_cleanup_compressed_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompressedReply"][];
+                };
+            };
+        };
+    };
+    put_file_back_api_cleanup_compressed__file_id__put_back_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                file_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompressedReply"];
                 };
             };
             /** @description Validation Error */
@@ -4153,6 +4645,111 @@ export interface operations {
             };
         };
     };
+    pack_api_export_pack_get: {
+        parameters: {
+            query?: {
+                seed?: number[];
+                steps?: number;
+                kind?: ("same_content" | "version_of" | "shares_slides" | "mentions" | "part_of")[];
+                min_strength?: number;
+                newest_only?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    plan_api_export_plan_get: {
+        parameters: {
+            query?: {
+                seed?: number[];
+                steps?: number;
+                kind?: ("same_content" | "version_of" | "shares_slides" | "mentions" | "part_of")[];
+                min_strength?: number;
+                newest_only?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportPlanReply"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_api_export_read_post: {
+        parameters: {
+            query?: {
+                seed?: number[];
+                steps?: number;
+                kind?: ("same_content" | "version_of" | "shares_slides" | "mentions" | "part_of")[];
+                min_strength?: number;
+                newest_only?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportReadReply"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     export_summary_route_api_export_summary_get: {
         parameters: {
             query?: {
@@ -4173,6 +4770,131 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ExportSummaryReply"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    file_download_api_files__file_id__download_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                file_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    file_extractable_api_files__file_id__extractable_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                file_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtractableReply"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    file_page_api_files__file_id__pages__page__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                file_id: number;
+                page: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    file_preview_api_files__file_id__preview_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                file_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FilePreviewReply"];
                 };
             };
             /** @description Validation Error */
@@ -4264,6 +4986,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Health"];
+                };
+            };
+        };
+    };
+    mark_important_route_api_important_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarkImportantRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarkImportantReply"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

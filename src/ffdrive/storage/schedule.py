@@ -140,7 +140,7 @@ def scan_due_places(catalogue: Catalogue, now: datetime) -> list[tuple[str, str]
             continue
         when = f"{now.astimezone():%d %b %Y %H:%M}"
         try:
-            report = scan_place(catalogue, schedule.root, name=schedule.name)
+            report = scan_place(catalogue, schedule.root, name=schedule.name, quick=True)
         except ScanRunningError:
             continue
         except (PlaceRefused, OSError) as error:
@@ -152,7 +152,8 @@ def scan_due_places(catalogue: Catalogue, now: datetime) -> list[tuple[str, str]
             inventory.note_measure(schedule.name, inventory.place_bytes(schedule.name), now)
             note = (
                 f"{when}: scanned because {because}: {report.files} files, {report.new} new, "
-                f"{report.changed} changed, {report.removed} removed"
+                f"{report.changed} changed, {report.removed} removed, {report.unchanged} not saved since the last "
+                "scan and not read again"
             )
         inventory.note_auto_scan(schedule.name, note)
         noted.append((schedule.name, note))

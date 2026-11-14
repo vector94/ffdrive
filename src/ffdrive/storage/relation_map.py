@@ -14,7 +14,8 @@ from ffdrive.storage.relations import DIRECTED
 FIRST_RING = 8
 SECOND_RING = 4
 
-_VISIBLE = "p.kind <> 'app' AND f.state = 'active' AND p.acl_principals && %(allowed)s::text[]"
+_VISIBLE = ("p.kind <> 'app' AND f.state IN ('active', 'compressed') "
+            "AND p.acl_principals && %(allowed)s::text[]")
 
 
 class NotVisible(LookupError):
@@ -136,6 +137,38 @@ def find_files(
 
 def _allowed(principals: Iterable[str]) -> list[str]:
     return sorted({name for name in principals if name} | {"*"})
+
+
+def may_view(catalogue: Catalogue, file_id: int, principals: Iterable[str]) -> bool:
+    """Whether someone with these principals may view this file of a scanned place, as the map decides."""
+    return catalogue.connection.execute(
+        f"SELECT 1 FROM files f JOIN places p ON p.id = f.place_id WHERE f.id = %(id)s AND {_VISIBLE}",
+        {"id": file_id, "allowed": _allowed(principals)}).fetchone() is not None
+
+
+def visible_files(catalogue: Catalogue, principals: Iterable[str]) -> dict[int, tuple]:
+    """Every file someone with these principals may view, by id: (path, place, its root, size, modified)."""
+    return _visible_files(catalogue, _allowed(principals))
+
+
+def relations_touching(catalogue: Catalogue, ids: set[int]) -> list[tuple[int, int, str, float, str]]:
+    """Every relation of these files: (from, to, kind, strength, evidence), the strongest first."""
+    if not ids:
+        return []
+    return catalogue.connection.execute(
+        "SELECT from_file, to_file, kind, strength, evidence FROM relations "
+        "WHERE from_file = ANY(%s) OR to_file = ANY(%s) ORDER BY strength DESC, id",
+        (list(ids), list(ids))).fetchall()
+
+
+def relations_among(catalogue: Catalogue, ids: set[int]) -> list[tuple]:
+    """The relations between these files only: (from, to, kind, strength, evidence, source), the strongest first."""
+    if not ids:
+        return []
+    return catalogue.connection.execute(
+        "SELECT from_file, to_file, kind, strength, evidence, source FROM relations "
+        "WHERE from_file = ANY(%s) AND to_file = ANY(%s) ORDER BY strength DESC, id",
+        (list(ids), list(ids))).fetchall()
 
 
 def _visible_files(catalogue: Catalogue, allowed: list[str]) -> dict[int, tuple]:
