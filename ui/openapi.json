@@ -7037,6 +7037,7 @@
     },
     "/api/items": {
       "get": {
+        "description": "The library, newest first unless `sort` says otherwise, narrowed to the files whose name holds every word\nof `q`, of `kind` and in `place`; filtered and sorted before it is paged, so a page is of the whole list.",
         "operationId": "library_api_items_get",
         "parameters": [
           {
@@ -7065,6 +7066,75 @@
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 200,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "recording",
+                    "pdf",
+                    "pptx",
+                    "document",
+                    "image"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "place",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 500,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Place"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "default": "newest",
+              "enum": [
+                "newest",
+                "oldest",
+                "name",
+                "largest",
+                "saved",
+                "longest"
+              ],
+              "title": "Sort",
+              "type": "string"
             }
           }
         ],

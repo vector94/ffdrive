@@ -6,7 +6,7 @@ from fakes import speaking
 from ffdrive.core.catalogue import SourceInUseError
 from decks import make_bloated_pdf, make_pptx
 from ffdrive.processing.documents import process_document
-from ffdrive.processing.library import deck_document, delete_results, list_items, recording_document
+from ffdrive.processing.library import choose_items, deck_document, delete_results, list_items, recording_document
 from ffdrive.core.models import ScreenKind, Sentence, SlideSpan
 from ffdrive.processing.pdfs import add_pdf
 from ffdrive.processing.decks import add_pptx
@@ -187,3 +187,40 @@ def test_a_deck_drawn_from_its_text_says_so_in_the_library(cat, tmp_path, no_lib
     add_pdf(cat, make_bloated_pdf(tmp_path / "Report.pdf", pages=1))
     rows = {row["kind"]: row for row in list_items(cat, tmp_path / "out")}
     assert (rows["pptx"]["drawn_from_text"], rows["pdf"]["drawn_from_text"]) == (True, False)
+
+
+ROWS = [  # as the library lists them: newest first
+    {"id": 4, "name": "Town hall.mp4", "kind": "recording", "size_before": 900, "size_after": 90, "duration_s": 600,
+     "places": ["Ericsson Play"]},
+    {"id": 3, "name": "roadmap Rev B.pdf", "kind": "pdf", "size_before": 300, "size_after": 270, "pages": 9,
+     "places": ["Team site"]},
+    {"id": 2, "name": "Kickoff.mp4", "kind": "recording", "size_before": 500, "size_after": None, "duration_s": None,
+     "places": ["Team site"]},
+    {"id": 1, "name": "Roadmap Rev A.pptx", "kind": "pptx", "size_before": 400, "size_after": None, "pages": 20,
+     "places": ["Added in the app"]},
+]
+
+
+def ids(rows):
+    return [row["id"] for row in rows]
+
+
+def test_the_library_is_filtered_by_words_in_the_name_type_and_place():
+    assert ids(choose_items(ROWS)) == [4, 3, 2, 1]  # nothing chosen: all, newest first
+    assert ids(choose_items(ROWS, q="ROADMAP rev")) == [3, 1]  # every word, in any case
+    assert ids(choose_items(ROWS, kind="recording")) == [4, 2]
+    assert ids(choose_items(ROWS, place="Team site")) == [3, 2]
+    assert ids(choose_items(ROWS, q="roadmap", kind="pdf", place="Team site")) == [3]
+    assert choose_items(ROWS, q="no such file") == []
+
+
+@pytest.mark.parametrize("sort, expected", [
+    ("newest", [4, 3, 2, 1]),
+    ("oldest", [1, 2, 3, 4]),
+    ("name", [2, 1, 3, 4]),  # A to Z, whatever the case
+    ("largest", [4, 2, 1, 3]),
+    ("saved", [4, 3, 2, 1]),  # 90% and 10% saved, then those with no smaller copy, newest first
+    ("longest", [4, 2, 1, 3]),  # recordings by length (one not processed yet last), then documents by pages
+])
+def test_the_library_is_sorted_as_asked(sort, expected):
+    assert ids(choose_items(ROWS, sort=sort)) == expected

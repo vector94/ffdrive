@@ -1,6 +1,6 @@
 import { Activity, ScanText } from "lucide-react";
-import { useRef, useState } from "react";
-import { messageOf, sendJson, type DeleteReply, type LibraryItem } from "../../api/client";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { getJson, messageOf, sendJson, type DeleteReply, type LibraryItem, type PlaceTotals } from "../../api/client";
 import { Failure } from "../../components/Failure";
 import { Message } from "../../components/Notice";
 import { Path } from "../../components/Path";
@@ -8,14 +8,59 @@ import { Section } from "../../components/Section";
 import { announceChange, useChanges } from "../../lib/changes";
 import { clock, count, folderOf, pagesText, percent, placesText, size } from "../../lib/format";
 import { KIND_NAMES } from "../../lib/kinds";
-import { DANGER, SECONDARY } from "../../lib/styles";
+import { DANGER, INPUT, SECONDARY } from "../../lib/styles";
 import { usePages } from "../../lib/usePages";
+import { usePolling } from "../../lib/usePolling";
 
-/** The processed files, 50 at a time: open one to read it, or, for an admin, delete ffdrive's results for it. When
- * files finish or change, the rows shown so far are loaded again in place. */
+const TYPES = [
+  { value: "", label: "All types" },
+  { value: "recording", label: "Recordings" },
+  { value: "pdf", label: "PDFs" },
+  { value: "pptx", label: "PowerPoint decks" },
+  { value: "document", label: "Documents" },
+  { value: "image", label: "Pictures" },
+] as const;
+
+const SORTS = [
+  { value: "newest", label: "Newest first" },
+  { value: "oldest", label: "Oldest first" },
+  { value: "name", label: "Name (A–Z)" },
+  { value: "largest", label: "Largest first" },
+  { value: "saved", label: "Most saved" },
+  { value: "longest", label: "Longest first" },
+] as const;
+
+type Filters = { q: string; kind: string; place: string; sort: string };
+const NO_FILTERS: Filters = { q: "", kind: "", place: "", sort: "newest" };
+const CHOICE = "rounded-md border border-line bg-surface px-2 py-2 text-sm text-ink";
+
+/** The library's address for the filters chosen: only what differs from showing everything, newest first. */
+function itemsPath(filters: Filters): string {
+  const params = new URLSearchParams();
+  if (filters.q) params.set("q", filters.q);
+  if (filters.kind) params.set("kind", filters.kind);
+  if (filters.place) params.set("place", filters.place);
+  if (filters.sort !== "newest") params.set("sort", filters.sort);
+  const query = params.toString();
+  return query ? `/api/items?${query}` : "/api/items";
+}
+
+/** The processed files, 50 at a time: open one to read it, or, for an admin, delete ffdrive's results for it. They
+ * can be narrowed by words in the name, type and place, and sorted; the server does both before it pages, so every
+ * page is of the whole list. When files finish or change, the rows shown so far are loaded again in place. */
 export function ItemsTable({ admin }: { admin: boolean }) {
+  const [filters, setFilters] = useState<Filters>(NO_FILTERS);
+  const [typed, setTyped] = useState(""); // the name box: applied a moment after typing stops, not on every key
+  useEffect(() => {
+    const wait = setTimeout(() => setFilters((now) => (now.q === typed.trim() ? now : { ...now, q: typed.trim() })), 250);
+    return () => clearTimeout(wait);
+  }, [typed]);
+  const path = useMemo(() => itemsPath(filters), [filters]);
+  const narrowed = filters.q !== "" || filters.kind !== "" || filters.place !== "";
+  const changed = narrowed || filters.sort !== "newest";
+  const places = usePolling((signal) => getJson<PlaceTotals[]>("/api/places", { signal }).then((r) => r.data), 0, false);
   const { rows: items, total, busy, error, more, refresh, setRows, setTotal } =
-    usePages<LibraryItem>("/api/items", 50, (item) => item.id);
+    usePages<LibraryItem>(path, 50, (item) => item.id);
   useChanges(refresh);
   const [asking, setAsking] = useState<number | null>(null); // the file whose delete is being confirmed
   const [deleting, setDeleting] = useState(false);
@@ -54,17 +99,56 @@ export function ItemsTable({ admin }: { admin: boolean }) {
     deleteButtons.current.get(id)?.focus(); // back where the question started
   }
 
+  function clear() {
+    setTyped("");
+    setFilters(NO_FILTERS);
+  }
+
   const files = (n: number) => (n === 1 ? "file" : "files");
+  const empty = total === 0 && !changed; // nothing processed at all, not merely nothing matching
   return (
     <Section title="Files">
+      {!empty && (
+        <div role="search" aria-label="Filter and sort the files" className="mb-4 flex flex-wrap items-end gap-3">
+          <label className="grid gap-1 text-sm">
+            <span className="text-muted">Name</span>
+            <input type="search" value={typed} onChange={(event) => setTyped(event.target.value)}
+              placeholder="Words in the name" className={`${INPUT} w-60 py-1.5 text-sm`} />
+          </label>
+          <label className="grid gap-1 text-sm">
+            <span className="text-muted">Type</span>
+            <select value={filters.kind} onChange={(event) => setFilters({ ...filters, kind: event.target.value })}
+              className={CHOICE}>
+              {TYPES.map((type) => <option key={type.value} value={type.value}>{type.label}</option>)}
+            </select>
+          </label>
+          <label className="grid gap-1 text-sm">
+            <span className="text-muted">Place</span>
+            <select value={filters.place} onChange={(event) => setFilters({ ...filters, place: event.target.value })}
+              className={CHOICE}>
+              <option value="">All places</option>
+              {(places.data ?? []).map((place) => <option key={place.name} value={place.name}>{place.name}</option>)}
+            </select>
+          </label>
+          <label className="grid gap-1 text-sm">
+            <span className="text-muted">Sort by</span>
+            <select value={filters.sort} onChange={(event) => setFilters({ ...filters, sort: event.target.value })}
+              className={CHOICE}>
+              {SORTS.map((sort) => <option key={sort.value} value={sort.value}>{sort.label}</option>)}
+            </select>
+          </label>
+          {changed && <button type="button" onClick={clear} className={SECONDARY}>Clear filters</button>}
+        </div>
+      )}
       {error ? <Failure what="The library" error={error} className="mb-3" /> : null}
       <p ref={said} role="status" tabIndex={-1} className={done ? "mb-3 text-sm" : "sr-only"}>{done ?? ""}</p>
-      {total === 0 && (
+      {empty && (
         <p className="text-muted">
           Nothing here yet. Recordings, PDFs, PowerPoint decks, documents and pictures appear here once they are
           processed.
         </p>
       )}
+      {total === 0 && changed && <p className="text-muted">No files match these filters.</p>}
       {!!total && (
         <div className="overflow-x-auto">
           <table className="w-full min-w-[860px] text-left text-sm">
@@ -97,8 +181,8 @@ export function ItemsTable({ admin }: { admin: boolean }) {
         <div className="mt-4 flex flex-wrap items-center gap-4">
           <p className="text-sm text-muted tabular-nums">
             {items.length < total
-              ? `${count(items.length)} of ${count(total)} ${files(total)}`
-              : `${count(total)} ${files(total)}`}
+              ? `${count(items.length)} of ${count(total)} ${narrowed ? "matching " : ""}${files(total)}`
+              : `${count(total)} ${narrowed ? "matching " : ""}${files(total)}`}
           </p>
           {items.length < total && (
             <button type="button" onClick={more} disabled={busy} className={SECONDARY}>Show more</button>

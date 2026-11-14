@@ -77,6 +77,17 @@ def test_lists_come_in_pages_with_their_total(client, two_processed_items):
     assert len(client.get("/api/items").json()) == 2  # no limit: the whole list, as before
 
 
+def test_the_library_list_is_filtered_and_sorted_before_it_is_paged(client, two_processed_items):
+    names = lambda reply: [item["name"] for item in reply.json()]  # noqa: E731
+    reply = client.get("/api/items?q=road&limit=1")
+    assert names(reply) == ["Roadmap.pdf"] and reply.headers["X-Total-Count"] == "1"
+    assert names(client.get("/api/items?sort=name")) == ["Other.pdf", "Roadmap.pdf"]
+    assert names(client.get("/api/items?kind=recording")) == []
+    assert names(client.get("/api/items?kind=pdf&sort=oldest")) == ["Roadmap.pdf", "Other.pdf"]
+    assert client.get("/api/items?sort=sideways").status_code == 422
+    assert client.get("/api/items?kind=video").status_code == 422
+
+
 def test_duplicates_come_in_pages_with_their_total(client, samples, tmp_path):
     other = another_pdf(tmp_path / "Other.pdf")
     team = place_with(tmp_path / "team", samples.pdf, other)

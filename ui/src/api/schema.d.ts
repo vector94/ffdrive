@@ -548,7 +548,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Library */
+        /**
+         * Library
+         * @description The library, newest first unless `sort` says otherwise, narrowed to the files whose name holds every word
+         *     of `q`, of `kind` and in `place`; filtered and sorted before it is paged, so a page is of the whole list.
+         */
         get: operations["library_api_items_get"];
         put?: never;
         post?: never;
@@ -4268,6 +4272,10 @@ export interface operations {
             query?: {
                 limit?: number | null;
                 offset?: number;
+                q?: string;
+                kind?: ("recording" | "pdf" | "pptx" | "document" | "image") | null;
+                place?: string | null;
+                sort?: "newest" | "oldest" | "name" | "largest" | "saved" | "longest";
             };
             header?: never;
             path?: never;
