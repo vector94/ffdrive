@@ -85,10 +85,21 @@ def record_opening(catalogue: Catalogue, content_id: int, now: datetime) -> int:
     return catalogue.connection.execute(
         "INSERT INTO file_openings (file_id, at, source) "
         "SELECT f.id, %s, 'viewer' FROM files f JOIN places p ON p.id = f.place_id "
-        "WHERE f.content_id = %s AND p.kind <> 'app' AND f.state = 'active' AND NOT EXISTS ("
+        "WHERE f.content_id = %s AND p.kind <> 'app' AND f.state IN ('active', 'compressed') AND NOT EXISTS ("
         "  SELECT 1 FROM file_openings o WHERE o.file_id = f.id AND o.source = 'viewer' AND o.at > %s"
         ") ON CONFLICT DO NOTHING",
         (now, content_id, now - REOPEN_GAP),
+    ).rowcount
+
+
+def record_file_opening(catalogue: Catalogue, file_id: int, now: datetime) -> int:
+    """Record one `'viewer'` opening of this file only, such as a download from the Search map, which opens this copy
+    and never its copies elsewhere; throttled to once per REOPEN_GAP."""
+    return catalogue.connection.execute(
+        "INSERT INTO file_openings (file_id, at, source) SELECT %s, %s, 'viewer' WHERE NOT EXISTS ("
+        "  SELECT 1 FROM file_openings o WHERE o.file_id = %s AND o.source = 'viewer' AND o.at > %s"
+        ") ON CONFLICT DO NOTHING",
+        (file_id, now, file_id, now - REOPEN_GAP),
     ).rowcount
 
 

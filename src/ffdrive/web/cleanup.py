@@ -21,7 +21,11 @@ from ffdrive.cleanup.leaver import LeaverReport, leaver_report, leaver_targets, 
 from ffdrive.cleanup.marks import Mark, Marks, describe
 from ffdrive.cleanup.notices import keep_original, owner_notices
 from ffdrive.cleanup.propose import MarkRefused, admin_proposal, change_mark, mark_choices, refresh_proposals
-from ffdrive.cleanup.rules import important_files, mark_file_important
+from ffdrive.cleanup.compressed import compressed, compressed_in
+from ffdrive.cleanup.precise import PutBackRefused, put_back
+from ffdrive.cleanup.rules import cleanup_rules, important_files, mark_file_important
+from ffdrive.extraction.rebuilt import prune_rebuilt
+from ffdrive.storage.inventory import Inventory
 from ffdrive.cleanup.stats import cleanup_stats
 from ffdrive.core.db import DatabaseUnavailable
 from ffdrive.web.accounts import account_name
@@ -36,7 +40,7 @@ class MarkReply(BaseModel):
     id: int
     path: str
     place_name: str
-    action: Literal["delete", "downgrade"]
+    action: Literal["delete", "downgrade", "compress"]
     level: Literal["A", "B", "C"] | None
     target: int | None
     what: str  # what it does in plain words, such as "shrink to 720p"; people never see the level's name
@@ -44,7 +48,7 @@ class MarkReply(BaseModel):
     keep_offset_s: float | None = None
     keep_end_s: float | None = None
     size_bytes: int  # the file's size when it was marked
-    why: Literal["copy", "subclip", "empty", "large", "unchanged", "admin", "leaver"]
+    why: Literal["copy", "subclip", "empty", "large", "unchanged", "admin", "leaver", "repeated"]
     reason: str
     effects: str
     freed_bytes: int
@@ -97,6 +101,19 @@ class ProposalsReply(BaseModel):
     subclips: list[MarkReply] = []
     downgrades: list[MarkReply]
     empty: list[MarkReply]
+    repeated: list[MarkReply] = []  # precise compression: the largest saving first
+
+
+class CompressedReply(BaseModel):
+    """A file precise compression replaced by its flag file."""
+    file_id: int
+    path: str  # where the file was, and is put back to
+    place_name: str
+    flag_name: str
+    size_bytes: int  # the original's
+    flag_bytes: int
+    compressed_at: datetime
+    rebuild_problem: str | None  # why it cannot be rebuilt, as the last scan found; None: it can
 
 
 class RefreshReply(BaseModel):
@@ -317,7 +334,32 @@ def cleanup_router(catalogue: Callable[[], Iterator[Catalogue]], data_dir: Path,
                                for group in groups.duplicates],
                 "subclips": [_reply(mark) for mark in groups.subclips],
                 "downgrades": [_reply(mark) for mark in groups.downgrades],
-                "empty": [_reply(mark) for mark in groups.empty]}
+                "empty": [_reply(mark) for mark in groups.empty],
+                "repeated": [_reply(mark) for mark in groups.repeated]}
+
+    @router.get("/compressed", response_model=list[CompressedReply])
+    def compressed_files(cat: Catalogue = Depends(catalogue)):
+        """The files precise compression replaced, those that cannot be rebuilt first."""
+        names = {place_id: name for name, place_id in Inventory(cat).place_ids().items()}
+        kept = sorted(compressed_in(cat), key=lambda c: (c.rebuild_problem is None, str(c.path)))
+        return [{"file_id": c.file_id, "path": str(c.path), "place_name": names.get(c.place_id, ""),
+                 "flag_name": c.flag_path.name, "size_bytes": c.size_bytes, "flag_bytes": c.flag_bytes,
+                 "compressed_at": c.compressed_at, "rebuild_problem": c.rebuild_problem} for c in kept]
+
+    @router.post("/compressed/{file_id}/put-back", response_model=CompressedReply)
+    def put_file_back(file_id: int, me: Me, cat: Catalogue = Depends(catalogue)):
+        """Rebuild a compressed file in its place, for good, and remove its flag file."""
+        kept = compressed(cat, file_id)
+        if kept is None:
+            raise HTTPException(404, f"no compressed file {file_id}")
+        try:
+            put_back(cat, file_id, me, datetime.now(UTC))
+        except PutBackRefused as refused:
+            raise HTTPException(409, str(refused)) from None
+        names = {place_id: name for name, place_id in Inventory(cat).place_ids().items()}
+        return {"file_id": file_id, "path": str(kept.path), "place_name": names.get(kept.place_id, ""),
+                "flag_name": kept.flag_path.name, "size_bytes": kept.size_bytes, "flag_bytes": kept.flag_bytes,
+                "compressed_at": kept.compressed_at, "rebuild_problem": None}
 
     @router.get("/marks/{mark_id}/choices", response_model=list[ChoiceReply])
     def choices(mark_id: int, cat: Catalogue = Depends(catalogue)):
@@ -604,6 +646,7 @@ class CleanupRunner:
             return
         try:
             run_due(catalogue, self.data_dir, datetime.now(UTC), getpass.getuser(), shrink=self.shrink)
+            prune_rebuilt(self.data_dir, cleanup_rules(catalogue).rebuilt_max_bytes)  # copies rebuilt for opening
         except (CleanupRefused, psycopg.OperationalError):  # another run is going on, or the database stopped midway
             pass
         finally:

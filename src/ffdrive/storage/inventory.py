@@ -110,6 +110,21 @@ class Inventory:
         row = self._conn.execute(_FILE + " WHERE f.id = %s", (file_id,)).fetchone()
         return _file_row(row) if row else None
 
+    def files_by_ids(self, file_ids: set[int]) -> dict[int, FileRow]:
+        """The files with these ids, in any state, by id."""
+        rows = self._conn.execute(_FILE + " WHERE f.id = ANY(%s)", (sorted(file_ids),)).fetchall()
+        return {row.id: row for row in map(_file_row, rows)}
+
+    def set_compressed(self, file_id: int, compressed: bool) -> None:
+        """A file replaced by its flag file, or put back in its place: its content stays the same, so search and
+        relations go on as before."""
+        self._conn.execute("UPDATE files SET state = %s, note = NULL WHERE id = %s",
+                           ("compressed" if compressed else "active", file_id))
+
+    def place_ids(self) -> dict[str, int]:
+        """Each scanned place's id, by name."""
+        return dict(self._conn.execute("SELECT name, id FROM places WHERE kind <> 'app'").fetchall())
+
     def files_under(self, place_id: int, folder: Path, states: tuple[str, ...] = ("active",)) -> list[FileRow]:
         """What the place recorded inside this folder and its subfolders, in these states, by path."""
         rows = self._conn.execute(
@@ -309,8 +324,8 @@ class Inventory:
 
     def copies_of(self, content_id: int) -> list[FileRow]:
         """The files in the scanned places that hold this content, by place and path."""
-        rows = self._conn.execute(_FILE + " WHERE p.kind <> 'app' AND f.state = 'active' AND f.content_id = %s "
-                                  "ORDER BY p.name, f.path", (content_id,)).fetchall()
+        rows = self._conn.execute(_FILE + " WHERE p.kind <> 'app' AND f.state IN ('active', 'compressed') "
+                                  "AND f.content_id = %s ORDER BY p.name, f.path", (content_id,)).fetchall()
         return [_file_row(row) for row in rows]
 
     def files(self, states: tuple[str, ...] = ("active",)) -> list[FileRow]:

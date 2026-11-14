@@ -25,7 +25,8 @@ def remember_places(catalogue: Catalogue, content_ids: Iterable[int]) -> None:
             "UPDATE contents c SET last_place_ids = s.ids FROM ("
             " SELECT f.content_id, array_agg(DISTINCT f.place_id ORDER BY f.place_id) AS ids"
             " FROM files f JOIN places pl ON pl.id = f.place_id"
-            " WHERE f.state = 'active' AND pl.kind <> 'app' AND f.content_id = ANY(%s) GROUP BY f.content_id) s "
+            " WHERE f.state IN ('active', 'compressed') AND pl.kind <> 'app' AND f.content_id = ANY(%s)"
+            " GROUP BY f.content_id) s "
             "WHERE c.id = s.content_id AND c.last_place_ids IS DISTINCT FROM s.ids", (ids,))
 
 

@@ -14,7 +14,8 @@ from ffdrive.storage.relations import DIRECTED
 FIRST_RING = 8
 SECOND_RING = 4
 
-_VISIBLE = "p.kind <> 'app' AND f.state = 'active' AND p.acl_principals && %(allowed)s::text[]"
+_VISIBLE = ("p.kind <> 'app' AND f.state IN ('active', 'compressed') "
+            "AND p.acl_principals && %(allowed)s::text[]")
 
 
 class NotVisible(LookupError):
@@ -136,6 +137,13 @@ def find_files(
 
 def _allowed(principals: Iterable[str]) -> list[str]:
     return sorted({name for name in principals if name} | {"*"})
+
+
+def may_view(catalogue: Catalogue, file_id: int, principals: Iterable[str]) -> bool:
+    """Whether someone with these principals may view this file of a scanned place, as the map decides."""
+    return catalogue.connection.execute(
+        f"SELECT 1 FROM files f JOIN places p ON p.id = f.place_id WHERE f.id = %(id)s AND {_VISIBLE}",
+        {"id": file_id, "allowed": _allowed(principals)}).fetchone() is not None
 
 
 def _visible_files(catalogue: Catalogue, allowed: list[str]) -> dict[int, tuple]:

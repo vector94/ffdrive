@@ -19,7 +19,10 @@ from xml.etree import ElementTree
 import pymupdf
 
 from ffdrive.core.catalogue import Catalogue
+from ffdrive.cleanup import compressed
 from ffdrive.cleanup.bin import POINTER_SUFFIX
+from ffdrive.reconstruct.reconstruct import SUFFIX as FLAG_SUFFIX
+from ffdrive.reconstruct.reconstruct import RebuildError, read_manifest
 from ffdrive.storage.content import CURRENT_METHODS, content_fingerprint
 from ffdrive.storage.inventory import Inventory, PlaceRefused
 from ffdrive.core.kinds import LOCKED_OR_OLD_DECK, NOT_A_DECK, OLD_OFFICE, content_kind
@@ -59,7 +62,7 @@ _MAX_PROPERTIES_BYTES = 1 << 20  # a deck's properties are a few hundred bytes; 
 _XML = {"dc": "http://purl.org/dc/elements/1.1/", "dcterms": "http://purl.org/dc/terms/"}
 
 BEHIND_A_FOLDER = "its folder cannot be opened"  # a file seen earlier inside a folder that can no longer be opened
-ALL_STATES = ("active", "removed", "empty", "unreadable", "binned")
+ALL_STATES = ("active", "removed", "empty", "unreadable", "binned", "compressed")
 # A quick scan reads again every file saved this long before the last scan began, or later: a shared drive's clock
 # can differ from this laptop's, and FAT keeps times only to 2 seconds.
 CLOCK_MARGIN = timedelta(hours=1)
@@ -164,8 +167,17 @@ def scan_place(catalogue: Catalogue, root: Path, *, name: str, kind: PlaceKind |
         root = inventory.root_of(place_id)  # the same folder, as first written, so each file keeps its path
         last_scan = inventory.scanned_at(place_id) if quick else None  # None: every file is looked at
         recorded = {row.path: row for row in inventory.files_under(place_id, root, ALL_STATES)}  # one query
+        own_flags = compressed.flag_paths_under(catalogue, root)
+        walked: set[Path] = set()
         for path, st in _walk(root, unopened):
+            if path in own_flags:  # a flag file precise compression wrote: ffdrive's own
+                continue
+            if path.name.endswith(FLAG_SUFFIX) and _is_flag_file(path):
+                continue  # a flag file whose record is gone: it still rebuilds its file, and is no file of the place
+            walked.add(path)
             known = recorded.get(path)
+            if known is not None and known.state == "compressed":  # the original, or a file of its name, is back
+                _original_back(catalogue, known)
             if last_scan is not None and _saved_before(known, st, last_scan - CLOCK_MARGIN):
                 files.append((path, known, _as_recorded(known)))
                 unchanged += 1
@@ -173,11 +185,26 @@ def scan_place(catalogue: Catalogue, root: Path, *, name: str, kind: PlaceKind |
             details = _look_at(path, st, known, inventory)
             inventory.record_file(place_id, path, **details)
             files.append((path, known, details))
+        behind = set()
         for folder, _ in unopened:  # what was seen in it is probably still there: unreadable, not removed
             for row in inventory.files_under(place_id, folder, PRESENT_STATES):
+                behind.add(row.path)
+                if row.state == "compressed":  # its flag file cannot be seen, so it stays as it is, never dropped
+                    files.append((row.path, row, _as_recorded(row)))
+                    continue
                 details = _as_recorded(row) | {"state": "unreadable", "note": BEHIND_A_FOLDER}
                 inventory.record_file(place_id, row.path, **details)
                 files.append((row.path, row, details))
+        for row in recorded.values():  # a compressed file is still there while its flag file is
+            if row.state == "compressed" and row.path not in walked and row.path not in behind:
+                kept = compressed.compressed(catalogue, row.id)
+                if kept is not None and kept.flag_path.is_file():
+                    files.append((row.path, row, _as_recorded(row)))
+                elif kept is not None:
+                    compressed.remove_compressed(catalogue, row.id)  # its flag file went: the file is removed
+        from ffdrive.cleanup.precise import check_place  # here: clean-up uses this module
+
+        check_place(catalogue, place_id, thorough=not quick)  # a scan by hand reads every chunk again
         seen = {path for path, _, _ in files}
         gone = {row[0] for row in catalogue.connection.execute(  # the contents whose copy here is about to go
             "SELECT content_id FROM files WHERE place_id = %s AND state NOT IN ('removed', 'binned') "
@@ -190,6 +217,27 @@ def scan_place(catalogue: Catalogue, root: Path, *, name: str, kind: PlaceKind |
         rebuild_version_links(catalogue)
         queue_contents(catalogue, gone | {c for _, known, details in files for c in _copy_changes(known, details)})
     return _report(place_id, name, files, unopened, removed, unchanged)
+
+
+def _original_back(catalogue: Catalogue, row: FileRow) -> None:
+    """A file is at a compressed file's path again. When it is the original, its flag file stands for nothing more:
+    the flag file and its record go, and the chunks only it took are deleted at the next clean-up run. Any other file
+    is a new one: the flag file stays, rebuilding the earlier file, and still keeps its chunks."""
+    kept = compressed.compressed(catalogue, row.id)
+    if kept is None:
+        return
+    if kept.flag_path.is_file() and sha256_of(row.path) == kept.sha256:
+        kept.flag_path.unlink()
+    compressed.remove_compressed(catalogue, row.id)
+
+
+def _is_flag_file(path: Path) -> bool:
+    """Whether a file named like a flag file is one ffdrive wrote."""
+    try:
+        read_manifest(path)
+    except (OSError, RebuildError, zipfile.BadZipFile, KeyError, ValueError):
+        return False
+    return True
 
 
 def _saved_before(known: FileRow | None, st: os.stat_result, moment: datetime) -> bool:

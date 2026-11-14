@@ -595,6 +595,26 @@ class GraphEdgeReply(BaseModel):
     directed: bool
 
 
+class ExtractableReply(BaseModel):
+    extractable: bool  # always true: a file that cannot be downloaded answers 409 with why
+
+
+class FilePreviewReply(BaseModel):
+    """What the Search page shows of a file before it is downloaded."""
+    file_id: int
+    name: str
+    place: str
+    path: str  # within its place
+    kind: ContentKind
+    size_bytes: int
+    modified_at: datetime | None
+    pages: int | None  # its pages or slides; None for a kind that has none
+    pictures: int  # how many of its first pages have a picture, at /api/files/{file_id}/pages/{n}
+    text: str  # its opening text
+    note: str | None  # what the preview cannot show, and why
+    library_link: str | None  # where it opens in the Library, once processed
+
+
 class RelationGraphReply(BaseModel):
     focus: int
     nodes: list[GraphNodeReply]

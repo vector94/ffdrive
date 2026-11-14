@@ -34,4 +34,4 @@ def document_for(catalogue: Catalogue, piece_id: int) -> dict | None:
 def _active_places(catalogue: Catalogue, content_id: int) -> list[str]:
     return [row[0] for row in catalogue.connection.execute(
         "SELECT DISTINCT pl.name FROM files f JOIN places pl ON pl.id = f.place_id "
-        "WHERE f.content_id = %s AND f.state = 'active' ORDER BY pl.name", (content_id,))]
+        "WHERE f.content_id = %s AND f.state IN ('active', 'compressed') ORDER BY pl.name", (content_id,))]

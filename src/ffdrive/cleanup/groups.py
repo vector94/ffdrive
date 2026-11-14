@@ -28,6 +28,7 @@ class ProposalGroups:
     downgrades: list[Mark]  # the largest file first
     empty: list[Mark]  # by path
     subclips: list[Mark] = field(default_factory=list)  # verified sub-clips when auto-approval is turned off
+    repeated: list[Mark] = field(default_factory=list)  # files precise compression keeps the repeats of once
 
 
 def proposal_groups(catalogue: Catalogue) -> ProposalGroups:
@@ -40,8 +41,11 @@ def proposal_groups(catalogue: Catalogue) -> ProposalGroups:
     subclips: list[Mark] = []
     downgrades: list[Mark] = []
     empty: list[Mark] = []
+    repeated: list[Mark] = []
     for mark in proposed:
-        if mark.why == "empty" or (mark.action == "delete" and mark.sha256 is None):
+        if mark.action == "compress":
+            repeated.append(mark)
+        elif mark.why == "empty" or (mark.action == "delete" and mark.sha256 is None):
             empty.append(mark)
         elif mark.why == "subclip":
             subclips.append(mark)
@@ -62,4 +66,6 @@ def proposal_groups(catalogue: Catalogue) -> ProposalGroups:
     subclips.sort(key=lambda mark: (-mark.size_bytes, str(mark.path)))
     downgrades.sort(key=lambda mark: (-mark.size_bytes, str(mark.path)))
     empty.sort(key=lambda mark: str(mark.path))
-    return ProposalGroups(duplicates=duplicates, downgrades=downgrades, empty=empty, subclips=subclips)
+    repeated.sort(key=lambda mark: (-mark.freed_bytes, str(mark.path)))
+    return ProposalGroups(duplicates=duplicates, downgrades=downgrades, empty=empty, subclips=subclips,
+                          repeated=repeated)

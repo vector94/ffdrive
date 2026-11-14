@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from ffdrive.core.catalogue import Catalogue
+from ffdrive.cleanup import precise
 from ffdrive.cleanup.bin import bin_days, bin_file, move, purge_due, record, write_pointer
 from ffdrive.cleanup.marks import REPLACING, CleanupRefused, Mark, Marks
 from ffdrive.cleanup.propose import ONLY_COPY, checked_package, deletes_only_copy
@@ -18,7 +19,7 @@ from ffdrive.engines import configured
 from ffdrive.engines.shrink.interface import CannotDowngrade, Shrinker
 
 # How long an approved mark waits before it is carried out, unless the admin gives a day
-DEFAULT_WAIT = {"delete": timedelta(days=7), "downgrade": timedelta(days=30)}
+DEFAULT_WAIT = {"delete": timedelta(days=7), "downgrade": timedelta(days=30), "compress": timedelta(days=30)}
 
 
 def approve(catalogue: Catalogue, ids: list[int], by_whom: str, now: datetime,
@@ -102,6 +103,7 @@ def run_due(catalogue: Catalogue, data_dir: Path, now: datetime, by_whom: str, *
                                  **actual)
             done.append(marks.get(mark.id))
         purge_due(catalogue, now, by_whom)
+        precise.prune_stores(catalogue, now)  # chunks no flag file names any more, after a file was put back or removed
         return done
     finally:
         marks.release_run_lock()
@@ -114,6 +116,14 @@ def _carry_out(catalogue: Catalogue, mark: Mark, data_dir: Path, now: datetime, 
         raise CannotDowngrade("its place was forgotten since it was marked")
     if mark.action == "delete" and deletes_only_copy(mark):  # N1.1 again: a mark from before the rule never runs
         raise CannotDowngrade(ONLY_COPY)
+    if mark.action == "compress":  # the original goes into no bin: its flag file rebuilds it whenever it is opened
+        if not mark.path.exists():
+            started = sum(1 for entry in Marks(catalogue).history(mark.id) if entry.event == "started")
+            if started > 1:  # the run before dealt with the file, and stopped before recording it
+                return precise.finish_before(catalogue, mark, now)
+            raise CannotDowngrade("the file is no longer there")
+        _check_unchanged(mark)
+        return precise.compress(catalogue, mark, data_dir, now)
     binned = bin_file(data_dir, mark)
     resumed = not mark.path.exists() and binned.is_file() and _is_the_file_marked(binned, mark)
     if not mark.path.exists() and not resumed:

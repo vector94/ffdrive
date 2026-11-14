@@ -102,6 +102,11 @@ def test_nothing_imports_web_or_cli_but_cli_starting_the_app():
     assert _breaches(allowed) == []
 
 
+def test_the_reconstructor_imports_nothing_of_ffdrive():
+    # a copy of it sits in every place's store and rebuilds the files there without ffdrive
+    assert _breaches(lambda module, imported: not _under(module, "ffdrive.reconstruct")) == []
+
+
 def test_accounts_import_only_core():
     assert _breaches(lambda module, imported: not _under(module, "ffdrive.accounts")
                      or _under(imported, "ffdrive.core") or _under(imported, "ffdrive.accounts")) == []

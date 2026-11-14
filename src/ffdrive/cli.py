@@ -71,6 +71,8 @@ def main(argv: list[str] | None = None) -> int:
             status = _scan(catalogue, args)
         elif args.command == "forget":
             status = _forget(catalogue, args.name)
+        elif args.command == "rebuild":
+            status = _rebuild(catalogue, args.path, args.out, args.in_place)
         elif args.command == "place-access":
             status = _place_access(catalogue, args.name, args.principals)
         elif args.command == "access-log":
@@ -131,6 +133,11 @@ def _parser() -> argparse.ArgumentParser:
                       help="what kind of place it is; a new one is a folder unless you say, a known one keeps its kind")
     forget = commands.add_parser("forget", help="forget a scanned place and what was found in it; its files stay")
     forget.add_argument("name", metavar="NAME", help="the place's name, as given when it was scanned")
+    rebuild = commands.add_parser("rebuild", help="rebuild a file precise compression replaced by its flag file")
+    rebuild.add_argument("path", type=Path, metavar="PATH", help="the file as it was, or its flag file (NAME.ffpc)")
+    rebuild.add_argument("--out", type=Path, help="the folder to write a complete copy to (default: this folder)")
+    rebuild.add_argument("--in-place", action="store_true",
+                         help="put the file back in its place for good, and remove its flag file")
     commands.add_parser("duplicates",
                         help="list the files stored more than once in the scanned places, and the copy to keep")
     savings = commands.add_parser("savings",
@@ -326,6 +333,40 @@ def _scan(catalogue: Catalogue, args: argparse.Namespace) -> int:
     for row in Inventory(catalogue).files(("empty", "unreadable")):  # each with why (8.8), by path
         if row.place_name == report.place_name:
             print(f"  empty: {row.path}" if row.state == "empty" else f"  cannot be read: {row.path} ({row.note})")
+    return 0
+
+
+def _rebuild(catalogue: Catalogue, path: Path, out: Path | None, in_place: bool) -> int:
+    """A compressed file rebuilt: a checked copy in `out`, or back in its place for good."""
+    from datetime import UTC, datetime
+
+    from ffdrive.cleanup.compressed import compressed_in
+    from ffdrive.cleanup.precise import PutBackRefused, put_back
+    from ffdrive.extraction.rebuilt import rebuild_copy
+    from ffdrive.reconstruct.reconstruct import RebuildError
+
+    wanted = path.expanduser().resolve()
+    kept = next((c for c in compressed_in(catalogue) if wanted in (c.path, c.flag_path)), None)
+    if kept is None:
+        print(f"ffdrive has compressed no file at {path}", file=sys.stderr)
+        return 2
+    if in_place:
+        try:
+            print(f"put back {put_back(catalogue, kept.file_id, getpass.getuser(), datetime.now(UTC))}")
+        except PutBackRefused as refused:
+            print(f"cannot put {kept.path.name} back: {refused}", file=sys.stderr)
+            return 1
+        return 0
+    target = (out or Path.cwd()) / kept.path.name
+    if target.exists():
+        print(f"{target} exists already; choose another folder with --out", file=sys.stderr)
+        return 1
+    try:
+        rebuild_copy(catalogue, kept.file_id, target)
+    except RebuildError as error:
+        print(f"cannot rebuild {kept.path.name}: {error}", file=sys.stderr)
+        return 1
+    print(f"rebuilt {target}")
     return 0
 
 

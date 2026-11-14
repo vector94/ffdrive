@@ -17,6 +17,7 @@ from __future__ import annotations
 import stat
 from pathlib import Path
 
+from ffdrive.cleanup.compressed import compressed_in, own_bytes
 from ffdrive.core.catalogue import Catalogue
 from ffdrive.core.kinds import content_kind
 from ffdrive.core.models import (PRESENT_STATES, ComputeCost, FileRow, FileSaving, SavingsReport, ScenarioSaving)
@@ -44,8 +45,9 @@ def savings_report(catalogue: Catalogue, data_dir: Path) -> SavingsReport:
     not_kept = {copy.id for group in find_duplicates(catalogue) for copy in group.copies[1:]}
     packages = catalogue.package_sizes()  # one query, not one for each of tens of thousands of files
     levels = _package_levels(catalogue)
+    flags = {kept.file_id: kept.flag_bytes for kept in compressed_in(catalogue)}
     rows = Inventory(catalogue).files(PRESENT_STATES)
-    files = [_saving(row, not_kept, packages) for row in rows]
+    files = [_saving(row, not_kept, packages, flags) for row in rows]
     before = sum(saving.before_bytes for saving in files)
     scanned = sorted({row.content_id for row in rows if row.content_id is not None})
     bin_held = held_bytes(catalogue)
@@ -56,6 +58,7 @@ def savings_report(catalogue: Catalogue, data_dir: Path) -> SavingsReport:
     after = sum(saving.after_bytes for saving in files) + own_data
     duplicates = _saved(files, "duplicate")
     smaller = _saved(files, "smaller version")
+    compressed_saved = _saved(files, "compressed")
     scenarios = _scenarios(rows, not_kept, packages, levels, before, duplicates, smaller, in_bin_freed + purged)
     best_saved = scenarios[-1].saved_bytes if scenarios else max(0, before - after)
     compute = _compute_cost(catalogue, rows, scanned, packages, best_saved)
@@ -64,17 +67,21 @@ def savings_report(catalogue: Catalogue, data_dir: Path) -> SavingsReport:
                          saved_share=(before - after) / before if before else 0.0,
                          by_cause={"duplicates": duplicates,
                                    "smaller versions": smaller,
+                                   "precise compression": compressed_saved,  # carried out: freed already
                                    "repeated slides": repeated},  # kept once; not a part of saved_bytes
                          own_data_bytes=own_data, files=files,
                          bin_bytes=bin_held, cleaned_in_bin_freed_bytes=in_bin_freed, purged_bytes=purged,
-                         scenarios=scenarios, compute=compute, freed_bytes=in_bin_freed + purged,
+                         scenarios=scenarios, compute=compute, freed_bytes=in_bin_freed + purged + compressed_saved,
                          would_free_bytes=would_free, would_free_estimated=estimated, open_proposals=open_proposals)
 
 
-def _saving(row: FileRow, not_kept: set[int], packages: dict[int, int]) -> FileSaving:
-    """What one file takes before and after, and why. `packages` holds each package's size, by content."""
+def _saving(row: FileRow, not_kept: set[int], packages: dict[int, int], flags: dict[int, int]) -> FileSaving:
+    """What one file takes before and after, and why. `packages` holds each package's size, by content; `flags`
+    each compressed file's flag file's size, by file (what it shares is in the store, ffdrive's own data)."""
     after, cause = row.size_bytes, "kept"
-    if row.id in not_kept:
+    if row.state == "compressed" and row.id in flags:
+        after, cause = flags[row.id], "compressed"
+    elif row.id in not_kept:
         after, cause = 0, "duplicate"
     elif row.state == "active" and row.content_id is not None:  # a file that cannot be read stays as it is
         package = packages.get(row.content_id)
@@ -239,7 +246,7 @@ def _own_data(catalogue: Catalogue, data_dir: Path, scanned: list[int], bin_held
     if pages.is_dir():
         pictures |= {page for page in pages.iterdir() if page.name.rsplit("-", 1)[0] in paged}
     return (sum(_regular_size(picture) for picture in pictures) + catalogue.own_package_bytes(scanned)
-            + bin_held + placed_bytes(catalogue) + catalogue.own_table_bytes())
+            + bin_held + placed_bytes(catalogue) + own_bytes(catalogue)[1] + catalogue.own_table_bytes())
 
 
 def _regular_size(path: Path) -> int:

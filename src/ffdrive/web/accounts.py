@@ -50,6 +50,10 @@ OPEN_TO_USERS = frozenset({
     ("GET", "/api/places"),  # the places, for Search's place filter; scanning and forgetting one stay an admin's
     ("GET", "/api/relations/files"),
     ("GET", "/api/relations/graph"),
+    ("GET", "/api/files/{file_id}/preview"),  # the map's file, before it is downloaded, and the download itself
+    ("GET", "/api/files/{file_id}/pages/{page}"),
+    ("GET", "/api/files/{file_id}/extractable"),
+    ("GET", "/api/files/{file_id}/download"),
 })
 
 

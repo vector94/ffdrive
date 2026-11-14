@@ -253,6 +253,7 @@ def test_savings_prints_the_size_before_and_after_and_what_saves_it(db, cat, sam
         f"{readable(before)} -> {readable(after)}, with ffdrive's own data.",
         f"  duplicates: {readable(size)}",
         "  smaller versions: 0.0 B",
+        "  precise compression: 0.0 B",
         "Repeated slides stored once: 0.0 B, in ffdrive's own data; not counted as freed.",
         f"ffdrive's own data: {readable(own)}."]
 

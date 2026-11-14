@@ -13,7 +13,7 @@ PLACE_KINDS: tuple[PlaceKind, ...] = get_args(PlaceKind)
 
 # The states of the files present in a place, the ones every total counts: they take space whether or not they can
 # be read. Binned and removed files are not present.
-PRESENT_STATES: tuple[str, ...] = ("active", "empty", "unreadable")
+PRESENT_STATES: tuple[str, ...] = ("active", "empty", "unreadable", "compressed")
 
 
 class ScreenKind(StrEnum):

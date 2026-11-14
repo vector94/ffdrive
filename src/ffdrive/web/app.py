@@ -37,9 +37,10 @@ from ffdrive.search.search import SearchFilters, SearchUnavailable, search_piece
 from ffdrive.search.outbox import IndexWorker
 from ffdrive.storage.browse import BrowseRefused, browse_path, inspect_path
 from ffdrive.storage.duplicates import find_duplicates
-from ffdrive.storage.importance import record_opening
+from ffdrive.storage.importance import record_file_opening, record_opening
 from ffdrive.storage.near_duplicates import NearDuplicatePair, find_near_duplicates
-from ffdrive.storage.relation_map import NotVisible, find_files as find_map_files, neighbourhood
+from ffdrive.extraction.preview import NotExtractable, extracted_file, preview_of, preview_picture
+from ffdrive.storage.relation_map import NotVisible, find_files as find_map_files, may_view, neighbourhood
 from ffdrive.storage.relations import run_relations
 from ffdrive.processing.subclips import SubclipRecord, list_subclips, refresh_subclips
 from ffdrive.storage.inventory import Inventory, PlaceRefused, ScanRunningError, UnknownPlaceError
@@ -60,8 +61,8 @@ from ffdrive.web.settings import settings_router
 from ffdrive.web.video_settings import video_settings_router
 from ffdrive.engines import Engines, configured
 from ffdrive.web.schemas import (AddReply, AskReply, AskRequest, BrowseReply, DeleteReply, DemoPersonaReply,
-                                 DemoPersonaRequest, Document, DuplicateGroupReply, ExportSummaryReply, FileHitsReply,
-                                 FileLeafReply, ForgetReply, Health, JobReply, LibraryItem, LogEntry,
+                                 DemoPersonaRequest, Document, DuplicateGroupReply, ExportSummaryReply,
+                                 ExtractableReply, FileHitsReply, FileLeafReply, FilePreviewReply, ForgetReply, Health, JobReply, LibraryItem, LogEntry,
                                  NearDuplicateReply, PathInspectReply, PersonaOptionReply, PlaceTotals, PlaceTreeReply,
                                  QuestionTrace, RelatedReply, RelationGraphReply, RelationsRunReply, SavingsReply,
                                  ScanReply, SearchHitReply, SearchReply, SearchRequest, SubclipReply, UploadReply,
@@ -475,6 +476,60 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
             "nodes": [asdict(node) for node in graph.nodes],
             "edges": [asdict(edge) for edge in graph.edges],
         }
+
+    def viewable(cat: Catalogue, file_id: int) -> FileRow:
+        """A file of a scanned place the map's viewer may view; 404 for any other, the same either way, so nobody
+        learns of a file they may not view."""
+        row = Inventory(cat).file_by_id(file_id)
+        if row is None or not may_view(cat, file_id, active_principals()):
+            raise HTTPException(404, f"no file {file_id} you may view")
+        return row
+
+    @app.get("/api/files/{file_id}/preview", response_model=FilePreviewReply)
+    def file_preview(file_id: int, cat: Catalogue = Depends(catalogue)):
+        """A file's first pages and opening text, before it is downloaded."""
+        row = viewable(cat, file_id)
+        try:
+            preview = preview_of(cat, row, data_dir)
+        except NotExtractable as refused:
+            raise HTTPException(409, refused.reason) from None
+        root = Path(Inventory(cat).place_roots()[row.place_name])
+        in_library = row.content_id is not None and bool(cat.in_library([row.content_id]))
+        return {"file_id": row.id, "name": row.path.name, "place": row.place_name,
+                "path": row.path.relative_to(root).as_posix(), "kind": content_kind(row.path),
+                "size_bytes": row.size_bytes, "modified_at": row.modified_at} | asdict(preview) | {
+                "library_link": f"#/library/{row.content_id}" if in_library else None}
+
+    @app.get("/api/files/{file_id}/pages/{page}")
+    def file_page(file_id: int, page: int, cat: Catalogue = Depends(catalogue)):
+        row = viewable(cat, file_id)
+        try:
+            return FileResponse(preview_picture(cat, row, page, data_dir), media_type="image/png")
+        except NotExtractable as refused:
+            raise HTTPException(404, refused.reason) from None
+
+    @app.get("/api/files/{file_id}/extractable", response_model=ExtractableReply)
+    def file_extractable(file_id: int, cat: Catalogue = Depends(catalogue)):
+        """Whether the file can be downloaded now: asked before the download, so a refusal is shown on the page and
+        never saved under the file's name."""
+        row = viewable(cat, file_id)
+        try:
+            extracted_file(cat, row, data_dir)
+        except NotExtractable as refused:
+            raise HTTPException(409, refused.reason) from None
+        return {"extractable": True}
+
+    @app.get("/api/files/{file_id}/download")
+    def file_download(file_id: int, cat: Catalogue = Depends(catalogue)):
+        """The file itself, to save, or for a compressed file a copy rebuilt and checked, under the original's name;
+        counted as an opening, for its importance."""
+        row = viewable(cat, file_id)
+        try:
+            path = extracted_file(cat, row, data_dir)
+        except NotExtractable as refused:
+            raise HTTPException(409, refused.reason) from None
+        record_file_opening(cat, row.id, datetime.now(UTC))
+        return FileResponse(path, filename=row.path.name)
 
     @app.post("/api/relations/run", response_model=RelationsRunReply)
     def relation_run_route(cat: Catalogue = Depends(catalogue)):

@@ -138,9 +138,9 @@ def _version_file_pairs(catalogue: Catalogue) -> list[tuple[int, int, str | None
     return catalogue.connection.execute(
         "SELECT fn.id, fo.id, fn.revision, fo.revision "
         "FROM content_versions cv "
-        "JOIN files fn ON fn.content_id = cv.newer_id AND fn.state = 'active' "
+        "JOIN files fn ON fn.content_id = cv.newer_id AND fn.state IN ('active', 'compressed') "
         "JOIN places pn ON pn.id = fn.place_id AND pn.kind <> 'app' "
-        "JOIN files fo ON fo.content_id = cv.older_id AND fo.state = 'active' "
+        "JOIN files fo ON fo.content_id = cv.older_id AND fo.state IN ('active', 'compressed') "
         "JOIN places po ON po.id = fo.place_id AND po.kind <> 'app' "
         "WHERE fn.id <> fo.id "
         "ORDER BY fn.id, fo.id"
@@ -261,7 +261,7 @@ def _place_files_of(catalogue: Catalogue, content_ids: set[int]) -> dict[int, li
     files: dict[int, list[int]] = {}
     for content_id, file_id in catalogue.connection.execute(
             "SELECT f.content_id, f.id FROM files f JOIN places p ON p.id = f.place_id "
-            "WHERE p.kind <> 'app' AND f.state = 'active' AND f.content_id = ANY(%s) ORDER BY f.id",
+            "WHERE p.kind <> 'app' AND f.state IN ('active', 'compressed') AND f.content_id = ANY(%s) ORDER BY f.id",
             (sorted(content_ids),)):
         files.setdefault(content_id, []).append(file_id)
     return files
@@ -276,7 +276,7 @@ def _mention_candidates(catalogue: Catalogue) -> list[tuple[int, str, str | None
         "  coalesce((SELECT string_agg(p.slide_text || ' ' || p.spoken_text, ' ' ORDER BY p.ordinal) "
         "            FROM pieces p WHERE p.content_id = f.content_id), '') "
         "FROM files f JOIN places pl ON pl.id = f.place_id "
-        "WHERE pl.kind <> 'app' AND f.state = 'active' ORDER BY f.id").fetchall()
+        "WHERE pl.kind <> 'app' AND f.state IN ('active', 'compressed') ORDER BY f.id").fetchall()
 
 
 def _subclip_file_pairs(catalogue: Catalogue) -> list[tuple[int, int, str, float, float, float]]:

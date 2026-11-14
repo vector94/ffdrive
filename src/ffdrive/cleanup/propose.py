@@ -9,6 +9,7 @@ from typing import NamedTuple
 import pymupdf
 
 from ffdrive.core.catalogue import Catalogue
+from ffdrive.cleanup import precise
 from ffdrive.cleanup.marks import KEPT, REPLACING, Mark, Marks, Proposal, describe
 from ffdrive.cleanup.measure import STEPS, pdf_pictures, picture_size, step_below
 from ffdrive.cleanup.rules import CleanupRules, cleanup_rules, is_protected_important
@@ -102,8 +103,10 @@ def find_proposals(catalogue: Catalogue, now: datetime, unchanged_days: int | No
               and sub.max_unmatched_s <= MAX_UNMATCHED_ACTIVE_S):
             # Contained in a parent recording that is not processed yet: hold off shrinking it separately.
             grouped.add(sub.child_file.id)
-    for row in Inventory(catalogue).files(("active", "empty")):
-        if is_protected_important(row, active_rules):
+    rows = Inventory(catalogue).files(("active", "empty"))
+    protected = {row.id for row in rows if is_protected_important(row, active_rules)}
+    for row in rows:
+        if row.id in protected:
             continue
         if row.state == "empty":
             proposals.append(_empty_proposal(row, "empty"))
@@ -111,6 +114,10 @@ def find_proposals(catalogue: Catalogue, now: datetime, unchanged_days: int | No
             downgrade = _downgrade(catalogue, row, now, days, sizes, leave_alone)
             if downgrade is not None:
                 proposals.append(downgrade)
+    # the last resort: old text and slide files whose chapters repeat, and that nothing above frees
+    taken = grouped | protected | {proposal.file_id for proposal in proposals}
+    proposals += precise.proposals(catalogue, active_rules,
+                                   precise.candidates(catalogue, active_rules, now, rows, taken))
     return proposals
 
 
@@ -231,6 +238,10 @@ def mark_choices(catalogue: Catalogue, mark_id: int) -> tuple[Mark, list[Proposa
         raise MarkRefused("its file is no longer in a scanned place")
     if row.sha256 != mark.sha256:
         raise MarkRefused("the file changed since it was marked; find proposals again")
+    if mark.action == "compress":  # precise compression has one form: approved or declined, never changed
+        return mark, [Proposal(mark.file_id, mark.path, mark.place_name, mark.sha256, mark.size_bytes, "compress",
+                               None, None, None, None, mark.why, mark.reason, mark.effects, mark.freed_bytes,
+                               mark.freed_estimated)]
     delete = _delete(catalogue, row, marks.open_marks(), mark.why)
     found = [] if isinstance(delete, str) else [delete]  # never deleting the only copy (N1.1)
     if row.state == "active":
