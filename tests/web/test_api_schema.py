@@ -82,9 +82,10 @@ def test_the_library_list_is_filtered_and_sorted_before_it_is_paged(client, two_
     reply = client.get("/api/items?q=road&limit=1")
     assert names(reply) == ["Roadmap.pdf"] and reply.headers["X-Total-Count"] == "1"
     assert names(client.get("/api/items?sort=name")) == ["Other.pdf", "Roadmap.pdf"]
+    assert names(client.get("/api/items?sort=name&order=desc")) == ["Roadmap.pdf", "Other.pdf"]
     assert names(client.get("/api/items?kind=recording")) == []
-    assert names(client.get("/api/items?kind=pdf&sort=oldest")) == ["Roadmap.pdf", "Other.pdf"]
     assert client.get("/api/items?sort=sideways").status_code == 422
+    assert client.get("/api/items?sort=name&order=up").status_code == 422
     assert client.get("/api/items?kind=video").status_code == 422
 
 

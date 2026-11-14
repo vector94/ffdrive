@@ -214,13 +214,20 @@ def test_the_library_is_filtered_by_words_in_the_name_type_and_place():
     assert choose_items(ROWS, q="no such file") == []
 
 
-@pytest.mark.parametrize("sort, expected", [
-    ("newest", [4, 3, 2, 1]),
-    ("oldest", [1, 2, 3, 4]),
-    ("name", [2, 1, 3, 4]),  # A to Z, whatever the case
-    ("largest", [4, 2, 1, 3]),
-    ("saved", [4, 3, 2, 1]),  # 90% and 10% saved, then those with no smaller copy, newest first
-    ("longest", [4, 2, 1, 3]),  # recordings by length (one not processed yet last), then documents by pages
+@pytest.mark.parametrize("sort, order, expected", [
+    ("newest", "asc", [4, 3, 2, 1]),  # no column chosen: newest first, whatever the order
+    ("newest", "desc", [4, 3, 2, 1]),
+    ("name", "asc", [2, 1, 3, 4]),  # A to Z, whatever the case
+    ("name", "desc", [4, 3, 1, 2]),
+    ("kind", "asc", [3, 1, 4, 2]),  # the kinds together; within one, newest first
+    ("before", "asc", [3, 1, 2, 4]),
+    ("before", "desc", [4, 2, 1, 3]),
+    ("after", "asc", [4, 3, 2, 1]),  # those with no smaller copy last, either way
+    ("after", "desc", [3, 4, 2, 1]),
+    ("saved", "asc", [3, 4, 2, 1]),  # 10% then 90% saved; none saved yet last
+    ("saved", "desc", [4, 3, 2, 1]),
+    ("length", "asc", [4, 3, 1, 2]),  # recordings by time, then the paged by pages; one with no length last
+    ("length", "desc", [1, 3, 4, 2]),
 ])
-def test_the_library_is_sorted_as_asked(sort, expected):
-    assert ids(choose_items(ROWS, sort=sort)) == expected
+def test_the_library_is_sorted_by_a_column_either_way(sort, order, expected):
+    assert ids(choose_items(ROWS, sort=sort, order=order)) == expected

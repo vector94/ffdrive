@@ -39,34 +39,41 @@ def list_items(catalogue: Catalogue, out_dir: Path) -> list[dict]:
     return [_row(catalogue, src, known, out_dir) for src in reversed(catalogue.sources())]
 
 
-SORTS = ("newest", "oldest", "name", "largest", "saved", "longest")  # the orders the library can be shown in
+def _length(row: dict) -> tuple[int, float] | None:
+    """A file's length for sorting: a recording's time, then a paged file's pages; None while it has none."""
+    value = row.get("duration_s") if row["kind"] == "recording" else row.get("pages")
+    return None if value is None else (0 if row["kind"] == "recording" else 1, value)
+
+
+def _saved(row: dict) -> float | None:
+    """The share of a file saved by its smaller copy; None when it has none."""
+    return None if row.get("size_after") is None or not row["size_before"] else 1 - row["size_after"] / row["size_before"]
+
+
+SORT_KEYS = {  # the columns the library can be sorted by; "newest" is no column, the order it comes in
+    "name": lambda row: row["name"].casefold(),
+    "kind": lambda row: row["kind"],
+    "length": _length,
+    "before": lambda row: row["size_before"],
+    "after": lambda row: row.get("size_after"),
+    "saved": _saved,
+}
 
 
 def choose_items(rows: list[dict], *, q: str = "", kind: str | None = None, place: str | None = None,
-                 sort: str = "newest") -> list[dict]:
+                 sort: str = "newest", order: str = "asc") -> list[dict]:
     """The library's rows (as list_items gives them, newest first) whose name holds every word of `q`, of the `kind`
-    and in the `place` given, in the order `sort` names. Ties keep the newest first."""
+    and in the `place` given, sorted by the column `sort` names, ascending or descending. A row with no value in that
+    column, such as a file with no smaller copy, comes last either way; ties keep the newest first."""
     words = q.casefold().split()
     chosen = [row for row in rows if all(word in row["name"].casefold() for word in words)
               and (kind is None or row["kind"] == kind) and (place is None or place in row["places"])]
-
-    def share_saved(row: dict) -> float:
-        return 1 - row["size_after"] / row["size_before"] if row["size_before"] else 0.0
-
-    if sort == "oldest":
-        return chosen[::-1]
-    if sort == "name":
-        return sorted(chosen, key=lambda row: row["name"].casefold())
-    if sort == "largest":
-        return sorted(chosen, key=lambda row: -row["size_before"])
-    if sort == "saved":  # the share saved, most first; a file with no smaller copy after all of those
-        return sorted(chosen, key=lambda row: (row.get("size_after") is None,
-                                               0.0 if row.get("size_after") is None else -share_saved(row)))
-    if sort == "longest":  # recordings by their length, then the files read page by page by their pages
-        return sorted(chosen, key=lambda row: (row["kind"] != "recording",
-                                               -((row.get("duration_s") if row["kind"] == "recording"
-                                                  else row.get("pages")) or 0)))
-    return chosen
+    key = SORT_KEYS.get(sort)
+    if key is None:
+        return chosen
+    known = [row for row in chosen if key(row) is not None]
+    known.sort(key=key, reverse=order == "desc")  # stable either way: ties stay newest first
+    return known + [row for row in chosen if key(row) is None]
 
 
 def item_row(catalogue: Catalogue, source_id: int, out_dir: Path) -> dict:

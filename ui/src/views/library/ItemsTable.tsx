@@ -1,4 +1,4 @@
-import { Activity, ScanText } from "lucide-react";
+import { Activity, ArrowDown, ArrowUp, ArrowUpDown, ScanText } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { getJson, messageOf, sendJson, type DeleteReply, type LibraryItem, type PlaceTotals } from "../../api/client";
 import { Failure } from "../../components/Failure";
@@ -21,26 +21,22 @@ const TYPES = [
   { value: "image", label: "Pictures" },
 ] as const;
 
-const SORTS = [
-  { value: "newest", label: "Newest first" },
-  { value: "oldest", label: "Oldest first" },
-  { value: "name", label: "Name (A–Z)" },
-  { value: "largest", label: "Largest first" },
-  { value: "saved", label: "Most saved" },
-  { value: "longest", label: "Longest first" },
-] as const;
-
-type Filters = { q: string; kind: string; place: string; sort: string };
-const NO_FILTERS: Filters = { q: "", kind: "", place: "", sort: "newest" };
+type Filters = { q: string; kind: string; place: string };
+const NO_FILTERS: Filters = { q: "", kind: "", place: "" };
+type Column = "name" | "kind" | "length" | "before" | "after" | "saved";
+type Sorting = { column: Column; order: "asc" | "desc" } | null; // null: newest first, as the library comes
 const CHOICE = "rounded-md border border-line bg-surface px-2 py-2 text-sm text-ink";
 
 /** The library's address for the filters chosen: only what differs from showing everything, newest first. */
-function itemsPath(filters: Filters): string {
+function itemsPath(filters: Filters, sorting: Sorting): string {
   const params = new URLSearchParams();
   if (filters.q) params.set("q", filters.q);
   if (filters.kind) params.set("kind", filters.kind);
   if (filters.place) params.set("place", filters.place);
-  if (filters.sort !== "newest") params.set("sort", filters.sort);
+  if (sorting) {
+    params.set("sort", sorting.column);
+    params.set("order", sorting.order);
+  }
   const query = params.toString();
   return query ? `/api/items?${query}` : "/api/items";
 }
@@ -55,9 +51,12 @@ export function ItemsTable({ admin }: { admin: boolean }) {
     const wait = setTimeout(() => setFilters((now) => (now.q === typed.trim() ? now : { ...now, q: typed.trim() })), 250);
     return () => clearTimeout(wait);
   }, [typed]);
-  const path = useMemo(() => itemsPath(filters), [filters]);
+  const [sorting, setSorting] = useState<Sorting>(null);
+  const path = useMemo(() => itemsPath(filters, sorting), [filters, sorting]);
   const narrowed = filters.q !== "" || filters.kind !== "" || filters.place !== "";
-  const changed = narrowed || filters.sort !== "newest";
+  /** A column's sort, a click at a time: ascending, then descending, then off again (newest first). */
+  const cycle = (column: Column) => setSorting((now) =>
+    now?.column !== column ? { column, order: "asc" } : now.order === "asc" ? { column, order: "desc" } : null);
   const places = usePolling((signal) => getJson<PlaceTotals[]>("/api/places", { signal }).then((r) => r.data), 0, false);
   const { rows: items, total, busy, error, more, refresh, setRows, setTotal } =
     usePages<LibraryItem>(path, 50, (item) => item.id);
@@ -105,11 +104,11 @@ export function ItemsTable({ admin }: { admin: boolean }) {
   }
 
   const files = (n: number) => (n === 1 ? "file" : "files");
-  const empty = total === 0 && !changed; // nothing processed at all, not merely nothing matching
+  const empty = total === 0 && !narrowed; // nothing processed at all, not merely nothing matching
   return (
     <Section title="Files">
       {!empty && (
-        <div role="search" aria-label="Filter and sort the files" className="mb-4 flex flex-wrap items-end gap-3">
+        <div role="search" aria-label="Filter the files" className="mb-4 flex flex-wrap items-end gap-3">
           <label className="grid gap-1 text-sm">
             <span className="text-muted">Name</span>
             <input type="search" value={typed} onChange={(event) => setTyped(event.target.value)}
@@ -130,14 +129,7 @@ export function ItemsTable({ admin }: { admin: boolean }) {
               {(places.data ?? []).map((place) => <option key={place.name} value={place.name}>{place.name}</option>)}
             </select>
           </label>
-          <label className="grid gap-1 text-sm">
-            <span className="text-muted">Sort by</span>
-            <select value={filters.sort} onChange={(event) => setFilters({ ...filters, sort: event.target.value })}
-              className={CHOICE}>
-              {SORTS.map((sort) => <option key={sort.value} value={sort.value}>{sort.label}</option>)}
-            </select>
-          </label>
-          {changed && <button type="button" onClick={clear} className={SECONDARY}>Clear filters</button>}
+          {narrowed && <button type="button" onClick={clear} className={SECONDARY}>Clear filters</button>}
         </div>
       )}
       {error ? <Failure what="The library" error={error} className="mb-3" /> : null}
@@ -148,19 +140,19 @@ export function ItemsTable({ admin }: { admin: boolean }) {
           processed.
         </p>
       )}
-      {total === 0 && changed && <p className="text-muted">No files match these filters.</p>}
+      {total === 0 && narrowed && <p className="text-muted">No files match these filters.</p>}
       {!!total && (
         <div className="overflow-x-auto">
           <table className="w-full min-w-[860px] text-left text-sm">
             <thead className="text-muted">
               <tr className="border-b border-line">
-                <th scope="col" className="py-2 pr-4 font-medium">Name</th>
+                <SortHeader column="name" label="Name" sorting={sorting} onSort={cycle} />
                 <th scope="col" className="py-2 pr-4 font-medium">From</th>
-                <th scope="col" className="py-2 pr-4 font-medium">Type</th>
-                <th scope="col" className="py-2 pr-4 font-medium">Length</th>
-                <th scope="col" className="py-2 pr-4 text-right font-medium">Before</th>
-                <th scope="col" className="py-2 pr-4 text-right font-medium">After</th>
-                <th scope="col" className="py-2 pr-4 text-right font-medium">Saved</th>
+                <SortHeader column="kind" label="Type" sorting={sorting} onSort={cycle} />
+                <SortHeader column="length" label="Length" sorting={sorting} onSort={cycle} />
+                <SortHeader column="before" label="Before" sorting={sorting} onSort={cycle} right />
+                <SortHeader column="after" label="After" sorting={sorting} onSort={cycle} right />
+                <SortHeader column="saved" label="Saved" sorting={sorting} onSort={cycle} right />
                 <th scope="col" className="py-2 font-medium"><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
@@ -268,5 +260,29 @@ function Row({ item, admin, asking, deleting, refused, onAsk, onKeep, onDelete, 
         </tr>
       )}
     </>
+  );
+}
+
+/** A column heading that sorts the files by it: each click goes ascending, descending, then back to newest first. The
+ * small arrow shows which; screen readers hear it through aria-sort. */
+function SortHeader({ column, label, sorting, onSort, right = false }: {
+  column: Column;
+  label: string;
+  sorting: Sorting;
+  onSort: (column: Column) => void;
+  right?: boolean; // the size columns line up on the right
+}) {
+  const order = sorting?.column === column ? sorting.order : null;
+  const Icon = order === "asc" ? ArrowUp : order === "desc" ? ArrowDown : ArrowUpDown;
+  const next = order === null ? "ascending" : order === "asc" ? "descending" : "newest first again";
+  return (
+    <th scope="col" aria-sort={order === "asc" ? "ascending" : order === "desc" ? "descending" : "none"}
+      className={`py-2 pr-4 font-medium ${right ? "text-right" : ""}`}>
+      <button type="button" onClick={() => onSort(column)} title={`Sort by ${label.toLowerCase()}: ${next}`}
+        className={`inline-flex items-center gap-1 rounded hover:text-ink ${order ? "text-ink" : ""} ${right ? "flex-row-reverse" : ""}`}>
+        {label}
+        <Icon aria-hidden="true" className={`size-3.5 ${order ? "" : "opacity-50"}`} />
+      </button>
+    </th>
   );
 }

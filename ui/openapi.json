@@ -7037,7 +7037,7 @@
     },
     "/api/items": {
       "get": {
-        "description": "The library, newest first unless `sort` says otherwise, narrowed to the files whose name holds every word\nof `q`, of `kind` and in `place`; filtered and sorted before it is paged, so a page is of the whole list.",
+        "description": "The library, newest first unless `sort` names a column to sort by, `order` ascending or descending,\nnarrowed to the files whose name holds every word of `q`, of `kind` and in `place`; filtered and sorted\nbefore it is paged, so a page is of the whole list.",
         "operationId": "library_api_items_get",
         "parameters": [
           {
@@ -7127,13 +7127,28 @@
               "default": "newest",
               "enum": [
                 "newest",
-                "oldest",
                 "name",
-                "largest",
-                "saved",
-                "longest"
+                "kind",
+                "length",
+                "before",
+                "after",
+                "saved"
               ],
               "title": "Sort",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "asc",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "title": "Order",
               "type": "string"
             }
           }

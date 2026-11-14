@@ -389,7 +389,7 @@ test("a recording not processed yet says so under its name, and one processed do
   expect(within(processed).queryByText(/Not processed yet/)).toBeNull();
 });
 
-test("the files can be narrowed by name, type and place, and sorted, and the filters cleared", async () => {
+test("the files can be narrowed by name, type and place, and the filters cleared", async () => {
   const asked: string[] = [];
   serve((url, init) => {
     if (url.pathname === "/api/places") {
@@ -406,19 +406,17 @@ test("the files can be narrowed by name, type and place, and sorted, and the fil
   const user = userEvent.setup();
   render(<LibraryView admin />);
   await screen.findByRole("link", { name: "Open Talk 1.mp4" });
-  const bar = screen.getByRole("search", { name: "Filter and sort the files" });
+  const bar = screen.getByRole("search", { name: "Filter the files" });
   await user.selectOptions(within(bar).getByRole("combobox", { name: "Type" }), "recording");
   await waitFor(() => expect(asked.at(-1)).toBe("kind=recording"));
   await within(bar).findByRole("option", { name: "Team site" });
   await user.selectOptions(within(bar).getByRole("combobox", { name: "Place" }), "Team site");
   await waitFor(() => expect(asked.at(-1)).toBe("kind=recording&place=Team+site"));
-  await user.selectOptions(within(bar).getByRole("combobox", { name: "Sort by" }), "saved");
-  await waitFor(() => expect(asked.at(-1)).toBe("kind=recording&place=Team+site&sort=saved"));
   await user.type(within(bar).getByRole("searchbox", { name: "Name" }), "talk one");
-  await waitFor(() => expect(asked.at(-1)).toBe("q=talk+one&kind=recording&place=Team+site&sort=saved"));
+  await waitFor(() => expect(asked.at(-1)).toBe("q=talk+one&kind=recording&place=Team+site"));
   expect(screen.getByText("1 matching file")).toBeInTheDocument();
   await user.click(within(bar).getByRole("button", { name: "Clear filters" }));
-  await waitFor(() => expect(asked.at(-1)).toBe("")); // everything again, newest first
+  await waitFor(() => expect(asked.at(-1)).toBe("")); // everything again
   expect(within(bar).queryByRole("button", { name: "Clear filters" })).toBeNull();
 });
 
@@ -434,4 +432,31 @@ test("when no file matches the filters it says so, not that the library is empty
   expect(await screen.findByText("No files match these filters.")).toBeInTheDocument();
   expect(screen.queryByText(/Nothing here yet/)).toBeNull();
   expect(screen.getByRole("combobox", { name: "Type" })).toBeInTheDocument(); // the filters stay, to change them back
+});
+
+test("clicking a column heading sorts by it: ascending, then descending, then newest first again", async () => {
+  const asked: string[] = [];
+  serve((url, init) => {
+    if (url.pathname !== "/api/items") return library()(url, init);
+    const params = new URLSearchParams(url.search);
+    params.delete("limit");
+    params.delete("offset");
+    asked.push(params.toString());
+    return { body: [recording(1)], total: 1 };
+  });
+  const user = userEvent.setup();
+  render(<LibraryView admin />);
+  await screen.findByRole("link", { name: "Open Talk 1.mp4" });
+  const saved = screen.getByRole("columnheader", { name: "Saved" });
+  expect(saved).toHaveAttribute("aria-sort", "none");
+  for (const [params, state] of [["sort=saved&order=asc", "ascending"], ["sort=saved&order=desc", "descending"],
+    ["", "none"]]) {
+    await user.click(within(saved).getByRole("button", { name: "Saved" }));
+    await waitFor(() => expect(asked.at(-1)).toBe(params));
+    expect(saved).toHaveAttribute("aria-sort", state);
+  }
+  await user.click(within(saved).getByRole("button", { name: "Saved" })); // ascending again
+  await user.click(within(screen.getByRole("columnheader", { name: "Name" })).getByRole("button", { name: "Name" }));
+  await waitFor(() => expect(asked.at(-1)).toBe("sort=name&order=asc")); // another column starts ascending
+  expect(saved).toHaveAttribute("aria-sort", "none");
 });

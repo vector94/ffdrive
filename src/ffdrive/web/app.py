@@ -316,15 +316,17 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
                 q: str = Query("", max_length=200),
                 kind: Literal["recording", "pdf", "pptx", "document", "image"] | None = None,
                 place: str | None = Query(None, max_length=500),
-                sort: Literal["newest", "oldest", "name", "largest", "saved", "longest"] = "newest",
+                sort: Literal["newest", "name", "kind", "length", "before", "after", "saved"] = "newest",
+                order: Literal["asc", "desc"] = "asc",
                 cat: Catalogue = Depends(catalogue)):
-        """The library, newest first unless `sort` says otherwise, narrowed to the files whose name holds every word
-        of `q`, of `kind` and in `place`; filtered and sorted before it is paged, so a page is of the whole list."""
+        """The library, newest first unless `sort` names a column to sort by, `order` ascending or descending,
+        narrowed to the files whose name holds every word of `q`, of `kind` and in `place`; filtered and sorted
+        before it is paged, so a page is of the whole list."""
         rows = list_items(cat, out_dir)
         if enforce_library_access:
             allowed_ids = _allowed_contents(cat)
             rows = [item for item in rows if item["id"] in allowed_ids]
-        return _page(choose_items(rows, q=q, kind=kind, place=place, sort=sort), response, limit, offset)
+        return _page(choose_items(rows, q=q, kind=kind, place=place, sort=sort, order=order), response, limit, offset)
 
     @app.get("/api/items/{item_id}", response_model=Document)
     def document(item_id: int, cat: Catalogue = Depends(catalogue)):
