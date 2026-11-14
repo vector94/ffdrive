@@ -1348,7 +1348,8 @@
                   "version_of",
                   "shares_slides",
                   "mentions",
-                  "part_of"
+                  "part_of",
+                  "same_topic"
                 ],
                 "type": "string"
               },
@@ -1475,7 +1476,8 @@
               "version_of",
               "shares_slides",
               "mentions",
-              "part_of"
+              "part_of",
+              "same_topic"
             ],
             "title": "Kind",
             "type": "string"
@@ -7597,7 +7599,8 @@
                 "version_of",
                 "shares_slides",
                 "mentions",
-                "part_of"
+                "part_of",
+                "same_topic"
               ],
               "items": {
                 "enum": [
@@ -7605,7 +7608,8 @@
                   "version_of",
                   "shares_slides",
                   "mentions",
-                  "part_of"
+                  "part_of",
+                  "same_topic"
                 ],
                 "type": "string"
               },
@@ -7694,7 +7698,8 @@
                 "version_of",
                 "shares_slides",
                 "mentions",
-                "part_of"
+                "part_of",
+                "same_topic"
               ],
               "items": {
                 "enum": [
@@ -7702,7 +7707,8 @@
                   "version_of",
                   "shares_slides",
                   "mentions",
-                  "part_of"
+                  "part_of",
+                  "same_topic"
                 ],
                 "type": "string"
               },
@@ -7794,7 +7800,8 @@
                 "version_of",
                 "shares_slides",
                 "mentions",
-                "part_of"
+                "part_of",
+                "same_topic"
               ],
               "items": {
                 "enum": [
@@ -7802,7 +7809,8 @@
                   "version_of",
                   "shares_slides",
                   "mentions",
-                  "part_of"
+                  "part_of",
+                  "same_topic"
                 ],
                 "type": "string"
               },

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import datetime
 from itertools import combinations
@@ -16,7 +17,7 @@ from ffdrive.processing.subclips import MIN_MATCHED_SHARE
 from ffdrive.storage.duplicates import find_duplicates
 from ffdrive.storage.near_duplicates import find_near_duplicates
 
-KINDS = ("same_content", "version_of", "shares_slides", "mentions", "part_of")
+KINDS = ("same_content", "version_of", "shares_slides", "mentions", "part_of", "same_topic")
 DIRECTED = ("version_of", "mentions", "part_of")
 SOURCE = "ffdrive"
 MIN_NUMBER = 4  # a document number shorter than this names nothing for certain
@@ -100,15 +101,28 @@ def find_relations(catalogue: Catalogue) -> list[Relation]:
     return list(found.values())
 
 
-def run_relations(catalogue: Catalogue, now: datetime) -> RelationsReport:
-    """Replace the `SOURCE` rows in `relations` with `find_relations(catalogue)` in one transaction."""
-    wanted = {(rel.from_file, rel.to_file, rel.kind): rel for rel in find_relations(catalogue)}
+def has_source_relations(catalogue: Catalogue, source: str) -> bool:
+    return (
+        catalogue.connection.execute("SELECT 1 FROM relations WHERE source = %s LIMIT 1", (source,)).fetchone()
+        is not None
+    )
+
+
+def write_source_relations(
+    catalogue: Catalogue,
+    source: str,
+    relations: Iterable[Relation],
+    now: datetime,
+) -> RelationsReport:
+    """Replace `source`'s rows in `relations` with `relations` inside one transaction."""
+    wanted = {(stored.from_file, stored.to_file, stored.kind): stored for rel in relations
+              if (stored := rel.stored()).from_file != stored.to_file}
     with catalogue.transaction():
         existing = {
             (int(row[1]), int(row[2]), str(row[3])): row
             for row in catalogue.connection.execute(
                 "SELECT id, from_file, to_file, kind, strength, evidence FROM relations WHERE source = %s",
-                (SOURCE,),
+                (source,),
             ).fetchall()
         }
         added = updated = 0
@@ -118,7 +132,7 @@ def run_relations(catalogue: Catalogue, now: datetime) -> RelationsReport:
                 catalogue.connection.execute(
                     "INSERT INTO relations (from_file, to_file, kind, strength, evidence, source, computed_at) "
                     "VALUES (%s, %s, %s, %s, %s, %s, %s)",
-                    (*key, relation.strength, relation.evidence, SOURCE, now),
+                    (*key, relation.strength, relation.evidence, source, now),
                 )
                 added += 1
                 continue
@@ -132,6 +146,19 @@ def run_relations(catalogue: Catalogue, now: datetime) -> RelationsReport:
         if gone:
             catalogue.connection.execute("DELETE FROM relations WHERE id = ANY(%s)", (gone,))
     return RelationsReport(added=added, updated=updated, removed=len(gone))
+
+
+def run_relations(catalogue: Catalogue, now: datetime) -> RelationsReport:
+    """Replace the `SOURCE` and `kg` rows in `relations` with the latest computed links."""
+    from ffdrive.kg.service import sync_kg_file_relations
+
+    base = write_source_relations(catalogue, SOURCE, find_relations(catalogue), now)
+    kg = sync_kg_file_relations(catalogue, now)
+    return RelationsReport(
+        added=base.added + kg.added,
+        updated=base.updated + kg.updated,
+        removed=base.removed + kg.removed,
+    )
 
 
 def _version_file_pairs(catalogue: Catalogue) -> list[tuple[int, int, str | None, str | None]]:

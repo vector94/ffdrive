@@ -54,7 +54,7 @@ test("files chosen to start from are followed along the map, then downloaded or 
   expect(asked.searchParams.get("steps")).toBe("2");
   expect(asked.searchParams.get("min_strength")).toBe("0.5");
   expect(asked.searchParams.get("newest_only")).toBe("true");
-  expect(asked.searchParams.getAll("kind")).toEqual(["same_content", "version_of", "shares_slides", "mentions"]);
+  expect(asked.searchParams.getAll("kind")).toEqual(["same_content", "version_of", "shares_slides", "mentions", "same_topic"]);
   expect(within(documents).getByText("D01 mentions D02 (names it; strength 0.80). Text: not read yet.")).toBeTruthy();
   expect(within(documents).getByText("The export starts from it. Text: 3 pages read.")).toBeTruthy();
   expect(within(documents).getByText("and 1 copy, exported once")).toBeTruthy();

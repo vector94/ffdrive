@@ -242,10 +242,14 @@ def delete_results(catalogue: Catalogue, source_id: int, *, data_dir: Path, out_
     Raises SourceInUseError for a file read page by page whose pages, such as a deck's slides, a processed recording
     shows.
     """
+    from datetime import UTC, datetime
+
+    from ffdrive.kg.service import reconcile_graph, sync_kg_file_relations
+    from ffdrive.search.pieces import refresh_superseded  # here: pieces uses this module
+
     src = catalogue.source(source_id)
     pages = ([catalogue.get_slide(slide_id).page_number for slide_id in catalogue.slides_of_source(source_id)]
              if src.kind in PAGED_KINDS else [])
-    from ffdrive.search.pieces import refresh_superseded  # here: pieces uses this module
 
     data_dir = data_dir.resolve()
     with catalogue.transaction():
@@ -253,10 +257,12 @@ def delete_results(catalogue: Catalogue, source_id: int, *, data_dir: Path, out_
         removed = catalogue.delete_source(source_id)
         if neighbours:  # an older version this one superseded is no longer superseded by it
             refresh_superseded(catalogue, neighbours)
+        reconcile_graph(catalogue)
     for picture in removed:
         if picture.resolve().is_relative_to(data_dir):  # only ever ffdrive's own copies
             picture.unlink(missing_ok=True)
     rebuild_version_links(catalogue)  # its name in the app no longer links versions
+    sync_kg_file_relations(catalogue, datetime.now(UTC))
     for page_number in pages:
         page_picture(data_dir, src.sha256, page_number).unlink(missing_ok=True)
     package = find_package(out_dir, src.path, src.sha256)  # a recording's package, a PDF's smaller copy, a document's

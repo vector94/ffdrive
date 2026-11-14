@@ -61,6 +61,8 @@ def main(argv: list[str] | None = None) -> int:
             return _benchmark(catalogue, args)
         if args.command == "export":
             return _export(catalogue, args)
+        if args.command == "kg":
+            return _kg(catalogue)
         if args.command == "add":
             status = _add(catalogue, args)
         elif args.command == "pdf":
@@ -176,6 +178,7 @@ def _parser() -> argparse.ArgumentParser:
                         help="keep passages superseded by a newer revision the caller may open")
     commands.add_parser("index", help="give files processed before search their search pieces, and add search vectors "
                                       "to every piece without them (downloads the search model the first time)")
+    commands.add_parser("kg", help="extract entities and grounded relations from new pieces into the knowledge graph")
     cleanup_cli.add_parser(commands)
     add_user = commands.add_parser("add-user", help="make an account for the app; it asks for the password twice")
     add_user.add_argument("name", metavar="NAME")
@@ -640,6 +643,32 @@ def _index(catalogue: Catalogue, data_dir: Path) -> int:
         print(f"No search vectors: {e}. Search still works by words.", file=sys.stderr)
         return 1
     print(f"{embedded} piece{'' if embedded == 1 else 's'} embedded")
+    return 0
+
+
+def _kg(catalogue: Catalogue) -> int:
+    from datetime import UTC, datetime
+
+    from ffdrive.engines.extractor.interface import ExtractorUnavailable
+    from ffdrive.kg.service import extract_pending_kg, sync_kg_file_relations
+
+    extractor = _engines().extractor
+    pieces = accepted = rejected = 0
+    try:
+        while True:
+            stats = extract_pending_kg(catalogue, extractor, batch_size=25)
+            if stats.pieces_processed == 0:
+                break
+            pieces += stats.pieces_processed
+            accepted += stats.relations_accepted
+            rejected += stats.relations_rejected
+    except ExtractorUnavailable as e:
+        print(f"No knowledge-graph extraction: {e}", file=sys.stderr)
+        return 1
+    report = sync_kg_file_relations(catalogue, datetime.now(UTC))
+    print(f"{pieces} piece{'' if pieces == 1 else 's'} extracted; "
+          f"{accepted} relation{'' if accepted == 1 else 's'} accepted, {rejected} rejected; "
+          f"{report.added} file link{'' if report.added == 1 else 's'} added")
     return 0
 
 

@@ -35,6 +35,7 @@ from ffdrive.search.vectors import meaning_status
 from ffdrive.engines.answers.interface import AnswersUnavailable
 from ffdrive.search.search import SearchFilters, SearchUnavailable, search_pieces, where_of
 from ffdrive.search.outbox import IndexWorker
+from ffdrive.kg.service import KgWorker
 from ffdrive.storage.browse import BrowseRefused, browse_path, inspect_path
 from ffdrive.storage.duplicates import find_duplicates
 from ffdrive.storage.importance import record_file_opening, record_opening
@@ -126,12 +127,14 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
     embedder = engines.embeddings
     answers = engines.answers
     index = engines.search_index
+    extractor = engines.extractor
     decision = answers.decision if answers is not None else _NotSetUp()  # questions still get the passages found
     writer = answers.writer if answers is not None else _NotSetUp()
     url = database_url or db.database_url()
     Catalogue.open(url).close()  # create the tables before any request reads them
     jobs = JobQueue(data_dir=data_dir, out_dir=out_dir, engines=engines, database_url=url)
     worker = IndexWorker(url, index) if index is not None else None
+    kg_worker = KgWorker(url, extractor, may_run=lambda: not jobs.busy()) if extractor is not None else None
     runner = CleanupRunner(url, data_dir, cleanup_every_s, engines.shrink)  # carries out the marks that are due
     auto_scanner = AutoScanRunner(url, auto_scan_every_s, may_scan=lambda: not jobs.busy())
 
@@ -139,6 +142,8 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
     async def lifespan(_: FastAPI):
         if worker is not None:
             worker.start()
+        if kg_worker is not None:
+            kg_worker.start()
         runner.start()
         auto_scanner.start()
         try:
@@ -146,6 +151,8 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
         finally:
             auto_scanner.stop()
             runner.stop()
+            if kg_worker is not None:
+                kg_worker.stop()
             if worker is not None:
                 worker.stop()
 

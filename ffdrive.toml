@@ -9,6 +9,7 @@ embeddings = "embeddinggemma"
 answers = "ollama"
 search_index = "opensearch"
 shrink = "standard"
+extractor = "ollama"
 
 # Each engine's own options go in a table of their own, such as:
 # [options.speech.faster_whisper]

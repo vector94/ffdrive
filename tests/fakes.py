@@ -3,7 +3,7 @@
 import ffdrive.engines
 from ffdrive.engines import Engines
 
-SEARCH_OFF = {"embeddings": None, "search_index": None, "answers": None}  # as in an app started without them
+SEARCH_OFF = {"embeddings": None, "search_index": None, "answers": None, "extractor": None}  # as in an app started without them
 
 
 class FakeSpeech:

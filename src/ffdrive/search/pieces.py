@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ffdrive.core.catalogue import Catalogue
+from ffdrive.kg.service import link_content_stage1, reconcile_graph
+from ffdrive.kg.store import clear_exact_code_mentions_for_contents
 from ffdrive.processing.library import recording_document
 from ffdrive.search.outbox import queue_contents
 from ffdrive.core.words import _is_number, words_of
@@ -56,6 +58,7 @@ def rebuild_pieces(catalogue: Catalogue, content_id: int) -> list[int]:
         drafts = _recording_drafts(catalogue, content_id) if kind == "recording" \
             else _document_drafts(catalogue, content_id)
         ids = _write(catalogue, content_id, kind, drafts)
+        link_content_stage1(catalogue, content_id)
         refresh_superseded(catalogue, {content_id})
         queue_contents(catalogue, {content_id})
     return ids
@@ -165,6 +168,10 @@ def refresh_headers(catalogue: Catalogue, content_ids: set[int]) -> int:
                     "WHERE id = %s", (*dated, piece.id))
                 changed.add(content_id)
                 pieces_changed += 1
+    if changed:
+        clear_exact_code_mentions_for_contents(catalogue, changed)
+        for cid in sorted(changed):
+            link_content_stage1(catalogue, cid)
     queue_contents(catalogue, changed)
     return pieces_changed
 
@@ -237,6 +244,7 @@ def refresh_superseded(catalogue: Catalogue, content_ids: set[int] | None = None
     if changed:
         with conn.cursor() as cursor:
             cursor.executemany("INSERT INTO outbox (op, piece_id) VALUES ('upsert_piece', %s)", [(i,) for i in changed])
+        reconcile_graph(catalogue)
     return len(changed)
 
 

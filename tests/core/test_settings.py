@@ -10,7 +10,7 @@ def test_without_a_settings_file_every_family_uses_todays_engine(tmp_path, monke
     assert load_settings().engines == DEFAULT_ENGINES
     assert DEFAULT_ENGINES == {"speech": "faster_whisper", "video": "mint", "ocr": "tesseract",
                                "converter": "libreoffice", "embeddings": "embeddinggemma", "answers": "ollama",
-                               "search_index": "opensearch", "shrink": "standard"}
+                               "extractor": "ollama", "search_index": "opensearch", "shrink": "standard"}
 
 
 def test_a_settings_file_chooses_an_engine_and_gives_it_its_options(tmp_path):

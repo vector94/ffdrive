@@ -108,6 +108,10 @@ class Engines:
     def shrink(self):
         return self._get("shrink")
 
+    @property
+    def extractor(self):
+        return self._get("extractor")
+
 
 def configured() -> Engines:
     """The engines ffdrive.toml chooses, made once per process: what code uses when it is given no Engines."""

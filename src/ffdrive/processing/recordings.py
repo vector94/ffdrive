@@ -71,7 +71,10 @@ def process_recording(recording: Path, *, catalogue: Catalogue, data_dir: Path, 
     work = data_dir / "work" / str(recording_id)
     try:
         if force:
+            from ffdrive.kg.service import reconcile_graph
+
             catalogue.clear_recording_results(recording_id)
+            reconcile_graph(catalogue)
             catalogue.clear_steps(recording_id)
             catalogue.clear_log(recording_id)  # the log lives and dies with the results it explains
         done = [step for step in STEPS if catalogue.step_done(recording_id, step)]

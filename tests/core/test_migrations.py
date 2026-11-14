@@ -206,7 +206,7 @@ def test_files_can_be_related(test_database):
         with pytest.raises(psycopg.errors.CheckViolation):
             conn.execute(
                 "INSERT INTO relations (from_file, to_file, kind, strength, evidence, computed_at) "
-                "VALUES (%s, %s, 'same_topic', 0.5, 'nope', now())",
+                "VALUES (%s, %s, 'unknown_kind', 0.5, 'nope', now())",
                 (first, second),
             )
         with pytest.raises(psycopg.errors.CheckViolation):
@@ -217,3 +217,37 @@ def test_files_can_be_related(test_database):
             )
         conn.execute("DELETE FROM files WHERE id = %s", (first,))
         assert conn.execute("SELECT count(*) FROM relations").fetchone()[0] == 0
+
+
+def test_023_adds_knowledge_graph_tables_and_same_topic_relations(test_database):
+    with catalogue_before("023") as url, connect(url) as conn:
+        place = conn.execute("INSERT INTO places (name, kind, root) VALUES ('Team site', 'folder', '/t') RETURNING id").fetchone()[0]
+        first = conn.execute("INSERT INTO files (place_id, path, size_bytes) VALUES (%s, '/t/a.pdf', 10) RETURNING id", (place,)).fetchone()[0]
+        second = conn.execute("INSERT INTO files (place_id, path, size_bytes) VALUES (%s, '/t/b.pdf', 20) RETURNING id", (place,)).fetchone()[0]
+        cid = conn.execute("INSERT INTO contents (sha256, kind, size_bytes) VALUES (%s, 'pdf', 10) RETURNING id",
+                           ("c" * 64,)).fetchone()[0]
+        pid = conn.execute(
+            "INSERT INTO pieces (content_id, ordinal, slide_text, spoken_text, resolved_text, exact_codes, date_source) "
+            "VALUES (%s, 1, 'Radio 4490', '', 'Radio 4490', '{4490}', 'unknown') RETURNING id", (cid,)
+        ).fetchone()[0]
+        assert migrate(conn) == since("023")
+        assert conn.execute("SELECT kg_extracted_at FROM pieces WHERE id = %s", (pid,)).fetchone() == (None,)
+        conn.execute(
+            "INSERT INTO relations (from_file, to_file, kind, strength, evidence, source, computed_at) "
+            "VALUES (%s, %s, 'same_topic', 0.72, 'Radio 4490 --[has_part]--> PA-20', 'kg', now())",
+            (first, second),
+        )
+        assert conn.execute("SELECT kind, source FROM relations").fetchall() == [("same_topic", "kg")]
+        t1 = conn.execute("INSERT INTO things (canonical_name, kind, number_lock) VALUES ('Radio 4490', 'product', '4490') "
+                          "RETURNING id").fetchone()[0]
+        t2 = conn.execute("INSERT INTO things (canonical_name, kind, number_lock) VALUES ('PA-20', 'part', '20') "
+                          "RETURNING id").fetchone()[0]
+        with pytest.raises(psycopg.errors.CheckViolation):
+            conn.execute("INSERT INTO thing_links (thing_a_id, thing_b_id, dominant_relation) "
+                         "VALUES (%s, %s, 'has_part')", (t2, t1))
+        lid = conn.execute("INSERT INTO thing_links (thing_a_id, thing_b_id, dominant_relation, weight) "
+                           "VALUES (%s, %s, 'has_part', 0.8) RETURNING id", (t1, t2)).fetchone()[0]
+        conn.execute("INSERT INTO link_evidence (link_id, piece_id, relation_kind, is_forward, confidence) "
+                     "VALUES (%s, %s, 'has_part', TRUE, 0.8)", (lid, pid))
+        conn.execute("DELETE FROM pieces WHERE id = %s", (pid,))
+        assert conn.execute("SELECT count(*) FROM link_evidence").fetchone() == (0,)

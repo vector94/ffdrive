@@ -14,6 +14,7 @@ from datetime import datetime
 from ffdrive.core.catalogue import Catalogue
 from ffdrive.engines.embeddings.interface import Embedder, EmbedderUnavailable
 from ffdrive.engines.search_index.interface import QueryVectors, SearchFilters, SearchIndex, SearchUnavailable
+from ffdrive.kg.service import expand_ranked_with_graph
 from ffdrive.processing.library import time_param
 from ffdrive.search.pieces import codes_of
 from ffdrive.storage.scan import doc_number_from_name_or_meta
@@ -61,6 +62,7 @@ def search_pieces(catalogue: Catalogue, index: SearchIndex, embedder: Embedder |
             return SearchResult([], steps)
         filters = replace(filters, places=kept)
     ranked = _query_index(index, embedder, query, allowed, filters, steps)
+    ranked = expand_ranked_with_graph(catalogue, query, ranked, allowed, filters, steps)
     started = time.monotonic()
     pieces = _pieces(catalogue, [piece_id for piece_id, _ in ranked])
     open_contents = _open_contents(catalogue, {p["superseded_in"] for p in pieces.values() if p["superseded_in"]},
