@@ -1,13 +1,13 @@
 @startuml recording-pipeline-architecture
-' ffdrive: architectural layers and sections/ internal module DAG
+' ffdrive: architectural layers, 4 video engines, and ginger/ internal module DAG
 skinparam dpi 150
 skinparam shadowing false
 skinparam defaultFontName Arial
 skinparam defaultFontSize 12
 skinparam componentStyle rectangle
 skinparam linetype ortho
-skinparam nodesep 28
-skinparam ranksep 34
+skinparam nodesep 26
+skinparam ranksep 32
 skinparam ArrowColor #44546A
 skinparam ArrowFontSize 10
 skinparam RectangleBorderColor #8497B0
@@ -19,13 +19,13 @@ skinparam DatabaseBorderColor #14213D
 skinparam NoteBackgroundColor #FFFFFF
 skinparam NoteBorderColor #8497B0
 
-title Recording architecture & sections/ module dependency DAG
+title Recording Architecture, 4 Video Engines & ginger/ Module DAG
 
 top to bottom direction
 
 rectangle "1. Entrypoints" as entry {
   component "**cli.py**\nffdrive process / add" as cli
-  component "**web/**\nFastAPI + React viewer" as web
+  component "**web/**\nFastAPI + React UI\n(Settings -> Video slide capture)" as web
   cli -[hidden]right- web
 }
 
@@ -39,17 +39,18 @@ rectangle "2. Orchestration & Indexing (processing/, search/)" as proc {
   pkg -[hidden]right- pieces
 }
 
-rectangle "3. Engine Interfaces (engines/*/interface.py)" as iface {
-  component "**SpeechEngine**\ntranscribe()\n(faster-whisper worker)" as sp_if
-  component "**VideoEngine**\ncapture() -> VideoCapture\n(motion_share + Shown stream)" as vid_if
-  component "**OcrEngine**\nread(), read_closely()\n(Tesseract)" as ocr_if
+rectangle "3. Engine Interfaces & Selectable Video Engines (engines/)" as iface {
+  component "**SpeechEngine**\ntranscribe()\n(faster_whisper)" as sp_if
+  component "**VideoEngine (4 implementations)**\n• **mint** (fast still-frame baseline)\n• **ginger** (multi-layout CV + attention)\n• **pepper** (LLM chapter & shot filter)\n• **saffron** (agentic VLM curator)" as vid_if
+  component "**OcrEngine**\nread(), read_closely()\n(tesseract)" as ocr_if
   sp_if -[hidden]right- vid_if
   vid_if -[hidden]right- ocr_if
 }
 
-rectangle "4. Default Video Engine: engines/video/sections/ (strict acyclic DAG)" as sec {
+rectangle "4. Deep CV + Attention Video Engine: engines/video/ginger/ (strict acyclic DAG)" as sec {
   component "**engine.py**\nSectionsEngine orchestrator,\ncausal post-OCR stages & Shown stream" as eng
 
+  component "**attention.py**\nspeech-screen cross-attention,\nFoote dissolve & cutaway rescue" as attn
   component "**builds.py**\nocclusion bridge, dedup &\nprogressive/chart build join" as builds
   component "**dynamic.py**\nslide_with_motion, YuNet speaker\n& motion_demo classifier" as dyn
   component "**detectors.py**\nYuNet face + mouth motion,\ndual-polarity OCR, overlay cards" as det
@@ -60,6 +61,7 @@ rectangle "4. Default Video Engine: engines/video/sections/ (strict acyclic DAG)
   component "**timeline.py**\n2 fps 640 px scan, BT cells,\nFFT/caption masks & Viterbi" as tl
   component "**session.py**\nVideoSession, PTS/rotation\n& keyframe packet index" as sess
 
+  attn -[hidden]right- builds
   builds -[hidden]right- dyn
   dyn -[hidden]right- det
   stretch -[hidden]right- area
@@ -67,7 +69,7 @@ rectangle "4. Default Video Engine: engines/video/sections/ (strict acyclic DAG)
 
 rectangle "5. Shared Foundations (core/ & Stores)" as core {
   component "**core/**\nmodels, words, fingerprint,\nprobe (zero upward imports)" as core_mod
-  database "**PostgreSQL + OpenSearch**\nCatalogue, SlideSpans,\nrun log & search index" as db
+  database "**PostgreSQL 18 + OpenSearch 3.9**\nCatalogue, SlideSpans,\noutbox & search index" as db
   core_mod -[hidden]right- db
 }
 
@@ -87,7 +89,8 @@ match --> db
 pkg --> db
 pieces --> db
 
-vid_if <|.. eng : implements
+vid_if <|.. eng : ginger implements
+eng --> attn
 eng --> builds
 eng --> dyn
 eng --> det
@@ -102,6 +105,7 @@ area --> tl
 tl --> sess
 det --> ocr_if
 
+attn --> core_mod
 builds --> core_mod
 sess --> core_mod
 
@@ -110,6 +114,6 @@ note bottom of core
   • **core/** imports nothing outside **core/**.
   • **engines/** imports only **core/**, engine **interface.py** contracts, and its own engine package (never **Catalogue**, **db**, **processing**, **web** or **cli**).
   • Outside **engines/**, callers import only the engine loader and **interface.py** contracts.
-  • Inside **sections/**, dependencies form a strict top-down DAG with zero circular imports.
+  • Inside **ginger/**, dependencies form a strict top-down DAG with zero circular imports.
 end note
 @enduml

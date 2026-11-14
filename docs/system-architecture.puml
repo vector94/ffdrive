@@ -1,0 +1,93 @@
+@startuml system-architecture
+' ffdrive: full local-first system architecture (Ports & Adapters + Outbox)
+skinparam dpi 150
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+skinparam componentStyle rectangle
+skinparam nodesep 26
+skinparam ranksep 38
+skinparam ArrowColor #44546A
+skinparam ArrowFontSize 10
+skinparam RectangleBorderColor #8497B0
+skinparam RectangleBackgroundColor #FFFFFF
+skinparam ComponentBackgroundColor #E6ECF3
+skinparam ComponentBorderColor #14213D
+skinparam DatabaseBackgroundColor #FFF4D6
+skinparam DatabaseBorderColor #14213D
+skinparam NoteBackgroundColor #FFFFFF
+skinparam NoteBorderColor #8497B0
+
+title ffdrive — System Architecture & Swappable Engine Boundaries (100% Local on 127.0.0.1)
+
+top to bottom direction
+
+rectangle "1. Entrypoints & Role-Based UI" as entry {
+  component "**cli.py**\n20 CLI commands (scan, add, process,\nsearch, ask, export, cleanup, savings…)" as cli
+  component "**web/ (FastAPI + React SPA)**\nUser views: Library, Viewer, Search (+Map), Ask\nAdmin views: Storage, Clean-up, Users, Settings" as web
+  cli -[hidden]right- web
+}
+
+rectangle "2. Domain Packages (src/ffdrive/)" as domain {
+  component "**storage/**\nPlace scanner, SHA-256 & PDF content dedup,\nnear-dup decks, file relations, auto-scans,\n3-scenario honest savings & compute ROI" as storage
+  component "**processing/**\n5-step recording runner, 5-pass slide matcher,\n4-gate sub-clip detector, PDF/PPTX/Office/image\ningest, .msg chat aligner, version diffs" as proc
+  component "**search/**\nPassage pieces, transactional outbox worker,\n4-signal RRF hybrid search, multi-turn Ask,\n28-question benchmark, AI .zip/JSONL export" as srch
+  component "**cleanup/**\nImportance (age + opens + CSV access logs),\nrule impact preview, proposals & snooze,\nowner notices, leaver split, bin & HTML pointers" as clean
+  storage -[hidden]right- proc
+  proc -[hidden]right- srch
+  srch -[hidden]right- clean
+}
+
+rectangle "3. Eight Swappable Engine Families (engines/*/interface.py + ffdrive.toml)" as eng {
+  component "**speech**\nfaster_whisper\n(isolated worker)" as e_sp
+  component "**video (4 engines)**\nmint · ginger (+attention)\npepper · saffron" as e_vid
+  component "**ocr & converter**\ntesseract · libreoffice\n(network-isolated)" as e_ocr
+  component "**embeddings & index**\nembeddinggemma (768d)\nopensearch (RRF)" as e_emb
+  component "**answers & shrink**\nollama (nimble + gemma4)\nstandard (ffmpeg / qpdf)" as e_ans
+  e_sp -[hidden]right- e_vid
+  e_vid -[hidden]right- e_ocr
+  e_ocr -[hidden]right- e_emb
+  e_emb -[hidden]right- e_ans
+}
+
+rectangle "4. Shared Core & Local Data Stores" as stores {
+  component "**core/**\nDomain models, kinds, media probe,\nwords/numbers guard, settings\n(imports nothing outside core/)" as core_mod
+  database "**PostgreSQL 18 (:5433)**\nAuthoritative Catalogue (20 migrations):\nplaces, ACLs, sources, slides, spans,\nrelations, cleanup_marks, accounts, outbox" as pg
+  database "**OpenSearch 3.9 (:9200)**\nRebuildable search copy:\nexact codes + BM25 + text k-NN\n+ slide-image k-NN" as os
+  database "**Local File Store (data/)**\ndata/out/<name>.ffdrive packages,\ndata/slides/*.webp (stored once),\ndata/bin/ (restorable originals)" as fs
+  core_mod -[hidden]right- pg
+  pg -[hidden]right- os
+  os -[hidden]right- fs
+}
+
+cli --> storage
+cli --> proc
+cli --> srch
+cli --> clean
+web --> storage
+web --> proc
+web --> srch
+web --> clean
+
+proc --> e_sp
+proc --> e_vid
+proc --> e_ocr
+srch --> e_emb
+srch --> e_ans
+clean --> e_ans
+
+storage --> pg
+proc --> pg
+proc --> fs
+srch --> pg
+clean --> pg
+clean --> fs
+e_emb --> os
+pg .right.> os : transactional\noutbox sync
+
+note bottom of stores
+  **Compile-time architectural invariants (enforced by tests/test_structure.py):**
+  1. **core/** is strictly self-contained.  2. Every engine imports only **core/** (excluding db/catalogue), **interface.py**, and its own folder.
+  3. Domain packages call engines only through **ffdrive.engines** and **interface.py** Protocols.  4. Nothing imports **web/** or **cli.py**.
+end note
+@enduml

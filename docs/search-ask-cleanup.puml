@@ -1,0 +1,78 @@
+@startuml search-ask-cleanup
+' ffdrive: hybrid search / grounded ask & human-in-the-loop safe clean-up flows
+skinparam dpi 150
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+skinparam ArrowColor #44546A
+skinparam ActivityBackgroundColor #E6ECF3
+skinparam ActivityBorderColor #14213D
+skinparam ActivityDiamondBackgroundColor #FFF4D6
+skinparam ActivityDiamondBorderColor #14213D
+skinparam PartitionBorderColor #8497B0
+skinparam PartitionBackgroundColor #FFFFFF
+skinparam NoteBackgroundColor #FFFFFF
+skinparam NoteBorderColor #8497B0
+
+title Permission-Safe Hybrid Search / Ask & Governed Clean-up Lifecycles
+
+partition "A. Hybrid Search, Grounded Ask & Clean AI Export (search/)" {
+  start
+  :**User or AI Team request**
+  Search query, multi-turn Ask question, Search Map, or AI Export;
+  :**1. 4-Signal OpenSearch Retrieval (RRF) + ACL Pre-Filter**
+  Fuse exact technical codes (4490, X10) + BM25 words
+  + EmbeddingGemma 2 text k-NN + slide-image k-NN;
+  :**2. Authoritative PostgreSQL Re-Check**
+  Re-verify live place ACLs (**allowed_principals**) and
+  supersede older document revisions (e.g. Rev B -> Rev C) in global searches;
+  if (Request kind?) then (Search / Map)
+    :Return ranked **Passage cards** (moment + slide thumbnail)
+    and 2-hop **File Relation Map**;
+  elseif (Ask chat) then
+    :**3. Sufficiency Gate (Ollama nimble:9b-q4_K_M)**
+    Do retrieved passages genuinely answer the question?;
+    if (Evidence sufficient?) then (yes)
+      :**4. Grounded Writer (Ollama gemma4:e4b-it-qat)**
+      Write concise answer citing sources **[1], [2], [3]** in order;
+    else (no)
+      :Refuse cleanly: //"Nothing in the files you can open answers this"//
+      (zero hallucination);
+    endif
+  else (Clean AI Export)
+    :Emit deduplicated, ACL-safe **ai-data.zip** bundle
+    (passages + unique WebP slides + Opus audio + VTTs + metadata)
+    or **JSONL / JSON / Markdown**;
+  endif
+  stop
+}
+
+partition "B. Human-in-the-Loop Safe Clean-up & Bin Lifecycle (cleanup/)" {
+  start
+  :**Scanned Places & Usage Signals**
+  Manual or timed/fullness **Auto-Scan** (propose-only)
+  + **Importance** (edit age, Viewer opens, CSV access logs, Important locks);
+  :**Generate Proposals (never deletes automatically)**
+  * Exact & content-identical duplicates + 4-gate verified video sub-clips
+  * Stale low-importance downgrades (Level A / B / C, lossless PDF slimming)
+  * **Leaver split:** shared duplicates proposed vs unique files kept for handover
+  * **Owner notices:** pre-replacement alert with 1-click **Keep original**;
+  if (Admin decision?) then (Decline / Snooze)
+    :Close mark, or snooze (**Ask again in 1w / 1m / 3m / 1y**);
+    stop
+  else (Approve / Approve & carry out now)
+    :**Cooling-off window** (7d copies / 30d downgrades, or immediate with --now);
+    :**Pre-execution Safety Gates (N1.1)**
+    Re-verify SHA-256 on disk, confirm >= 1 other intact copy exists,
+    and block digitally signed or password-locked PDFs;
+    :Move original into **data/bin/** (30–90 days retention)
+    and write clickable **.ffdrive.html** redirect pointer (with **#t=offset** for sub-clips);
+    if (Restore needed?) then (1-click Restore)
+      :Put original file back at exact path & remove pointer;
+    else (Retention expired)
+      :Purge expired bin entry & count as permanently freed space;
+    endif
+  endif
+  stop
+}
+@enduml
