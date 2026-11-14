@@ -119,6 +119,23 @@ def test_a_newer_revision_the_user_cannot_open_never_hides_the_older_one(cat, tm
     assert where(search(cat, os_target, "chip X9 baseband", principals=HR))[0] == (id_c, 3)
 
 
+def test_a_place_chosen_keeps_an_older_revision_found_there_rather_than_a_newer_one_elsewhere(cat, tmp_path,
+                                                                                             os_target):
+    rev_b = make_deck(tmp_path / "Architecture Rev B.pdf", REV_B)
+    rev_c = make_deck(tmp_path / "Architecture Rev C.pdf", REV_C)
+    scanned(cat, tmp_path, "leaver drive", rev_b)
+    scanned(cat, tmp_path, "team site", rev_c)
+    id_b, id_c = doc(cat, rev_b), doc(cat, rev_c)
+    ready(cat, os_target, tmp_path)
+    for older in (False, True):
+        result = search(cat, os_target, "chip X9 baseband",
+                        filters=SearchFilters(places=["leaver drive"], include_older_versions=older))
+        x9 = [hit for hit in result.hits if (hit.content_id, hit.page_number) == (id_b, 2)]
+        assert x9 and x9[0].older_version == "Older version: Rev B"  # where it was found, said to be older
+        assert all(hit.content_id != id_c for hit in result.hits)  # never the newer copy from the team site
+    assert where(search(cat, os_target, "chip X9 baseband"))[0] == (id_c, 3)  # no place chosen: the newest
+
+
 def test_a_chain_of_revisions_leads_to_the_newest_one_the_user_may_open(cat, tmp_path, os_target):
     rev_a = make_deck(tmp_path / "Architecture Rev A.pdf", REV_A)
     rev_b = make_deck(tmp_path / "Architecture Rev B.pdf", REV_B)

@@ -71,6 +71,13 @@ def search_pieces(catalogue: Catalogue, index: SearchIndex, embedder: Embedder |
         piece = pieces.get(piece_id)
         if piece is None:
             continue
+        if filters.places and piece["superseded_in"] is not None \
+                and not _held_in(catalogue, piece["superseded_in"], filters.places):
+            # its newer version lies outside the places chosen: the hit stays where it was found, said to be older
+            if piece_id not in taken:
+                chosen.append((piece_id, score, _older_label(catalogue, piece)))
+                taken.add(piece_id)
+            continue
         if filters.include_older_versions:
             label = _older_label(catalogue, piece) if piece["superseded_in"] in open_contents else None
             newest = _newest_open(catalogue, piece, pieces, open_contents, allowed)
@@ -203,6 +210,11 @@ def _newest_open(catalogue: Catalogue, piece: dict, pieces: dict[int, dict], ope
         current = successor
         seen.add(current["id"])
     return current["id"]
+
+
+def _held_in(catalogue: Catalogue, content_id: int, places: list[str]) -> bool:
+    """Whether a copy of the content is in one of the places named."""
+    return bool(set(catalogue.place_names_by_content(content_id).get(content_id, [])) & set(places))
 
 
 def _older_label(catalogue: Catalogue, piece: dict) -> str:
