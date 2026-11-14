@@ -167,6 +167,7 @@ class ScanReport:
     total_bytes: int
     by_kind: dict[str, tuple[int, int]]
     unopened_folders: list[tuple[Path, str]]
+    unchanged: int = 0  # files a quick scan took as recorded, not edited or saved since the last scan
 
 
 @dataclass(frozen=True)

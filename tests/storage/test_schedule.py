@@ -129,7 +129,8 @@ def test_scan_due_places_scans_refreshes_and_notes_why(cat, samples, tmp_path):
     assert len(notes) == 1
     name, note = notes[0]
     assert name == "Team site"
-    assert note.endswith(": scanned because its timed scan every hour was due: 2 files, 0 new, 0 changed, 0 removed")
+    assert note.endswith(": scanned because its timed scan every hour was due: 2 files, 0 new, 0 changed, 0 removed, "
+                         "0 not saved since the last scan and not read again")
     assert len(Marks(cat).all(("proposed",))) == 1
     assert place_schedules(cat)[0].last_auto_scan == note
 

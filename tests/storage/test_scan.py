@@ -19,6 +19,23 @@ from ffdrive.core.probe import sha256_of
 from ffdrive.storage.scan import revision_from_name, scan_place
 
 
+def test_a_quick_scan_reads_only_what_was_saved_since_the_last_scan(cat, tmp_path):
+    folder = place_with(tmp_path / "team", notes="minutes")
+    (folder / "old.txt").write_text("gone soon")
+    scan_place(cat, folder, name="Team site")
+    # as if the last scan began two hours from now: every file here was saved before it
+    cat.connection.execute("UPDATE places SET scanned_at = now() + interval '2 hours'")
+    (folder / "notes.txt").write_text("minutes, revised")
+    (folder / "old.txt").unlink()
+    (folder / "new.txt").write_text("agenda")
+    report = scan_place(cat, folder, name="Team site", quick=True)
+    assert (report.files, report.new, report.removed, report.unchanged) == (2, 1, 1, 1)
+    row = next(f for f in Inventory(cat).files() if f.path.name == "notes.txt")
+    assert row.size_bytes == len("minutes")  # taken as recorded, by its times alone
+    assert scan_place(cat, folder, name="Team site").changed == 1  # a scan by hand reads every file
+    assert next(f for f in Inventory(cat).files() if f.path.name == "notes.txt").size_bytes == len("minutes, revised")
+
+
 def test_a_scan_lists_every_file_with_its_details(cat, samples, tmp_path):
     folder = place_with(tmp_path / "team", samples.pdf, notes="minutes")
     report = scan_place(cat, folder, name="Team site", kind="shared_site")

@@ -11,7 +11,7 @@ import stat
 import zipfile
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree
@@ -57,6 +57,10 @@ _MAX_PROPERTIES_BYTES = 1 << 20  # a deck's properties are a few hundred bytes; 
 _XML = {"dc": "http://purl.org/dc/elements/1.1/", "dcterms": "http://purl.org/dc/terms/"}
 
 BEHIND_A_FOLDER = "its folder cannot be opened"  # a file seen earlier inside a folder that can no longer be opened
+ALL_STATES = ("active", "removed", "empty", "unreadable", "binned")
+# A quick scan reads again every file saved this long before the last scan began, or later: a shared drive's clock
+# can differ from this laptop's, and FAT keeps times only to 2 seconds.
+CLOCK_MARGIN = timedelta(hours=1)
 
 _Found = tuple[Path, FileRow | None, dict[str, Any]]  # a file, what the last scan recorded there, what is recorded now
 
@@ -124,7 +128,8 @@ def document_details(path: Path, kind: str) -> dict[str, Any]:
     return {"revision": revision_from_name(path.name)} | _dated(path, inside, details)
 
 
-def scan_place(catalogue: Catalogue, root: Path, *, name: str, kind: PlaceKind | None = None) -> ScanReport:
+def scan_place(catalogue: Catalogue, root: Path, *, name: str, kind: PlaceKind | None = None,
+               quick: bool = False) -> ScanReport:
     """Record every file in the folder and its subfolders as the place `name`, in one transaction.
 
     A new place takes the kind given, or "folder"; a known place keeps its kind unless one is given. A known place is
@@ -135,6 +140,12 @@ def scan_place(catalogue: Catalogue, root: Path, *, name: str, kind: PlaceKind |
     missing one raises NotADirectoryError. A place the catalogue refuses raises a PlaceRefused (see
     Inventory.ensure_place), and so does a scan asked for while another one runs, in this process or another
     (ScanRunningError): it never waits.
+
+    A quick scan, as the app's timed and drive-full scans are, compares two times only: when the last scan of the
+    place began, and when each file was last edited or saved. A file the last scan recorded and not edited or saved
+    since (less CLOCK_MARGIN) is taken as recorded: it is not read, and its row is not written again. A file's last
+    edit or save is the later of its modified time, which a copy or a restore can set back, and its status-change
+    time, which every write moves forward and nothing sets back. A scan by hand looks at every file.
     """
     root = Path(root)
     if not root.is_dir():
@@ -143,12 +154,19 @@ def scan_place(catalogue: Catalogue, root: Path, *, name: str, kind: PlaceKind |
     inventory = Inventory(catalogue)
     files: list[_Found] = []
     unopened: list[tuple[Path, str]] = []
+    unchanged = 0
     with catalogue.transaction():
         inventory.take_scan_lock()  # first, so a second scan is refused before it waits on anything
         place_id = inventory.ensure_place(name, kind, root)
         root = inventory.root_of(place_id)  # the same folder, as first written, so each file keeps its path
+        last_scan = inventory.scanned_at(place_id) if quick else None  # None: every file is looked at
+        recorded = {row.path: row for row in inventory.files_under(place_id, root, ALL_STATES)}  # one query
         for path, st in _walk(root, unopened):
-            known = inventory.known_file(place_id, path)
+            known = recorded.get(path)
+            if last_scan is not None and _saved_before(known, st, last_scan - CLOCK_MARGIN):
+                files.append((path, known, _as_recorded(known)))
+                unchanged += 1
+                continue
             details = _look_at(path, st, known, inventory)
             inventory.record_file(place_id, path, **details)
             files.append((path, known, details))
@@ -168,7 +186,15 @@ def scan_place(catalogue: Catalogue, root: Path, *, name: str, kind: PlaceKind |
 
         rebuild_version_links(catalogue)
         queue_contents(catalogue, gone | {c for _, known, details in files for c in _copy_changes(known, details)})
-    return _report(place_id, name, files, unopened, removed)
+    return _report(place_id, name, files, unopened, removed, unchanged)
+
+
+def _saved_before(known: FileRow | None, st: os.stat_result, moment: datetime) -> bool:
+    """Whether a file the last scan recorded was last edited or saved before `moment`. A file new to the place, seen
+    removed, binned, or behind a folder that could not be opened is always looked at."""
+    if known is None or known.state in ("removed", "binned") or known.note == BEHIND_A_FOLDER:
+        return False
+    return _utc(max(st.st_mtime, st.st_ctime)) < moment
 
 
 def _copy_changes(known: FileRow | None, details: dict) -> set[int]:
@@ -437,7 +463,7 @@ def _utc(seconds: float) -> datetime:
 
 
 def _report(place_id: int, name: str, files: list[_Found], unopened: list[tuple[Path, str]],
-            removed: int) -> ScanReport:
+            removed: int, unchanged: int) -> ScanReport:
     """The totals of a scan: every file present counts, in whatever state. A file is new if the last scan did not
     see it, changed if its content or state differ."""
     new = changed = 0
@@ -454,4 +480,4 @@ def _report(place_id: int, name: str, files: list[_Found], unopened: list[tuple[
     return ScanReport(place_id=place_id, place_name=name, files=len(files), new=new, changed=changed, removed=removed,
                       empty=states.count("empty"), unreadable=states.count("unreadable"),
                       total_bytes=sum(size for _, size in by_kind.values()), by_kind=by_kind,
-                      unopened_folders=unopened)
+                      unopened_folders=unopened, unchanged=unchanged)

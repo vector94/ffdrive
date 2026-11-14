@@ -96,6 +96,10 @@ class Inventory:
         """The folder a scanned place scans, written as it was when the place was made."""
         return Path(self._conn.execute("SELECT root FROM places WHERE id = %s", (place_id,)).fetchone()[0])
 
+    def scanned_at(self, place_id: int) -> datetime | None:
+        """When the place's last finished scan began; None before its first."""
+        return self._conn.execute("SELECT scanned_at FROM places WHERE id = %s", (place_id,)).fetchone()[0]
+
     def known_file(self, place_id: int, path: Path) -> FileRow | None:
         """What was last recorded at this path of the place, in any state, or None."""
         row = self._conn.execute(_FILE + " WHERE f.place_id = %s AND f.path = %s", (place_id, str(path))).fetchone()
@@ -197,8 +201,9 @@ class Inventory:
              revision, doc_number, doc_date, date_source)).fetchone()[0]
 
     def mark_missing(self, place_id: int, seen: set[Path]) -> int:
-        """End a scan: every file of the place not in `seen` becomes removed, and the place notes the time. A file
-        clean-up moved to the bin stays binned: it is not gone, and can be restored.
+        """End a scan: every file of the place not in `seen` becomes removed, and the place notes when the scan began
+        (now() inside a transaction is when it began), so a file saved while it ran is read at the next quick scan. A
+        file clean-up moved to the bin stays binned: it is not gone, and can be restored.
 
         Returns how many files became removed. A file removed at an earlier scan is not counted again.
         """
