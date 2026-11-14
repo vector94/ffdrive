@@ -1,6 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test } from "vitest";
+import { folderHolding } from "../components/PathPicker";
 import { StorageView } from "../views/StorageView";
 import { exactly, serve, type Reply, type Route } from "./serve";
 
@@ -94,6 +95,30 @@ test("empty, unreadable and unopened items are called out with their reasons", a
   expect(within(result).getByText(exactly("HR: permission denied"))).toBeInTheDocument();
   const scan = fetch.mock.calls.find(([input]) => String(input) === "/api/scan")!;
   expect(JSON.parse(String(scan[1]?.body))).toEqual({ path: "/shares/team", name: "Team site" }); // kind as before
+});
+
+test("an admin forgets a place only after saying so, and the places load again without it", async () => {
+  let known: object[] = [TEAM];
+  const forgotten: string[] = [];
+  serve((url, init) => {
+    if (init?.method === "DELETE") {
+      forgotten.push(url.pathname);
+      known = [];
+      return { body: { forgotten: "Team site", files: 1204 } };
+    }
+    return storage({ "/api/places": { body: known } })(url, init);
+  });
+  const user = userEvent.setup();
+  render(<StorageView />);
+  await user.click(await screen.findByRole("button", { name: "Forget Team site" }));
+  await user.click(screen.getByRole("button", { name: "Keep" }));
+  expect(forgotten).toEqual([]); // keeping it sends nothing
+  await user.click(screen.getByRole("button", { name: "Forget Team site" }));
+  expect(screen.getByText(/No file is touched, and you can scan the folder again any time/)).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Forget place" }));
+  expect(await screen.findByText(/^Forgot Team site: ffdrive no longer knows its/)).toBeInTheDocument();
+  expect(forgotten).toEqual(["/api/places/Team%20site"]);
+  expect(await screen.findByText("No places scanned yet. Scan a folder above to start.")).toBeInTheDocument();
 });
 
 test("the kind bar has a text legend, not only colours", async () => {
@@ -513,6 +538,42 @@ test("video sub-clips and near-duplicate revised decks are surfaced with 4-gate 
   expect(within(nearSec).getByText("Rev A → Rev B")).toBeInTheDocument();
   expect(within(nearSec).getByRole("link", { name: "Open & compare revisions in Library" }))
     .toHaveAttribute("href", "#/library/22");
+});
+
+test("browsing again with the field empty starts in the folder of the last choice", async () => {
+  localStorage.clear();
+  const asked: string[] = [];
+  serve((url, init) => {
+    if (url.pathname === "/api/fs/browse") {
+      const target = url.searchParams.get("path") ?? "";
+      asked.push(target);
+      return target === "/storage/OneDrive - Erik"
+        ? { body: { path: target, parent: "/storage", selected_file: null, entries: [] } }
+        : { body: { path: "/storage", parent: "/", selected_file: null,
+          entries: [{ name: "OneDrive - Erik", path: "/storage/OneDrive - Erik", kind: "folder", size_bytes: null }] } };
+    }
+    return storage()(url, init);
+  });
+  const user = userEvent.setup();
+  render(<StorageView />);
+  await user.click(screen.getByRole("button", { name: "Browse for folder to scan" }));
+  let dialog = await screen.findByRole("dialog", { name: "Choose a folder to scan" });
+  await user.click(await within(dialog).findByRole("button", { name: "OneDrive - Erik/" }));
+  await waitFor(() => expect(within(dialog).getByText("/storage/OneDrive - Erik")).toBeInTheDocument());
+  await user.click(within(dialog).getByRole("button", { name: "Choose this folder" }));
+  await user.clear(screen.getByLabelText("Folder to scan"));
+  await user.click(screen.getByRole("button", { name: "Browse for folder to scan" }));
+  dialog = await screen.findByRole("dialog", { name: "Choose a folder to scan" });
+  await waitFor(() => expect(asked.at(-1)).toBe("/storage")); // beside the place chosen last, not at home
+  expect(asked[0]).toBe(""); // the very first time: home
+  localStorage.clear();
+});
+
+test("the folder holding a path is found with either system's separators", () => {
+  expect(folderHolding("/Volumes/Team")).toBe("/Volumes");
+  expect(folderHolding("/Volumes/Team/")).toBe("/Volumes");
+  expect(folderHolding("/Team")).toBe("/");
+  expect(folderHolding("C:\\Shares\\Team")).toBe("C:\\Shares");
 });
 
 test("browsing for a folder to scan opens the folder picker without files and fills the folder input", async () => {

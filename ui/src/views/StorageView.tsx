@@ -26,6 +26,15 @@ export function StorageView() {
     announceChange(); // the savings in the top bar too
   }
 
+  function afterForget(name: string) {
+    if (scanned?.place_name === name) setScanned(null); // its last-scan summary would name a place no longer known
+    setScans((n) => n + 1);
+    places.reload();
+    trees.reload();
+    savings.reload();
+    announceChange(); // Search's places, Clean-up and Settings load again too
+  }
+
   const roots = new Map((places.data ?? []).map((place) => [place.name, place.root]));
   const flagged = places.data?.find((place) => place.name === scanned?.place_name)?.flagged ?? [];
   return (
@@ -35,7 +44,7 @@ export function StorageView() {
       <ScanForm onScanned={afterScan} />
       {scanned && <LastScan reply={scanned} flagged={flagged} />}
       <FolderMap trees={trees.data} error={trees.error} preferredPlace={scanned?.place_name} />
-      <PlacesTable places={places.data} error={places.error} />
+      <PlacesTable places={places.data} error={places.error} onForgotten={afterForget} />
       <DuplicateGroups key={scans} roots={roots} />
       <SavingsPanel savings={savings.data} error={savings.error} />
     </div>

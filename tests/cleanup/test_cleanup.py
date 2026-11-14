@@ -35,6 +35,24 @@ from cleanup_helpers import (EVERY_SIZE, LONG_AGO, NOW, aged, by_path, pdf_with_
 
 # --- proposals ----------------------------------------------------------------------------------------
 
+@pytest.mark.parametrize("forgotten, approved, closed", [
+    ("Personal drive", False, "withdrawn"),  # the place of the copy proposed for deletion
+    ("Team site", True, "cancelled"),  # the place of the copy kept: never delete the other with no copy known
+])
+def test_forgetting_a_place_closes_the_open_marks_on_its_files_and_on_copies_kept_there(cat, samples, tmp_path,
+                                                                                       forgotten, approved, closed):
+    scan_place(cat, place_with(tmp_path / "team", samples.pdf), name="Team site", kind="shared_site")
+    scan_place(cat, place_with(tmp_path / "home", samples.pdf_copy), name="Personal drive", kind="personal_drive")
+    refresh_proposals(cat, NOW)
+    [mark] = Marks(cat).all(("proposed",))  # delete the copy in the personal drive, keep the team site's
+    if approved:
+        approve(cat, [mark.id], "anna", NOW)
+    Inventory(cat).forget_place(forgotten)
+    assert Marks(cat).all(("proposed", "approved")) == []
+    assert [m.status for m in Marks(cat).all()] == [closed]
+    assert [entry.detail for entry in Marks(cat).history(mark.id)][-1] == {"reason": f"{forgotten} was forgotten"}
+    assert (tmp_path / "home" / samples.pdf_copy.name).exists()  # the files themselves are never touched
+
 def test_copies_not_kept_and_empty_files_are_proposed_for_deletion(cat, samples, tmp_path):
     team = place_with(tmp_path / "team", samples.pdf)
     home = place_with(tmp_path / "home", samples.pdf_copy)

@@ -34,6 +34,7 @@ export type BrowseEntryReply = Shapes["BrowseEntryReply"];
 export type BrowseReply = Shapes["BrowseReply"];
 export type PathInspectReply = Shapes["PathInspectReply"];
 export type DeleteReply = Shapes["DeleteReply"];
+export type ForgetReply = Shapes["ForgetReply"];
 export type SearchReply = Shapes["SearchReply"];
 export type SearchHit = Shapes["SearchHitReply"];
 export type AskReply = Shapes["AskReply"];

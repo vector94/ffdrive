@@ -5,7 +5,25 @@ import { Message } from "./Notice";
 import { size } from "../lib/format";
 import { PRIMARY, SECONDARY } from "../lib/styles";
 
-/** Modal browser for picking a local folder or file on this laptop without typing its full path. */
+const LAST = "ffdrive.browse.from"; // the folder the last choice was made in: browsing with an empty field starts there
+
+/** The folder holding a path, with either system's separators; "/" for a path at the top. */
+export function folderHolding(path: string): string {
+  const trimmed = path.replace(/[\\/]+$/, "");
+  const cut = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  return cut > 0 ? trimmed.slice(0, cut) : "/";
+}
+
+function lastFolder(): string {
+  try {
+    return localStorage.getItem(LAST) ?? "";
+  } catch {
+    return ""; // storage switched off: browsing starts at home, as before
+  }
+}
+
+/** Modal browser for picking a local folder or file on this laptop without typing its full path. With the field empty
+ * it opens in the folder of the last choice, so the places beside the one scanned last are a click away. */
 export function PathPicker({ open, title, initialPath = "", allowFiles, onChoose, onClose }: {
   open: boolean;
   title: string;
@@ -19,6 +37,15 @@ export function PathPicker({ open, title, initialPath = "", allowFiles, onChoose
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  function choose(path: string, kind: "folder" | "file") {
+    try {
+      localStorage.setItem(LAST, folderHolding(path));
+    } catch {
+      // storage switched off: the next browse starts at home
+    }
+    onChoose(path, kind);
+  }
 
   async function load(target: string, fallbackToHome = false) {
     setLoading(true);
@@ -41,7 +68,7 @@ export function PathPicker({ open, title, initialPath = "", allowFiles, onChoose
 
   useEffect(() => {
     if (!open) return;
-    void load(initialPath.trim(), true);
+    void load(initialPath.trim() || lastFolder(), true); // a folder gone since falls back to home
   }, [open]);
 
   if (!open) return null;
@@ -99,7 +126,7 @@ export function PathPicker({ open, title, initialPath = "", allowFiles, onChoose
                       </button>
                     ) : (
                       <button type="button" onClick={() => setSelectedFile(entry.path)}
-                        onDoubleClick={() => onChoose(entry.path, "file")}
+                        onDoubleClick={() => choose(entry.path, "file")}
                         aria-pressed={isSelected}
                         className={`flex w-full items-center justify-between gap-3 px-3 py-2 text-left ${
                           isSelected ? "bg-cobalt-soft font-medium text-cobalt" : "hover:bg-paper"
@@ -123,12 +150,12 @@ export function PathPicker({ open, title, initialPath = "", allowFiles, onChoose
         <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
           {listing && (
             <button type="button" className={allowFiles && selectedFile ? SECONDARY : PRIMARY}
-              onClick={() => onChoose(listing.path, "folder")}>
+              onClick={() => choose(listing.path, "folder")}>
               Choose this folder
             </button>
           )}
           {allowFiles && selectedFile && (
-            <button type="button" className={PRIMARY} onClick={() => onChoose(selectedFile, "file")}>
+            <button type="button" className={PRIMARY} onClick={() => choose(selectedFile, "file")}>
               {`Choose ${selectedFile.split(/[\\/]/).pop() || "file"}`}
             </button>
           )}

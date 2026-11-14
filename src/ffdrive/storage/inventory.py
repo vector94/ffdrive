@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -224,6 +224,7 @@ class Inventory:
 
             affected = self._contents_of_place(row[0])
             keep_access(self._catalogue, affected)  # what decides who may open them once the place is gone
+            _close_marks(self._catalogue, row[0], name)  # while its files still say which marks are its own
             removed = self._conn.execute("DELETE FROM files WHERE place_id = %s", (row[0],)).rowcount
             self._conn.execute("DELETE FROM places WHERE id = %s", (row[0],))
             from ffdrive.processing.versions import rebuild_version_links  # here: versions uses this module
@@ -354,3 +355,22 @@ def _identity(folder: Path) -> tuple[int, int] | None:
     except OSError:
         return None
     return st.st_dev, st.st_ino
+
+
+def _close_marks(catalogue: Catalogue, place_id: int, name: str) -> None:
+    """Close the clean-up marks still open on a place's files, or that keep a copy there: once the place is forgotten,
+    ffdrive no longer knows those files, so nothing may be carried out on them, and a copy is never deleted while the
+    one kept is unknown. A proposal is withdrawn and an approved mark cancelled; each says why in its history."""
+    from ffdrive.cleanup.marks import Marks  # here: the clean-up modules use this one
+    from ffdrive.cleanup.propose import FFDRIVE
+
+    marks, why = Marks(catalogue), {"reason": f"{name} was forgotten"}
+    rows = catalogue.connection.execute(
+        "SELECT id, status FROM cleanup_marks WHERE status IN ('proposed', 'approved') AND "
+        "(file_id IN (SELECT id FROM files WHERE place_id = %s) OR keep_file_id IN (SELECT id FROM files WHERE "
+        "place_id = %s))", (place_id, place_id)).fetchall()
+    for mark_id, status in rows:
+        if status == "proposed":
+            marks.set_status(mark_id, "withdrawn", FFDRIVE, why)
+        else:
+            marks.set_status(mark_id, "cancelled", FFDRIVE, why, finished_at=datetime.now(UTC))
