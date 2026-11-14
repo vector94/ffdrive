@@ -285,3 +285,22 @@ def test_ask_again_days_go_from_1_to_3650(db, folders, tmp_path):
         first_id = client.get("/api/cleanup/marks?status=proposed").json()[0]["id"]
         assert client.post("/api/cleanup/decline", json={"ids": [first_id], "ask_again_days": 0}).status_code == 422
         assert client.post("/api/cleanup/decline", json={"ids": [first_id], "ask_again_days": 3651}).status_code == 422
+
+
+def test_a_folder_or_a_file_on_the_space_map_is_marked_important_and_unmarked(db, folders, tmp_path):
+    with app(tmp_path) as client:
+        scanned(client, folders)
+        mark = {"place": "Personal drive", "path": "", "important": True}
+        assert client.put("/api/important", json=mark).json() == {"files": 2, "changed": 2}
+        assert sorted(f["path"].rsplit("/", 1)[1] for f in client.get("/api/cleanup/important").json()) == [
+            "Roadmap (1).pdf", "empty.txt"]
+        proposed = {m["path"].rsplit("/", 1)[1] for m in client.get("/api/cleanup/marks?status=proposed").json()}
+        assert not proposed & {"Roadmap (1).pdf", "empty.txt"}  # the proposals followed: important files stay
+        [home] = [p for p in client.get("/api/tree").json() if p["name"] == "Personal drive"]
+        assert home["tree"]["important_files"] == 2 and all(item["important"] for item in home["tree"]["items"])
+
+        unmark = {"place": "Personal drive", "path": "empty.txt", "important": False}
+        assert client.put("/api/important", json=unmark).json() == {"files": 1, "changed": 1}
+        assert [f["path"].rsplit("/", 1)[1] for f in client.get("/api/cleanup/important").json()] == ["Roadmap (1).pdf"]
+        assert client.put("/api/important", json=unmark | {"path": "nothing.txt"}).status_code == 404
+        assert client.put("/api/important", json=unmark | {"place": "Nowhere"}).status_code == 404

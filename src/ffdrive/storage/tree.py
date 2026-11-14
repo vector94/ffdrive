@@ -37,6 +37,7 @@ class FolderNode:
     items: list[FileLeaf]
     smaller_files: int
     smaller_bytes: int
+    important_files: int = 0  # of its files, those marked important, subfolders included
 
 
 @dataclass(frozen=True)
@@ -56,10 +57,12 @@ class _Builder:
         self.by_kind: dict[str, int] = {}
         self.children: dict[str, _Builder] = {}
         self.direct_files: list[FileLeaf] = []
+        self.important = 0
 
     def add(self, parts: tuple[str, ...], rel_path: str, size_bytes: int, kind: str, important: bool = False) -> None:
         self.bytes += size_bytes
         self.files += 1
+        self.important += important
         self.by_kind[kind] = self.by_kind.get(kind, 0) + size_bytes
         if len(parts) == 1:
             self.direct_files.append(
@@ -92,7 +95,22 @@ class _Builder:
             items=kept,
             smaller_files=len(rest),
             smaller_bytes=sum(item.bytes for item in rest),
+            important_files=self.important,
         )
+
+
+def mark_important(catalogue: Catalogue, place: str, path: str, important: bool) -> tuple[int, int]:
+    """Mark, or unmark, as important a file of a place, or every file in a folder of it and below (`path` relative to
+    the place's folder, "" the whole place). Returns how many files are there and how many changed. Raises
+    UnknownPlaceError for a place that does not exist, and LookupError when nothing is at `path`."""
+    roots = Inventory(catalogue).place_roots()
+    if place not in roots:
+        raise UnknownPlaceError(f"no place called '{place}'")
+    root = Path(roots[place])
+    there, changed = Inventory(catalogue).set_important_under(place, root / path if path else root, important)
+    if not there:
+        raise LookupError(f"no file in {place} at {path or 'its folder'}")
+    return there, changed
 
 
 def place_trees(catalogue: Catalogue, *, max_files: int = MAX_DIRECT_FILES) -> list[PlaceTree]:

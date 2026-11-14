@@ -51,7 +51,7 @@ from ffdrive.core.models import PRESENT_STATES, DuplicateGroup, FileRow, PlaceKi
 from ffdrive.processing.package import AUDIO, find_package
 from ffdrive.storage.savings import savings_report
 from ffdrive.storage.scan import scan_place, why_not_scanned
-from ffdrive.storage.tree import folder_files, place_trees
+from ffdrive.storage.tree import folder_files, mark_important, place_trees
 from ffdrive.processing.versions import diff_versions, related_to, version_order
 from ffdrive.web.accounts import accounts_router, guard, public_page, unreadable_request
 from ffdrive.web.cleanup import CleanupRunner, cleanup_router
@@ -63,7 +63,8 @@ from ffdrive.web.video_settings import video_settings_router
 from ffdrive.engines import Engines, configured
 from ffdrive.web.schemas import (AddReply, AskReply, AskRequest, BrowseReply, DeleteReply, DemoPersonaReply,
                                  DemoPersonaRequest, Document, DuplicateGroupReply, ExportSummaryReply,
-                                 ExtractableReply, FileHitsReply, FileLeafReply, FilePreviewReply, ForgetReply, Health, JobReply, LibraryItem, LogEntry,
+                                 ExtractableReply, FileHitsReply, FileLeafReply, FilePreviewReply, ForgetReply, Health,
+                                 MarkImportantReply, MarkImportantRequest, JobReply, LibraryItem, LogEntry,
                                  NearDuplicateReply, PathInspectReply, PersonaOptionReply, PlaceTotals, PlaceTreeReply,
                                  QuestionTrace, RelatedReply, RelationGraphReply, RelationsRunReply, SavingsReply,
                                  ScanReply, SearchHitReply, SearchReply, SearchRequest, SubclipReply, UploadReply,
@@ -661,6 +662,18 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
         refresh_proposals(cat, now)
         run_relations(cat, now)
         return {"forgotten": name, "files": removed}
+
+    @app.put("/api/important", response_model=MarkImportantReply)
+    def mark_important_route(request: MarkImportantRequest, cat: Catalogue = Depends(catalogue)):
+        """The admin marks, or unmarks, as important a file or a whole folder on the space map; the clean-up proposals
+        follow at once."""
+        try:
+            there, changed = mark_important(cat, request.place, request.path, request.important)
+        except (UnknownPlaceError, LookupError) as missing:
+            raise HTTPException(404, str(missing)) from None
+        if changed:
+            refresh_proposals(cat, datetime.now(UTC))
+        return {"files": there, "changed": changed}
 
     @app.get("/api/duplicates", response_model=list[DuplicateGroupReply])
     def duplicates(response: Response, limit: int | None = Query(None, ge=1), offset: int = Query(0, ge=0),

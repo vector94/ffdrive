@@ -78,6 +78,19 @@ class FolderNodeReply(BaseModel):
     items: list[FileLeafReply]  # the largest files directly in it
     smaller_files: int  # the files directly in it that are left out of items, as one
     smaller_bytes: int
+    important_files: int  # of its files, those marked important, subfolders included
+
+
+class MarkImportantRequest(BaseModel):
+    """Mark, or unmark, as important a file of a place, or every file in a folder of it and below."""
+    place: str
+    path: str  # relative to the place's folder; "" the whole place
+    important: bool
+
+
+class MarkImportantReply(BaseModel):
+    files: int  # the files at that path
+    changed: int  # those whose mark changed
 
 
 class PlaceTreeReply(BaseModel):

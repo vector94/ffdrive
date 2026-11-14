@@ -189,6 +189,20 @@ class Inventory:
             raise KeyError(file_id)
         return found
 
+    def set_important_under(self, place_name: str, path: Path, important: bool) -> tuple[int, int]:
+        """Mark, or unmark, as important the file at `path` in a scanned place, or every file present in the folder
+        at `path` and below; unmarking drops their notes. Returns how many files are there, and how many changed."""
+        prefix = os.path.join(path, "")
+        where = ("FROM files f JOIN places p ON p.id = f.place_id WHERE p.name = %s AND p.kind <> 'app' "
+                 "AND f.state = ANY(%s) AND (f.path = %s OR starts_with(f.path, %s))")
+        params = (place_name, list(PRESENT_STATES), str(path), prefix)
+        there = self._conn.execute("SELECT count(*) " + where, params).fetchone()[0]
+        changed = self._conn.execute(
+            "UPDATE files SET important = %s, important_note = CASE WHEN %s THEN important_note END "
+            "WHERE id IN (SELECT f.id " + where + " AND f.important <> %s)",
+            (important, important, *params, important)).rowcount
+        return there, changed
+
     def place_access_list(self) -> list[tuple[str, str, list[str]]]:
         """Every place (scanned places alphabetically first, then the app's own place) and its acl_principals."""
         rows = self._conn.execute(
