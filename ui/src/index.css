@@ -37,9 +37,9 @@
     outline-offset: 2px;
   }
 
-  /* A page's heading takes the keyboard on arrival only so that it is read out first; it is not a control, so it
-     shows no box, which would look like a field to type in. */
-  h1[tabindex="-1"]:focus {
+  /* A page's heading, or a message such as "Forgot Team site", takes the keyboard only so that it is read out first;
+     it is not a control, so it shows no box, which would look like a field to type in. */
+  [tabindex="-1"]:focus {
     outline: none;
   }
 }
