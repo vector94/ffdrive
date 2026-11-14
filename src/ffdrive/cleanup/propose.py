@@ -221,8 +221,54 @@ def replacement_level(catalogue: Catalogue, path: Path) -> str:
 
 def deletes_only_copy(mark: Proposal | Mark) -> bool:
     """Whether a mark would delete the only copy of its content: a deletion of a file that is not empty, with no
-    other copy kept. ffdrive never carries one out (N1.1); one can only exist if made before that rule."""
-    return mark.action == "delete" and mark.keep_path is None and mark.sha256 is not None
+    other copy kept. ffdrive never carries one out (N1.1); one can only exist if made before that rule. The
+    administrator's own decision to delete every copy of a group of duplicates ('all_copies') is not one."""
+    return mark.action == "delete" and mark.keep_path is None and mark.sha256 is not None and mark.why != "all_copies"
+
+
+def copy_decisions(catalogue: Catalogue, keep: dict[int, bool], by_whom: str, now: datetime) -> list[int]:
+    """Apply the administrator's decisions on groups of duplicates, made on the Clean-up page and sent only when
+    approved: `keep` says, for each copy shown, whether it is kept. A copy kept that ffdrive proposed for deletion has
+    that proposal declined, so it is not proposed again. A copy not kept gets a deletion mark, ready to approve,
+    keeping a copy that stays: ffdrive's copy when it stays, else the first one left in keep order. With no copy kept,
+    every copy is deleted (why 'all_copies'): ffdrive never proposes that itself (N1.1), only the administrator decides
+    it. A copy of the group not shown, such as one scanned since, stays. Returns the ids of the marks to approve."""
+    groups = {copy.id: group for group in find_duplicates(catalogue) for copy in group.copies}
+    if missing := [file_id for file_id in keep if file_id not in groups]:
+        raise MarkRefused(f"file {missing[0]} has no other copy in the scanned places any more; find proposals again")
+    marks = Marks(catalogue)
+    open_marks = marks.open_marks()
+    ids = []
+    with catalogue.transaction():
+        for group in {id(groups[file_id]): groups[file_id] for file_id in keep}.values():
+            left = [copy for copy in group.copies if keep.get(copy.id, True)]
+            kept = (group.keep if group.keep in left else left[0]) if left else None
+            for copy in group.copies:
+                mark = open_marks.get(copy.id)
+                if keep.get(copy.id, True):
+                    if mark is not None and mark.status == "proposed" and mark.action == "delete":
+                        marks.set_status(mark.id, "declined", by_whom, {"reason": "kept by the administrator"})
+                    continue
+                if mark is not None and mark.status != "proposed":  # approved already: it stays as approved
+                    continue
+                proposal = _copy_proposal(copy, group, "copy" if mark is None else mark.why, keep=kept) if kept \
+                    else _all_copies_proposal(copy, group)
+                if mark is not None and kept is None:  # its proposal kept a copy: every copy goes now
+                    marks.set_status(mark.id, "withdrawn", by_whom, {"reason": "every copy is deleted"})
+                    mark = None
+                if mark is None:
+                    mark = marks.add(proposal, by_whom)
+                elif (mark.action, mark.keep_file_id) != ("delete", kept.id):
+                    mark = marks.change(mark, proposal, by_whom, now)
+                ids.append(mark.id)
+    return ids
+
+
+def _all_copies_proposal(copy: FileRow, group: DuplicateGroup) -> Proposal:
+    return Proposal(copy.id, copy.path, copy.place_name, copy.sha256, copy.size_bytes, "delete", None, None, None,
+                    None, "all_copies", f"you chose to delete every copy of {group.keep.path.name}",
+                    f"Every copy of {group.keep.path.name} goes to the bin: nothing of it stays in the places.",
+                    copy.size_bytes, False)
 
 
 def mark_choices(catalogue: Catalogue, mark_id: int) -> tuple[Mark, list[Proposal]]:

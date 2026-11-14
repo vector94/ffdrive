@@ -20,7 +20,8 @@ from ffdrive.cleanup.groups import proposal_groups
 from ffdrive.cleanup.leaver import LeaverReport, leaver_report, leaver_targets, propose_leaver_cleanup
 from ffdrive.cleanup.marks import Mark, Marks, describe
 from ffdrive.cleanup.notices import keep_original, owner_notices
-from ffdrive.cleanup.propose import MarkRefused, admin_proposal, change_mark, mark_choices, refresh_proposals
+from ffdrive.cleanup.propose import (MarkRefused, admin_proposal, change_mark, copy_decisions, mark_choices,
+                                     refresh_proposals)
 from ffdrive.cleanup.compressed import compressed, compressed_in
 from ffdrive.cleanup.precise import PutBackRefused, put_back
 from ffdrive.cleanup.rules import cleanup_rules, important_files, mark_file_important
@@ -38,6 +39,7 @@ Me = Annotated[str, Depends(account_name)]  # the admin signed in: clean-up reco
 class MarkReply(BaseModel):
     """A clean-up mark: what to do to a file and why, its effects and the space it frees, and how far it has got."""
     id: int
+    file_id: int | None  # None: its place was forgotten
     path: str
     place_name: str
     action: Literal["delete", "downgrade", "compress"]
@@ -48,7 +50,7 @@ class MarkReply(BaseModel):
     keep_offset_s: float | None = None
     keep_end_s: float | None = None
     size_bytes: int  # the file's size when it was marked
-    why: Literal["copy", "subclip", "empty", "large", "unchanged", "admin", "leaver", "repeated"]
+    why: Literal["copy", "subclip", "empty", "large", "unchanged", "admin", "leaver", "repeated", "all_copies"]
     reason: str
     effects: str
     freed_bytes: int
@@ -87,6 +89,8 @@ class ChangeRequest(BaseModel):
 class DuplicateProposalsReply(BaseModel):
     """A group of exact copies: the one kept, and the others, proposed for deletion."""
     keep_path: str
+    keep_file_id: int | None  # the copy kept, shown with the others so the administrator may choose another
+    keep_bytes: int
     keep_place: str | None  # None: the copy kept is no longer in a scanned place
     size_bytes: int
     files: int
@@ -126,9 +130,16 @@ class MarkIds(BaseModel):
     ids: list[int]
 
 
+class CopyDecision(BaseModel):
+    """For one copy of a group of duplicates shown on the Clean-up page: whether the administrator keeps it."""
+    file_id: int
+    keep: bool
+
+
 class ApproveRequest(MarkIds):
     due_on: date | None = None  # left out: a deletion waits 7 days, a downgrade 30
     now: bool = False  # True: due right now, so clean-up can carry them out at once
+    copies: list[CopyDecision] = []  # every copy of the duplicate groups shown, and whether it is kept
 
 
 class DeclineRequest(MarkIds):
@@ -328,7 +339,8 @@ def cleanup_router(catalogue: Callable[[], Iterator[Catalogue]], data_dir: Path,
     @router.get("/proposals", response_model=ProposalsReply)
     def proposals(cat: Catalogue = Depends(catalogue)):
         groups = proposal_groups(cat)
-        return {"duplicates": [{"keep_path": str(group.keep_path), "keep_place": group.keep_place,
+        return {"duplicates": [{"keep_path": str(group.keep_path), "keep_file_id": group.keep_file_id,
+                                "keep_bytes": group.keep_bytes, "keep_place": group.keep_place,
                                 "size_bytes": group.size_bytes, "files": group.files,
                                 "copies": [_reply(mark) for mark in group.copies], "freed_bytes": group.freed_bytes}
                                for group in groups.duplicates],
@@ -415,7 +427,12 @@ def cleanup_router(catalogue: Callable[[], Iterator[Catalogue]], data_dir: Path,
     def approve_marks(request: ApproveRequest, me: Me, cat: Catalogue = Depends(catalogue)):
         now = datetime.now(UTC)
         due = now if request.now else (datetime.combine(request.due_on, time(0), UTC) if request.due_on else None)
-        return changed(lambda c, ids: approve(c, ids, me, now, due), request.ids, cat)
+        try:  # the administrator's choices on the groups of duplicates are applied only now, as approved
+            copies = copy_decisions(cat, {c.file_id: c.keep for c in request.copies}, me, now) \
+                if request.copies else []
+        except MarkRefused as refused:
+            raise HTTPException(409, refused.reason) from None
+        return changed(lambda c, ids: approve(c, ids, me, now, due), [*request.ids, *copies], cat)
 
     @router.post("/approve-and-run", response_model=list[MarkReply])
     def approve_and_run(request: MarkIds, me: Me, cat: Catalogue = Depends(catalogue)):
@@ -546,7 +563,8 @@ def cleanup_router(catalogue: Callable[[], Iterator[Catalogue]], data_dir: Path,
 
 
 def _reply(mark: Mark) -> dict:
-    return {"id": mark.id, "path": str(mark.path), "place_name": mark.place_name, "action": mark.action,
+    return {"id": mark.id, "file_id": mark.file_id, "path": str(mark.path), "place_name": mark.place_name,
+            "action": mark.action,
             "level": mark.level, "target": mark.target, "what": mark.what,
             "keep_path": str(mark.keep_path) if mark.keep_path else None,
             "keep_offset_s": mark.keep_offset_s, "keep_end_s": mark.keep_end_s,
