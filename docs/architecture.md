@@ -121,5 +121,5 @@ PostgreSQL (`127.0.0.1:5433`, 20 SQL migrations under `src/ffdrive/core/migratio
 ## 5. Redrawing Architecture Diagrams
 
 ```bash
-plantuml -tpng docs/system-architecture.puml docs/search-ask-cleanup.puml
+plantuml -tpng docs/how-it-works-plain.puml docs/system-architecture.puml docs/search-ask-cleanup.puml
 ```

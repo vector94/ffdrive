@@ -1,0 +1,54 @@
+@startuml how-it-works-plain
+' ffdrive in plain words — zero technical jargon, readable at a glance
+skinparam dpi 160
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 14
+skinparam roundcorner 12
+skinparam nodesep 26
+skinparam ranksep 34
+skinparam ArrowColor #3B4D6B
+skinparam ArrowThickness 1.8
+skinparam RectangleBorderColor #94A3B8
+skinparam CardBorderColor #1E3A5F
+skinparam CardBackgroundColor #FFFFFF
+
+title How ffdrive Works — Freeing Up Storage Without Losing Knowledge
+
+top to bottom direction
+
+rectangle "1. Crowded Storage Today" as before #FFF7ED {
+  card "**Long Meeting Recordings**\nHours of video repeating the same\nslides (~1 GB per recording)" as rec #FFFFFF
+  card "**Copied & Revised Files**\nSame presentations saved across\nteam folders & personal drives" as dup #FFFFFF
+  rec -[hidden]right- dup
+}
+
+rectangle "2. How ffdrive Helps (Runs Privately on Your Own Machine)" as middle #EFF6FF {
+  card "**Step 1 — Looks Inside Folders**\nFinds exact copies, older versions,\nshared slides & shorter video clips\n//(changes nothing while scanning)//" as s1 #FFFFFF
+  card "**Step 2 — Keeps Knowledge, Drops Bulk**\nTurns heavy video into the **slides shown**\n+ **every spoken sentence** + **voice**\n//(~98% smaller, linked to the original deck)//" as s2 #FFFFFF
+  card "**Step 3 — People Approve Clean-up**\nWarns file owners first, protects unique\nfiles when someone leaves & keeps\nremoved originals in a **restorable Bin**" as s3 #FFFFFF
+
+  s1 -right-> s2
+  s2 -right-> s3
+}
+
+rectangle "3. What Everyone Gets" as after #F0FDF4 {
+  card "**Storage Admins**\nUp to **98% space freed**\nwith one-click undo" as out_admin #FFFFFF
+  card "**File Owners**\nNothing removed silently;\none click to keep originals" as out_owner #FFFFFF
+  card "**Employees**\nAsk a question & jump straight\nto the exact moment & slide" as out_emp #FFFFFF
+  card "**Internal AI Teams**\nClean, organized knowledge\nwith nothing repeated" as out_ai #FFFFFF
+
+  out_admin -[hidden]right- out_owner
+  out_owner -[hidden]right- out_emp
+  out_emp -[hidden]right- out_ai
+}
+
+rec -down-> s1
+dup -down-> s1
+
+s3 -down-> out_admin
+s3 -down-> out_owner
+s2 -down-> out_emp
+s2 -down-> out_ai
+
+@enduml

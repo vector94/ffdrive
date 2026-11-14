@@ -8,7 +8,16 @@ Built as a general-purpose enterprise storage optimization and knowledge activat
 
 ---
 
-## How `ffdrive` Works
+## How `ffdrive` Works (In Plain Words)
+
+![How ffdrive works in plain words](docs/how-it-works-plain.png)
+
+1. **Looks inside your folders without changing anything** — finds identical copies across team sites and personal drives, links older and newer versions of the same presentation, and spots shorter highlight clips cut from longer recordings.
+2. **Keeps the knowledge, drops the wasted pixels** — turns a `~1 GB` slide-driven meeting recording into the unique slides shown (linked directly to the original presentation), every spoken sentence, and optional compact voice (`~98%` smaller).
+3. **Puts people in charge of every byte freed** — warns file owners before anything changes, separates a departing colleague's shared copies from unique handover files, leaves a clickable pointer where a duplicate was removed, and holds originals in a Bin for one-click undo.
+
+<details>
+<summary><strong>Technical Data Flow & System Architecture (click to expand or see <a href="docs/architecture.md">docs/architecture.md</a>)</strong></summary>
 
 ```mermaid
 flowchart LR
@@ -40,6 +49,8 @@ flowchart LR
 ```
 
 ![ffdrive System Architecture](docs/system-architecture.png)
+
+</details>
 
 ---
 
