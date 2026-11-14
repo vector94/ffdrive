@@ -10,7 +10,7 @@ Built as a general-purpose enterprise storage optimization and knowledge activat
 
 ## How `ffdrive` Works (In Plain Words)
 
-![How ffdrive works in plain words](docs/how-it-works-plain.png)
+![How ffdrive works in plain words](docs/diagrams/how-it-works-plain.png)
 
 1. **Looks inside your folders without changing anything** — finds identical copies across team sites and personal drives, links older and newer versions of the same presentation, and spots shorter highlight clips cut from longer recordings.
 2. **Keeps the knowledge, drops the wasted pixels** — turns a `~1 GB` slide-driven meeting recording into the unique slides shown (linked directly to the original presentation), every spoken sentence, and optional compact voice (`~98%` smaller).
@@ -48,7 +48,7 @@ flowchart LR
     DB --> AI
 ```
 
-![ffdrive System Architecture](docs/system-architecture.png)
+![ffdrive System Architecture](docs/diagrams/system-architecture.png)
 
 </details>
 
@@ -111,7 +111,7 @@ flowchart TD
 
 | View | Access | What You Can Do |
 | :--- | :--- | :--- |
-| **Library** (`#/library`) | User & Admin | Add files/folders via path browser or upload (Admin), follow processing progress, open items |
+| **Library** (`#/library`) | User & Admin | Add files/folders via path browser or upload (Admin), filter by name/type/place, sort by any column, follow processing, and open items |
 | **Viewer** (`#/item/<id>`) | User & Admin | Read slide-linked transcripts, play **Watch mode** (`Level B`), inspect **Related** & **Check** logs, **Compare versions** side-by-side |
 | **Search** (`#/search`) | User & Admin | Run 4-signal hybrid search, explore the 2-hop file **Map**, and download **Clean data for AI** (`.zip`, `JSONL`, `Markdown`) |
 | **Ask** (`#/ask`) | User & Admin | Multi-turn conversational Q&A grounded strictly in permitted files with numbered `[1, 2, 3]` citations |
@@ -241,13 +241,13 @@ Engine selection and per-engine tuning live in [`ffdrive.toml`](ffdrive.toml).
 
 ## Development & Testing
 
-The automated test suite comprises **`1,143` Python (`pytest`) tests** and **`195` React/TypeScript (`vitest`) tests** (`1,338` tests total), synthesizing its own ground-truth recordings, PDFs, and decks (`tests/samples.py`).
+The automated test suite comprises **`1,158` Python (`pytest`) tests** and **`198` React/TypeScript (`vitest`) tests** (`1,356` tests total), synthesizing its own ground-truth recordings, PDFs, and decks (`tests/samples.py`).
 
 ```bash
 docker compose up -d --wait postgres opensearch
 uv run pytest -m "not slow"           # Fast backend, CLI, engine contract & AST structure tests
 uv run pytest                         # Full Python suite including Whisper ASR integration tests
-npm --prefix ui test -- --run         # 19 React/TypeScript UI test suites (195 tests)
+npm --prefix ui test -- --run         # 19 React/TypeScript UI test suites (198 tests)
 ```
 
 ### Modifying the Frontend (`ui/`)

@@ -8,9 +8,9 @@
 
 `ffdrive` follows a strict **Ports & Adapters (Hexagonal)** design paired with an authoritative **PostgreSQL Catalogue** and a **Transactional Outbox** feeding **OpenSearch**.
 
-![ffdrive System Architecture](system-architecture.png)
+![ffdrive System Architecture](diagrams/system-architecture.png)
 
-*Figure 1 — Layered architecture across entrypoints, domain packages, the 8 swappable engine families, and local stores (`docs/system-architecture.puml`).*
+*Figure 1 — Layered architecture across entrypoints, domain packages, the 8 swappable engine families, and local stores (`docs/diagrams/system-architecture.puml`).*
 
 ### 1.1 Repository & Package Map
 
@@ -38,7 +38,7 @@ ffdrive/
 │   └── web/                   # FastAPI server, role-based sessions, job queue, OpenAPI schema,
 │                              # and committed React SPA bundle (ui_build/)
 ├── ui/                        # React + TypeScript + Vite + Tailwind frontend (19 Vitest suites)
-└── tests/                     # 1,143 pytest tests mirroring src/, engine contract suites,
+└── tests/                     # 1,158 pytest tests mirroring src/, engine contract suites,
                                # self-synthesized ground-truth media fixtures, AST boundary checks
 ```
 
@@ -96,9 +96,9 @@ PostgreSQL (`127.0.0.1:5433`, 20 SQL migrations under `src/ffdrive/core/migratio
 
 ## 4. Hybrid Search, Grounded Ask & Governed Clean-up Flows
 
-![Hybrid Search, Ask & Governed Clean-up Lifecycles](search-ask-cleanup.png)
+![Hybrid Search, Ask & Governed Clean-up Lifecycles](diagrams/search-ask-cleanup.png)
 
-*Figure 2 — End-to-end execution paths for (A) 4-signal Hybrid Search, Multi-Turn Ask & Clean AI Export and (B) Human-in-the-Loop Safe Clean-up (`docs/search-ask-cleanup.puml`).*
+*Figure 2 — End-to-end execution paths for (A) 4-signal Hybrid Search, Multi-Turn Ask & Clean AI Export and (B) Human-in-the-Loop Safe Clean-up (`docs/diagrams/search-ask-cleanup.puml`).*
 
 ### 4.1 Four-Signal Hybrid Search, Multi-Turn `Ask` & Clean AI Export
 
@@ -121,5 +121,5 @@ PostgreSQL (`127.0.0.1:5433`, 20 SQL migrations under `src/ffdrive/core/migratio
 ## 5. Redrawing Architecture Diagrams
 
 ```bash
-plantuml -tpng docs/how-it-works-plain.puml docs/system-architecture.puml docs/search-ask-cleanup.puml
+plantuml -tpng docs/diagrams/how-it-works-plain.puml docs/diagrams/system-architecture.puml docs/diagrams/search-ask-cleanup.puml
 ```

@@ -71,6 +71,6 @@ partition "Step 2 — Speech to timestamped sentences (_speech)" {
   endif
 }
 
-:**Continue to Step 3 (visual sections & slides)**;
+:**Continue to Step 3 (video slide capture & matching)**;
 stop
 @enduml
