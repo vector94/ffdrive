@@ -170,7 +170,7 @@ class FileSavingReply(BaseModel):
     place_name: str
     before_bytes: int
     after_bytes: int
-    cause: Literal["duplicate", "smaller version", "kept"]
+    cause: Literal["duplicate", "smaller version", "compressed", "kept"]
 
 
 class ScenarioSavingReply(BaseModel):

@@ -232,8 +232,12 @@ def _original_back(catalogue: Catalogue, row: FileRow) -> None:
     kept = compressed.compressed(catalogue, row.id)
     if kept is None:
         return
-    if kept.flag_path.is_file() and sha256_of(row.path) == kept.sha256:
-        kept.flag_path.unlink()
+    try:
+        same_as_original = kept.flag_path.is_file() and sha256_of(row.path) == kept.sha256
+    except OSError:
+        same_as_original = False
+    if same_as_original:
+        kept.flag_path.unlink(missing_ok=True)
     compressed.remove_compressed(catalogue, row.id)
 
 
@@ -248,10 +252,10 @@ def _is_flag_file(path: Path) -> bool:
 
 def _saved_before(known: FileRow | None, st: os.stat_result, moment: datetime) -> bool:
     """Whether a file the last scan recorded was last edited or saved before `moment`, with its size and modified time
-    as recorded. A file new to the place, seen removed, binned, behind a folder that could not be opened, that could
-    not be read, or that must be dated again is always looked at."""
-    if (known is None or known.state in ("removed", "binned", "unreadable") or known.note == BEHIND_A_FOLDER
-            or known.date_source == "unknown"):
+    as recorded. A file new to the place, seen removed, binned, compressed, behind a folder that could not be opened,
+    that could not be read, or that must be dated again is always looked at."""
+    if (known is None or known.state in ("removed", "binned", "unreadable", "compressed")
+            or known.note == BEHIND_A_FOLDER or known.date_source == "unknown"):
         return False
     if (known.size_bytes, known.modified_at) != (st.st_size, _utc(st.st_mtime)):
         return False

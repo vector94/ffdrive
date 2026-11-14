@@ -53,7 +53,7 @@ from ffdrive.storage.savings import savings_report
 from ffdrive.storage.scan import scan_place, why_not_scanned
 from ffdrive.storage.tree import folder_files, mark_important, place_trees
 from ffdrive.processing.versions import diff_versions, related_to, version_order
-from ffdrive.web.accounts import accounts_router, guard, public_page, unreadable_request
+from ffdrive.web.accounts import account_name, accounts_router, guard, public_page, unreadable_request
 from ffdrive.web.cleanup import CleanupRunner, cleanup_router
 from ffdrive.web.jobs import JobQueue, find_files
 from ffdrive.web.scans import AutoScanRunner, scans_router
@@ -672,7 +672,8 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
         return {"forgotten": name, "files": removed}
 
     @app.put("/api/important", response_model=MarkImportantReply)
-    def mark_important_route(request: MarkImportantRequest, cat: Catalogue = Depends(catalogue)):
+    def mark_important_route(request: MarkImportantRequest, who: str = Depends(account_name),
+                             cat: Catalogue = Depends(catalogue)):
         """The admin marks, or unmarks, as important a file or a whole folder on the space map; the clean-up proposals
         follow at once."""
         try:
@@ -680,7 +681,31 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
         except (UnknownPlaceError, LookupError) as missing:
             raise HTTPException(404, str(missing)) from None
         if changed:
-            refresh_proposals(cat, datetime.now(UTC))
+            now = datetime.now(UTC)
+            if request.important:
+                from ffdrive.cleanup.marks import Marks
+
+                marks = Marks(cat)
+                open_by_file = marks.open_marks()
+                with cat.transaction():
+                    for row in Inventory(cat).files(PRESENT_STATES):
+                        if not row.important:
+                            continue
+                        existing = open_by_file.get(row.id)
+                        if existing is None:
+                            continue
+                        if existing.status == "proposed":
+                            marks.set_status(existing.id, "withdrawn", who, {"reason": "marked important"})
+                        elif existing.status == "approved":
+                            marks.set_status(
+                                existing.id,
+                                "cancelled",
+                                who,
+                                {"reason": "marked important"},
+                                finished_at=now,
+                                outcome="cancelled because the file was marked important",
+                            )
+            refresh_proposals(cat, now)
         return {"files": there, "changed": changed}
 
     @app.get("/api/duplicates", response_model=list[DuplicateGroupReply])

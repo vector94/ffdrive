@@ -143,3 +143,54 @@ def _unit_bytes(path, unit) -> bytes:
     with zipfile.ZipFile(path) as archive:
         data = archive.read(unit.part)
     return data if unit.kind == "part" else data[unit.start:unit.end]
+
+
+def test_a_pdf_holding_a_bare_number_or_null_as_an_object_is_split(tmp_path):
+    """Many PDFs keep a stream's length, or null, as an object of its own. pikepdf hands such an object back as a
+    plain Python value with no object number, so splitting and the flag file's skeleton must look only at streams."""
+    import pikepdf
+
+    from ffdrive.extraction.pdf import skeleton
+
+    path = tmp_path / "numbers.pdf"
+    path.write_bytes(
+        b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n"
+        b"3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 10 10]/Contents 4 0 R>>endobj\n"
+        b"4 0 obj<</Length 5 0 R>>stream\nq Q\nendstream endobj\n5 0 obj 4 endobj\n6 0 obj null endobj\n"
+        b"trailer<</Root 1 0 R/Size 7>>\n%%EOF\n")
+    with pikepdf.open(path) as check:
+        assert {type(obj) for obj in check.objects} >= {int, type(None)}  # the case itself, as real PDFs hold it
+    assert split(path).layout == "pdf"  # read to the end; it holds nothing large enough to share
+    assert skeleton(path, set())[1] == []
+
+
+def test_pdf_object_streams_are_never_treated_as_shared_units(tmp_path):
+    """PDF 1.5+ object streams (/ObjStm) and cross-reference streams (/XRef) are rewritten by QPDF on save, so only
+    real content and resource streams may be extracted as units."""
+    import pikepdf
+
+    from ffdrive.extraction.pdf import skeleton
+
+    path = tmp_path / "objstm.pdf"
+    pdf = pikepdf.new()
+    for i in range(80):
+        page = pikepdf.Page(pikepdf.Dictionary(Type=pikepdf.Name.Page, MediaBox=[0, 0, 200, 200]))
+        pdf.pages.append(page)
+        page.obj["/CustomNote"] = pdf.make_indirect(pikepdf.Dictionary(Label=f"Document metadata entry {i:04d} " * 4))
+    pdf.save(path, object_stream_mode=pikepdf.ObjectStreamMode.generate, compress_streams=False)
+    found = split(path)
+    with pikepdf.open(path) as check:
+        for unit in found.units:
+            obj = check.get_object(tuple(map(int, unit.part.split())))
+            assert obj.get("/Type") not in ("/ObjStm", "/XRef")
+    assert skeleton(path, {u.sha256 for u in found.units})[1] == [u.sha256 for u in found.units]
+
+
+def test_non_utf8_markdown_heading_titles_are_valid_utf8(tmp_path):
+    """A Latin-1 heading decoded with surrogateescape must have its chapter title cleaned so PostgreSQL TEXT accepts it."""
+    path = tmp_path / "latin1.md"
+    path.write_bytes(b"# Caf\xe9 Notes\n\n" + b"Paragraph text line.\n" * 300)
+    found = split(path)
+    for chapter in found.chapters:
+        chapter.title.encode("utf-8")
+        assert "\x00" not in chapter.title

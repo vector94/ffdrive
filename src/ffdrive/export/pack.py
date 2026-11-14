@@ -19,6 +19,7 @@ MEANINGS = {
     "version_of": "the first is a newer version of the second",
     "shares_slides": "the two show some of the same slides or pages",
     "mentions": "the first names the second, by its name or document number, in its text",
+    "part_of": "the first is an extracted clip of the second",
     "same_topic": "the two cover the same subject",
 }
 DATED = {"metadata": "from inside the file", "filename": "from its name", "file_mtime": "the file's modified time"}
@@ -95,7 +96,7 @@ def reached_text(group: Group, member: Member) -> str:
     if how.step == 0:
         return "the export starts from it"
     other = member.reached_from or "a document left out"
-    if how.kind in ("version_of", "mentions"):
+    if how.kind in ("version_of", "mentions", "part_of"):
         said = f"{other} {_verb(how.kind)} {member.key}" if how.forward \
             else f"{member.key} {_verb(how.kind)} {other}"
     else:
@@ -105,7 +106,8 @@ def reached_text(group: Group, member: Member) -> str:
 
 def _verb(kind: str) -> str:
     return {"same_content": "the same content as", "version_of": "is a newer version of",
-            "shares_slides": "shares slides with", "mentions": "mentions", "same_topic": "the same topic as"}[kind]
+            "shares_slides": "shares slides with", "mentions": "mentions",
+            "part_of": "is part of", "same_topic": "the same topic as"}[kind]
 
 
 def _text_line(member: Member) -> str:

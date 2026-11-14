@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import fcntl
 import os
 import shutil
 import threading
@@ -8,6 +7,14 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows fallback
+    fcntl = None  # type: ignore[assignment]
+    import msvcrt  # type: ignore[import-not-found]
+else:
+    msvcrt = None  # type: ignore[assignment]
 
 from ffdrive.core.probe import sha256_of
 from ffdrive.cleanup import compressed as db
@@ -78,10 +85,42 @@ def prune_rebuilt(data_dir: Path, max_bytes: int, now: float | None = None) -> i
     for used, size, folder in kept:
         if now - used > KEPT_IDLE_S or total > max_bytes:
             with _built_once(folder.name, folder):
+                copies = [p for p in folder.iterdir() if p.is_file() and not p.name.startswith(".")] if folder.is_dir() else []
+                fresh_used = max((p.stat().st_mtime for p in copies), default=0.0)
+                if now - fresh_used <= KEPT_IDLE_S and total <= max_bytes:
+                    continue
                 shutil.rmtree(folder, ignore_errors=True)
             total -= size
             deleted += 1
     return deleted
+
+
+def _lock_file(handle) -> None:
+    if fcntl is not None:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        return
+    handle.seek(0)
+    if handle.tell() == 0:
+        handle.write("0")
+        handle.flush()
+    while True:
+        try:
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            return
+        except OSError:
+            time.sleep(0.05)
+
+
+def _unlock_file(handle) -> None:
+    if fcntl is not None:
+        fcntl.flock(handle, fcntl.LOCK_UN)
+        return
+    try:
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+    except OSError:
+        pass
 
 
 @contextmanager
@@ -92,10 +131,10 @@ def _built_once(sha256: str, folder: Path) -> Iterator[None]:
         lock = _locks.setdefault(sha256, threading.Lock())
     with lock:
         folder.parent.mkdir(parents=True, exist_ok=True)
-        with open(folder.parent / f".{sha256}.lock", "w") as handle:
-            fcntl.flock(handle, fcntl.LOCK_EX)
+        with open(folder.parent / f".{sha256}.lock", "a+") as handle:
+            _lock_file(handle)
             folder.mkdir(exist_ok=True)
             try:
                 yield
             finally:
-                fcntl.flock(handle, fcntl.LOCK_UN)
+                _unlock_file(handle)

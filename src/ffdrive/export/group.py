@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import mimetypes
+import stat
+import tempfile
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -238,9 +240,26 @@ def _text(catalogue: Catalogue, rows: list[FileRow]) -> tuple[str, str | None, l
         if kind_of(main.path) is not None:
             return NOT_READ, "not added to the library yet, so its text is not read", [], []
         return NO_TEXT, "ffdrive reads no text from this kind of file", [], []
-    if not main.path.is_file():
+    if main.state == "compressed":
+        if main.size_bytes > MAX_AS_IS_BYTES:
+            return NO_TEXT, f"a text file larger than {MAX_AS_IS_BYTES // 1_000_000} MB is exported by name only", [], []
+        from ffdrive.extraction.rebuilt import rebuild_copy
+        from ffdrive.reconstruct.reconstruct import RebuildError
+
+        with tempfile.TemporaryDirectory() as tmp:
+            rebuilt = Path(tmp) / main.path.name
+            try:
+                rebuild_copy(catalogue, main.id, rebuilt)
+            except RebuildError as error:
+                return UNREADABLE, f"it cannot be rebuilt from its flag file: {error}", [], []
+            return AS_IS, None, [], _parts(rebuilt.read_text(encoding="utf-8", errors="replace"))
+    try:
+        st = main.path.lstat()
+    except OSError:
         return UNREADABLE, "the file is no longer where the last scan found it", [], []
-    if main.path.stat().st_size > MAX_AS_IS_BYTES:
+    if not stat.S_ISREG(st.st_mode):
+        return UNREADABLE, "the file is no longer a regular file", [], []
+    if st.st_size > MAX_AS_IS_BYTES:
         return NO_TEXT, f"a text file larger than {MAX_AS_IS_BYTES // 1_000_000} MB is exported by name only", [], []
     return AS_IS, None, [], _parts(main.path.read_text(encoding="utf-8", errors="replace"))
 

@@ -246,10 +246,20 @@ def copy_decisions(catalogue: Catalogue, keep: dict[int, bool], by_whom: str, no
             for copy in group.copies:
                 mark = open_marks.get(copy.id)
                 if keep.get(copy.id, True):
-                    if mark is not None and mark.status == "proposed" and mark.action == "delete":
+                    if mark is not None and mark.status == "proposed":
                         marks.set_status(mark.id, "declined", by_whom, {"reason": "kept by the administrator"})
                     continue
                 if mark is not None and mark.status != "proposed":  # approved already: it stays as approved
+                    continue
+                if mark is not None and kept is not None and mark.action == "downgrade":
+                    if mark.keep_file_id != kept.id:
+                        updated = replace(
+                            Proposal(mark.file_id, mark.path, mark.place_name, mark.sha256, mark.size_bytes,
+                                     mark.action, mark.level, mark.target, kept.id, kept.path, mark.why,
+                                     mark.reason, mark.effects, mark.freed_bytes, mark.freed_estimated)
+                        )
+                        mark = marks.change(mark, updated, by_whom, now)
+                    ids.append(mark.id)
                     continue
                 proposal = _copy_proposal(copy, group, "copy" if mark is None else mark.why, keep=kept) if kept \
                     else _all_copies_proposal(copy, group)

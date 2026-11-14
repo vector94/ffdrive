@@ -99,6 +99,15 @@ class _Builder:
         )
 
 
+def _target_under(root: Path, path: str) -> Path:
+    if not path:
+        return root
+    raw = Path(path)
+    if raw.is_absolute() or ".." in raw.parts:
+        raise LookupError(f"path '{path}' lies outside the place's folder")
+    return root / raw
+
+
 def mark_important(catalogue: Catalogue, place: str, path: str, important: bool) -> tuple[int, int]:
     """Mark, or unmark, as important a file of a place, or every file in a folder of it and below (`path` relative to
     the place's folder, "" the whole place). Returns how many files are there and how many changed. Raises
@@ -107,7 +116,8 @@ def mark_important(catalogue: Catalogue, place: str, path: str, important: bool)
     if place not in roots:
         raise UnknownPlaceError(f"no place called '{place}'")
     root = Path(roots[place])
-    there, changed = Inventory(catalogue).set_important_under(place, root / path if path else root, important)
+    target = _target_under(root, path)
+    there, changed = Inventory(catalogue).set_important_under(place, target, important)
     if not there:
         raise LookupError(f"no file in {place} at {path or 'its folder'}")
     return there, changed
@@ -131,7 +141,8 @@ def folder_files(catalogue: Catalogue, place: str, path: str, limit: int, offset
     if place not in roots:
         raise UnknownPlaceError(f"no place called '{place}'")
     root = Path(roots[place])
-    rows, total = inventory.files_in_folder(place, root / path if path else root, PRESENT_STATES, limit, offset)
+    target = _target_under(root, path)
+    rows, total = inventory.files_in_folder(place, target, PRESENT_STATES, limit, offset)
     return [FileLeaf(name=row.path.name, path=row.path.relative_to(root).as_posix(), bytes=row.size_bytes,
                      kind=content_kind(row.path), important=row.important) for row in rows], total
 

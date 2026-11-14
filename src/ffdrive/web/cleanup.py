@@ -70,7 +70,7 @@ class MarkReply(BaseModel):
 
 class ChoiceReply(BaseModel):
     """One thing a proposal can be changed to. Deleting the only copy is never among them (N1.1)."""
-    action: Literal["delete", "downgrade"]
+    action: Literal["delete", "downgrade", "compress"]
     level: Literal["A", "B", "C"] | None
     target: int | None
     what: str
@@ -154,7 +154,7 @@ class NoticeItemReply(BaseModel):
     mark_id: int
     path: str
     place_name: str
-    action: Literal["delete", "downgrade"]
+    action: Literal["delete", "downgrade", "compress"]
     what: str
     effects: str
     keep_path: str | None

@@ -1650,7 +1650,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "delete" | "downgrade";
+            action: "delete" | "downgrade" | "compress";
             /** Current */
             current: boolean;
             /** Effects */
@@ -2100,7 +2100,7 @@ export interface components {
              * Cause
              * @enum {string}
              */
-            cause: "duplicate" | "smaller version" | "kept";
+            cause: "duplicate" | "smaller version" | "compressed" | "kept";
             /** Path */
             path: string;
             /** Place Name */
@@ -2696,7 +2696,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "delete" | "downgrade";
+            action: "delete" | "downgrade" | "compress";
             /** Due At */
             due_at: string | null;
             /** Effects */

@@ -657,7 +657,8 @@
           "action": {
             "enum": [
               "delete",
-              "downgrade"
+              "downgrade",
+              "compress"
             ],
             "title": "Action",
             "type": "string"
@@ -1883,6 +1884,7 @@
             "enum": [
               "duplicate",
               "smaller version",
+              "compressed",
               "kept"
             ],
             "title": "Cause",
@@ -3553,7 +3555,8 @@
           "action": {
             "enum": [
               "delete",
-              "downgrade"
+              "downgrade",
+              "compress"
             ],
             "title": "Action",
             "type": "string"

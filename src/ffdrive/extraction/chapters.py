@@ -93,9 +93,14 @@ def split(path: Path) -> Split:
         else pdf.split_pdf
     try:
         return splitter(path)
-    except (KeyError, IndexError, ValueError, ET.ParseError, zipfile.BadZipFile, zlib.error) as error:
-        # a file whose inside does not hold together, such as a deck naming a slide it lacks or a damaged part
+    except (KeyError, IndexError, ValueError, RuntimeError, ET.ParseError, zipfile.BadZipFile, zlib.error) as error:
+        # a file whose inside does not hold together, such as a deck naming a slide it lacks, an encrypted zip, or a damaged part
         raise CannotSplit(f"its inside does not hold together ({type(error).__name__}: {error})") from None
+
+
+def _clean_title(title: str) -> str:
+    """Keep chapter titles valid UTF-8 without NUL bytes, even when a plain-text file was decoded with surrogateescape."""
+    return title.encode("utf-8", errors="surrogateescape").decode("utf-8", errors="replace").replace("\x00", "")
 
 
 def made(layout: str, titled: list[tuple[str, str]], drafts: list[Draft]) -> Split:
@@ -110,7 +115,7 @@ def made(layout: str, titled: list[tuple[str, str]], drafts: list[Draft]) -> Spl
             continue
         renumber[index] = len(chapters) + 1
         mine = held[index]
-        chapters.append(Chapter(len(chapters) + 1, kind, title, sum(u.size for u in mine),
+        chapters.append(Chapter(len(chapters) + 1, kind, _clean_title(title), sum(u.size for u in mine),
                                 hashlib.sha256("\n".join(u.sha256 for u in mine).encode()).hexdigest()))
     units = [Unit(u.ordinal, renumber[u.chapter], u.kind, u.part, u.start, u.end, u.size, u.packed, u.sha256)
              for u in units]

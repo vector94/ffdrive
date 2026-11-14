@@ -111,8 +111,21 @@ def export_router(catalogue: Callable[[], Iterator[Catalogue]], data_dir: Path, 
     @router.post("/read", response_model=ExportReadReply)
     def read(me: Me, chosen: Choice = Depends(choice), cat: Catalogue = Depends(catalogue)):
         """Add the documents whose text is not read yet to the library, so the next export holds their text."""
+        from ffdrive.extraction.preview import NotExtractable, extracted_file
+
         group = group_of(cat, chosen, me)
-        queued = jobs.add([member.main.path for member in group.documents if member.text == NOT_READ])
+        paths: list[Path] = []
+        for member in group.documents:
+            if member.text != NOT_READ:
+                continue
+            if member.main.state == "compressed":
+                try:
+                    paths.append(extracted_file(cat, member.main, data_dir))
+                except NotExtractable:
+                    continue
+            else:
+                paths.append(member.main.path)
+        queued = jobs.add(paths)
         return {"queued": [job.name for job in queued]}
 
     @router.get("/pack")

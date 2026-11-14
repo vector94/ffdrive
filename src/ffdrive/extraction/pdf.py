@@ -18,7 +18,7 @@ def split_pdf(path: Path) -> Split:
     that uses it. Smaller streams and the objects around them stay in the flag file's skeleton."""
     try:
         pdf = pikepdf.open(path)
-    except pikepdf.PdfError as error:
+    except pikepdf.PikepdfError as error:
         raise CannotSplit(f"it cannot be read as a PDF: {error}") from None
     with pdf:
         pages = list(pdf.pages)
@@ -36,13 +36,23 @@ def split_pdf(path: Path) -> Split:
             for objgen in _streams_of(page.obj):
                 owner.setdefault(objgen, chapter_of_page[n])
         drafts = []
-        for obj in sorted(pdf.objects, key=lambda o: o.objgen):
-            if isinstance(obj, pikepdf.Stream) and obj.objgen != (0, 0):
-                raw = obj.read_raw_bytes()
-                if len(raw) >= MIN_SHARED:
-                    drafts.append(Draft(owner.get(obj.objgen, len(titled) - 1), "stream",
-                                        f"{obj.objgen[0]} {obj.objgen[1]}", None, None, raw))
+        for obj in _streams(pdf):
+            raw = obj.read_raw_bytes()
+            if len(raw) >= MIN_SHARED:
+                drafts.append(Draft(owner.get(obj.objgen, len(titled) - 1), "stream",
+                                    f"{obj.objgen[0]} {obj.objgen[1]}", None, None, raw))
     return made("pdf", titled, drafts)
+
+
+def _streams(pdf: pikepdf.Pdf) -> list[pikepdf.Stream]:
+    """The PDF's content and resource streams, in object order. Its other objects may be a bare number (such as a
+    stream's length) or null, which pikepdf hands back as a plain Python value with no object number; object streams
+    (/ObjStm) and cross-reference streams (/XRef) are structural containers that QPDF rewrites on save."""
+    return sorted(
+        (obj for obj in pdf.objects
+         if isinstance(obj, pikepdf.Stream) and obj.objgen != (0, 0) and obj.get("/Type") not in ("/ObjStm", "/XRef")),
+        key=lambda obj: obj.objgen,
+    )
 
 
 def skeleton(path: Path, shared: set[str]) -> tuple[bytes, list[str]]:
@@ -51,9 +61,7 @@ def skeleton(path: Path, shared: set[str]) -> tuple[bytes, list[str]]:
     in order."""
     taken = []
     with pikepdf.open(path) as pdf:
-        for obj in sorted(pdf.objects, key=lambda o: o.objgen):
-            if not isinstance(obj, pikepdf.Stream) or obj.objgen == (0, 0):
-                continue
+        for obj in _streams(pdf):
             raw = obj.read_raw_bytes()
             sha = hashlib.sha256(raw).hexdigest()
             if len(raw) < MIN_SHARED or sha not in shared:

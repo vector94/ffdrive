@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import stat
 import tempfile
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
@@ -52,9 +53,13 @@ def extracted_file(catalogue: Catalogue, row: FileRow, data_dir: Path) -> Path:
     if row.state == "unreadable" and row.content_id is None:  # its bytes could not be read at the last scan
         raise NotExtractable(f"ffdrive could not read it at the last scan ({row.note}): scan its place again")
     try:
-        st = row.path.stat()
+        st = row.path.lstat()
     except FileNotFoundError:
         raise NotExtractable(f"it is no longer there: {row.path}") from None
+    except OSError as error:
+        raise NotExtractable(f"ffdrive cannot read it ({error}): scan its place again") from None
+    if not stat.S_ISREG(st.st_mode):
+        raise NotExtractable("it is no longer a regular file: scan its place again")
     if (st.st_size, datetime.fromtimestamp(st.st_mtime, UTC)) != (row.size_bytes, row.modified_at):
         raise NotExtractable("it changed since the last scan: scan its place again")
     return row.path
