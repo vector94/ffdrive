@@ -1907,7 +1907,7 @@ export interface components {
             /** Place */
             place: string;
             /** Reached By */
-            reached_by: ("same_content" | "version_of" | "shares_slides" | "mentions" | "part_of") | null;
+            reached_by: ("same_content" | "version_of" | "shares_slides" | "mentions" | "part_of" | "same_topic") | null;
             /** Reached From */
             reached_from: string | null;
             /** Step */
@@ -1950,7 +1950,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "same_content" | "version_of" | "shares_slides" | "mentions" | "part_of";
+            kind: "same_content" | "version_of" | "shares_slides" | "mentions" | "part_of" | "same_topic";
             /** Strength */
             strength: number;
             /** To Doc */
@@ -4650,7 +4650,7 @@ export interface operations {
             query?: {
                 seed?: number[];
                 steps?: number;
-                kind?: ("same_content" | "version_of" | "shares_slides" | "mentions" | "part_of")[];
+                kind?: ("same_content" | "version_of" | "shares_slides" | "mentions" | "part_of" | "same_topic")[];
                 min_strength?: number;
                 newest_only?: boolean;
             };
@@ -4685,7 +4685,7 @@ export interface operations {
             query?: {
                 seed?: number[];
                 steps?: number;
-                kind?: ("same_content" | "version_of" | "shares_slides" | "mentions" | "part_of")[];
+                kind?: ("same_content" | "version_of" | "shares_slides" | "mentions" | "part_of" | "same_topic")[];
                 min_strength?: number;
                 newest_only?: boolean;
             };
@@ -4720,7 +4720,7 @@ export interface operations {
             query?: {
                 seed?: number[];
                 steps?: number;
-                kind?: ("same_content" | "version_of" | "shares_slides" | "mentions" | "part_of")[];
+                kind?: ("same_content" | "version_of" | "shares_slides" | "mentions" | "part_of" | "same_topic")[];
                 min_strength?: number;
                 newest_only?: boolean;
             };

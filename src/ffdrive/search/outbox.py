@@ -45,6 +45,9 @@ def queue_contents(catalogue: Catalogue, content_ids: Iterable[int]) -> int:
     if not ids:
         return 0
     remember_places(catalogue, ids)
+    from ffdrive.kg.service import reconcile_graph
+
+    reconcile_graph(catalogue)
     return catalogue.connection.execute(
         "INSERT INTO outbox (op, piece_id) SELECT 'upsert_piece', id FROM pieces WHERE content_id = ANY(%s) "
         "ORDER BY id", (ids,)).rowcount

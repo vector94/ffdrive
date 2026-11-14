@@ -26,7 +26,7 @@ from pathlib import Path
 # Today's engine of each family. A name is a folder under src/ffdrive/engines/<family>/.
 DEFAULT_ENGINES = {"speech": "faster_whisper", "video": "mint", "ocr": "tesseract", "converter": "libreoffice",
                    "embeddings": "embeddinggemma", "answers": "ollama", "search_index": "opensearch",
-                   "shrink": "standard"}
+                   "shrink": "standard", "extractor": "ollama"}
 SETTINGS_FILE = "ffdrive.toml"
 # Engines' old names, which a file saved before they were renamed may still use: family -> old name -> codename.
 ENGINE_ALIASES = {"video": {"stretches": "mint", "sections": "ginger", "shotdecider": "pepper", "agentic": "saffron"}}

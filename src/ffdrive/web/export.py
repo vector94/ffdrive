@@ -22,7 +22,7 @@ from ffdrive.web.jobs import JobQueue
 from ffdrive.web.schemas import ContentKind
 
 Me = Annotated[str, Depends(account_name)]  # who the export is made for, as its plan and pack name them
-RelationKind = Literal["same_content", "version_of", "shares_slides", "mentions", "part_of"]
+RelationKind = Literal["same_content", "version_of", "shares_slides", "mentions", "part_of", "same_topic"]
 TextState = Literal["read", "as is", "not read", "no text", "cannot be read"]
 
 

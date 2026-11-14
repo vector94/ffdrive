@@ -18,6 +18,7 @@ export const RELATIONS: Record<string, { label: string; dash: string }> = {
   shares_slides: { label: "Shares slides", dash: "6 4" },
   mentions: { label: "Mentions", dash: "10 4 2 4" },
   part_of: { label: "Part of", dash: "2 4" },
+  same_topic: { label: "Same topic", dash: "4 3" },
 };
 
 export const kindLabel = (kind: string) => KINDS.find((k) => k.kind === kind)?.label ?? "Other";
