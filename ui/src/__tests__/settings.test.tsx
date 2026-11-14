@@ -12,6 +12,9 @@ const SETTINGS = {
     protected_places: [],
     important_globs: ["*contract*"],
     auto_approve_subclips: true,
+    precise_after_days: 365,
+    precise_min_share: 0.25,
+    rebuilt_max_bytes: 2_000_000_000,
     changed_by: null,
     changed_at: null,
   },
@@ -83,6 +86,10 @@ test("settings previews rule impact, saves rules, unlocks important files, and u
   const rulesSection = (await screen.findByRole("heading", { name: "Clean-up & importance rules" })).closest("section")!;
   expect(within(rulesSection).getByRole("checkbox", { name: "Auto-approve verified video sub-clips" })).toBeChecked();
   await user.click(within(rulesSection).getByRole("checkbox", { name: "Protect HR Vault" }));
+  const share = within(rulesSection).getByLabelText("At least this much of it repeats (%)");
+  expect(share).toHaveValue(25);
+  await user.clear(share);
+  await user.type(share, "40");
   await user.click(within(rulesSection).getByRole("button", { name: "Preview impact" }));
   expect(
     await within(rulesSection).findByText("Preview: would propose 6 files (freeing 1.8 GB) and protect 3 files (950.0 MB)."),
@@ -93,7 +100,9 @@ test("settings previews rule impact, saves rules, unlocks important files, and u
     expect(within(rulesSection).getByText("Clean-up rules saved and proposals refreshed.")).toBeInTheDocument(),
   );
   const putRules = fetch.mock.calls.find(([input, init]) => String(input).endsWith("/api/settings/rules") && init?.method === "PUT");
-  expect(JSON.parse(String(putRules?.[1]?.body)).protected_places).toEqual(["HR Vault"]);
+  expect(JSON.parse(String(putRules?.[1]?.body))).toMatchObject({
+    protected_places: ["HR Vault"], precise_after_days: 365, precise_min_share: 0.4, rebuilt_max_bytes: 2_000_000_000,
+  });
 
   const importantSection = screen.getByRole("heading", { name: "Files locked as important" }).closest("section")!;
   expect(within(importantSection).getByText(/Signed contract/)).toBeInTheDocument();

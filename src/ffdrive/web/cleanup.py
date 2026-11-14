@@ -142,6 +142,10 @@ class ApproveRequest(MarkIds):
     copies: list[CopyDecision] = []  # every copy of the duplicate groups shown, and whether it is kept
 
 
+class ApproveAndRunRequest(MarkIds):
+    copies: list[CopyDecision] = []  # as for approving: applied, then carried out with the rest at once
+
+
 class DeclineRequest(MarkIds):
     ask_again_days: int | None = Field(None, ge=1, le=3650)
 
@@ -435,9 +439,14 @@ def cleanup_router(catalogue: Callable[[], Iterator[Catalogue]], data_dir: Path,
         return changed(lambda c, ids: approve(c, ids, me, now, due), [*request.ids, *copies], cat)
 
     @router.post("/approve-and-run", response_model=list[MarkReply])
-    def approve_and_run(request: MarkIds, me: Me, cat: Catalogue = Depends(catalogue)):
+    def approve_and_run(request: ApproveAndRunRequest, me: Me, cat: Catalogue = Depends(catalogue)):
         now = datetime.now(UTC)
-        changed(lambda c, ids: approve(c, ids, me, now, now), request.ids, cat)
+        try:
+            copies = copy_decisions(cat, {c.file_id: c.keep for c in request.copies}, me, now) \
+                if request.copies else []
+        except MarkRefused as refused:
+            raise HTTPException(409, refused.reason) from None
+        changed(lambda c, ids: approve(c, ids, me, now, now), [*request.ids, *copies], cat)
         try:
             return [_reply(mark) for mark in run_due(cat, data_dir, now, me, shrink=shrink)]
         except CleanupRefused as refused:

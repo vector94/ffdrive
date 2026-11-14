@@ -185,7 +185,7 @@ test("an admin's menu has every view, Ask after Search, Users and then Settings 
   render(<App />);
   const menu = await screen.findByRole("navigation", { name: "Views" });
   expect(within(menu).getAllByRole("link").map((link) => link.textContent))
-    .toEqual(["Library", "Search", "Ask", "Storage", "Clean-up", "Users", "Settings"]);
+    .toEqual(["Library", "Search", "Ask", "Storage", "Clean-up", "Export", "Users", "Settings"]);
   expect(within(menu).getByRole("link", { name: "Ask" })).toHaveAttribute("href", "#/ask");
   expect(within(menu).getByRole("link", { name: "Users" })).toHaveAttribute("href", "#/users");
   expect(within(menu).getByRole("link", { name: "Settings" })).toHaveAttribute("href", "#/settings");

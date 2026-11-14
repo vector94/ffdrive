@@ -5,11 +5,13 @@ import { announceChange } from "../lib/changes";
 import { usePolling } from "../lib/usePolling";
 import { DuplicateGroups } from "./storage/DuplicateGroups";
 import { FolderMap } from "./storage/FolderMap";
+import { ImportantFiles } from "./storage/ImportantFiles";
 import { PlacesTable } from "./storage/PlacesTable";
 import { SavingsPanel } from "./storage/SavingsPanel";
 import { LastScan, ScanForm } from "./storage/ScanForm";
 
-/** The scanned places: scan one, explore its folders, see the identical files across places, and what clean-up saves. */
+/** The scanned places: scan one, explore its folders and mark what is important, see the files marked important and
+ * the identical files across places, and what clean-up saves. */
 export function StorageView() {
   const places = usePolling((signal) => getJson<PlaceTotals[]>("/api/places", { signal }).then((r) => r.data), 0, false);
   const trees = usePolling((signal) => getJson<PlaceTreeReply[]>("/api/tree", { signal }).then((r) => r.data), 0, false);
@@ -43,8 +45,12 @@ export function StorageView() {
       <Notice title="Scanning only reads files. Nothing is moved or deleted." />
       <ScanForm onScanned={afterScan} />
       {scanned && <LastScan reply={scanned} flagged={flagged} />}
-      <FolderMap trees={trees.data} error={trees.error} preferredPlace={scanned?.place_name} />
+      <FolderMap trees={trees.data} error={trees.error} preferredPlace={scanned?.place_name} onMarked={() => {
+        trees.reload();
+        announceChange(); // the important files and the clean-up proposals follow
+      }} />
       <PlacesTable places={places.data} error={places.error} onForgotten={afterForget} />
+      <ImportantFiles roots={roots} />
       <DuplicateGroups key={scans} roots={roots} />
       <SavingsPanel savings={savings.data} error={savings.error} />
     </div>

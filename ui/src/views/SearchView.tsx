@@ -12,6 +12,7 @@ import { count, size } from "../lib/format";
 import { INPUT, SECONDARY } from "../lib/styles";
 import { usePolling } from "../lib/usePolling";
 import { AnswerCard } from "./search/AnswerCard";
+import { FilePreview } from "./search/FilePreview";
 import { HowFound } from "./search/HowFound";
 import { PassageList } from "./search/PassageList";
 import { kindLabel, RelationGraph } from "./search/RelationGraph";
@@ -303,7 +304,10 @@ export function SearchView({ q, health, admin = true }: { q: string | null; heal
                   ))}
                 </ol>
               </nav>
-              <RelationGraph graph={graph} trail={trail.slice(0, -1).map((step) => step.id)} onPick={pickNode} />
+              <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]">
+                <RelationGraph graph={graph} trail={trail.slice(0, -1).map((step) => step.id)} onPick={pickNode} />
+                <FilePreview fileId={graph.focus} />
+              </div>
             </Section>
           )}
         </div>

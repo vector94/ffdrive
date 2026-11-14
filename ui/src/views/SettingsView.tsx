@@ -73,6 +73,9 @@ function RulesSection({ rules, places }: { rules: RulesReply; places: PlaceAcces
   const [globs, setGlobs] = useState(rules.important_globs.join(", "));
   const [protectedPlaces, setProtectedPlaces] = useState<Set<string>>(new Set(rules.protected_places));
   const [autoApproveSubclips, setAutoApproveSubclips] = useState(rules.auto_approve_subclips ?? true);
+  const [afterDays, setAfterDays] = useState(String(rules.precise_after_days));
+  const [minShare, setMinShare] = useState(String(Math.round(rules.precise_min_share * 100)));
+  const [rebuiltGb, setRebuiltGb] = useState(String(rules.rebuilt_max_bytes / 1e9));
   const [preview, setPreview] = useState<RulesPreviewReply | null>(null);
   const [said, setSaid] = useState<Said>(null);
   const [busy, setBusy] = useState(false);
@@ -84,6 +87,9 @@ function RulesSection({ rules, places }: { rules: RulesReply; places: PlaceAcces
       protected_places: Array.from(protectedPlaces),
       important_globs: globs.split(",").map((g) => g.trim()).filter(Boolean),
       auto_approve_subclips: autoApproveSubclips,
+      precise_after_days: Number(afterDays),
+      precise_min_share: Number(minShare) / 100,
+      rebuilt_max_bytes: Math.round(Number(rebuiltGb) * 1e9),
     };
   }
 
@@ -191,6 +197,31 @@ function RulesSection({ rules, places }: { rules: RulesReply; places: PlaceAcces
             resolution/audio parity, verified parent slide &amp; speech extraction, and reversible bin pointer).
           </span>
         </label>
+
+        <fieldset className="grid gap-2 text-sm" aria-describedby={`${ids}-precise`}>
+          <legend className="mb-1 font-medium">Precise compression</legend>
+          <p id={`${ids}-precise`} className="text-muted">
+            The last resort for old text and slide files whose importance is below the cutoff. What repeats in other
+            files of the same place is kept once, and the file is rebuilt whenever someone opens it.
+          </p>
+          <div className="flex flex-wrap gap-4">
+            <label htmlFor={`${ids}-after`} className="grid gap-1">
+              Not saved for at least (days)
+              <input id={`${ids}-after`} type="number" min={1} step={1} required value={afterDays}
+                onChange={(e) => setAfterDays(e.target.value)} className={`${FIELD} w-36 tabular-nums`} />
+            </label>
+            <label htmlFor={`${ids}-share`} className="grid gap-1">
+              At least this much of it repeats (%)
+              <input id={`${ids}-share`} type="number" min={1} max={100} step={1} required value={minShare}
+                onChange={(e) => setMinShare(e.target.value)} className={`${FIELD} w-36 tabular-nums`} />
+            </label>
+            <label htmlFor={`${ids}-rebuilt`} className="grid gap-1">
+              Copies rebuilt for opening may take (GB)
+              <input id={`${ids}-rebuilt`} type="number" min={0.1} step={0.1} required value={rebuiltGb}
+                onChange={(e) => setRebuiltGb(e.target.value)} className={`${FIELD} w-36 tabular-nums`} />
+            </label>
+          </div>
+        </fieldset>
 
         {scannable.length > 0 && (
           <fieldset className="grid gap-2 text-sm">

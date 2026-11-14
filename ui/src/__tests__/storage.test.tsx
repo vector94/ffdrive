@@ -18,6 +18,7 @@ function storage(replies: Record<string, Reply> = {}): Route {
     "/api/duplicates": { body: [], total: 0 },
     "/api/subclips": { body: [], total: 0 },
     "/api/near-duplicates": { body: [], total: 0 },
+    "/api/cleanup/important": { body: [] },
     "/api/savings": { body: NOTHING_SCANNED },
   };
   return (url) => replies[url.pathname] ?? base[url.pathname];
@@ -202,6 +203,55 @@ test("space freed by clean-up says how much still waits in the bin and how much 
   expect(screen.getByText(exactly("No proposals are open."))).toBeInTheDocument();
 });
 
+test("space freed by precise compression is counted as freed and said on a line of its own", async () => {
+  serve(storage({
+    "/api/savings": {
+      body: {
+        before_bytes: 700, after_bytes: 400, saved_bytes: 300, saved_share: 0.43,
+        by_cause: { duplicates: 0, "smaller versions": 0, "precise compression": 200 }, own_data_bytes: 20,
+        bin_bytes: 100, cleaned_in_bin_freed_bytes: 100, purged_bytes: 0,
+        freed_bytes: 300, would_free_bytes: 0, would_free_estimated: false, open_proposals: 0,
+      },
+    },
+  }));
+  render(<StorageView />);
+  expect(await screen.findByText(exactly("Clean-up has freed 300.0 B from the scanned places: 100.0 B of it waits in "
+    + "the bin, where it can still be restored."))).toBeInTheDocument();
+  expect(screen.getByText(exactly("200.0 B of it is precise compression: repeated chapters of old files kept once, "
+    + "the files rebuilt when opened."))).toBeInTheDocument();
+});
+
+const important = (n: number, extra: object = {}) => ({
+  file_id: n, path: `/shares/team/Legal/Contract ${n}.pdf`, place_name: "Team site", size_bytes: 1_200_000,
+  owner: "anna", important: true, important_note: null, ...extra,
+});
+
+test("the files marked important show, and the administrator can unmark one", async () => {
+  let marked = [important(1), important(2, { important_note: "Signed contract" })];
+  const fetch = serve((url, init) => {
+    if (url.pathname === "/api/places") return { body: [TEAM] };
+    if (url.pathname === "/api/cleanup/important" && init?.method === "POST") {
+      const [gone] = marked;
+      marked = marked.slice(1);
+      return { body: { ...gone, important: false } };
+    }
+    if (url.pathname === "/api/cleanup/important") return { body: marked };
+    return storage()(url, init);
+  });
+  const user = userEvent.setup();
+  render(<StorageView />);
+  const card = (await screen.findByText("Contract 1.pdf")).closest("li")!;
+  expect(within(card).getByText("Legal/Contract 1.pdf")).toBeInTheDocument();
+  expect(within(card).getByText("1.2 MB · owner anna")).toBeInTheDocument();
+  expect(screen.getByText("1.2 MB · owner anna · Signed contract")).toBeInTheDocument();
+  expect(screen.getByText("2 files")).toBeInTheDocument();
+  await user.click(within(card).getByRole("button", { name: "Unmark Contract 1.pdf as important" }));
+  expect(await screen.findByText("Contract 1.pdf is no longer marked important.")).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByText("Contract 1.pdf")).not.toBeInTheDocument());
+  const sent = fetch.mock.calls.find(([input, init]) => String(input) === "/api/cleanup/important" && init?.method === "POST");
+  expect(JSON.parse(String(sent?.[1]?.body))).toEqual({ path: "/shares/team/Legal/Contract 1.pdf", important: false });
+});
+
 test("the places table says which folder each place is", async () => {
   serve(storage({ "/api/places": { body: [TEAM] } }));
   render(<StorageView />);
@@ -260,6 +310,7 @@ const SAMPLE_TREES = [
       path: "",
       bytes: 3_400_000_000,
       files: 4,
+      important_files: 1,
       by_kind: { recording: 3_000_000_000, pdf: 400_000_000 },
       folders: [
         {
@@ -267,6 +318,7 @@ const SAMPLE_TREES = [
           path: "Recordings",
           bytes: 3_000_000_000,
           files: 2,
+          important_files: 0,
           by_kind: { recording: 3_000_000_000 },
           folders: [
             {
@@ -274,14 +326,17 @@ const SAMPLE_TREES = [
               path: "Recordings/Q3",
               bytes: 2_000_000_000,
               files: 1,
+              important_files: 0,
               by_kind: { recording: 2_000_000_000 },
               folders: [],
-              items: [{ name: "Townhall.mp4", path: "Recordings/Q3/Townhall.mp4", bytes: 2_000_000_000, kind: "recording" }],
+              items: [{ name: "Townhall.mp4", path: "Recordings/Q3/Townhall.mp4", bytes: 2_000_000_000, kind: "recording",
+                important: false }],
               smaller_files: 0,
               smaller_bytes: 0,
             },
           ],
-          items: [{ name: "Kick off.mp4", path: "Recordings/Kick off.mp4", bytes: 1_000_000_000, kind: "recording" }],
+          items: [{ name: "Kick off.mp4", path: "Recordings/Kick off.mp4", bytes: 1_000_000_000, kind: "recording",
+            important: false }],
           smaller_files: 0,
           smaller_bytes: 0,
         },
@@ -290,14 +345,16 @@ const SAMPLE_TREES = [
           path: "Docs",
           bytes: 300_000_000,
           files: 1,
+          important_files: 0,
           by_kind: { pdf: 300_000_000 },
           folders: [],
-          items: [{ name: "Architecture.pdf", path: "Docs/Architecture.pdf", bytes: 300_000_000, kind: "pdf" }],
+          items: [{ name: "Architecture.pdf", path: "Docs/Architecture.pdf", bytes: 300_000_000, kind: "pdf",
+            important: false }],
           smaller_files: 0,
           smaller_bytes: 0,
         },
       ],
-      items: [{ name: "Overview.pdf", path: "Overview.pdf", bytes: 100_000_000, kind: "pdf" }],
+      items: [{ name: "Overview.pdf", path: "Overview.pdf", bytes: 100_000_000, kind: "pdf", important: true }],
       smaller_files: 0,
       smaller_bytes: 0,
     },
@@ -341,6 +398,33 @@ test("space map renders sunburst and sorted folder breakdown with drill-down and
 
   // Storage map stays free of clean-up action buttons
   expect(within(map).queryByRole("button", { name: /delete|downgrade|clean/i })).toBeNull();
+});
+
+test("on the space map the administrator marks a folder or a file important, or unmarks it", async () => {
+  const fetch = serve((url, init) => {
+    if (url.pathname === "/api/important" && init?.method === "PUT") {
+      const sent = JSON.parse(String(init.body));
+      return { body: { files: sent.path === "Recordings" ? 2 : 1, changed: 1 } };
+    }
+    return storage({ "/api/places": { body: [TEAM] }, "/api/tree": { body: SAMPLE_TREES } })(url, init);
+  });
+  const user = userEvent.setup();
+  render(<StorageView />);
+  const map = await screen.findByRole("region", { name: "Space map" });
+  const list = within(map).getByRole("list", { name: "Folders and files in current view" });
+  expect(within(list).getByText("PDF · Important")).toBeInTheDocument();
+
+  await user.click(within(list).getByRole("button", { name: "Mark Recordings and everything in it as important" }));
+  expect(await within(map).findByText("2 files in Recordings marked important.")).toBeInTheDocument();
+  await user.click(within(list).getByRole("button", { name: "Unmark Overview.pdf as important" }));
+  expect(await within(map).findByText("Overview.pdf no longer marked important.")).toBeInTheDocument();
+  // the folder in view has its own button, for every file in it
+  expect(within(map).getByRole("button", { name: "Mark Team site and everything in it as important" }))
+    .toBeInTheDocument();
+
+  const sent = fetch.mock.calls.filter(([, init]) => init?.method === "PUT").map(([, init]) => JSON.parse(String(init!.body)));
+  expect(sent).toEqual([{ place: "Team site", path: "Recordings", important: true },
+    { place: "Team site", path: "Overview.pdf", important: false }]);
 });
 
 test("the folder list loads the smaller files the map grouped, largest first", async () => {

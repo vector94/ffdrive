@@ -44,7 +44,7 @@ test("the menu shows only the views that work", async () => {
   render(<App />);
   const menu = await screen.findByRole("navigation", { name: "Views" });
   expect(within(menu).getAllByRole("link").map((link) => link.textContent))
-    .toEqual(["Library", "Search", "Ask", "Storage", "Clean-up", "Users", "Settings"]);
+    .toEqual(["Library", "Search", "Ask", "Storage", "Clean-up", "Export", "Users", "Settings"]);
 });
 
 test("a stopped database is explained, with the command", async () => {

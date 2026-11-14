@@ -303,6 +303,16 @@ def test_the_admin_keeps_several_copies_or_deletes_every_one_when_approving(db, 
             ("all_copies", None, "approved")] * 2  # the admin's own decision: every copy goes
 
 
+def test_approving_and_carrying_out_at_once_applies_the_choices_on_the_copies(db, folders, tmp_path):
+    with app(tmp_path) as client:
+        scanned(client, folders)
+        [group] = client.get("/api/cleanup/proposals").json()["duplicates"]
+        [copy] = group["copies"]
+        choices = [{"file_id": group["keep_file_id"], "keep": False}, {"file_id": copy["file_id"], "keep": True}]
+        [done] = client.post("/api/cleanup/approve-and-run", json={"ids": [], "copies": choices}).json()
+        assert (done["path"], done["status"]) == (group["keep_path"], "done")  # the copy kept, the other one gone
+
+
 def test_a_folder_or_a_file_on_the_space_map_is_marked_important_and_unmarked(db, folders, tmp_path):
     with app(tmp_path) as client:
         scanned(client, folders)
