@@ -1,5 +1,5 @@
 @startuml recording-pipeline-step3c-consolidate
-' ffdrive: step 3c causal post-OCR stage ordering and consolidation
+' ffdrive: ginger step 3c causal post-OCR stage ordering, consolidation, cards & cross-modal attention
 skinparam dpi 150
 skinparam shadowing false
 skinparam defaultFontName Arial
@@ -14,7 +14,7 @@ skinparam PartitionBackgroundColor #FFFFFF
 skinparam NoteBackgroundColor #FFFFFF
 skinparam NoteBorderColor #8497B0
 
-title Step 3c in detail: causal post-OCR ordering, build consolidation & cards
+title Ginger Step 3c in detail: causal post-OCR consolidation, cards & cross-modal attention
 
 start
 :**Raw InternalSpan list** from Step 3b;
@@ -46,17 +46,24 @@ partition "3. Slide span consolidation (builds.py: consolidate_spans)" {
     erased, and **>= 12%** (**>= 10x** erased) new visual strokes added;
 }
 
-partition "4. Camera-talk unification" {
+partition "4. Camera-talk unification & broadcast overlay cards (detectors.py)" {
   :In camera-dominated talks (**camera >= 20%**, **<= 2** slides),
-  reclassify **< 3**-word **motion_demo** spans to **camera_people**;
-  :Merge adjacent **camera_people** spans (**<= 0.6 s** gap);
-}
-
-partition "5. Broadcast overlay card extraction (detectors.py)" {
+  reclassify **< 3**-word **motion_demo** spans to **camera_people**
+  and merge adjacent **camera_people** spans (**<= 0.6 s** gap);
   :**extract_camera_overlay_cards**
   scan **camera_people** runs (**>= 4.0 s**) at 2 fps with stationary Sobel
   text-box morphology; split stable lower-third / KPI title cards (**>= 2** words)
   into **slide** spans while keeping bare camera segments as **speaker**;
+}
+
+partition "5. Cross-modal speech-to-screen attention (attention.py, when use_attention = true)" {
+  :**1. Foote / subspace temporal self-attention** over 2 fps layout keys
+  catches slow cross-dissolves & coherent slide cutaways without shifting hard cuts;
+  :**2. Dustbin & differential speech-to-screen cross-attention**
+  Corpus-IDF alignment with null-sink logit rescues brief spoken-grounded slides
+  (e.g. "on this chart") without forced-choice hallucinations;
+  :**3. Multi-head non-local span self-attention** (Spatial, Chromatic, Lexical)
+  carries completed slide builds across speaker or demo cutaways;
 }
 
 partition "6. Finalized motion_share & streaming output (engine.py)" {

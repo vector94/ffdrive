@@ -45,7 +45,7 @@ from ffdrive.storage.relations import run_relations
 from ffdrive.processing.subclips import SubclipRecord, list_subclips, refresh_subclips
 from ffdrive.storage.inventory import Inventory, PlaceRefused, ScanRunningError, UnknownPlaceError
 from ffdrive.core.kinds import PAGED_KINDS, content_kind, kind_of
-from ffdrive.processing.library import (deck_document, delete_results, diff_reply, item_row, list_items, slide_picture,
+from ffdrive.processing.library import (choose_items, deck_document, delete_results, diff_reply, item_row, list_items, slide_picture,
                              recording_document, version_info)
 from ffdrive.core.models import PRESENT_STATES, DuplicateGroup, FileRow, PlaceKind, SavingsReport, ScanReport, SourceRecord
 from ffdrive.processing.package import AUDIO, find_package
@@ -317,12 +317,20 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
 
     @app.get("/api/items", response_model=list[LibraryItem])
     def library(response: Response, limit: int | None = Query(None, ge=1), offset: int = Query(0, ge=0),
+                q: str = Query("", max_length=200),
+                kind: Literal["recording", "pdf", "pptx", "document", "image"] | None = None,
+                place: str | None = Query(None, max_length=500),
+                sort: Literal["newest", "name", "kind", "length", "before", "after", "saved"] = "newest",
+                order: Literal["asc", "desc"] = "asc",
                 cat: Catalogue = Depends(catalogue)):
+        """The library, newest first unless `sort` names a column to sort by, `order` ascending or descending,
+        narrowed to the files whose name holds every word of `q`, of `kind` and in `place`; filtered and sorted
+        before it is paged, so a page is of the whole list."""
         rows = list_items(cat, out_dir)
         if enforce_library_access:
             allowed_ids = _allowed_contents(cat)
             rows = [item for item in rows if item["id"] in allowed_ids]
-        return _page(rows, response, limit, offset)
+        return _page(choose_items(rows, q=q, kind=kind, place=place, sort=sort, order=order), response, limit, offset)
 
     @app.get("/api/items/{item_id}", response_model=Document)
     def document(item_id: int, cat: Catalogue = Depends(catalogue)):

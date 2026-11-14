@@ -21,7 +21,8 @@ export function usePages<T>(path: string, size: number, keyOf: (row: T) => strin
     inFlight.current = call;
     setBusy(true);
     try {
-      const page = await getJson<T[]>(`${path}?limit=${limit}&offset=${offset}`, { signal: call.signal });
+      const page = await getJson<T[]>(`${path}${path.includes("?") ? "&" : "?"}limit=${limit}&offset=${offset}`,
+        { signal: call.signal }); // a path may carry its own choices, such as a filter
       setRows((before) => {
         if (offset === 0) return page.data;
         const seen = new Set(before.map(keys.current));
