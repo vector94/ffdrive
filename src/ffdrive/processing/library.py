@@ -72,7 +72,11 @@ def choose_items(rows: list[dict], *, q: str = "", kind: str | None = None, plac
     if key is None:
         return chosen
     known = [row for row in chosen if key(row) is not None]
-    known.sort(key=key, reverse=order == "desc")  # stable either way: ties stay newest first
+    if sort == "length":  # recordings first either way, by time; then the paged files by pages, in the same direction
+        sign = -1 if order == "desc" else 1
+        known.sort(key=lambda row: (key(row)[0], sign * key(row)[1]))
+    else:
+        known.sort(key=key, reverse=order == "desc")  # stable either way: ties stay newest first
     return known + [row for row in chosen if key(row) is None]
 
 

@@ -227,7 +227,7 @@ def test_the_library_is_filtered_by_words_in_the_name_type_and_place():
     ("saved", "asc", [3, 4, 2, 1]),  # 10% then 90% saved; none saved yet last
     ("saved", "desc", [4, 3, 2, 1]),
     ("length", "asc", [4, 3, 1, 2]),  # recordings by time, then the paged by pages; one with no length last
-    ("length", "desc", [1, 3, 4, 2]),
+    ("length", "desc", [4, 1, 3, 2]),  # recordings first either way: longest, then the most pages
 ])
 def test_the_library_is_sorted_by_a_column_either_way(sort, order, expected):
     assert ids(choose_items(ROWS, sort=sort, order=order)) == expected
