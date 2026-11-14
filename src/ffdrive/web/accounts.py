@@ -40,6 +40,8 @@ OPEN_TO_USERS = frozenset({
     ("GET", "/api/items"),
     ("GET", "/api/items/{item_id}"),
     ("GET", "/api/items/{item_id}/audio"),
+    ("GET", "/api/items/{item_id}/reconstruct.mp4"),
+    ("GET", "/api/items/{item_id}/slides"),
     ("GET", "/api/items/{item_id}/related"),
     ("GET", "/api/items/{item_id}/diff/{other_id}"),
     ("POST", "/api/search"),

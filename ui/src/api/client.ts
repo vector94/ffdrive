@@ -56,7 +56,6 @@ export type NewUserBody = Shapes["NewUserBody"];
 export type PasswordBody = Shapes["PasswordBody"];
 export type VideoEngineChoice = Shapes["VideoEngineChoice"];
 export type GingerOptions = Shapes["GingerOptions"];
-export type PepperOptions = Shapes["PepperOptions"];
 export type SaffronOptions = Shapes["SaffronOptions"];
 export type VideoSettingsReply = Shapes["VideoSettingsReply"];
 export type VideoSettingsBody = Shapes["VideoSettingsBody"];

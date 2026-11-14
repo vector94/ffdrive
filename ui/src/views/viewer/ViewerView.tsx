@@ -1,4 +1,4 @@
-import { Activity, ArrowLeft, ScanText } from "lucide-react";
+import { Activity, ArrowLeft, Film, Presentation, ScanText } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ApiError, getJson, type Document, type LogEntry, type PdfDocument, type RecordingDocument } from "../../api/client";
 import { Failure } from "../../components/Failure";
@@ -88,6 +88,43 @@ function Header({ doc }: { doc: Document }) {
         )}
         {item.kind === "recording" && item.has_audio && <span>Speech kept as sound</span>}
       </p>
+      {item.kind === "recording" && (
+        <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
+          <a
+            href={`/api/items/${doc.id}/reconstruct.mp4`}
+            download
+            className="inline-flex items-center gap-1.5 rounded-md border border-line bg-surface px-2.5 py-1 font-medium text-ink hover:border-cobalt hover:text-cobalt"
+          >
+            <Film aria-hidden="true" className="size-3.5" />
+            Reconstruct .mp4
+          </a>
+          <a
+            href={`/api/items/${doc.id}/reconstruct.mp4?metadata_only=true`}
+            download
+            className="inline-flex items-center gap-1.5 rounded-md border border-line bg-surface px-2.5 py-1 text-muted hover:border-cobalt hover:text-cobalt"
+            title="Synthesize a playable 720p video strictly from text and timing metadata, ignoring any saved slides or audio"
+          >
+            Metadata-only .mp4
+          </a>
+          <a
+            href={`/api/items/${doc.id}/slides?format=pptx`}
+            download
+            className="inline-flex items-center gap-1.5 rounded-md border border-line bg-surface px-2.5 py-1 font-medium text-ink hover:border-cobalt hover:text-cobalt"
+            title="Smart Slide Creator: generate an editable widescreen PowerPoint deck with key takeaways and speaker notes"
+          >
+            <Presentation aria-hidden="true" className="size-3.5" />
+            Smart .pptx deck
+          </a>
+          <a
+            href={`/api/items/${doc.id}/slides?format=pdf`}
+            download
+            className="inline-flex items-center gap-1.5 rounded-md border border-line bg-surface px-2.5 py-1 text-muted hover:border-cobalt hover:text-cobalt"
+            title="Smart Slide Creator: generate a clean PDF presentation deck from this recording"
+          >
+            Smart .pdf deck
+          </a>
+        </div>
+      )}
       {item.kind === "pptx" && item.drawn_from_text && (
         <p className="mt-3 flex max-w-3xl items-start gap-2 rounded-md border border-warn/40 bg-surface px-3 py-2 text-sm">
           <ScanText aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warn" />

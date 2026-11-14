@@ -816,10 +816,9 @@ def test_video_settings_get_and_put_persist_to_toml_and_reload_job_queue(samples
     from ffdrive.engines.video.interface import Shown, VideoCapture
 
     expected_engines = [
-        {"name": "mint", "role": "Fast, lightweight still-frame baseline"},
-        {"name": "ginger", "role": "Multi-layout, PiP and overlay-aware CV"},
-        {"name": "pepper", "role": "Speech + CV + LLM chapter planner and shot filter"},
-        {"name": "saffron", "role": "Autonomous agentic video curator"},
+        {"name": "mint", "role": "Super-light and fast — for clean, single-layout slide talks"},
+        {"name": "ginger", "role": "Most versatile — handles Teams layouts, overlays, demos and spoken cues"},
+        {"name": "saffron", "role": "Most advanced (beta) — agentic vision-language curator for complex diagrams"},
     ]
     default_ginger = {
         "timeline_fps": 2.0,
@@ -829,11 +828,6 @@ def test_video_settings_get_and_put_persist_to_toml_and_reload_job_queue(samples
         "occlusion_bridge_s": 6.0,
         "merge_builds": True,
         "use_attention": True,
-    }
-    default_pepper = {
-        "use_llm": True,
-        "llm_model": "llama3.1:8b",
-        "ollama_url": "http://127.0.0.1:11434",
     }
     default_saffron = {
         "use_vlm": True,
@@ -852,49 +846,44 @@ def test_video_settings_get_and_put_persist_to_toml_and_reload_job_queue(samples
         "video_engine": "mint",
         "engines": expected_engines,
         "ginger": default_ginger,
-        "pepper": default_pepper,
         "saffron": default_saffron,
     }
 
-    # Choosing pepper saves video = "pepper" plus all three engines' options tables
-    pepper_put = client.put(
+    # Choosing ginger saves video = "ginger" plus ginger and saffron options tables (pepper is hidden from the UI)
+    ginger_put = client.put(
         "/api/settings/video",
         json={
-            "video_engine": "pepper",
-            "pepper": {"use_llm": False, "llm_model": "gemma4:e4b-it-qat", "ollama_url": "http://127.0.0.1:11434"},
+            "video_engine": "ginger",
+            "ginger": {**default_ginger, "timeline_fps": 4.0, "use_attention": False},
         },
     )
-    assert pepper_put.status_code == 200
-    expected_after_pepper = {
-        "video_engine": "pepper",
+    assert ginger_put.status_code == 200
+    expected_after_ginger = {
+        "video_engine": "ginger",
         "engines": expected_engines,
-        "ginger": default_ginger,
-        "pepper": {"use_llm": False, "llm_model": "gemma4:e4b-it-qat", "ollama_url": "http://127.0.0.1:11434"},
+        "ginger": {**default_ginger, "timeline_fps": 4.0, "use_attention": False},
         "saffron": default_saffron,
     }
-    assert pepper_put.json() == expected_after_pepper
-    assert client.get("/api/settings/video").json() == expected_after_pepper
+    assert ginger_put.json() == expected_after_ginger
+    assert client.get("/api/settings/video").json() == expected_after_ginger
 
     toml_path = tmp_path / "data" / "ffdrive.toml"
     toml_text = toml_path.read_text(encoding="utf-8")
-    assert 'video = "pepper"' in toml_text
+    assert 'video = "ginger"' in toml_text
     assert "[options.video.ginger]" in toml_text
-    assert "[options.video.pepper]" in toml_text
     assert "[options.video.saffron]" in toml_text
+    assert "[options.video.pepper]" not in toml_text
     on_disk = load_settings(toml_path)
-    assert on_disk.engine("video") == "pepper"
-    assert on_disk.options_for("video", "pepper") == {
-        "use_llm": False,
-        "llm_model": "gemma4:e4b-it-qat",
-        "url": "http://127.0.0.1:11434",
-    }
+    assert on_disk.engine("video") == "ginger"
+    assert on_disk.options_for("video", "ginger")["timeline_fps"] == 4.0
+    assert on_disk.options_for("video", "ginger")["use_attention"] is False
 
-    # Invalid settings are refused with 422 and leave ffdrive.toml byte-for-byte untouched
+    # Invalid settings (including hidden `pepper` on the UI endpoint) are refused with 422 and leave ffdrive.toml untouched
     before_bytes = toml_path.read_bytes()
     bad_cases = [
-        ({"video_engine": "pepper", "pepper": {**default_pepper, "llm_model": "   "}}, "the language model needs a name"),
+        ({"video_engine": "pepper"}, "pepper is not offered on the Settings page"),
         ({"video_engine": "saffron", "saffron": {**default_saffron, "vlm_model": ""}}, "the vision-language model needs a name"),
-        ({"video_engine": "pepper", "pepper": {**default_pepper, "ollama_url": "ftp://x"}}, "Ollama's address must start with http:// or https://"),
+        ({"video_engine": "saffron", "saffron": {**default_saffron, "ollama_url": "ftp://x"}}, "Ollama's address must start with http:// or https://"),
         ({"video_engine": "saffron", "saffron": {**default_saffron, "max_vlm_calls": -1}}, "the most model calls must be 0 or more"),
         ({"video_engine": "ginger", "ginger": {**default_ginger, "timeline_fps": 25.0}}, "timeline_fps"),
         ({"video_engine": "nonexistent"}, "no video engine called nonexistent"),

@@ -838,6 +838,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/items/{item_id}/reconstruct.mp4": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Reconstruct Item Video
+         * @description Reconstruct a playable 1280x720 MP4 video for a recording — using kept slides/audio when available, or
+         *     synthesizing vector slide cards, subtitles, and offline speech purely from text and timing metadata.
+         */
+        get: operations["reconstruct_item_video_api_items__item_id__reconstruct_mp4_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/items/{item_id}/related": {
         parameters: {
             query?: never;
@@ -847,6 +868,27 @@ export interface paths {
         };
         /** Related */
         get: operations["related_api_items__item_id__related_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/items/{item_id}/slides": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Create Item Slides
+         * @description Smart-generate an editable widescreen PowerPoint (.pptx) or .pdf slide deck from a recording — capturing
+         *     shown slides, synthesizing structured topic slides from spoken discussion, and embedding verbatim speaker notes.
+         */
+        get: operations["create_item_slides_api_items__item_id__slides_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2813,27 +2855,6 @@ export interface components {
             /** Pdf */
             pdf: string;
         };
-        /**
-         * PepperOptions
-         * @description `[options.video.pepper]`; ffdrive.toml calls the address `url`.
-         */
-        PepperOptions: {
-            /**
-             * Llm Model
-             * @default llama3.1:8b
-             */
-            llm_model: string;
-            /**
-             * Ollama Url
-             * @default http://127.0.0.1:11434
-             */
-            ollama_url: string;
-            /**
-             * Use Llm
-             * @default true
-             */
-            use_llm: boolean;
-        };
         /** PersonaOptionReply */
         PersonaOptionReply: {
             /** Name */
@@ -3663,7 +3684,7 @@ export interface components {
         };
         /**
          * VideoSettingsBody
-         * @description The engine to use, and every configurable engine's options: all of them are saved.
+         * @description The engine to use, and each configurable engine's options on the page: all of them are saved.
          */
         VideoSettingsBody: {
             /**
@@ -3678,14 +3699,6 @@ export interface components {
              *     }
              */
             ginger: components["schemas"]["GingerOptions"];
-            /**
-             * @default {
-             *       "llm_model": "llama3.1:8b",
-             *       "ollama_url": "http://127.0.0.1:11434",
-             *       "use_llm": true
-             *     }
-             */
-            pepper: components["schemas"]["PepperOptions"];
             /**
              * @default {
              *       "max_vlm_calls": 12,
@@ -3703,13 +3716,12 @@ export interface components {
         };
         /**
          * VideoSettingsReply
-         * @description The chosen video engine, every engine there is, and each configurable engine's options.
+         * @description The chosen video engine, the engines shown on the page, and each configurable engine's options.
          */
         VideoSettingsReply: {
             /** Engines */
             engines: components["schemas"]["VideoEngineChoice"][];
             ginger: components["schemas"]["GingerOptions"];
-            pepper: components["schemas"]["PepperOptions"];
             saffron: components["schemas"]["SaffronOptions"];
             /** Video Engine */
             video_engine: string;
@@ -5216,6 +5228,39 @@ export interface operations {
             };
         };
     };
+    reconstruct_item_video_api_items__item_id__reconstruct_mp4_get: {
+        parameters: {
+            query?: {
+                metadata_only?: boolean;
+            };
+            header?: never;
+            path: {
+                item_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     related_api_items__item_id__related_get: {
         parameters: {
             query?: never;
@@ -5234,6 +5279,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RelatedReply"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_item_slides_api_items__item_id__slides_get: {
+        parameters: {
+            query?: {
+                format?: "pptx" | "pdf";
+                metadata_only?: boolean;
+            };
+            header?: never;
+            path: {
+                item_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

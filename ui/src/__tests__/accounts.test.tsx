@@ -27,7 +27,7 @@ const recording = (id: number) => ({
 /** What a user may ask for, as the plan's guard allows; any other route answers a user 403. */
 const OPEN_TO_USERS = [
   /^GET \/api\/health$/, /^POST \/api\/login$/, /^POST \/api\/logout$/, /^GET \/api\/me$/,
-  /^GET \/api\/items$/, /^GET \/api\/items\/\d+$/, /^GET \/api\/items\/\d+\/(audio|related)$/,
+  /^GET \/api\/items$/, /^GET \/api\/items\/\d+$/, /^GET \/api\/items\/\d+\/(audio|related|reconstruct\.mp4|slides)$/,
   /^GET \/api\/items\/\d+\/diff\/\d+$/, /^POST \/api\/(search|ask)$/, /^GET \/api\/questions\/[^/]+$/,
   /^GET \/api\/slides\/\d+\/image$/, /^GET \/api\/thumbnails\/[^/]+$/,
   /^GET \/api\/places$/, // opened to users by the controller's ruling, for Search's Place choice

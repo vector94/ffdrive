@@ -42,7 +42,15 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "app":
             return _app(args)
+        if args.command == "reconstruct-video" and _is_manifest_target(args.target):
+            return _reconstruct_video_manifest(Path(args.target), args.out, args.metadata_only)
+        if args.command == "create-slides" and _is_manifest_target(args.target):
+            return _create_slides_manifest(Path(args.target), args)
         catalogue = Catalogue.open(args.db)
+        if args.command == "reconstruct-video":
+            return _reconstruct_video_catalogue(catalogue, args)
+        if args.command == "create-slides":
+            return _create_slides_catalogue(catalogue, args)
         if args.command == "add-user":
             return _add_user(catalogue.connection, args.name, "admin" if args.admin else "user")
         if args.command == "set-password":
@@ -140,6 +148,33 @@ def _parser() -> argparse.ArgumentParser:
     rebuild.add_argument("--out", type=Path, help="the folder to write a complete copy to (default: this folder)")
     rebuild.add_argument("--in-place", action="store_true",
                          help="put the file back in its place for good, and remove its flag file")
+    rec_vid = commands.add_parser(
+        "reconstruct-video",
+        help="reconstruct a playable .mp4 video from a recording's package or from its text and timing metadata alone",
+    )
+    rec_vid.add_argument("target", metavar="TARGET",
+                         help="recording id or file name in the catalogue, a .ffdrive folder, or a manifest.json file")
+    rec_vid.add_argument("--out", type=Path, required=True, metavar="FILE.mp4",
+                         help="where to write the reconstructed .mp4 video")
+    rec_vid.add_argument("--packages", type=Path, metavar="DIR",
+                         help="folder holding .ffdrive packages (default: <data>/out)")
+    rec_vid.add_argument("--metadata-only", action="store_true",
+                         help="ignore any saved audio or slide pictures and synthesize the video from text and timings alone")
+    slides_cmd = commands.add_parser(
+        "create-slides",
+        help="smart-generate an editable PowerPoint (.pptx) or .pdf slide deck from a recording, package, or manifest",
+    )
+    slides_cmd.add_argument("target", metavar="TARGET",
+                            help="recording .mp4/media file, recording id or name in the catalogue, .ffdrive folder, or manifest.json")
+    slides_cmd.add_argument("--out", type=Path, required=True, metavar="FILE.pptx",
+                            help="where to write the generated slide deck (.pptx or .pdf)")
+    slides_cmd.add_argument("--format", choices=("pptx", "pdf"), default=None,
+                            help="deck format (default: inferred from --out extension, else pptx)")
+    slides_cmd.add_argument("--packages", type=Path, metavar="DIR",
+                            help="folder holding .ffdrive packages (default: <data>/out)")
+    slides_cmd.add_argument("--model", help=MODEL_HELP)
+    slides_cmd.add_argument("--metadata-only", action="store_true",
+                            help="build slides strictly from transcript and text metadata without extracted slide images")
     commands.add_parser("duplicates",
                         help="list the files stored more than once in the scanned places, and the copy to keep")
     savings = commands.add_parser("savings",
@@ -370,6 +405,157 @@ def _rebuild(catalogue: Catalogue, path: Path, out: Path | None, in_place: bool)
         print(f"cannot rebuild {kept.path.name}: {error}", file=sys.stderr)
         return 1
     print(f"rebuilt {target}")
+    return 0
+
+
+def _is_manifest_target(target: str) -> bool:
+    p = Path(target).expanduser()
+    return (p.is_file() and p.suffix.lower() == ".json") or (p.is_dir() and (p / "manifest.json").is_file())
+
+
+def _reconstruct_video_manifest(source: Path, out: Path, metadata_only: bool) -> int:
+    from ffdrive.core.readable import clock
+    from ffdrive.processing.reconstruct_video import VideoReconstructError, reconstruct_manifest_video
+
+    try:
+        report = reconstruct_manifest_video(source.expanduser(), out.expanduser(), metadata_only=metadata_only)
+    except VideoReconstructError as err:
+        print(f"cannot reconstruct video: {err}", file=sys.stderr)
+        return 1
+    print(
+        f"reconstructed {report.output_path} ({clock(report.duration_s)}, {_size(report.size_bytes)}, "
+        f"mode: {report.mode}, visuals: {report.visual_source}, audio: {report.audio_source})"
+    )
+    return 0
+
+
+def _reconstruct_video_catalogue(catalogue: Catalogue, args: argparse.Namespace) -> int:
+    from ffdrive.core.readable import clock
+    from ffdrive.processing.reconstruct_video import VideoReconstructError, reconstruct_recording_video
+
+    raw = args.target.strip()
+    recording_id: int | None = None
+    if raw.isdigit():
+        recording_id = int(raw)
+    else:
+        wanted = Path(raw).expanduser().resolve()
+        matches = [
+            s for s in catalogue.sources()
+            if s.kind == "recording" and (s.path == wanted or s.path.name == raw)
+        ]
+        if not matches:
+            print(f"no recording matching '{raw}' in the catalogue", file=sys.stderr)
+            return 2
+        if len(matches) > 1:
+            ids = ", ".join(f"{m.id} ({m.path})" for m in matches)
+            print(f"multiple recordings match '{raw}'; pass an id instead: {ids}", file=sys.stderr)
+            return 2
+        recording_id = matches[0].id
+
+    try:
+        report = reconstruct_recording_video(
+            catalogue,
+            recording_id,
+            args.out.expanduser(),
+            data_dir=args.data,
+            out_dir=args.packages or args.data / "out",
+            metadata_only=args.metadata_only,
+        )
+    except VideoReconstructError as err:
+        print(f"cannot reconstruct video: {err}", file=sys.stderr)
+        return 1
+    print(
+        f"reconstructed {report.output_path} ({clock(report.duration_s)}, {_size(report.size_bytes)}, "
+        f"mode: {report.mode}, visuals: {report.visual_source}, audio: {report.audio_source})"
+    )
+    return 0
+
+
+def _infer_slide_format(out: Path, explicit: str | None) -> str:
+    if explicit in ("pptx", "pdf"):
+        return explicit
+    return "pdf" if out.suffix.lower() == ".pdf" else "pptx"
+
+
+def _create_slides_manifest(source: Path, args: argparse.Namespace) -> int:
+    from ffdrive.processing.slide_creator import SlideCreationError, create_manifest_slides
+
+    fmt = _infer_slide_format(args.out, args.format)
+    try:
+        report = create_manifest_slides(
+            source.expanduser(),
+            args.out.expanduser(),
+            fmt=fmt,  # type: ignore[arg-type]
+            include_images=not args.metadata_only,
+        )
+    except SlideCreationError as err:
+        print(f"cannot create slides: {err}", file=sys.stderr)
+        return 1
+    print(
+        f"created {report.output_path} ({report.total_slides} slides: {report.captured_slides} captured, "
+        f"{report.synthesized_slides} smart-synthesized, {_size(report.size_bytes)})"
+    )
+    return 0
+
+
+def _create_slides_catalogue(catalogue: Catalogue, args: argparse.Namespace) -> int:
+    from ffdrive.core.kinds import kind_of
+    from ffdrive.core.probe import UnreadableMediaError, sha256_of
+    from ffdrive.processing.recordings import process_recording
+    from ffdrive.processing.slide_creator import SlideCreationError, create_recording_slides
+    from ffdrive.search.outbox import drain_now
+
+    raw = args.target.strip()
+    pkg_dir = args.packages or args.data / "out"
+    recording_id: int | None = None
+    wanted = Path(raw).expanduser().resolve()
+
+    if raw.isdigit():
+        recording_id = int(raw)
+    else:
+        matches = [
+            s for s in catalogue.sources()
+            if s.kind == "recording" and (s.path == wanted or s.path.name == raw)
+        ]
+        if len(matches) > 1:
+            ids = ", ".join(f"{m.id} ({m.path})" for m in matches)
+            print(f"multiple recordings match '{raw}'; pass an id instead: {ids}", file=sys.stderr)
+            return 2
+        if len(matches) == 1:
+            recording_id = matches[0].id
+
+    if (recording_id is None or not catalogue.step_done(recording_id, "slides")) and wanted.is_file() and kind_of(wanted) == "recording":
+        engines = _engines(args)
+        try:
+            process_recording(wanted, catalogue=catalogue, data_dir=args.data, out_dir=pkg_dir, engines=engines, level="A")
+        except UnreadableMediaError as e:
+            print(f"cannot open: {e.path}: {e.reason}", file=sys.stderr)
+            return 2
+        drain_now(catalogue, engines.search_index)
+        recording_id = catalogue.find_source_by_sha256(sha256_of(wanted))
+
+    if recording_id is None:
+        print(f"no recording matching '{raw}' in the catalogue", file=sys.stderr)
+        return 2
+
+    fmt = _infer_slide_format(args.out, args.format)
+    try:
+        report = create_recording_slides(
+            catalogue,
+            recording_id,
+            args.out.expanduser(),
+            data_dir=args.data,
+            out_dir=pkg_dir,
+            fmt=fmt,  # type: ignore[arg-type]
+            include_images=not args.metadata_only,
+        )
+    except SlideCreationError as err:
+        print(f"cannot create slides: {err}", file=sys.stderr)
+        return 1
+    print(
+        f"created {report.output_path} ({report.total_slides} slides: {report.captured_slides} captured, "
+        f"{report.synthesized_slides} smart-synthesized, {_size(report.size_bytes)})"
+    )
     return 0
 
 

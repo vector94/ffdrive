@@ -12,13 +12,12 @@ from ffdrive.core.settings import Settings, load_settings, save_settings
 from ffdrive.engines import Engines, UnknownEngine, available, load
 from ffdrive.web.jobs import JobQueue
 
-# The video engines in tier order, from the lightest to the most thorough, each with its role for the Settings page.
-# An engine folder not named here comes after them, by name, with no role.
+# The video engines offered on the Settings page, in tier order from the lightest to the most advanced.
+# Engine folders not listed here (such as `pepper`) stay available in code and ffdrive.toml, hidden from the UI.
 ROLES: dict[str, str] = {
-    "mint": "Fast, lightweight still-frame baseline",
-    "ginger": "Multi-layout, PiP and overlay-aware CV",
-    "pepper": "Speech + CV + LLM chapter planner and shot filter",
-    "saffron": "Autonomous agentic video curator",
+    "mint": "Super-light and fast — for clean, single-layout slide talks",
+    "ginger": "Most versatile — handles Teams layouts, overlays, demos and spoken cues",
+    "saffron": "Most advanced (beta) — agentic vision-language curator for complex diagrams",
 }
 LOCAL_OLLAMA = "http://127.0.0.1:11434"
 
@@ -42,14 +41,6 @@ class GingerOptions(BaseModel):
     use_attention: StrictBool = True  # match what was said to the screen; off: stillness alone
 
 
-class PepperOptions(BaseModel):
-    """`[options.video.pepper]`; ffdrive.toml calls the address `url`."""
-
-    use_llm: StrictBool = True
-    llm_model: str = "llama3.1:8b"
-    ollama_url: str = LOCAL_OLLAMA
-
-
 class SaffronOptions(BaseModel):
     """`[options.video.saffron]`; ffdrive.toml calls the address `url`."""
 
@@ -63,28 +54,25 @@ class SaffronOptions(BaseModel):
 
 
 class VideoSettingsReply(BaseModel):
-    """The chosen video engine, every engine there is, and each configurable engine's options."""
+    """The chosen video engine, the engines shown on the page, and each configurable engine's options."""
 
     video_engine: str
     engines: list[VideoEngineChoice]
     ginger: GingerOptions
-    pepper: PepperOptions
     saffron: SaffronOptions
 
 
 class VideoSettingsBody(BaseModel):
-    """The engine to use, and every configurable engine's options: all of them are saved."""
+    """The engine to use, and each configurable engine's options on the page: all of them are saved."""
 
     video_engine: str
     ginger: GingerOptions = GingerOptions()
-    pepper: PepperOptions = PepperOptions()
     saffron: SaffronOptions = SaffronOptions()
 
 
 def _engines() -> list[VideoEngineChoice]:
     there = available("video")
-    ordered = [name for name in ROLES if name in there] + sorted(name for name in there if name not in ROLES)
-    return [VideoEngineChoice(name=name, role=ROLES.get(name, "")) for name in ordered]
+    return [VideoEngineChoice(name=name, role=role) for name, role in ROLES.items() if name in there]
 
 
 def _current_settings(jobs: JobQueue, settings_path: Path) -> Settings:
@@ -102,24 +90,21 @@ def _with_address(raw: dict) -> dict:
 
 
 def _to_reply(settings: Settings) -> VideoSettingsReply:
+    chosen = settings.engine("video")
     return VideoSettingsReply(
-        video_engine=settings.engine("video"),
+        video_engine=chosen if chosen in ROLES else "ginger",
         engines=_engines(),
         ginger=GingerOptions(**settings.options_for("video", "ginger")),
-        pepper=PepperOptions(**_with_address(settings.options_for("video", "pepper"))),
         saffron=SaffronOptions(**_with_address(settings.options_for("video", "saffron"))),
     )
 
 
 def _refuse_plain_mistakes(body: VideoSettingsBody) -> None:
     """The mistakes an admin can make on the page, refused with a plain message before any engine is built."""
-    if not body.pepper.llm_model.strip():
-        raise ValueError("the language model needs a name")
     if not body.saffron.vlm_model.strip():
         raise ValueError("the vision-language model needs a name")
-    for address in (body.pepper.ollama_url, body.saffron.ollama_url):
-        if not address.strip().startswith(("http://", "https://")):
-            raise ValueError("Ollama's address must start with http:// or https://")
+    if not body.saffron.ollama_url.strip().startswith(("http://", "https://")):
+        raise ValueError("Ollama's address must start with http:// or https://")
     if body.saffron.max_vlm_calls < 0:
         raise ValueError("the most model calls must be 0 or more")
 
@@ -134,11 +119,6 @@ def _toml_tables(body: VideoSettingsBody) -> dict[str, dict]:
         "merge_builds": bool(body.ginger.merge_builds),
         "use_attention": bool(body.ginger.use_attention),
     }
-    pepper = {
-        "use_llm": bool(body.pepper.use_llm),
-        "llm_model": body.pepper.llm_model.strip(),
-        "url": body.pepper.ollama_url.strip().rstrip("/"),
-    }
     saffron = {
         "use_vlm": bool(body.saffron.use_vlm),
         "vlm_model": body.saffron.vlm_model.strip(),
@@ -148,7 +128,7 @@ def _toml_tables(body: VideoSettingsBody) -> dict[str, dict]:
         "rescue_spoken_gaps": bool(body.saffron.rescue_spoken_gaps),
         "min_stretch_s": float(body.saffron.min_stretch_s),
     }
-    return {"ginger": ginger, "pepper": pepper, "saffron": saffron}
+    return {"ginger": ginger, "saffron": saffron}
 
 
 def _with_page_options(settings: Settings, tables: dict[str, dict]) -> Settings:
@@ -189,6 +169,8 @@ def video_settings_router(jobs: JobQueue, settings_path: Path) -> APIRouter:
                 base = _current_settings(jobs, settings_path)
                 updated = _with_page_options(base.with_engine("video", body.video_engine.strip()), tables)
                 Engines(updated).check()
+                if updated.engine("video") not in ROLES:
+                    raise ValueError(f"{updated.engine('video')} is not offered on the Settings page")
                 _check_all_video_engines(updated)
                 save_settings(updated, settings_path)
             except (UnknownEngine, ValueError, TypeError) as err:

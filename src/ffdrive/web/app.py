@@ -50,6 +50,7 @@ from ffdrive.processing.library import (choose_items, deck_document, delete_resu
                              recording_document, version_info)
 from ffdrive.core.models import PRESENT_STATES, DuplicateGroup, FileRow, PlaceKind, SavingsReport, ScanReport, SourceRecord
 from ffdrive.processing.package import AUDIO, find_package
+from ffdrive.processing.reconstruct_video import VideoReconstructError, reconstruct_recording_video
 from ffdrive.storage.savings import savings_report
 from ffdrive.storage.scan import scan_place, why_not_scanned
 from ffdrive.storage.tree import folder_files, mark_important, place_trees
@@ -368,6 +369,87 @@ def create_app(*, data_dir: Path, out_dir: Path, engines: Engines | None = None,
         if sound is None or not sound.is_file():
             raise HTTPException(404, "this recording's smaller version keeps no sound")
         return FileResponse(sound, media_type="audio/ogg")
+
+    @app.get("/api/items/{item_id}/reconstruct.mp4")
+    def reconstruct_item_video(item_id: int, metadata_only: bool = False, cat: Catalogue = Depends(catalogue)):
+        """Reconstruct a playable 1280x720 MP4 video for a recording — using kept slides/audio when available, or
+        synthesizing vector slide cards, subtitles, and offline speech purely from text and timing metadata."""
+        src = known_item(cat, item_id)
+        if src.kind != "recording":
+            raise HTTPException(400, "only recordings can be reconstructed as video")
+        handle = tempfile.NamedTemporaryFile(prefix="ffdrive-reconstruct-", suffix=".mp4", delete=False)
+        handle.close()
+        tmp_mp4 = Path(handle.name)
+        try:
+            reconstruct_recording_video(
+                cat,
+                item_id,
+                tmp_mp4,
+                data_dir=data_dir,
+                out_dir=out_dir,
+                metadata_only=metadata_only,
+            )
+        except VideoReconstructError as err:
+            tmp_mp4.unlink(missing_ok=True)
+            raise HTTPException(422, str(err)) from None
+        except BaseException:
+            tmp_mp4.unlink(missing_ok=True)
+            raise
+        stem = src.path.stem.replace('"', "").replace("\r", "").replace("\n", "") or f"recording-{item_id}"
+        suffix = "-metadata-reconstructed.mp4" if metadata_only else "-reconstructed.mp4"
+        return FileResponse(
+            tmp_mp4,
+            media_type="video/mp4",
+            filename=f"{stem}{suffix}",
+            background=BackgroundTask(os.unlink, str(tmp_mp4)),
+        )
+
+    @app.get("/api/items/{item_id}/slides")
+    def create_item_slides(
+        item_id: int,
+        format: Literal["pptx", "pdf"] = "pptx",
+        metadata_only: bool = False,
+        cat: Catalogue = Depends(catalogue),
+    ):
+        """Smart-generate an editable widescreen PowerPoint (.pptx) or .pdf slide deck from a recording — capturing
+        shown slides, synthesizing structured topic slides from spoken discussion, and embedding verbatim speaker notes."""
+        from ffdrive.processing.slide_creator import SlideCreationError, create_recording_slides
+
+        src = known_item(cat, item_id)
+        if src.kind != "recording":
+            raise HTTPException(400, "only recordings can be turned into smart slide decks")
+        ext = "pdf" if format == "pdf" else "pptx"
+        handle = tempfile.NamedTemporaryFile(prefix="ffdrive-slides-", suffix=f".{ext}", delete=False)
+        handle.close()
+        tmp_deck = Path(handle.name)
+        try:
+            create_recording_slides(
+                cat,
+                item_id,
+                tmp_deck,
+                data_dir=data_dir,
+                out_dir=out_dir,
+                fmt=format,
+                include_images=not metadata_only,
+            )
+        except SlideCreationError as err:
+            tmp_deck.unlink(missing_ok=True)
+            raise HTTPException(422, str(err)) from None
+        except BaseException:
+            tmp_deck.unlink(missing_ok=True)
+            raise
+        stem = src.path.stem.replace('"', "").replace("\r", "").replace("\n", "") or f"recording-{item_id}"
+        media = (
+            "application/pdf"
+            if ext == "pdf"
+            else "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        )
+        return FileResponse(
+            tmp_deck,
+            media_type=media,
+            filename=f"{stem}-smart-slides.{ext}",
+            background=BackgroundTask(os.unlink, str(tmp_deck)),
+        )
 
     @app.get("/api/items/{item_id}/related", response_model=RelatedReply)
     def related(item_id: int, cat: Catalogue = Depends(catalogue)):

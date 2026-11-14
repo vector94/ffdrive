@@ -16,8 +16,9 @@ def test_saving_the_page_writes_attention_and_keeps_the_options_it_does_not_show
     path = tmp_path / "ffdrive.toml"
     path.write_text('[engines]\nvideo = "ginger"\n\n[options.video.pepper]\nwritten_by_hand = "kept"\n', encoding="utf-8")
     body = VideoSettingsBody(video_engine="ginger", ginger=GingerOptions(use_attention=False, merge_builds=False))
+    reply = _to_reply(load_settings(path))
+    assert [e.name for e in reply.engines] == ["mint", "ginger", "saffron"]
     saved = _with_page_options(load_settings(path), _toml_tables(body))
     assert saved.options_for("video", "ginger")["use_attention"] is False
     assert saved.options_for("video", "ginger")["merge_builds"] is False
-    assert saved.options_for("video", "pepper")["written_by_hand"] == "kept"
-    assert saved.options_for("video", "pepper")["use_llm"] is True
+    assert saved.options_for("video", "pepper") == {"written_by_hand": "kept"}

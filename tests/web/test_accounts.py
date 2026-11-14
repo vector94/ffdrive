@@ -30,6 +30,7 @@ ONLY_AN_ADMIN = {"detail": "only an admin can do this"}
 PLAN_PUBLIC = {("GET", "/api/health"), ("POST", "/api/login"), ("POST", "/api/logout"), ("GET", "/api/me")}  # and the
 # page, public by its function rather than its path, so that no other route declared as "/" is ever public by mistake
 PLAN_OPEN_TO_USERS = {("GET", "/api/items"), ("GET", "/api/items/{item_id}"), ("GET", "/api/items/{item_id}/audio"),
+                      ("GET", "/api/items/{item_id}/reconstruct.mp4"), ("GET", "/api/items/{item_id}/slides"),
                       ("GET", "/api/items/{item_id}/related"), ("GET", "/api/items/{item_id}/diff/{other_id}"),
                       ("POST", "/api/search"), ("POST", "/api/ask"), ("GET", "/api/questions/{trace_id}"),
                       ("GET", "/api/slides/{slide_id}/image"), ("GET", "/api/thumbnails/{name}"),

@@ -283,3 +283,28 @@ test("a user's recording has no Check tab, and its log is never asked for", asyn
   expect(screen.queryByRole("tabpanel", { name: "Check", hidden: true })).toBeNull();
   expect(fetch.mock.calls.some(([url]) => String(url).endsWith("/log"))).toBe(false);
 });
+
+test("a recording's header offers full and metadata-only MP4 reconstruction and smart slide deck links, while a PDF does not", async () => {
+  serve(lecture());
+  const { unmount } = render(<ViewerView admin id={7} t={null} />);
+  const fullLink = await screen.findByRole("link", { name: "Reconstruct .mp4" });
+  const metaLink = screen.getByRole("link", { name: "Metadata-only .mp4" });
+  const pptxLink = screen.getByRole("link", { name: "Smart .pptx deck" });
+  const pdfLink = screen.getByRole("link", { name: "Smart .pdf deck" });
+  expect(fullLink).toHaveAttribute("href", "/api/items/7/reconstruct.mp4");
+  expect(metaLink).toHaveAttribute("href", "/api/items/7/reconstruct.mp4?metadata_only=true");
+  expect(pptxLink).toHaveAttribute("href", "/api/items/7/slides?format=pptx");
+  expect(pdfLink).toHaveAttribute("href", "/api/items/7/slides?format=pdf");
+  unmount();
+
+  const pdfDoc = {
+    kind: "pdf", id: 3, name: "Roadmap.pdf", pages: [{ page: 1, slide_id: 1, text: "Page 1", notes: "", image: "/x" }],
+    item: { kind: "pdf", id: 3, name: "Roadmap.pdf", path: "/decks/Roadmap.pdf", size_before: 2639, places: [], pages: 1,
+      size_after: null },
+  };
+  serve((url) => (url.pathname === "/api/items/3" ? { body: pdfDoc } : undefined));
+  render(<ViewerView admin id={3} t={null} />);
+  await screen.findByRole("heading", { level: 1, name: "Roadmap.pdf" });
+  expect(screen.queryByRole("link", { name: "Reconstruct .mp4" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Smart .pptx deck" })).toBeNull();
+});

@@ -53,12 +53,6 @@ interface GingerDraft {
   use_attention: boolean;
 }
 
-interface PepperDraft {
-  use_llm: boolean;
-  llm_model: string;
-  ollama_url: string;
-}
-
 interface SaffronDraft {
   use_vlm: boolean;
   vlm_model: string;
@@ -72,13 +66,15 @@ interface SaffronDraft {
 interface DraftState {
   video_engine: string;
   ginger: GingerDraft;
-  pepper: PepperDraft;
   saffron: SaffronDraft;
 }
 
 function toDraft(reply: VideoSettingsReply): DraftState {
+  const chosen = reply.engines.some((e) => e.name === reply.video_engine)
+    ? reply.video_engine
+    : (reply.engines[0]?.name ?? reply.video_engine);
   return {
-    video_engine: reply.video_engine,
+    video_engine: chosen,
     ginger: {
       timeline_fps: String(reply.ginger.timeline_fps),
       timeline_width: String(reply.ginger.timeline_width),
@@ -87,11 +83,6 @@ function toDraft(reply: VideoSettingsReply): DraftState {
       occlusion_bridge_s: String(reply.ginger.occlusion_bridge_s),
       merge_builds: reply.ginger.merge_builds,
       use_attention: reply.ginger.use_attention,
-    },
-    pepper: {
-      use_llm: reply.pepper.use_llm,
-      llm_model: reply.pepper.llm_model,
-      ollama_url: reply.pepper.ollama_url,
     },
     saffron: {
       use_vlm: reply.saffron.use_vlm,
@@ -126,9 +117,6 @@ export function VideoSettings() {
     width: useId(),
     subhold: useId(),
     bridge: useId(),
-    pepperUseLlm: useId(),
-    pepperModel: useId(),
-    pepperUrl: useId(),
     saffronUseVlm: useId(),
     saffronModel: useId(),
     saffronUrl: useId(),
@@ -267,11 +255,6 @@ export function VideoSettings() {
           merge_builds: draft.ginger.merge_builds,
           use_attention: draft.ginger.use_attention,
         },
-        pepper: {
-          use_llm: draft.pepper.use_llm,
-          llm_model: draft.pepper.llm_model,
-          ollama_url: draft.pepper.ollama_url,
-        },
         saffron: {
           use_vlm: draft.saffron.use_vlm,
           vlm_model: draft.saffron.vlm_model,
@@ -307,7 +290,7 @@ export function VideoSettings() {
       <form onSubmit={save} noValidate className="grid gap-6">
         <fieldset className="grid gap-2.5">
           <legend className="mb-1 text-sm font-medium">Video engine</legend>
-          <div className="grid gap-2.5 md:grid-cols-2">
+          <div className="grid gap-2.5 md:grid-cols-3">
             {engineChoices.map((choice) => (
               <label
                 key={choice.name}
@@ -327,7 +310,17 @@ export function VideoSettings() {
                   className="mt-1 size-4 accent-cobalt"
                 />
                 <span>
-                  <span className="font-semibold">{choice.name}</span>
+                  <span className="inline-flex items-center gap-1.5 font-semibold">
+                    {choice.name}
+                    {choice.name === "saffron" && (
+                      <span
+                        aria-hidden="true"
+                        className="rounded border border-line bg-paper px-1.5 py-0.5 text-[11px] font-medium text-muted"
+                      >
+                        Beta
+                      </span>
+                    )}
+                  </span>
                   {choice.role && (
                     <>
                       {" "}
@@ -341,7 +334,9 @@ export function VideoSettings() {
         </fieldset>
 
         {draft.video_engine === "mint" && (
-          <p className="text-sm text-muted">mint has no options.</p>
+          <p className="text-sm text-muted">
+            mint has no options — built for super-light, fast capture on clean single-layout slide talks.
+          </p>
         )}
 
         {draft.video_engine === "ginger" && (
@@ -499,54 +494,12 @@ export function VideoSettings() {
           </div>
         )}
 
-        {draft.video_engine === "pepper" && (
-          <div className="grid gap-4 rounded-md border border-line bg-surface p-4 md:grid-cols-2">
-            <div className="md:col-span-2">
-              <label htmlFor={ids.pepperUseLlm} className="flex cursor-pointer items-center gap-2.5 text-sm font-medium">
-                <input
-                  id={ids.pepperUseLlm}
-                  type="checkbox"
-                  className="size-4 accent-cobalt"
-                  checked={draft.pepper.use_llm}
-                  onChange={(e) => {
-                    setSaid(null);
-                    setDraft({ ...draft, pepper: { ...draft.pepper, use_llm: e.target.checked } });
-                  }}
-                />
-                <span>Plan the talk with a language model</span>
-              </label>
-            </div>
-
-            <Field id={ids.pepperModel} label="Language model (Ollama)">
-              <input
-                id={ids.pepperModel}
-                type="text"
-                className={INPUT}
-                value={draft.pepper.llm_model}
-                onChange={(e) => {
-                  setSaid(null);
-                  setDraft({ ...draft, pepper: { ...draft.pepper, llm_model: e.target.value } });
-                }}
-              />
-            </Field>
-
-            <Field id={ids.pepperUrl} label="Ollama address">
-              <input
-                id={ids.pepperUrl}
-                type="text"
-                className={INPUT}
-                value={draft.pepper.ollama_url}
-                onChange={(e) => {
-                  setSaid(null);
-                  setDraft({ ...draft, pepper: { ...draft.pepper, ollama_url: e.target.value } });
-                }}
-              />
-            </Field>
-          </div>
-        )}
-
         {draft.video_engine === "saffron" && (
           <div className="grid gap-4 rounded-md border border-line bg-surface p-4 md:grid-cols-2">
+            <p className="text-xs text-muted md:col-span-2">
+              Beta — pairs fast still-frame scanning with a local vision-language model for complex diagrams and spoken
+              cues.
+            </p>
             <div className="md:col-span-2">
               <label htmlFor={ids.saffronUseVlm} className="flex cursor-pointer items-center gap-2.5 text-sm font-medium">
                 <input

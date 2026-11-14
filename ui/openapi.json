@@ -3890,28 +3890,6 @@
         "title": "PdfSource",
         "type": "object"
       },
-      "PepperOptions": {
-        "description": "`[options.video.pepper]`; ffdrive.toml calls the address `url`.",
-        "properties": {
-          "llm_model": {
-            "default": "llama3.1:8b",
-            "title": "Llm Model",
-            "type": "string"
-          },
-          "ollama_url": {
-            "default": "http://127.0.0.1:11434",
-            "title": "Ollama Url",
-            "type": "string"
-          },
-          "use_llm": {
-            "default": true,
-            "title": "Use Llm",
-            "type": "boolean"
-          }
-        },
-        "title": "PepperOptions",
-        "type": "object"
-      },
       "PersonaOptionReply": {
         "properties": {
           "name": {
@@ -6221,7 +6199,7 @@
         "type": "object"
       },
       "VideoSettingsBody": {
-        "description": "The engine to use, and every configurable engine's options: all of them are saved.",
+        "description": "The engine to use, and each configurable engine's options on the page: all of them are saved.",
         "properties": {
           "ginger": {
             "$ref": "#/components/schemas/GingerOptions",
@@ -6233,14 +6211,6 @@
               "timeline_fps": 2.0,
               "timeline_width": 640,
               "use_attention": true
-            }
-          },
-          "pepper": {
-            "$ref": "#/components/schemas/PepperOptions",
-            "default": {
-              "llm_model": "llama3.1:8b",
-              "ollama_url": "http://127.0.0.1:11434",
-              "use_llm": true
             }
           },
           "saffron": {
@@ -6267,7 +6237,7 @@
         "type": "object"
       },
       "VideoSettingsReply": {
-        "description": "The chosen video engine, every engine there is, and each configurable engine's options.",
+        "description": "The chosen video engine, the engines shown on the page, and each configurable engine's options.",
         "properties": {
           "engines": {
             "items": {
@@ -6278,9 +6248,6 @@
           },
           "ginger": {
             "$ref": "#/components/schemas/GingerOptions"
-          },
-          "pepper": {
-            "$ref": "#/components/schemas/PepperOptions"
           },
           "saffron": {
             "$ref": "#/components/schemas/SaffronOptions"
@@ -6294,7 +6261,6 @@
           "video_engine",
           "engines",
           "ginger",
-          "pepper",
           "saffron"
         ],
         "title": "VideoSettingsReply",
@@ -8640,6 +8606,54 @@
         "summary": "Processing Log"
       }
     },
+    "/api/items/{item_id}/reconstruct.mp4": {
+      "get": {
+        "description": "Reconstruct a playable 1280x720 MP4 video for a recording \u2014 using kept slides/audio when available, or\nsynthesizing vector slide cards, subtitles, and offline speech purely from text and timing metadata.",
+        "operationId": "reconstruct_item_video_api_items__item_id__reconstruct_mp4_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "metadata_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Metadata Only",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reconstruct Item Video"
+      }
+    },
     "/api/items/{item_id}/related": {
       "get": {
         "operationId": "related_api_items__item_id__related_get",
@@ -8677,6 +8691,68 @@
           }
         },
         "summary": "Related"
+      }
+    },
+    "/api/items/{item_id}/slides": {
+      "get": {
+        "description": "Smart-generate an editable widescreen PowerPoint (.pptx) or .pdf slide deck from a recording \u2014 capturing\nshown slides, synthesizing structured topic slides from spoken discussion, and embedding verbatim speaker notes.",
+        "operationId": "create_item_slides_api_items__item_id__slides_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "pptx",
+              "enum": [
+                "pptx",
+                "pdf"
+              ],
+              "title": "Format",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "metadata_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Metadata Only",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Item Slides"
       }
     },
     "/api/jobs": {

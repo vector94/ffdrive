@@ -12,10 +12,9 @@ afterEach(() => {
 const INITIAL_VIDEO: VideoSettingsReply = {
   video_engine: "mint",
   engines: [
-    { name: "mint", role: "Fast, lightweight still-frame baseline" },
-    { name: "ginger", role: "Multi-layout, PiP and overlay-aware CV" },
-    { name: "pepper", role: "Speech + CV + LLM chapter planner and shot filter" },
-    { name: "saffron", role: "Autonomous agentic video curator" },
+    { name: "mint", role: "Super-light and fast — for clean, single-layout slide talks" },
+    { name: "ginger", role: "Most versatile — handles Teams layouts, overlays, demos and spoken cues" },
+    { name: "saffron", role: "Most advanced (beta) — agentic vision-language curator for complex diagrams" },
   ],
   ginger: {
     timeline_fps: 2.0,
@@ -25,11 +24,6 @@ const INITIAL_VIDEO: VideoSettingsReply = {
     occlusion_bridge_s: 6.0,
     merge_builds: true,
     use_attention: true,
-  },
-  pepper: {
-    use_llm: true,
-    llm_model: "llama3.1:8b",
-    ollama_url: "http://127.0.0.1:11434",
   },
   saffron: {
     use_vlm: true,
@@ -78,7 +72,6 @@ function setupSettingsServer(
           ...state,
           video_engine: parsed.video_engine,
           ginger: parsed.ginger ?? state.ginger,
-          pepper: parsed.pepper ?? state.pepper,
           saffron: parsed.saffron ?? state.saffron,
         };
       }
@@ -90,59 +83,53 @@ function setupSettingsServer(
   return { puts };
 }
 
-test("engine picker lists the four engines with their roles in order and mint shows no option fields", async () => {
+test("engine picker lists mint, ginger and saffron (no pepper) with their roles and mint shows no option fields", async () => {
   setupSettingsServer();
   window.location.hash = "#/settings";
   render(<App />);
 
   const group = await screen.findByRole("group", { name: "Video engine" });
   const radios = within(group).getAllByRole("radio");
-  expect(radios).toHaveLength(4);
-  expect(radios[0]).toHaveAccessibleName(/mint.*Fast, lightweight still-frame baseline/i);
-  expect(radios[1]).toHaveAccessibleName(/ginger.*Multi-layout, PiP and overlay-aware CV/i);
-  expect(radios[2]).toHaveAccessibleName(/pepper.*Speech \+ CV \+ LLM chapter planner and shot filter/i);
-  expect(radios[3]).toHaveAccessibleName(/saffron.*Autonomous agentic video curator/i);
+  expect(radios).toHaveLength(3);
+  expect(radios[0]).toHaveAccessibleName(/mint.*Super-light and fast/i);
+  expect(radios[1]).toHaveAccessibleName(/ginger.*Most versatile/i);
+  expect(radios[2]).toHaveAccessibleName(/saffron.*Most advanced \(beta\)/i);
+  expect(within(group).queryByRole("radio", { name: /^pepper\b/i })).not.toBeInTheDocument();
   expect(radios[0]).toBeChecked();
 
-  expect(screen.getByText("mint has no options.")).toBeInTheDocument();
+  expect(screen.getByText(/mint has no options/i)).toBeInTheDocument();
   expect(screen.queryByLabelText("Skim rate (snapshots / sec)")).not.toBeInTheDocument();
-  expect(screen.queryByLabelText("Language model (Ollama)")).not.toBeInTheDocument();
   expect(screen.queryByLabelText("Vision-language model (Ollama)")).not.toBeInTheDocument();
 });
 
-test("choosing pepper shows its three fields and saves pepper edits while keeping ginger and saffron as loaded", async () => {
+test("choosing saffron shows its beta note and seven fields, and saves saffron edits while keeping ginger as loaded", async () => {
   const { puts } = setupSettingsServer();
   window.location.hash = "#/settings";
   const user = userEvent.setup();
   render(<App />);
 
   const group = await screen.findByRole("group", { name: "Video engine" });
-  await user.click(within(group).getByRole("radio", { name: /^pepper\b/i }));
+  await user.click(within(group).getByRole("radio", { name: /^saffron\b/i }));
 
-  expect(screen.queryByText("mint has no options.")).not.toBeInTheDocument();
-  const useLlm = screen.getByLabelText("Plan the talk with a language model");
-  const modelInput = screen.getByLabelText("Language model (Ollama)");
-  const urlInput = screen.getByLabelText("Ollama address");
+  expect(screen.queryByText(/mint has no options/i)).not.toBeInTheDocument();
+  expect(screen.getByText(/Beta — pairs fast still-frame scanning/i)).toBeInTheDocument();
+  const useVlm = screen.getByLabelText("Use the vision-language model");
+  const callsInput = screen.getByLabelText("Most model calls per recording");
 
-  expect(useLlm).toBeChecked();
-  expect(modelInput).toHaveValue("llama3.1:8b");
-  expect(urlInput).toHaveValue("http://127.0.0.1:11434");
-
-  await user.click(useLlm);
-  await user.clear(modelInput);
-  await user.type(modelInput, "gemma4:e4b-it-qat");
+  await user.click(useVlm);
+  await user.clear(callsInput);
+  await user.type(callsInput, "6");
   await user.click(screen.getByRole("button", { name: "Save settings" }));
 
   await waitFor(() => expect(puts).toHaveLength(1));
   expect(puts[0]).toEqual({
-    video_engine: "pepper",
+    video_engine: "saffron",
     ginger: INITIAL_VIDEO.ginger,
-    pepper: {
-      use_llm: false,
-      llm_model: "gemma4:e4b-it-qat",
-      ollama_url: "http://127.0.0.1:11434",
+    saffron: {
+      ...INITIAL_VIDEO.saffron,
+      use_vlm: false,
+      max_vlm_calls: 6,
     },
-    saffron: INITIAL_VIDEO.saffron,
   });
   expect(await screen.findByText(/Saved to ffdrive\.toml/)).toBeInTheDocument();
 });
@@ -225,16 +212,16 @@ test("ginger's attention shows as loaded, can be turned off, and is saved with t
 
 test("a 422 from the server shows its message next to the save button", async () => {
   const { puts } = setupSettingsServer(
-    { ...INITIAL_VIDEO, video_engine: "pepper" },
-    { status: 422, detail: "the language model needs a name" },
+    { ...INITIAL_VIDEO, video_engine: "saffron" },
+    { status: 422, detail: "the vision-language model needs a name" },
   );
   window.location.hash = "#/settings";
   const user = userEvent.setup();
   render(<App />);
 
-  await screen.findByLabelText("Language model (Ollama)");
+  await screen.findByLabelText("Vision-language model (Ollama)");
   await user.click(screen.getByRole("button", { name: "Save settings" }));
 
   await waitFor(() => expect(puts).toHaveLength(1));
-  expect(await screen.findByRole("alert")).toHaveTextContent(/the language model needs a name/i);
+  expect(await screen.findByRole("alert")).toHaveTextContent(/the vision-language model needs a name/i);
 });
