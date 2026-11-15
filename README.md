@@ -172,3 +172,9 @@ npm --prefix ui run build
 ```
 
 </details>
+
+---
+
+## License
+
+ffdrive is released under the [MIT License](LICENSE). The face-detection model it includes keeps its own MIT License: see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
