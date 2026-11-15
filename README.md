@@ -94,20 +94,19 @@ A two-hour video has over 200,000 frames. Sending them all to a big AI model is 
 
 ## 🧰 Built with
 
-<p>
-  <img alt="Python" src="https://img.shields.io/badge/Python-3776AB?logo=python&logoColor=white">
-  <img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white">
-  <img alt="React" src="https://img.shields.io/badge/React-20232A?logo=react&logoColor=61DAFB">
-  <img alt="PostgreSQL" src="https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white">
-  <img alt="OpenSearch" src="https://img.shields.io/badge/OpenSearch-005EB8?logo=opensearch&logoColor=white">
-  <img alt="OpenCV" src="https://img.shields.io/badge/OpenCV-5C3EE8?logo=opencv&logoColor=white">
-  <img alt="FFmpeg" src="https://img.shields.io/badge/FFmpeg-007808?logo=ffmpeg&logoColor=white">
-  <img alt="Whisper" src="https://img.shields.io/badge/Whisper-444444">
-  <img alt="Ollama" src="https://img.shields.io/badge/Ollama-000000?logo=ollama&logoColor=white">
-  <img alt="Docker" src="https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white">
-</p>
+| | What it's for | Tools |
+| :---: | :--- | :--- |
+| 🎙️ | Speech to text | ![Whisper](https://img.shields.io/badge/Whisper-faster--whisper-444444) |
+| 🎞️ | Video and pictures | ![FFmpeg](https://img.shields.io/badge/FFmpeg-007808?logo=ffmpeg&logoColor=white) ![OpenCV](https://img.shields.io/badge/OpenCV-5C3EE8?logo=opencv&logoColor=white) ![PySceneDetect](https://img.shields.io/badge/PySceneDetect-555555) |
+| 📝 | Reading text in slides and pictures | ![Tesseract OCR](https://img.shields.io/badge/Tesseract-OCR-555555) |
+| 📄 | Documents and decks | ![PyMuPDF](https://img.shields.io/badge/PyMuPDF-555555) ![LibreOffice](https://img.shields.io/badge/LibreOffice-18A303?logo=libreoffice&logoColor=white) ![python-pptx](https://img.shields.io/badge/python--pptx-555555) |
+| 🔍 | Search by words and by meaning | ![OpenSearch](https://img.shields.io/badge/OpenSearch-005EB8?logo=opensearch&logoColor=white) ![EmbeddingGemma](https://img.shields.io/badge/EmbeddingGemma-4285F4) ![PyTorch](https://img.shields.io/badge/PyTorch-EE4C2C?logo=pytorch&logoColor=white) |
+| 🤖 | Local AI for answers and hard cases | ![Ollama](https://img.shields.io/badge/Ollama-000000?logo=ollama&logoColor=white) ![Gemma](https://img.shields.io/badge/Gemma-4285F4) |
+| 🗄️ | The catalogue of every file | ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white) |
+| 🌐 | The app | ![Python](https://img.shields.io/badge/Python-3776AB?logo=python&logoColor=white) ![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white) ![React](https://img.shields.io/badge/React-20232A?logo=react&logoColor=61DAFB) ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white) ![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-06B6D4?logo=tailwindcss&logoColor=white) ![Vite](https://img.shields.io/badge/Vite-646CFF?logo=vite&logoColor=white) |
+| 📦 | Setup | ![Docker](https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white) ![uv](https://img.shields.io/badge/uv-DE5FE9?logo=uv&logoColor=white) |
 
-Open-source tools and local AI models, with our own code on top, written with help from the AI coding assistants Claude and Gemini.
+Open-source tools and open AI models, all running locally, with our own code on top, written with help from the AI coding assistants Claude and Gemini.
 
 ---
 
