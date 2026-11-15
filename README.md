@@ -3,12 +3,6 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-0B7A6B"></a>
-  <img alt="Python 3.12" src="https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white">
-  <img alt="Runs 100% locally" src="https://img.shields.io/badge/runs-100%25%20locally-0B7A6B">
-</p>
-
-<p align="center">
   <b>ffdrive shrinks big files like meeting recordings, keeps everything inside them,<br>and makes all of it searchable. Nothing leaves your computer.</b>
 </p>
 
